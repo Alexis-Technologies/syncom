@@ -180,14 +180,15 @@ const heldNames = async ({ db, path, prefix, staleAfter = DEFAULT_STALE }) => {
 };
 
 /**
- * The counts of the names nobody asked for in `keep` ms taken out of the `locks` kv namespace: how many. A name
+ * The counts of the names nobody asked for in `keep` ms taken out of the `locks` kv namespace: `{ removed, listed }`
+ * — how many went, and how many keys the namespace held (what the next sweep waits for: src/locks/locks.js). A name
  * asked for once left its count (`<name>~gen`) for good — a key, a file of the files engine, a name. A count whose
  * name is locked now stays, and so does one counted lately. The kv has no compare-and-set, so a count laid this
  * very moment may go with it: the next grant of its name is the clock's, above it all the same (`countGrant`). An
  * engine that holds named locks itself keeps no counts here.
  */
 const sweepCounts = async ({ db, keep = GEN_KEEP }) => {
-  if (typeof db.mutex === 'function') return 0;
+  if (typeof db.mutex === 'function') return { removed: 0, listed: 0 };
   const store = kvNamespace(db.kv, LOCKS_NAMESPACE);
   const keys = await store.list();
   const locked = new Set();
@@ -203,7 +204,7 @@ const sweepCounts = async ({ db, keep = GEN_KEEP }) => {
     await store.remove(key);
     removed++;
   }
-  return removed;
+  return { removed, listed: keys.length };
 };
 
 const letGo = async (lease) => {

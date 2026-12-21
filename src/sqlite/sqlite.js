@@ -45,7 +45,7 @@
 //   changes  (p, n)             w, sids, at — a slot's write set: the writer's token, the sids it wrote or removed,
 //                               when; `n` one up from the path's last, so a row missing past a reader is a trim
 
-const { capabilitiesOf, unreadableRecord, eexist } = require('../engine.js');
+const { capabilitiesOf, prefixRange, unreadableRecord, eexist } = require('../engine.js');
 const { isCountedId, withoutLocalId } = require('../local-id.js');
 const { chunkedBlobs } = require('../blobs/chunked.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
@@ -94,6 +94,7 @@ const SCHEMA = [
 const SQL = {
   kvGet: 'SELECT value FROM kv WHERE p = ? AND ns = ? AND key = ?',
   kvList: 'SELECT key FROM kv WHERE p = ? AND ns = ?',
+  kvListRange: 'SELECT key FROM kv WHERE p = ? AND ns = ? AND key >= ? AND key < ?',
   kvPut: 'INSERT OR REPLACE INTO kv (p, ns, key, value) VALUES (?, ?, ?, ?)',
   kvInsert: 'INSERT INTO kv (p, ns, key, value) VALUES (?, ?, ?, ?)',
   kvRemove: 'DELETE FROM kv WHERE p = ? AND ns = ? AND key = ?',
@@ -263,14 +264,20 @@ const changedSids = (batch) => {
 
 // Every engine over one file in this process runs its statements on ONE lane: node:sqlite answers at once, so a
 // BEGIN IMMEDIATE of one connection behind another's open transaction would sleep out its busy_timeout on the very
-// thread the other needs to commit. A file's lane lasts the process (an entry per file name opened); `:memory:` and
-// a connection given have one of their own.
+// thread the other needs to commit. A file's lane is held by the engines that use it — taken at an engine's first
+// statement, let go of by its close (the next statement takes it again) — and leaves LANES with the last of them: an
+// entry per file name opened lasted the process. `:memory:` and a connection given have one of their own.
 const LANES = new Map();
-const laneOf = (file, isGiven) => {
-  if (file === MEMORY || isGiven) return { tail: Promise.resolve() };
+const takeLane = (file, isGiven) => {
+  if (file === MEMORY || isGiven) return { tail: Promise.resolve(), users: 1 };
   let lane = LANES.get(file);
-  if (lane === undefined) LANES.set(file, (lane = { tail: Promise.resolve() }));
+  if (lane === undefined) LANES.set(file, (lane = { tail: Promise.resolve(), users: 0 }));
+  lane.users++;
   return lane;
+};
+const leaveLane = (file, lane) => {
+  lane.users--;
+  if (lane.users === 0 && LANES.get(file) === lane) LANES.delete(file);
 };
 
 // The statements a new connection runs first: the engine's pragmas, or — a connection given — `durable` alone.
@@ -322,7 +329,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
   let opening = null;
   let statements = new Map();
   let full = durable;
-  const lane = laneOf(file, database !== null);
+  let lane = null;
 
   const openConnection = () => {
     if (database !== null) return database;
@@ -365,9 +372,10 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
   };
 
   // The lane every statement goes through — the file's, shared by every
-  // engine of this process over it (`laneOf`): a transaction's statements are
+  // engine of this process over it (`takeLane`): a transaction's statements are
   // awaited one by one, and nothing else runs on the connection between them.
   const serial = (fn) => {
+    lane ??= takeLane(file, database !== null);
     const run = lane.tail.then(fn);
     lane.tail = run.then(noop, noop);
     return run;
@@ -458,7 +466,14 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
         return isMissingRow(row) ? null : row.value;
       },
       has: async (ns, key) => !isMissingRow(await get(SQL.kvGet, [path, ns, key])),
-      list: async (ns) => sortedColumn(await all(SQL.kvList, [path, ns]), 'key'),
+      list: async (ns, options) => {
+        const range = prefixRange(options);
+        const rows =
+          range === null
+            ? await all(SQL.kvList, [path, ns])
+            : await all(SQL.kvListRange, [path, ns, range.from, range.to]);
+        return sortedColumn(rows, 'key');
+      },
       put: (ns, key, value) => (isMediums(ns) ? run : put)(SQL.kvPut, [path, ns, key, `${value}`]),
       remove: (ns, key) => (isMediums(ns) ? run : put)(SQL.kvRemove, [path, ns, key]),
       // The exclusive create the lock needs: the key read and made in one transaction.
@@ -1085,8 +1100,15 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
         const closing = connection;
         connection = null;
         statements = new Map();
-        if (closing === null || closing === database) return;
-        if (typeof closing.close === 'function') await closing.close();
+        // The lane let go of on it, as the last step it runs for this engine until the next statement takes it again.
+        const leaving = lane;
+        lane = null;
+        try {
+          if (closing === null || closing === database) return;
+          if (typeof closing.close === 'function') await closing.close();
+        } finally {
+          leaveLane(file, leaving);
+        }
       });
     },
     /** Closes, then deletes the file (and its WAL) — nothing for `:memory:` or a connection given. */

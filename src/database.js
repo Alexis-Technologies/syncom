@@ -745,8 +745,8 @@ class Database extends Emitter {
   async #sweepNamesOnce() {
     const sweep = this.#namesSweep;
     try {
-      const count = await sweepCounts({ db: this.#rootDb() });
-      if (count > 0) this.#logger.debug({ event: 'locks.swept', path: this.#path, count });
+      const { removed } = await sweepCounts({ db: this.#rootDb() });
+      if (removed > 0) this.#logger.debug({ event: 'locks.swept', path: this.#path, count: removed });
     } catch (error) {
       this.#logger.warn({ event: 'locks.sweep.failed', err: error });
     } finally {

@@ -79,6 +79,12 @@ const runEngineTests = ({ create, root, afterEach = null }) => {
       await db.kv.remove('keys', 'public.pem');
       await db.kv.remove('keys', 'missing.pem');
       assert.deepStrictEqual(await db.kv.list('keys'), ['private.pem']);
+      // The keys a prefix begins, a range of the medium's: a name's tickets among every name's.
+      const tickets = ['job~0002~b', 'jobs~0001~c', 'job~0001~a', 'other~0001~d'];
+      for (const ticket of tickets) await db.kv.put('waits', ticket, '{}');
+      assert.deepStrictEqual(await db.kv.list('waits', { prefix: 'job~' }), ['job~0001~a', 'job~0002~b']);
+      assert.deepStrictEqual(await db.kv.list('waits', { prefix: 'nobody~' }), []);
+      assert.deepStrictEqual((await db.kv.list('waits', { prefix: '' })).length, 4, 'an empty prefix is every key');
       await db.kv.put('', 'node.json', '{"id":"m"}');
       assert.strictEqual(await db.kv.get('', 'node.json'), '{"id":"m"}', 'a put replaces');
     } finally {

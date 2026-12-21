@@ -13,7 +13,9 @@
 //   kv       small named texts beside the records — node.json, schema.json, revoked.json,
 //            tags.json, the keys, the lock, the registry, the chain's blocks —
 //            `get/has/list/put/remove` by namespace and key; `create` where the
-//            medium can make a key exclusively (the lock needs it)
+//            medium can make a key exclusively (the lock needs it); `list(ns, { prefix })`
+//            MAY answer only the keys that begin with `prefix` (a range of the medium's index:
+//            a name's tickets among every name's) — a hint, so its caller filters as well
 //   records  the records by sid: `get(sid)` the stored record as the engine
 //            holds it (`{ data, meta, encrypted, timestamp, block, gen?, type? }` — `type` the
 //            collection of a tombstone, whose data is empty) with its `_id` beside,
@@ -200,10 +202,21 @@ const kvNamespace = (kv, ns) => {
     get: (key) => kv.get(ns, key),
     put: (key, value, options) => kv.put(ns, key, value, options),
     remove: (key) => kv.remove(ns, key),
-    list: () => kv.list(ns),
+    list: (options) => kv.list(ns, options),
   };
   if (typeof kv.create === 'function') store.create = (key, value) => kv.create(ns, key, value);
   return store;
+};
+
+// The keys a `list(ns, { prefix })` may answer, as a range: `[prefix, its successor)` — the last code unit one up,
+// which bounds every text that begins with `prefix` in the code unit order, UTF-8's and code points' alike — or
+// null where there is none to take (no prefix, a last code unit of U+FFFF).
+const prefixRange = (options) => {
+  const prefix = options?.prefix;
+  if (typeof prefix !== 'string' || prefix.length === 0) return null;
+  const last = prefix.charCodeAt(prefix.length - 1);
+  if (last === 0xffff) return null;
+  return { from: prefix, to: `${prefix.slice(0, -1)}${String.fromCharCode(last + 1)}` };
 };
 
 // A directory of an fsi as the same store: for what still takes an fsi — a
@@ -294,6 +307,7 @@ module.exports = {
   checkEngineDb,
   capabilitiesOf,
   kvNamespace,
+  prefixRange,
   fsiNamespace,
   KV_NAMESPACES,
   isKvKey,

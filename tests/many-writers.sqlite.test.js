@@ -157,6 +157,47 @@ describe('Several processes writing one SQLite file', () => {
   });
 });
 
+describe('The slots of a database read at an open (SQLite, in memory)', () => {
+  it('should read every slot’s node by one listing of their prefix and many files at a time, never one after another', async () => {
+    const inner = sqliteEngine({ file: ':memory:', poll: 10 });
+    // What the root is asked: its listings and how many slot files are read at once.
+    const asked = { lists: [], most: 0, now: 0 };
+    const engine = {
+      ...inner,
+      open: async (at, options) => {
+        const db = await inner.open(at, options);
+        const list = (ns, ...rest) => {
+          if (ns === '') asked.lists.push(rest[0]?.prefix ?? null);
+          return db.kv.list(ns, ...rest);
+        };
+        const get = async (ns, key) => {
+          const isSlot = ns === '' && key.startsWith('slot.');
+          if (isSlot) asked.most = Math.max(asked.most, ++asked.now);
+          try {
+            return await db.kv.get(ns, key);
+          } finally {
+            if (isSlot) asked.now--;
+          }
+        };
+        return { ...db, kv: { ...db.kv, list, get } };
+      },
+    };
+    // Two hundred instances once wrote here, each its slot's node.
+    const raw = await inner.open('fleet');
+    for (let i = 0; i < 200; i++) await raw.kv.put('', `slot.api-${i}.json`, JSON.stringify({ origin: `node${i}` }));
+    await raw.close();
+    const db = await createDatabase({
+      engine,
+      path: 'fleet',
+      logger: false,
+      writers: { mode: 'many', instance: 'api-0' },
+    });
+    await db.close();
+    assert.ok(asked.lists.includes('slot.'), `the root listed: ${JSON.stringify(asked.lists)}`);
+    assert.ok(asked.most > 1, `${asked.most} slot files read at once`);
+  });
+});
+
 // SIGSTOP and SIGCONT: a process frozen for real. Windows has neither.
 describe(
   'A process stopped past its lease (SQLite, a file)',

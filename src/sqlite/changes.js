@@ -24,8 +24,11 @@ const SQL = {
     'INSERT INTO changes (p, n, w, sids, at) SELECT ?, COALESCE(MAX(n), 0) + 1, ?, ?, ? FROM changes WHERE p = ?',
   changeHead: 'SELECT COALESCE(MAX(n), 0) AS n FROM changes WHERE p = ?',
   changesAfter: 'SELECT n, w, sids FROM changes WHERE p = ? AND n > ? ORDER BY n LIMIT ?',
-  // The rows older than the window, the path's last kept: the next row is counted from it, never from 1 again.
-  changeTrim: 'DELETE FROM changes WHERE p = ? AND at < ? AND n < (SELECT MAX(n) FROM changes WHERE p = ?)',
+  // The rows before the first of the window, the path's last kept: the next row is counted from it, never from 1
+  // again. By the primary key alone: `at` has no index, and a trim read every row of the path for it; the first row
+  // of the window is found walking `n` up from the oldest, through the rows the trim takes.
+  changeTrim:
+    'DELETE FROM changes WHERE p = ? AND n < COALESCE((SELECT n FROM changes WHERE p = ? AND at >= ? ORDER BY n LIMIT 1), (SELECT MAX(n) FROM changes WHERE p = ?))',
   dataVersion: 'PRAGMA data_version',
 };
 
@@ -106,7 +109,7 @@ const tellEvery = (found, listening, end) => {
 // TRIM_EVERY after.
 const noteSet = async (tx, path, writer, sids, count) => {
   const at = Date.now();
-  if (count % TRIM_EVERY === 0) await tx.run(SQL.changeTrim, [path, at - CHANGES_KEEP, path]);
+  if (count % TRIM_EVERY === 0) await tx.run(SQL.changeTrim, [path, path, at - CHANGES_KEEP, path]);
   await tx.run(SQL.changeAdd, [path, writer, JSON.stringify(sids), at, path]);
 };
 

@@ -479,7 +479,7 @@ describe('Named locks', () => {
       const holding = await acquireNamed({ db: raw, path: 'names', name: 'order-2', mode: 'fail' });
       await backdate('order-2', week + 1000);
       await raw.kv.put('locks', 'order-4~gen', JSON.stringify({ gen: 9 }));
-      assert.strictEqual(await sweepCounts({ db: raw }), 2);
+      assert.deepStrictEqual(await sweepCounts({ db: raw }), { removed: 2, listed: 5 });
       const left = (await raw.kv.list('locks')).filter((key) => key.endsWith('~gen')).sort();
       assert.deepStrictEqual(left, ['order-2~gen', 'order-3~gen']);
       await holding.release();
@@ -488,7 +488,82 @@ describe('Named locks', () => {
       // An engine that holds named locks itself keeps no counts in the kv.
       const mongo = await mongoEngine({ client: createFakeMongo() }).open('names');
       t.after(() => mongo.close());
-      assert.strictEqual(await sweepCounts({ db: mongo }), 0);
+      assert.deepStrictEqual(await sweepCounts({ db: mongo }), { removed: 0, listed: 0 });
+    });
+
+    it('should sweep the counts of many names as often as they grow: what the sweeps read stays within a few reads a name', async () => {
+      // What the sweeps list is what they read: one count a key listed.
+      let listed = 0;
+      const memory = memoryEngine();
+      const engine = {
+        ...memory,
+        open: async (at, options) => {
+          const db = await memory.open(at, options);
+          const list = async (ns, ...rest) => {
+            const keys = await db.kv.list(ns, ...rest);
+            if (ns === 'locks') listed += keys.length;
+            return keys;
+          };
+          return { ...db, kv: { ...db.kv, list } };
+        },
+      };
+      const db = await createDatabase({ engine, path: 'orders', plugins: [locks], logger: false });
+      // A lock an order: every name asked for once.
+      const names = 2048;
+      for (let i = 0; i < names; i++) await db.locks.request(`order-${i}`, () => null);
+      // The close waits for a sweep that runs.
+      await db.close();
+      assert.ok(listed <= 3 * names, `${listed} keys read for ${names} names`);
+    });
+
+    it('should have a waiter read the tickets of its own name alone, never those of every name waited for', async () => {
+      let most = 0;
+      const memory = memoryEngine();
+      const engine = {
+        ...memory,
+        open: async (at, options) => {
+          const db = await memory.open(at, options);
+          const list = async (ns, ...rest) => {
+            const keys = await db.kv.list(ns, ...rest);
+            if (ns === 'waits') most = Math.max(most, keys.length);
+            return keys;
+          };
+          return { ...db, kv: { ...db.kv, list } };
+        },
+      };
+      // Five hundred others wait for names of their own: tickets of a live process, this one's.
+      const raw = await memory.open('line');
+      const { host, started, space } = processInfo();
+      const ticket = JSON.stringify({
+        id: 'x',
+        pid: process.pid,
+        host,
+        started,
+        space,
+        since: Date.now(),
+        ttl: 600_000,
+      });
+      for (let i = 0; i < 500; i++) await raw.kv.put('waits', `order-${i}~${'0'.repeat(9)}~w${i}`, ticket);
+      await raw.close();
+      const db = await createDatabase({ engine, path: 'line', plugins: [locks], logger: false });
+      const other = db.locks[Symbol.for('syncom.locks.over')](await engine.open('line', { logger: null }));
+      const holding = Promise.withResolvers();
+      const letGo = Promise.withResolvers();
+      const held = db.locks.request('job', async () => {
+        holding.resolve();
+        await letGo.promise;
+      });
+      await holding.promise;
+      await assert.rejects(
+        other.request('job', { timeout: 300 }, () => 'never'),
+        { code: 'ALX_ERR_LOCKED' },
+      );
+      letGo.resolve();
+      await held;
+      await other.close();
+      await db.close();
+      assert.ok(most > 0, 'the line was read');
+      assert.ok(most <= 2, `${most} tickets read for one name`);
     });
 
     it('should have the instance that leads the maintenance sweep the counts, whether it lets go of a lock or not', async (t) => {

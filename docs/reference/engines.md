@@ -101,7 +101,10 @@ The wrappers (`atRest()`, `blobsEngine()`, an engine over a port) answer the cap
 ### kv
 
 Small texts by namespace (`''` is the root) and key: `get(ns, key)` → text or `null`, `has`, `list(ns)` →
-the keys, sorted (an absent namespace is empty), `put(ns, key, value, { atomic, mode })`, `remove` (a no-op
+the keys, sorted (an absent namespace is empty) — `list(ns, { prefix })` those that begin with `prefix`, a range of
+the medium's index where it has one (SQLite, MongoDB, IndexedDB; the files engine lists its directory and narrows
+the answer): a hint, so a caller filters as well, and an engine of your own may answer every key —
+`put(ns, key, value, { atomic, mode })`, `remove` (a no-op
 when absent), and `create(ns, key, value)` where `capabilities.exclusiveCreate` (rejects with
 `code: 'EEXIST'` when the key is there). `put`'s options are hints for the files engine's backend: `atomic`
 asks for the text to land whole or not at all, `mode` for file permissions (the private keys ask `0o600`).
@@ -822,13 +825,14 @@ instance over the medium, and hands a fencing token out at every grant. Its medi
   compare-and-set: a holder whose write of the count stalled past its lease lays an old number over newer ones,
   and the clock is what keeps the next token above them. A count is all a name leaves once it is let go of, and
   one nobody asked for in a week is taken out (`{ at }` says when it was last counted): every instance sweeps the
-  namespace at its first release and every 256th after, skipping a name that is locked now. A count taken out the
+  namespace at its first release and again once as many releases went by as the namespace held keys then (256 at
+  least: a sweep reads every count, so a fixed pace read G² / 256 of them for G names), skipping a name that is locked now. A count taken out the
   moment it was laid costs nothing: the next grant is the clock's. Those who WAIT for a name stand
   in line in the `waits` namespace: a ticket a waiter, `<name>~<when, base 36>~<id>`, its body a lock's
   (`{ id, pid, host, started, space, since, ttl }`), written again every third of the waiter's lease, stale as a
   lock is and taken out by whoever meets it so. The keys sort as they were made, and the lock is asked for only by
   the one with no live ticket before its own; a newcomer without a ticket passes none, `ifAvailable` neither. A
-  waiter reads the namespace's keys and the body of the nearest ticket ahead of it, the k-th in line every k polls;
+  waiter reads its name's keys (`kv.list('waits', { prefix: '<name>~' })`) and the body of the nearest ticket ahead of it, the k-th in line every k polls;
   the head, whose place nobody takes, polls the lock alone. The tickets order and the lock's exclusive create
   excludes: clocks apart cost a place in line, never two holders. Stale and taken as the database's lock is, and lost
   where the lock or the claim is another opener's (`reason: 'taken'`) — or `'late'` where the medium failed the

@@ -59,7 +59,7 @@ const gatedDb = (db, refuse, check) => {
   const kv = {
     get: (ns, key) => db.kv.get(ns, key),
     has: (ns, key) => db.kv.has(ns, key),
-    list: (ns) => db.kv.list(ns),
+    list: (ns, options) => db.kv.list(ns, options),
     put: kvWrite('put'),
     remove: kvWrite('remove'),
   };

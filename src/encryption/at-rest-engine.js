@@ -104,7 +104,7 @@ const atRestEngine = (engine, cipher) => {
         return text === null ? null : open(kvKey(ns, key), text);
       },
       has: (ns, key) => db.kv.has(ns, key),
-      list: (ns) => db.kv.list(ns),
+      list: (ns, options) => db.kv.list(ns, options),
       put: async (ns, key, value, options) => db.kv.put(ns, key, await seal(kvKey(ns, key), `${value}`), options),
       remove: (ns, key) => db.kv.remove(ns, key),
     };

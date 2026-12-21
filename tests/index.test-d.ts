@@ -770,6 +770,10 @@ expectError(engineDb.sweep?.({ signal: 'now' }));
 declare const backend: Fsi;
 expectType<Promise<number> | undefined>(backend.sweep?.('/db/index', { signal: null }));
 expectType<Promise<syncom.EngineLease> | undefined>(engineDb.lock?.({ mode: 'wait', onLost: () => {} }));
+// A namespace's keys, all of them or those a prefix begins.
+expectType<Promise<string[]>>(engineDb.kv.list('waits', { prefix: 'job~' }));
+expectType<Promise<string[]>>(engineDb.kv.list('waits'));
+expectError(engineDb.kv.list('waits', { prefix: 1 }));
 declare const lease: syncom.EngineLease;
 expectType<number | undefined>(lease.gen);
 expectType<syncom.LockHolder | null | undefined>(lease.replaced);

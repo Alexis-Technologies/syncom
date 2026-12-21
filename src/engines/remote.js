@@ -49,6 +49,8 @@ const ARGS_MAX = 4;
 const refused = (what) => new ArgumentError(`serveEngine(): ${what}`);
 // The longest period a timer takes, in ms.
 const MAX_TIMER = 2 ** 31 - 1;
+// The longest prefix a `kv.list` is asked for over the port: a name's tickets ask for 129 characters.
+const MAX_PREFIX = 256;
 // A blob's digest: hex, 64 characters (SHA-256) — the contract's `isDigest`.
 const digest = (value) => {
   if (!isDigest(value)) throw refused(`${JSON.stringify(value)} is not a digest`);
@@ -171,8 +173,15 @@ const CHECKS = Object.freeze({
   kv: Object.freeze({
     get: kvKey,
     has: kvKey,
-    list: (ns) => {
+    list: (ns, options) => {
       namespace(ns);
+      // `{ prefix }`, a hint of the keys asked for: a text a key could begin with, or nothing.
+      if (options === undefined) return;
+      plain(options, 'options');
+      const { prefix } = options;
+      if (prefix !== undefined && (typeof prefix !== 'string' || prefix.length > MAX_PREFIX)) {
+        throw refused('a prefix is a text of 256 characters at most');
+      }
     },
     put: (ns, k, value, options) => {
       kvValue(ns, k, value);

@@ -2754,6 +2754,27 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **The names of locks and the slots grow without a cost that grows faster (code review №12, cluster 10).** The counts
+  of the named locks were swept every 256th release, a sweep reading every count: 2 048 names asked for once read 7 176
+  of them, 100 000 a week 19.5 million an instance — the next sweep comes once as many releases went by as the
+  namespace held keys at the last (256 at least), and 2 048 names read fewer than 3 × 2 048. A waiter of a named lock
+  read the tickets of every name waited for at every poll (500 others, 501 keys): `kv.list(ns, { prefix })` answers the
+  keys a prefix begins — a range of the index over SQLite, MongoDB and IndexedDB, a narrowed answer over the files
+  engine, a hint an engine of your own may leave alone — and a waiter asks for its name's. MongoDB's `held(prefix)`
+  read every mutex the path ever held and filtered them in the client, at every open and every round of a wait for a
+  slot: a range of the `{ p, name }` index. An open read the root's every key and then each slot's node one after
+  another, a round trip a slot: their prefix listed, 32 files at a time. A peer's page named origins this instance
+  learnt of — a read of the root — before its check: after it, from the ops it passed. SQLite kept a lane for every
+  file name a process ever opened: the last engine over a file lets its lane go at its close; and a trim of `changes`
+  read every row of a path for its unindexed `at`: by the primary key, through the rows it takes. LOCK-1, LOCK-6,
+  ENG-2, MANY-12.
+  Budgets raised by measure: the main entry 109.85 (109.847 KB, 194 B of it), `/all` 259.45 (259.427 KB, 286 B),
+  `/engines` 18.5 (18.481 KB, 154 B), `/locks` 9.8 (9.784 KB, 136 B), `/memory` 7 (6.994 KB, 135 B), `/testing` 11.2
+  (11.181 KB, 130 B), `/idb` 10.9 (10.857 KB, 118 B), `/local` 3.55 (3.503 KB, 96 B), `/encryption` 18.8 (18.771 KB,
+  95 B), `/dump` 15.6 (15.574 KB, 92 B), `/blobs` 7.2 (7.191 KB, 89 B), `/connector` 11.75 (11.714 KB, 89 B), `/chain`
+  4.45 (4.414 KB, 88 B), `/query` 19.4 (19.391 KB, 88 B), `/pipeline` 5.55 (5.529 KB, 84 B), `/signing` 7.65 (7.610
+  KB, 78 B).
+
 - **Who holds a lock, and what the instances count, said where it was dropped (code review №12, cluster 9; the
   owner's decision 11).** MongoDB's lease and its named locks named nobody: their documents carry `pid`, `host`,
   `since` and `ttl` as a lock key's body does (format 1), so `ALX_ERR_LOCKED` names its `holder` there too; a wait

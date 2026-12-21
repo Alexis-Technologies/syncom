@@ -46,6 +46,39 @@ const runLeaseTests = () => {
     }
     assert.deepStrictEqual(await db.held(''), { lock: false, names: [] }, 'nothing was leased');
   });
+
+  it('should read the live names under a prefix by a range of the index, never every name of the path', async (t) => {
+    const engine = medium();
+    const db = await engine.open(`held-${process.pid}-${++n}`);
+    t.after(() => db.close());
+    const held = [];
+    for (const name of ['order-1', '@slot.0', '@slot.1', '@slotted', '@maintenance']) {
+      held.push(await db.mutex(name, { mode: 'fail', queue: false }));
+    }
+    t.after(async () => {
+      for (const lock of held) await lock.release();
+    });
+    // What the server is asked (the fake's collection is one object; the driver's a new one a call).
+    const mutexes = engine.database.collection('mutexes');
+    const asked = [];
+    if (mutexes === engine.database.collection('mutexes')) {
+      const find = mutexes.find.bind(mutexes);
+      mutexes.find = (filter, ...rest) => {
+        asked.push(filter);
+        return find(filter, ...rest);
+      };
+    }
+    const { names } = await db.held('@slot.');
+    assert.deepStrictEqual(names.toSorted(), ['@slot.0', '@slot.1']);
+    for (const filter of asked) assert.deepStrictEqual(filter.name, { $gte: '@slot.', $lt: '@slot/' });
+    assert.deepStrictEqual((await db.held('')).names.toSorted(), [
+      '@maintenance',
+      '@slot.0',
+      '@slot.1',
+      '@slotted',
+      'order-1',
+    ]);
+  });
 };
 
 // What only MongoDB has here: the shared log every instance hosts over.

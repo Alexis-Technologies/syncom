@@ -18,7 +18,7 @@
 // blobs/door.js, crypto/pem.js and crypto/digest.js only.
 
 const { checkFsi, withSync } = require('../backend.js');
-const { capabilitiesOf, checkKvKey, isKvKey, isKvNamespace, unreadableRecord } = require('../engine.js');
+const { capabilitiesOf, checkKvKey, isKvKey, isKvNamespace, prefixRange, unreadableRecord } = require('../engine.js');
 const { isCountedId } = require('../local-id.js');
 const { checkDigest, checkBlobBytes, MAX_STORED_BYTES } = require('../blobs/door.js');
 const { toBase64, fromBase64 } = require('../crypto/pem.js');
@@ -298,13 +298,15 @@ const openDb = (fsi, path, capabilities, logger) => {
   const kv = {
     get: async (ns, key) => readOrNull(fsi, where(ns, key), fileName(key)),
     has: async (ns, key) => fsi.exists(where(ns, key), fileName(key)),
-    async list(ns) {
+    async list(ns, options) {
       if (!isKvNamespace(ns)) throw new ArgumentError(`filesEngine: ${JSON.stringify(ns)} is not a namespace`);
       const files = await fsi.list(dirOf(path, ns));
+      // A directory is listed whole: the prefix narrows the answer, not the read.
+      const prefix = prefixRange(options)?.from ?? null;
       const keys = [];
       for (let i = 0; i < files.length; i++) {
         const key = nameOf(files[i]);
-        if (key !== null) keys.push(key);
+        if (key !== null && (prefix === null || key.startsWith(prefix))) keys.push(key);
       }
       return keys;
     },

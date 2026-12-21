@@ -42,7 +42,7 @@
 // (`append(…, { with })`) in the same transaction. IndexedDB runs two readwrite transactions over one store one at a
 // time, across connections and tabs alike: that is the compare-and-set.
 
-const { capabilitiesOf, unreadableRecord, eexist } = require('../engine.js');
+const { capabilitiesOf, prefixRange, unreadableRecord, eexist } = require('../engine.js');
 const { isCountedId, withoutLocalId } = require('../local-id.js');
 const { chunkedBlobs } = require('../blobs/chunked.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
@@ -400,9 +400,14 @@ const idbEngine = ({
           'readonly',
           async ({ kv: store }) => (await request(store.getKey([path, ns, key]))) !== undefined,
         ),
-      list: (ns) =>
+      list: (ns, options) =>
         transaction(['kv'], 'readonly', async ({ kv: store }) => {
-          const keys = await request(store.getAllKeys(under([path, ns])));
+          const range = prefixRange(options);
+          const bounds =
+            range === null
+              ? under([path, ns])
+              : KeyRange.bound([path, ns, range.from], [path, ns, range.to], false, true);
+          const keys = await request(store.getAllKeys(bounds));
           const names = [];
           for (let i = 0; i < keys.length; i++) names.push(keys[i][2]);
           return names;

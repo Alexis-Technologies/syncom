@@ -26,42 +26,51 @@ const SLOT_LOCKS = '@slot.';
 // database's own, however it came back (src/apply.js `admit`).
 const SLOT_FILE = 'slot.';
 const SLOT_SUFFIX = '.json';
+// How many slot files an open reads at once.
+const SLOT_READS = 32;
 
 /** The key of the root namespace that says which node slot `slot` is. */
 const slotFile = (slot) => `${SLOT_FILE}${slot}${SLOT_SUFFIX}`;
 
-/** The origins of every slot the database's root namespace names, added to `origins` (a Set). */
-const readOrigins = async (db, origins) => {
-  const keys = await db.kv.list('');
-  for (let i = 0; i < keys.length; i++) {
-    if (!keys[i].startsWith(SLOT_FILE) || !keys[i].endsWith(SLOT_SUFFIX)) continue;
-    const text = await db.kv.get('', keys[i]);
-    let origin = null;
-    try {
-      origin = JSON.parse(text)?.origin ?? null;
-    } catch {
-      origin = null;
-    }
-    if (typeof origin === 'string') origins.add(origin);
+// The origin a slot's file names, or null for a text that names none.
+const originOf = (text) => {
+  try {
+    const origin = JSON.parse(text)?.origin ?? null;
+    return typeof origin === 'string' ? origin : null;
+  } catch {
+    return null;
   }
-  return origins;
 };
 
-/** Every slot the database's root namespace names, by name — its origin (the slot's node) — a Map. */
+/**
+ * Every slot the database's root namespace names, by name — its origin (the slot's node) — a Map: the slot files
+ * listed by their prefix and read `SLOT_READS` at a time. An open read the root's every key and then each slot's
+ * file one after another, a round trip a slot (301 instance names, 301 of them).
+ */
 const slotNames = async (db) => {
-  const out = new Map();
-  const keys = await db.kv.list('');
+  const keys = await db.kv.list('', { prefix: SLOT_FILE });
+  const files = [];
   for (let i = 0; i < keys.length; i++) {
-    if (!keys[i].startsWith(SLOT_FILE) || !keys[i].endsWith(SLOT_SUFFIX)) continue;
-    let origin = null;
-    try {
-      origin = JSON.parse(await db.kv.get('', keys[i]))?.origin ?? null;
-    } catch {
-      origin = null;
+    if (keys[i].startsWith(SLOT_FILE) && keys[i].endsWith(SLOT_SUFFIX)) files.push(keys[i]);
+  }
+  const out = new Map();
+  for (let at = 0; at < files.length; at += SLOT_READS) {
+    const page = files.slice(at, at + SLOT_READS);
+    const reads = [];
+    for (let i = 0; i < page.length; i++) reads.push(db.kv.get('', page[i]));
+    const texts = await Promise.all(reads);
+    for (let i = 0; i < page.length; i++) {
+      const origin = originOf(texts[i]);
+      if (origin !== null) out.set(page[i].slice(SLOT_FILE.length, -SLOT_SUFFIX.length), origin);
     }
-    if (typeof origin === 'string') out.set(keys[i].slice(SLOT_FILE.length, -SLOT_SUFFIX.length), origin);
   }
   return out;
+};
+
+/** The origins of every slot the database's root namespace names, added to `origins` (a Set). */
+const readOrigins = async (db, origins) => {
+  for (const origin of (await slotNames(db)).values()) origins.add(origin);
+  return origins;
 };
 
 /** The slots of the database at `path` a live instance holds now, by name — read, none taken (`heldNames`). */
@@ -137,7 +146,7 @@ const slotView = (db, slot) => {
   const kv = {
     get: (ns, key) => db.kv.get(nodeNamespace(slot, ns, key), key),
     has: (ns, key) => db.kv.has(nodeNamespace(slot, ns, key), key),
-    list: (ns) => db.kv.list(nodeNamespace(slot, ns)),
+    list: (ns, options) => db.kv.list(nodeNamespace(slot, ns), options),
     put: (ns, key, value, options) => db.kv.put(nodeNamespace(slot, ns, key), key, value, options),
     remove: (ns, key) => db.kv.remove(nodeNamespace(slot, ns, key), key),
   };
@@ -217,8 +226,8 @@ module.exports = {
   WRITERS_FILE,
   isMarkedMany,
   slotFile,
-  readOrigins,
   slotNames,
+  readOrigins,
   heldSlots,
   refuseHeldSlots,
   NODE_NAMESPACES,

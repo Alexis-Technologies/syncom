@@ -49,7 +49,8 @@ src/locks/locks.js        @alexify/syncom/locks — the `locks` plugin: setup ha
   for good (434 B each).
 - **A name leaves nothing behind.** Nothing of it stays in the instance once it is let go of, and the medium keeps
   its count alone, for a week: `sweepCounts` (src/named-lock.js) takes the counts older than that out of the `locks`
-  namespace, at the first release here and every 256th (`SWEEP_EVERY`), one sweep at a time, `close()` waiting for
+  namespace, at the first release here and again once as many releases went by as the namespace held keys at the last
+  sweep (`SWEEP_EVERY`, 256, at least: a sweep reads every count, and every 256th was G² / 256 reads for G names), one sweep at a time, `close()` waiting for
   it; a failure is `locks.sweep.failed` (warn), never a release's. The instance that LEADS THE MAINTENANCE sweeps
   too, plugin or not (`Database#sweepNames`: once it comes to lead — one writer at its open — and a day apart while
   it does): sweeps by releases alone left every count of a database whose instances let go of no lock any more.

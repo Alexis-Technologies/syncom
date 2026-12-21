@@ -789,10 +789,15 @@ const announce = async (batch, result) => {
 };
 
 const applyRemote = async (core, ops, options) => {
-  // Several writers: a slot taken since this instance opened is learnt of before the page is judged.
-  if (core.learnOrigins !== null) await core.learnOrigins(ops);
   const batch = openBatch(core, options);
   const { verdicts, fps, headers } = await checkPage(batch, ops);
+  // Several writers: a slot taken since this instance opened is learnt of before the page is admitted — from the ops
+  // its check passed alone: a page whose ops no key signed made the root be read for every origin it named.
+  if (core.learnOrigins !== null) {
+    const checked = [];
+    for (let i = 0; i < ops.length; i++) if (verdicts[i] === OK) checked.push(ops[i]);
+    await core.learnOrigins(checked);
+  }
   for (let i = 0; i < ops.length; i++) {
     let op = ops[i];
     if (verdicts[i] !== OK) {

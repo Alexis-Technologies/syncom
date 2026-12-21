@@ -52,7 +52,7 @@
 // a range the same fields (`{ p, sid: { $gt } }` sorted by `sid`), and the
 // index is what refuses a second document of a key — the fence's E11000.
 
-const { capabilitiesOf, unreadableRecord, eexist } = require('../engine.js');
+const { capabilitiesOf, prefixRange, unreadableRecord, eexist } = require('../engine.js');
 const { withoutLocalId } = require('../local-id.js');
 const { chunkedBlobs } = require('../blobs/chunked.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
@@ -222,6 +222,10 @@ const bytesOf = (value) => {
  * deployment has no change streams (a standalone server). `destroy()` drops
  * the database.
  */
+// The least text above every one that begins with `prefix`: its last code unit one up (a lock's name is ASCII).
+const successorOf = (prefix) =>
+  `${prefix.slice(0, -1)}${String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1)}`;
+
 const mongoEngine = (given = {}) => {
   const { client = null, db = null, name = 'syncom', transactions = false, changes = true } = given;
   const { transactionTimeout = null } = given;
@@ -432,8 +436,11 @@ const mongoEngine = (given = {}) => {
     const kv = {
       get: async (ns, key) => (await one(collections.kv, { p: path, ns, key }, { _id: 0, v: 1 }))?.v ?? null,
       has: async (ns, key) => (await one(collections.kv, { p: path, ns, key }, { _id: 1 })) !== null,
-      list: async (ns) =>
-        sorted(await many(collections.kv, { p: path, ns }, { projection: { _id: 0, key: 1 } }), 'key'),
+      list: async (ns, options) => {
+        const range = prefixRange(options);
+        const filter = range === null ? { p: path, ns } : { p: path, ns, key: { $gte: range.from, $lt: range.to } };
+        return sorted(await many(collections.kv, filter, { projection: { _id: 0, key: 1 } }), 'key');
+      },
       put: (ns, key, value) =>
         fenced((session) =>
           bulk(collections.kv, [put({ p: path, ns, key }, { p: path, ns, key, v: `${value}` })], session),
@@ -1216,7 +1223,10 @@ const mongoEngine = (given = {}) => {
       await ensure();
       const live = { p: path, $expr: { $gt: ['$expires', '$$NOW'] } };
       const lease = await locks.findOne(live, { projection: { _id: 1 } });
-      const docs = await many(mutexes, live, { projection: { _id: 0, name: 1 } });
+      // The names under `prefix` by a range of the `{ p, name }` index: filtered by the client, every mutex the path
+      // ever held (a lock an order, a week of them) was read at every open and every round of a wait for a slot.
+      const named = prefix === '' ? live : { ...live, name: { $gte: prefix, $lt: successorOf(prefix) } };
+      const docs = await many(mutexes, named, { projection: { _id: 0, name: 1 } });
       const names = [];
       for (let i = 0; i < docs.length; i++) {
         if (docs[i].name.startsWith(prefix)) names.push(docs[i].name);

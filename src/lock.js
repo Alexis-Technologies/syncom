@@ -460,7 +460,8 @@ const acquireKey = async (given) => {
 // its body a lock's (`{ id, pid, host, started, space, since, ttl }`), written again every third of its lease,
 // stale as a lock is and taken out by whoever meets it so — and the lock is asked for only by the one with no live
 // ticket before its own: a newcomer without a ticket passes none (`ifAvailable` too). The keys sort as they were
-// made; a waiter reads the namespace's keys and the body of the nearest ticket ahead of it alone, the k-th in line
+// made; a waiter reads the keys of its name (`list({ prefix })`: a range of the medium's index, never every name's —
+// 500 waiters of other names were 501 keys a poll) and the body of the nearest ticket ahead of it alone, the k-th in line
 // every k polls, and the head, whose place nobody takes, reads nothing more. The tickets ORDER, the lock's exclusive
 // create still excludes: clocks apart, or two that look at once, cost a place in line, never two holders.
 class Line {
@@ -484,7 +485,8 @@ class Line {
   // How many tickets stand before this opener's (every ticket of the name, where it has none yet): 0 is its turn.
   async ahead() {
     if (this.#isHead) return 0;
-    const keys = await this.#store.list();
+    // The name's tickets alone where the medium can range its keys (a hint: every other ticket filtered out here).
+    const keys = await this.#store.list({ prefix: this.#prefix });
     const before = [];
     for (let i = 0; i < keys.length; i++) {
       const key = keys[i];

@@ -468,8 +468,11 @@ export interface EngineDb {
   readonly kv: {
     get(ns: string, key: string): Promise<string | null>;
     has(ns: string, key: string): Promise<boolean>;
-    /** The keys of a namespace, sorted; an absent namespace is empty. */
-    list(ns: string): Promise<string[]>;
+    /**
+     * The keys of a namespace, sorted; an absent namespace is empty. `prefix`: the keys that begin with it — a hint an
+     * engine may take as a range of its index (a named lock's tickets among every name's); a caller filters as well.
+     */
+    list(ns: string, options?: { prefix?: string }): Promise<string[]>;
     put(ns: string, key: string, value: string, options?: { atomic?: boolean; mode?: number }): Promise<void>;
     remove(ns: string, key: string): Promise<void>;
     /** Exclusive — rejects with `code: 'EEXIST'` when the key is there; present when `capabilities.exclusiveCreate`. */

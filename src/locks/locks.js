@@ -107,6 +107,8 @@ class Locks {
   #scope = taskScope();
   // How many locks were let go of here, and the sweep they are due (one at a time).
   #released = 0;
+  // The release at which the next sweep runs.
+  #sweepAt = 0;
   #sweeping = null;
   #closing = new AbortController();
   #isClosed = false;
@@ -337,19 +339,24 @@ class Locks {
       // The medium failed: the lock is stale once its beats stop, or its lease lapses.
       this.#logger.warn({ event: 'locks.release.failed', lock: record.name, err: error });
     }
-    // The first release here and every 256th after: a database of many names (a lock an order) keeps the counts of a
-    // week's, whichever process let them go.
-    if (this.#released++ % SWEEP_EVERY === 0 && this.#sweeping === null && !this.#isClosed) {
-      this.#sweeping = this.#sweep();
+    // The first release here, then once as many releases went by as the namespace held keys at the last sweep (256 at
+    // least): a database of many names (a lock an order) keeps the counts of a week's, whichever process let them go —
+    // and a sweep every 256th release read every count each time, G² / 256 reads for G names.
+    const release = this.#released++;
+    if (release >= this.#sweepAt && this.#sweeping === null && !this.#isClosed) {
+      this.#sweeping = this.#sweep(release);
     }
   }
 
-  // The counts of the names nobody asked for in a week, out of the medium; never a release's failure.
-  async #sweep() {
+  // The counts of the names nobody asked for in a week, out of the medium; never a release's failure. The next sweep
+  // counts from the release that began this one, never from when it ended (the releases go on meanwhile).
+  async #sweep(release) {
     try {
-      const count = await sweepCounts({ db: this.#db });
-      if (count > 0) this.#logger.debug({ event: 'locks.swept', path: this.#path, count });
+      const { removed, listed } = await sweepCounts({ db: this.#db });
+      this.#sweepAt = release + Math.max(SWEEP_EVERY, listed);
+      if (removed > 0) this.#logger.debug({ event: 'locks.swept', path: this.#path, count: removed });
     } catch (error) {
+      this.#sweepAt = release + SWEEP_EVERY;
       this.#logger.warn({ event: 'locks.sweep.failed', err: error });
     } finally {
       this.#sweeping = null;

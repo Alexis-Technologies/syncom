@@ -41,7 +41,8 @@ src/sqlite/changes.js     noteSet(tx, path, writer, sids, count): a slot's write
   parse at open is counted `corrupt`, left out and said (`log.row.unreadable`, `health.lost`); a meta row that does
   not is none (`log.meta.unreadable`). The segments list in memory moves once the medium has it. Every engine of the
   process over one file (by its name as given; `:memory:` and a `database` given have a lane of their own) shares the
-  file's lane (`laneOf`): node:sqlite answers at once, so a `BEGIN IMMEDIATE` behind another connection's open
+  file's lane (`takeLane`, held from an engine's first statement to its close, dropped with the last engine — an entry a
+  file name once lasted the process): node:sqlite answers at once, so a `BEGIN IMMEDIATE` behind another connection's open
   transaction on the same thread would sleep out its `busy_timeout` while the holder cannot go on — two engines over
   one file in one process are two connections that never interleave a statement. `getMany` is one statement over
   `json_each(sids)` (never a spread of the sids into parameters); `sids` a range over the primary key (`sid > ?`, sids are

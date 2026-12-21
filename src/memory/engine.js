@@ -13,7 +13,7 @@
 // A unique key's reservations are a Map of its values to their holders, the values sorted once per change.
 // Requires engine.js, local-id.js, blobs/chunked.js and errors.js only.
 
-const { capabilitiesOf, unreadableRecord, eexist } = require('../engine.js');
+const { capabilitiesOf, prefixRange, unreadableRecord, eexist } = require('../engine.js');
 const { withoutLocalId } = require('../local-id.js');
 const { chunkedBlobs } = require('../blobs/chunked.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
@@ -200,9 +200,14 @@ const openDb = (path) => {
     async has(ns, key) {
       return spaces.get(ns)?.has(key) ?? false;
     },
-    async list(ns) {
+    async list(ns, options) {
       const keys = spaces.get(ns);
-      return keys === undefined ? [] : sorted(keys.keys());
+      if (keys === undefined) return [];
+      const range = prefixRange(options);
+      if (range === null) return sorted(keys.keys());
+      const under = [];
+      for (const key of keys.keys()) if (key.startsWith(range.from)) under.push(key);
+      return sorted(under);
     },
     async put(ns, key, value) {
       space(ns).set(key, `${value}`);
