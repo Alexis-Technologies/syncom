@@ -106,7 +106,7 @@ appears on one.
 | `syncom.query.plans` | Counter | `{plan}` | `syncom.scan` (`index` / `postings` / `collection` / `text`) — a cursor planned (once per cursor, again under other definitions) |
 | `syncom.bulk.rows` | Counter | `{row}` | `syncom.result` (`success` / `error`) — the rows of `bulkInsert()`, `bulkUpsert()`, `bulkRemove()` by verdict |
 | `syncom.pipeline.turns` | Counter | `{turn}` | `syncom.result` (`handled` / `failed`) — the batches a pipeline handed its handler |
-| `syncom.pipeline.lag` | Histogram | `ms` | — (a live turn's last op's stamp to its handler done: skew plus the handler's wait, a trend; a replay has no stamp) |
+| `syncom.pipeline.lag` | Histogram | `ms` | — (a live turn's last op's stamp to its handler done: skew plus the handler's wait, a trend; a replay has no stamp; under several writers a turn of the shared log, its newest op's stamp) |
 | `syncom.cleanup.tombstones` | Counter | `{tombstone}` | `syncom.result` (`folded` / `dropped`) — what a cleanup sweep took |
 | `syncom.blobs.carried` | Counter | `{blob}` | `syncom.result` (`brought` / `missing` — nowhere to bring it from) — the attachments an import, a branch, a merge or a move needed and the store lacked |
 | `syncom.dump.pages` | Counter | `{page}` | `syncom.kind` (`export` / `import`) — the pages of `exportPages()`/`exportJSON()` and `importJSON()` |

@@ -71,7 +71,8 @@ queries. A removed record is told by the document's pre-image, which the engine 
 (`changeStreamPreAndPostImages`), so change streams need MongoDB 6.0 or later. When the stream ends it reports
 `ALX_ERR_FOLLOW_LOST`, subscribes again and reads every record again. A follower can also
 [host other nodes](./server-scaling) when the instances share a log:
-`mongoSharedLog()` from the same subpath is that log, kept in two more collections.
+`mongoSharedLog()` from the same subpath is that log, kept in two more collections — every entry for good, unless
+its `retention: { maxEntries }` says how many a topic keeps ([Scaling](./server-scaling)).
 
 ## Write from several instances
 

@@ -2751,6 +2751,19 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A pipeline's rebuild reaches the live turns, and a hub saves its cursor once a second (code review №12, cluster
+  6).** A pipeline of several writers that rebuilt — no position, or one the topic no longer had — waited for its
+  pages to drain before it read the topic again; a rebuild longer than the hub's ring (1 024 entries) and the
+  topic's retention found its position gone and rebuilt again, without end under a steady stream of writes. The topic
+  is read on while the pages drain: the sids its turns name are gathered (no record read yet, so the reader keeps pace)
+  and handed over as live turns after the last page, read strictly a page at a time. Every entry a hub passed was a
+  save of its cursor — a fenced transaction of every instance at every write of any over MongoDB (26 to 82 calls a
+  write for one to eight instances): a hub saves its cursors and watermark once a second at most, and at its stop. A
+  turn of the shared log carries its newest op's stamp, so `syncom.pipeline.lag` is measured under several writers
+  too. The guides say that `mongoSharedLog()` keeps every entry unless its `retention.maxEntries` bounds a topic.
+  MANY-20, SHARED-3.
+  Budgets raised by measure: `/pipeline` 5.45 (5.447 KB, 368 B of it), `/sync` 52.1 (52.067 KB, 104 B), `/all` 257.45
+  (257.417 KB, 79 B).
 - **What a slot no instance holds left out of the shared log reaches it, and a pipeline's turn is never passed
   unread (code review №12, cluster 6).** Under several writers a write lands — records and the slot's log in one
   transaction — before its hub appends it to the shared log, and nothing but a start of the SAME slot appended what a

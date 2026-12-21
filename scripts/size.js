@@ -1191,7 +1191,9 @@ const ENTRIES = [
   // 257.35 with what a slot no instance holds left out of the shared log relayed by the maintenance leader, a
   // pipeline's turn read strictly (code review №12, cluster 6) (257.340 KB measured, 726 B of it). 257.35, raised by
   // measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 257.35 },
+  // 257.45 with a pipeline's rebuild reads the topic on, a hub saves its cursor once a second, a turn carries its
+  // stamp (code review №12, cluster 6) (257.417 KB measured, 79 B of it). 257.45, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 257.45 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1672,7 +1674,9 @@ const ENTRIES = [
   // review №12, cluster 4) (51.762 KB measured, 17 B of it). 51.8, raised by measure.
   // 52 with what a slot no instance holds left out of the shared log relayed by the maintenance leader, a pipeline's
   // turn read strictly (code review №12, cluster 6) (51.966 KB measured, 209 B of it). 52, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 52 },
+  // 52.1 with a pipeline's rebuild reads the topic on, a hub saves its cursor once a second, a turn carries its
+  // stamp (code review №12, cluster 6) (52.067 KB measured, 104 B of it). 52.1, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 52.1 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -2352,7 +2356,9 @@ const ENTRIES = [
     // it goes and stopped before the lock goes, a key of a temporary file refused, a stale mark of a key pair taken
     // away, an open on its way waited for, a pipeline stopped with its database, a slow close step said (code review
     // №12, cluster 3) (5.066 KB measured, 60 B of it). 5.1, raised by measure.
-    budget: 5.1,
+    // 5.45 with a pipeline's rebuild reads the topic on, a hub saves its cursor once a second, a turn carries its
+    // stamp (code review №12, cluster 6) (5.447 KB measured, 368 B of it). 5.45, raised by measure.
+    budget: 5.45,
   },
   // Tombstone cleanup: a tombstone's file folded into its catalog row (collections plan, C4.5–C4.6).
   // 3.0 with a sweep spanned and counted through the writer (review №6, E7; 2026-11-02). 3.25, raised by name.

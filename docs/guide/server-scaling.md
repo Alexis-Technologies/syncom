@@ -88,7 +88,9 @@ production):
 <<< @/examples/server-scaling-mongodb.mjs#follower
 
 `mongoSharedLog()` keeps the topic in two collections of the database the hubs already share, so
-there is no broker to run. A follower answers hello with the vector as the log moved it and serves
+there is no broker to run. It keeps every entry unless told otherwise: give it `retention: { maxEntries }` (the
+newest so many a topic, checked every 64th append) or trim it with `trimBefore`, sized for the longest a client may
+be away — a client behind what the topic keeps bootstraps. A follower answers hello with the vector as the log moved it and serves
 its clients' feeds from the log. A push it receives is checked as a writer would check it (forged or
 unsigned ops stop there) and forwarded to an inbox topic; the writer lands it under its
 `authorizeWrite` rule and appends it to the topic, where the follower sees it come back. The bytes of

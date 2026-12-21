@@ -52,6 +52,10 @@ src/pipeline/pipeline.js  @alexify/syncom/pipeline — createPipeline(db, { name
   never by batch: turns join one batch). No position, or one the topic no longer has (the hub's `gone`), is
   `rebuildAt`: the position is the hub's `cursor` taken BEFORE `refresh(null)` reads every record again — an
   instance appends after it landed, so nothing at or behind that position is missing from the reading — never a
-  position taken after it. The reader waits while a full batch waits behind the one handled (`await running`), and
+  position taken after it. While the rebuild's pages drain the reader reads the topic ON — `gathered`: the sids its turns name
+  (no record read yet, so it keeps pace with the topic) and the last turn's id — and `handOver` reads them strictly a
+  page at a time and pushes them as live turns after the last page (waiting for the whole drain, a rebuild that
+  outlasted the hub's ring and the topic's retention found its position gone and began again, without end). A turn
+  carries `ts`, its newest op's stamp: the pipeline's lag. The reader waits while a full batch waits behind the one handled (`await running`), and
   never moves the checkpoint itself: only `handle` does, in the queue's order. A purge of a record this instance
   never read is handed to nobody (no row says its collection).

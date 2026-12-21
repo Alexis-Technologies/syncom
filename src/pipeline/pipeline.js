@@ -51,6 +51,7 @@ const PASS_EVERY = 64;
 // A read of the topic that failed waits this long before the next, doubling.
 const READ_BACKOFF = 500;
 const MAX_READ_BACKOFF = 30_000;
+const NOOP = () => {};
 
 // A pause of `ms`, cut short by `signal`.
 const pause = (ms, signal) =>
@@ -152,13 +153,21 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
   // right now.
   let passes = 0;
   let isTaking = false;
+  // What the reader read of the topic while a rebuild's pages drain, or null: `{ wanted, known, eventId }` — the sids
+  // the turns named that may be the source's, each once (no record read for them yet: the reader keeps pace with the
+  // topic), the ones known as the source's, the last turn's id — handed over after the rebuild's last page. The reader
+  // waited for the whole drain once, and a rebuild that outlasted the hub's ring and the topic's retention found its
+  // position gone and began again, without end under a steady stream of writes.
+  let gathered = null;
   // The binding followed now, or null; the handle's live subscription.
   let bound = null;
   let unsubscribe = null;
   const waiters = [];
   const errors = [];
 
+  // The waiters of `awaitIdle()` told — once nothing is queued, running or gathered.
   const settle = () => {
+    if (!pipeline.idle()) return;
     while (waiters.length > 0) waiters.pop()();
   };
 
@@ -186,7 +195,10 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
     binding.closing?.();
     binding.closing = null;
     binding.reading?.abort();
-    if (bound === binding) bound = null;
+    if (bound === binding) {
+      bound = null;
+      gathered = null;
+    }
     let kept = 0;
     for (let i = 0; i < queue.length; i++) {
       if (queue[i].binding !== binding) queue[kept++] = queue[i];
@@ -328,10 +340,55 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
     return at;
   };
 
+  // The turns gathered while the rebuild drained, handed over once it did: their records read strictly a page at a
+  // time, again after a pause where a read fails, the source's pushed — and so on while the reader gathered more
+  // meanwhile, until nothing is left and the reader pushes as ever.
+  const handOver = async (binding) => {
+    let backoff = 0;
+    for (;;) {
+      const batch = gathered;
+      if (batch === null || bound !== binding || binding.reading.signal.aborted) break;
+      // What the reader gathers while these are read goes to the next round: taken now, before the read.
+      gathered = { wanted: new Set(), known: new Set(), eventId: batch.eventId, ts: batch.ts };
+      const wanted = [...batch.wanted];
+      try {
+        for (let at = 0; at < wanted.length; at += PAGE) await binding.seam.refresh(wanted.slice(at, at + PAGE));
+      } catch (cause) {
+        // Read again after a pause, with what came meanwhile.
+        for (const sid of batch.wanted) gathered?.wanted.add(sid);
+        for (const sid of batch.known) gathered?.known.add(sid);
+        const cursor = batch.eventId;
+        if (backoff === 0) binding.logger.warn({ event: 'pipeline.read.failed', name, cursor, err: cause });
+        backoff = backoff === 0 ? READ_BACKOFF : Math.min(backoff * 2, MAX_READ_BACKOFF);
+        await pause(backoff * (0.75 + Math.random() / 2), binding.reading.signal);
+        continue;
+      }
+      backoff = 0;
+      const sids = [];
+      for (let i = 0; i < wanted.length; i++) {
+        if (batch.known.has(wanted[i]) || binding.seam.row(wanted[i])?.type === source) sids.push(wanted[i]);
+      }
+      const isLast = gathered !== null && gathered.wanted.size === 0;
+      const eventId = isLast ? gathered.eventId : batch.eventId;
+      const ts = isLast ? gathered.ts : batch.ts;
+      if (isLast) gathered = null;
+      // Live turns, as they would have come: a page of sids a batch, the position after the last.
+      for (let at = 0; at < sids.length; at += PAGE) {
+        const page = { sids: sids.slice(at, at + PAGE), changes: null, replay: false, rebuilt: false, eventId, ts };
+        push(binding, page, at + PAGE >= sids.length);
+      }
+      if (sids.length === 0 && isLast) {
+        push(binding, { sids, changes: null, replay: false, rebuilt: false, eventId, ts });
+      }
+      if (isLast) return;
+    }
+    if (bound !== binding) gathered = null;
+  };
+
   // One entry of the topic: the records of the source it names, as the engine holds them NOW — the instance that
   // appended it landed them first, and this one may not have heard of them yet. A record of another collection is
   // left as it is (a record never changes its collection); one this instance knew as the source's is handed over
-  // even where the reading finds it gone (a purge takes the row).
+  // even where the reading finds it gone (a purge takes the row). While a rebuild drains, gathered instead.
   const take = async (binding, turn) => {
     const { seam } = binding;
     const wanted = [];
@@ -341,6 +398,13 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
       if (type !== null && type !== source) continue;
       wanted.push(turn.sids[i]);
       if (type === source) known.add(turn.sids[i]);
+    }
+    if (gathered !== null) {
+      for (let i = 0; i < wanted.length; i++) gathered.wanted.add(wanted[i]);
+      for (const sid of known) gathered.known.add(sid);
+      gathered.eventId = turn.id;
+      gathered.ts = turn.ts ?? null;
+      return;
     }
     const sids = [];
     if (wanted.length > 0) {
@@ -352,7 +416,8 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
     if (binding.reading.signal.aborted) return;
     const isSaved = sids.length > 0 || ++passes >= PASS_EVERY;
     if (isSaved) passes = 0;
-    push(binding, { sids, changes: null, replay: false, rebuilt: false, eventId: turn.id }, true, isSaved);
+    const batch = { sids, changes: null, replay: false, rebuilt: false, eventId: turn.id, ts: turn.ts ?? null };
+    push(binding, batch, true, isSaved);
   };
 
   // The topic read from the checkpoint on, a turn at a time; read again, backed off, where the read fails or ends.
@@ -367,6 +432,10 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
         if (!hasPosition) {
           cursor = await rebuildAt(binding);
           hasPosition = true;
+          // The topic is read on while the rebuild's pages drain; what it names is handed over after the last.
+          gathered = { wanted: new Set(), known: new Set(), eventId: cursor, ts: null };
+          const rebuilt = running ?? Promise.resolve();
+          rebuilt.then(() => handOver(binding)).catch(NOOP);
         }
         for await (const turn of binding.topic.turns(cursor, signal)) {
           if (signal.aborted) return;
@@ -380,6 +449,7 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
           // Past a turn once it is taken: one whose records did not read is read again from the turn before it
           // (moved first, the read after a failure began past it, and its records were never handed over).
           cursor = turn.id;
+          if (gathered !== null) continue;
           if (queue.length > 1 && running !== null) await running;
           else if (pipeline.idle()) settle();
         }
@@ -495,7 +565,7 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
     },
     /** Whether nothing is queued or running. */
     idle() {
-      return queue.length === 0 && running === null && !isTaking;
+      return queue.length === 0 && running === null && !isTaking && gathered === null;
     },
     /** Resolves once nothing is queued or running. */
     awaitIdle() {

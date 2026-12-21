@@ -75,6 +75,11 @@ const LANDED_BACKOFF = 250;
 const MAX_APPLY_RETRIES = 3;
 // How long a snapshot waits for the consumer to reach its marker.
 const REACH_TIMEOUT = 30_000;
+// How often a hub saves its cursors and the relay's watermark at most, in ms: every entry it passed was a write of
+// its own — a fenced transaction of every instance at every write of any over MongoDB — and a position a second
+// behind costs the next start a second of entries read again (the watermark: appended again, every consumer drops
+// them). A stop saves at once.
+const SAVE_EVERY = 1000;
 // A writer trims the inbox past its cursor every so many inbox entries passed (`log.trimBefore`, where the log has it).
 const INBOX_TRIM_EVERY = 64;
 // The entries of the topic the consumer passed last, kept for the feeds: a feed whose cursor is among them reads
@@ -275,6 +280,7 @@ class SharedHub {
   #isLoaded = false;
   #saving = Promise.resolve();
   #isSaveQueued = false;
+  #saveTimer = null;
   #recent = [];
   #recentSet = new Set();
   #waiters = new Set();
@@ -414,6 +420,8 @@ class SharedHub {
     await Promise.race([this.#appending, sleep(this.#stopWait, waited.signal)]);
     waited.abort();
     this.#appending = Promise.resolve();
+    // A save waiting for its time is made now: the next start reads on from here.
+    if (this.#saveTimer !== null) this.#flushCursor();
     await this.#saving;
   }
 
@@ -459,8 +467,17 @@ class SharedHub {
     return this.#appendedSeq > 0 ? this.#storage.log.formatId(this.#appendedSeq) : null;
   }
 
+  // A save of the cursors asked for: made once SAVE_EVERY ms from the first ask, whatever moved meanwhile.
   #saveCursor() {
-    if (this.#storage.readOnly || this.#isSaveQueued) return;
+    if (this.#storage.readOnly || this.#isSaveQueued || this.#saveTimer !== null) return;
+    this.#saveTimer = setTimeout(() => this.#flushCursor(), SAVE_EVERY);
+    this.#saveTimer.unref?.();
+  }
+
+  #flushCursor() {
+    if (this.#saveTimer !== null) clearTimeout(this.#saveTimer);
+    this.#saveTimer = null;
+    if (this.#isSaveQueued) return;
     this.#isSaveQueued = true;
     this.#saving = this.#saving.then(() => this.#writeCursor());
   }
@@ -1077,7 +1094,9 @@ class SharedHub {
     try {
       for await (const entry of this.#feed(cursor, signal)) {
         const parsed = entry.value === null ? null : parseEntry(entry.value);
-        yield { id: entry.id, node: parsed?.node ?? null, sids: sidsOf(parsed) };
+        // `ts`: the newest stamp of its ops — how far behind the writes a pipeline handles them (its lag).
+        const ts = parsed === null || parsed === undefined ? 0 : newestTs(parsed.ops);
+        yield { id: entry.id, node: parsed?.node ?? null, sids: sidsOf(parsed), ts: ts > 0 ? ts : null };
       }
     } catch (error) {
       // Trimmed past, or another log's: the codes wrpc's brokers and `mongoSharedLog` answer.

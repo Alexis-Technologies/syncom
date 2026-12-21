@@ -31,6 +31,38 @@ describe('Hubs over a shared log', () => {
     return storage;
   };
 
+  it('should save a hub’s cursors and watermark once a second at most, and at its stop, not once an entry', async (t2) => {
+    // The writes of the cursor's text, counted: every entry the hub passed was one, and over MongoDB a fenced
+    // transaction of every instance at every write of any.
+    const inner = syncom.memoryEngine();
+    let saves = 0;
+    const counted = {
+      ...inner,
+      open: async (path, options) => {
+        const db = await inner.open(path, options);
+        const put = (ns, key, ...rest) => {
+          if (ns === 'shared' && key === 'cursor.json') saves++;
+          return db.kv.put(ns, key, ...rest);
+        };
+        return { ...db, kv: { ...db.kv, put } };
+      },
+    };
+    const shared = createMemorySharedLog();
+    const hub = await createStorage(t2, 'H', { engine: counted, sync: { sharedLog: shared } });
+    for (let i = 0; i < 50; i++) await hub.insert({ i });
+    await waitUntil(() => shared.entries(TOPIC).length >= 50);
+    assert.ok(saves <= 2, `${saves} saves of 50 entries`);
+    await hub.close();
+    const atClose = saves;
+    assert.ok(atClose >= 1, 'a stop saves what waited');
+    // And the next start reads on from what the stop saved: nothing appended again.
+    const entries = shared.entries(TOPIC).length;
+    const again = await createStorage(t2, 'H', { engine: counted, sync: { sharedLog: shared } });
+    await sleep(50);
+    assert.strictEqual(shared.entries(TOPIC).length, entries);
+    await again.close();
+  });
+
   it('should carry ops between two hubs over one log, and resume a client moved between the hubs from its cursor without a bootstrap', async (t2) => {
     const shared = createMemorySharedLog();
     const hub = { sync: { sharedLog: shared } };

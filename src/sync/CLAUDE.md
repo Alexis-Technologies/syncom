@@ -171,7 +171,8 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   `vector()` answers this hub's relayed vector joined with the shadow. A pipeline there follows the topic through
   the hub (`manager[TOPIC]()` → the storage's seam `topic()`): `turns(after, signal)` is `#feed`, an entry as its id,
   its appender and the sids its ops name (a null position reads from the oldest entry; one the log no longer has is
-  `gone`), and `cursor` what the consumer passed last.
+  `gone`), `ts` its newest op's stamp, and `cursor` what the consumer passed last. The cursors and the watermark are
+  saved once a second at most (`SAVE_EVERY`) and at a stop: once an entry, every instance wrote at every write of any.
 - **A rule never withholds an op; it scrubs it.** `beforeSend` on the dialer (`#outgoing`, a copy of the op) and
   `authorizeWrite` on the host (`refused` in src/apply.js, before `beforeApply`; the manager's rule —
   `sync.authorizeWrite` — is every unit's unless it names its own, and the writer's over the inbox) both end in

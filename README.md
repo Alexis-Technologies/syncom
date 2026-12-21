@@ -108,7 +108,7 @@ with every plugin registered (see
 | prosemirror — browser (@alexify/syncom/prosemirror) | 52.4 KB | 22.3 KB | 8.4 KB | 9.5 KB |
 | store — browser (@alexify/syncom/store) | 9.0 KB | 3.7 KB | 1.5 KB | 1.5 KB |
 | inspect — browser (@alexify/syncom/inspect) | 29.4 KB | 13.4 KB | 5.7 KB | 5.8 KB |
-| all — browser (@alexify/syncom/all) | 1874.6 KB | 747.5 KB | 257.3 KB | 257.4 KB |
+| all — browser (@alexify/syncom/all) | 1875.2 KB | 747.7 KB | 257.4 KB | 257.4 KB |
 | text — browser (@alexify/syncom/text) | 302.1 KB | 129.5 KB | 45.6 KB | 45.6 KB |
 | tree — browser (@alexify/syncom/tree) | 54.4 KB | 24.5 KB | 9.3 KB | 9.3 KB |
 | signing — browser (@alexify/syncom/signing) | 41.4 KB | 18.8 KB | 7.5 KB | 7.5 KB |
@@ -116,7 +116,7 @@ with every plugin registered (see
 | encryption — browser (@alexify/syncom/encryption) | 112.2 KB | 48.8 KB | 18.1 KB | 18.1 KB |
 | memory — browser (@alexify/syncom/memory) | 43.9 KB | 17.6 KB | 6.9 KB | 6.9 KB |
 | layered — browser (@alexify/syncom/layered) | 10.7 KB | 4.3 KB | 1.8 KB | 1.8 KB |
-| sync — browser (@alexify/syncom/sync) | 372.2 KB | 144.3 KB | 52.0 KB | 52.0 KB |
+| sync — browser (@alexify/syncom/sync) | 372.9 KB | 144.5 KB | 52.1 KB | 52.1 KB |
 | schema — browser (@alexify/syncom/schema) | 54.4 KB | 25.6 KB | 9.3 KB | 9.3 KB |
 | telemetry — browser (@alexify/syncom/telemetry) | 36.7 KB | 17.3 KB | 5.9 KB | 6.0 KB |
 | query — browser (@alexify/syncom/query) | 163.4 KB | 57.3 KB | 19.3 KB | 19.4 KB |
@@ -139,9 +139,9 @@ with every plugin registered (see
 | shared — browser (@alexify/syncom/shared) | 74.3 KB | 29.2 KB | 10.1 KB | 10.2 KB |
 | testing — browser | 72.7 KB | 29.1 KB | 11.1 KB | 11.1 KB |
 | mcp — browser | 15.3 KB | 7.3 KB | 3.2 KB | 3.2 KB |
-| pipeline — browser (@alexify/syncom/pipeline) | 30.8 KB | 12.4 KB | 5.1 KB | 5.1 KB |
+| pipeline — browser (@alexify/syncom/pipeline) | 33.7 KB | 13.7 KB | 5.4 KB | 5.5 KB |
 | cleanup — browser (@alexify/syncom/cleanup) | 21.4 KB | 9.3 KB | 4.0 KB | 4.0 KB |
-| core + every block, in one bundle (= /all) | — | — | 257.6 KB | 257.3 KB ± 0.35 |
+| core + every block, in one bundle (= /all) | — | — | 257.7 KB | 257.4 KB ± 0.35 |
 
 ## Quick Start
 

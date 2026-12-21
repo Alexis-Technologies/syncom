@@ -660,6 +660,8 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
         [null, false, false],
         'a turn of the topic names the records, and is no rebuild',
       );
+      // Its newest op's stamp rides along: what the pipeline's lag is measured from.
+      assert.strictEqual(typeof entry.batch.ts, 'number', 'a turn carries its stamp');
     }
     assert.strictEqual(handled[other].length, 0, 'one instance handles');
     // The leader goes: the next reads on from the position the database keeps, and is handed what is new alone.
@@ -718,6 +720,47 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     assert.strictEqual(pipe.stopped, false);
     const after = await writer.insert({ $type: 'Task', n: 2 });
     await waitUntil(() => handled.has(after), { timeout: 5000 });
+  });
+
+  it('should read the topic on while a rebuild drains, so a rebuild longer than the topic keeps reaches the live turns', async (t) => {
+    const schema = { entities: { Task: {} } };
+    const log = createMemorySharedLog({ maxEntries: 50 });
+    const rebuilds = [];
+    const logger = {
+      debug() {},
+      info: (record) => void (record.event === 'pipeline.rebuild' && rebuilds.push(record)),
+      warn() {},
+      error() {},
+    };
+    const { open } = cluster(t, { schema, lock: { poll: 20 }, sync: { sharedLog: log } });
+    const lead = await open({ logger });
+    lead.on('error', () => {});
+    const writer = await open();
+    for (let i = 0; i < 20; i++) await writer.insert({ $type: 'Task', i });
+    const handled = new Set();
+    // A rebuild's page is held until the topic moved past everything the hub's ring and the topic keep (1 024, 50).
+    const held = Promise.withResolvers();
+    const pipe = createPipeline(lead, {
+      name: 'audit',
+      source: 'Task',
+      handler: async (batch) => {
+        if (batch.rebuilt) await held.promise;
+        for (const sid of batch.sids) handled.add(sid);
+      },
+      leader: lead.maintenance,
+    });
+    t.after(() => pipe.stop());
+    t.after(() => held.resolve());
+    await pipe.start();
+    await waitUntil(() => rebuilds.length === 1);
+    const live = [];
+    for (let i = 0; i < 1500; i++) live.push(await writer.insert({ $type: 'Task', i: 100 + i }));
+    held.resolve();
+    await waitUntil(() => live.every((sid) => handled.has(sid)), { timeout: 15_000 });
+    await pipe.awaitIdle();
+    // One rebuild: its position fell out of the topic while it drained, and it began again, and again.
+    assert.strictEqual(rebuilds.length, 1);
+    assert.strictEqual(handled.size, 1520);
   });
 
   it('should hand a pipeline every record once where the shared log no longer has its position', async (t) => {
