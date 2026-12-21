@@ -855,6 +855,30 @@ const runEngineTests = ({ create, root, afterEach = null }) => {
       await done();
     }
   });
+
+  it('should list the catalog’s rows a page at a time by sid, saying where the next page goes on', async () => {
+    const { engine, db, done } = await open();
+    try {
+      if (!engine.capabilities.catalogRows) return;
+      const row = (title) => ({ type: 'Task', v: null, encrypted: false, fields: { title }, h: 'k' });
+      const sids = ['e', 'a', 'd', 'b', 'c'];
+      await db.write({
+        records: sids.map((sid) => ({ sid, stored: stored({ title: sid }) })),
+        catalog: { put: sids.map((sid) => [sid, row(sid)]) },
+      });
+      const page = async (options) => {
+        const answer = await db.catalog.rows(options);
+        return [answer.rows.map((pair) => pair[0]), answer.next ?? null];
+      };
+      assert.deepStrictEqual(await page({ limit: 2 }), [['a', 'b'], 'b']);
+      assert.deepStrictEqual(await page({ after: 'b', limit: 2 }), [['c', 'd'], 'd']);
+      assert.deepStrictEqual(await page({ after: 'd', limit: 2 }), [['e'], null]);
+      const [all, next] = await page();
+      assert.deepStrictEqual([all.toSorted(), next], [['a', 'b', 'c', 'd', 'e'], null], 'no limit: every row');
+    } finally {
+      await done();
+    }
+  });
 };
 
 module.exports = { runEngineTests, stored, withoutId };

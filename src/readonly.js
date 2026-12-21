@@ -140,6 +140,7 @@ const gatedDb = (db, refuse, check) => {
   if (db.catalog !== undefined) {
     const save = isReadOnly ? NOTHING : write(db.catalog, 'save', 'catalog.save');
     wrapped.catalog = { load: () => db.catalog.load(), save };
+    if (typeof db.catalog.rows === 'function') wrapped.catalog.rows = (options) => db.catalog.rows(options);
   }
   if (db.changes !== undefined) wrapped.changes = db.changes;
   if (typeof db.estimate === 'function') wrapped.estimate = () => db.estimate();

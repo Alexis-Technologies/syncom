@@ -44,7 +44,10 @@ src/sqlite/changes.js     noteSet(tx, path, writer, sids, count): a slot's write
   file's lane (`takeLane`, held from an engine's first statement to its close, dropped with the last engine — an entry a
   file name once lasted the process): node:sqlite answers at once, so a `BEGIN IMMEDIATE` behind another connection's open
   transaction on the same thread would sleep out its `busy_timeout` while the holder cannot go on — two engines over
-  one file in one process are two connections that never interleave a statement. `getMany` is one statement over
+  one file in one process are two connections that never interleave a statement. A lane lets the event loop run
+  (`setImmediate`) between two of its steps once it kept it `YIELD_AFTER` ms (8; never inside a transaction): node:sqlite
+  answers at once, so a run of awaited writes was microtasks alone and no timer fired — a slot's beat starved until an
+  opener took a live writer's slot (decision 8 of review №12). `getMany` is one statement over
   `json_each(sids)` (never a spread of the sids into parameters); `sids` a range over the primary key (`sid > ?`, sids are
   ASCII, so SQLite's byte order is JavaScript's); a listing of keys or copies is sorted here.
 - **The file is the engine's, the path a row's first key.** Every table starts with `p`, so one file serves many

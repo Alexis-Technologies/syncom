@@ -42,7 +42,7 @@
 // (`append(…, { with })`) in the same transaction. IndexedDB runs two readwrite transactions over one store one at a
 // time, across connections and tabs alike: that is the compare-and-set.
 
-const { capabilitiesOf, prefixRange, unreadableRecord, eexist } = require('../engine.js');
+const { capabilitiesOf, nextAfter, prefixRange, unreadableRecord, eexist } = require('../engine.js');
 const { isCountedId, withoutLocalId } = require('../local-id.js');
 const { chunkedBlobs } = require('../blobs/chunked.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
@@ -615,14 +615,19 @@ const idbEngine = ({
           if (whole) rows.delete(under([path]));
           store.put({ p: path, key: 'catalog', value: { indexes, stamp, rows: all() } });
         }),
-      // Every row several writers landed with a record (`capabilities.catalogRows`), and the head's `indexes`.
-      rows: () =>
+      // The rows several writers landed with a record (`capabilities.catalogRows`), a page by sid after `after`, and
+      // the head's `indexes`.
+      rows: ({ after = null, limit = Infinity } = {}) =>
         transaction(['meta', 'catalog'], 'readonly', async ({ meta: store, catalog: rows }) => {
-          const reads = [request(store.get([path, 'catalog'])), request(rows.getAll(under([path])))];
+          const range = under([path], { after });
+          const page = Number.isFinite(limit) ? rows.getAll(range, limit) : rows.getAll(range);
+          const reads = [request(store.get([path, 'catalog'])), request(page)];
           const read = await Promise.all(reads);
           const out = [];
           for (let i = 0; i < read[1].length; i++) out.push([read[1][i].sid, read[1][i].row]);
-          return { indexes: read[0]?.value?.indexes ?? null, rows: out };
+          const sids = [];
+          for (let i = 0; i < out.length; i++) sids.push(out[i][0]);
+          return { indexes: read[0]?.value?.indexes ?? null, rows: out, next: nextAfter(sids, limit) };
         }),
     };
 

@@ -281,9 +281,13 @@ class Catalog {
   #rowStore;
   #defs = new Map();
   #indexKey;
-  // What a row several writers land with its record says it was derived under: the definitions AND the schema
-  // version — an instance of another build reads the record instead of taking the row.
-  #sharedKey;
+  // What a row several writers land with its record says it was derived under: its COLLECTION's definition and the
+  // schema version, by collection (`#rowKeys`; `#noDefKey` for a record of no collection defined here) — an instance
+  // whose definition of that collection is another reads the record instead of taking the row. A stamp of every
+  // definition made two builds that define different collections (an API's `Task`, a worker's `Task` and `Job`) read
+  // every record and lay every row again at each other's every open (decision 7 of review №12).
+  #rowKeys = new Map();
+  #noDefKey;
   #version = null;
   #rows = new Map();
   // The sid of every row by its storage's `_id` (src/engine.js): what `{ _id }` in a query is answered by. Made from
@@ -353,7 +357,7 @@ class Catalog {
     this.#logger = logger;
     this.#isSaved = saved;
     // The schema version the rows are derived under (a row is a reading through the lens): part of what a row
-    // several writers share was made with (`#sharedKey`).
+    // several writers share was made with (`#rowKeys`).
     this.#version = version;
     for (const entry of entities) {
       const name = entry[0];
@@ -374,7 +378,14 @@ class Catalog {
     }
     // The format rides in the key: rows saved in another shape are not reused, by a file or a row store.
     this.#indexKey = keyOf([FORMAT, shape]);
-    this.#sharedKey = keyOf([FORMAT, shape, this.#version]);
+    this.#rowKeys = new Map();
+    for (let i = 0; i < shape.length; i++) this.#rowKeys.set(shape[i][0], keyOf([FORMAT, shape[i], this.#version]));
+    this.#noDefKey = keyOf([FORMAT, null, this.#version]);
+  }
+
+  // The stamp of a row of `type`, as this catalog derives one.
+  #rowKeyOf(type) {
+    return (type === null ? undefined : this.#rowKeys.get(type)) ?? this.#noDefKey;
   }
 
   /** The declared indexes of a collection — the keys as field lists, the sorted indexes kept. Shared: read it, do not edit it. */
@@ -902,37 +913,37 @@ class Catalog {
     const isGone = view.gone === true;
     const kept = isGone && view.purged !== true && was !== undefined ? was.type : null;
     const type = typeof view.type === 'string' ? view.type : kept;
-    return { ...this.#rowFrom(view, was, type), h: this.#sharedKey };
+    return { ...this.#rowFrom(view, was, type), h: this.#rowKeyOf(type) };
   }
 
   /** The row held of `sid` as `staged` stamps one — what an opener lays for a record that had none — or null. */
   shared(sid) {
     const row = this.#rows.get(sid);
-    return row === undefined ? null : { ...row, h: this.#sharedKey };
+    return row === undefined ? null : { ...row, h: this.#rowKeyOf(row.type) };
   }
 
   /**
    * Takes the rows several writers landed with their records (`[sid, row]` as the engine kept them) where they were
-   * derived under this catalog's definitions and schema version; answers the sids taken. A row of another build, or
-   * one that is no row, is left for its record to be read.
+   * derived under this catalog's definition of their collection and its schema version — or are of a collection it
+   * defines none of, whose fields and text it keeps none of — and adds the sids taken to `taken`. A row of another
+   * definition, or one that is no row, is left for its record to be read. A page at a time, between `beginShared()`
+   * and `endShared()`: the rows are listed in pages (`catalog.rows({ after, limit })`).
    */
-  adoptShared(pairs) {
-    const taken = new Set();
-    this.#isLoaded = false;
-    this.#floor = ++this.#generation;
-    this.#beginBulk();
+  adoptShared(pairs, taken) {
     for (let i = 0; i < pairs.length; i++) {
       const sid = pairs[i][0];
       const kept = pairs[i][1];
-      if (!isObject(kept) || kept.h !== this.#sharedKey) continue;
+      if (!isObject(kept)) continue;
       const type = typeof kept.type === 'string' ? kept.type : null;
+      const isDefined = type !== null && this.#defs.has(type);
+      if (isDefined && kept.h !== this.#rowKeys.get(type)) continue;
       const row = { type, v: kept.v ?? null, encrypted: kept.encrypted === true, fields: {} };
-      if (isObject(kept.fields)) row.fields = kept.fields;
+      if (isDefined && isObject(kept.fields)) row.fields = kept.fields;
       if (typeof kept._id === 'string' || typeof kept._id === 'number') row._id = kept._id;
       if (kept.gone === true) {
         row.gone = true;
         if (Array.isArray(kept.deleted)) row.deleted = kept.deleted;
-      } else if (typeof kept.text === 'string') row.text = kept.text;
+      } else if (isDefined && typeof kept.text === 'string') row.text = kept.text;
       // A row landed with the record's making was derived before the engine gave it its `_id`: an index over the
       // id is keyed here.
       if (row._id !== undefined && !row.gone && !row.encrypted && this.#idIndexed(type)) row.fields._id = row._id;
@@ -940,10 +951,21 @@ class Catalog {
       this.#insert(sid, row);
       taken.add(sid);
     }
+    return taken;
+  }
+
+  /** The rows several writers landed are taken from here on, a page at a time (`adoptShared`): one bulk build. */
+  beginShared() {
+    this.#isLoaded = false;
+    this.#floor = ++this.#generation;
+    this.#beginBulk();
+  }
+
+  /** The rows taken: the bulk build sorted once, nothing of them to save. */
+  endShared() {
     this.#endBulk();
     this.#dirty = 0;
     this.#changed.clear();
-    return taken;
   }
 
   // Whether a collection declares an index over the storage's own id of its records.

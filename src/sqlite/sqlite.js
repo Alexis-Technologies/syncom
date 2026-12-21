@@ -45,7 +45,7 @@
 //   changes  (p, n)             w, sids, at — a slot's write set: the writer's token, the sids it wrote or removed,
 //                               when; `n` one up from the path's last, so a row missing past a reader is a trim
 
-const { capabilitiesOf, prefixRange, unreadableRecord, eexist } = require('../engine.js');
+const { capabilitiesOf, nextAfter, prefixRange, unreadableRecord, eexist } = require('../engine.js');
 const { isCountedId, withoutLocalId } = require('../local-id.js');
 const { chunkedBlobs } = require('../blobs/chunked.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
@@ -133,6 +133,8 @@ const SQL = {
   metaGet: 'SELECT value FROM meta WHERE p = ? AND key = ?',
   metaPut: 'INSERT OR REPLACE INTO meta (p, key, value) VALUES (?, ?, ?)',
   catalogAll: 'SELECT sid, row FROM catalog WHERE p = ?',
+  // A page of the rows by sid, after one (`''`: from the first; a LIMIT of -1, none).
+  catalogPage: 'SELECT sid, row FROM catalog WHERE p = ? AND sid > ? ORDER BY sid LIMIT ?',
   catalogPut: 'INSERT OR REPLACE INTO catalog (p, sid, row) VALUES (?, ?, ?)',
   catalogRemove: 'DELETE FROM catalog WHERE p = ? AND sid = ?',
   catalogDrop: 'DELETE FROM catalog WHERE p = ?',
@@ -268,10 +270,15 @@ const changedSids = (batch) => {
 // statement, let go of by its close (the next statement takes it again) — and leaves LANES with the last of them: an
 // entry per file name opened lasted the process. `:memory:` and a connection given have one of their own.
 const LANES = new Map();
+// How long a lane keeps the event loop, in ms, before it lets it run (decision 8 of review №12): node:sqlite answers
+// at once, so a run of awaited writes is microtasks alone — 20 000 inserts, 1.4 s, and no timer fired — and a slot's
+// beat starved until an opener took a live writer's slot. Between two steps of the lane, never inside a transaction.
+const YIELD_AFTER = 8;
+const letLoopRun = () => new Promise((resolve) => setImmediate(resolve));
 const takeLane = (file, isGiven) => {
-  if (file === MEMORY || isGiven) return { tail: Promise.resolve(), users: 1 };
+  if (file === MEMORY || isGiven) return { tail: Promise.resolve(), users: 1, since: Date.now() };
   let lane = LANES.get(file);
-  if (lane === undefined) LANES.set(file, (lane = { tail: Promise.resolve(), users: 0 }));
+  if (lane === undefined) LANES.set(file, (lane = { tail: Promise.resolve(), users: 0, since: Date.now() }));
   lane.users++;
   return lane;
 };
@@ -376,8 +383,17 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
   // awaited one by one, and nothing else runs on the connection between them.
   const serial = (fn) => {
     lane ??= takeLane(file, database !== null);
-    const run = lane.tail.then(fn);
-    lane.tail = run.then(noop, noop);
+    const held = lane;
+    // The step, or — the lane past YIELD_AFTER without a turn of the event loop — the step after one.
+    const step = () => {
+      if (Date.now() - held.since < YIELD_AFTER) return fn();
+      return letLoopRun().then(() => {
+        held.since = Date.now();
+        return fn();
+      });
+    };
+    const run = held.tail.then(step);
+    held.tail = run.then(noop, noop);
     return run;
   };
   // `params` is a short fixed list of a statement's own arguments, never a data array.
@@ -968,21 +984,25 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
           }
           return { indexes: head.indexes, stamp: head.stamp, rows: out };
         }),
-      // Every row the table holds for the path, whatever the head says (`capabilities.catalogRows`: several writers
-      // land a row with its record, and no save ever says a stamp) — a row that does not read is no row.
-      rows: () =>
+      // The rows the table holds for the path, whatever the head says (`capabilities.catalogRows`: several writers
+      // land a row with its record, and no save ever says a stamp), a page by sid after `after` — a row that does not
+      // read is no row. Every row in one answer was 900 ms and every row in memory at once at 200 000 records.
+      rows: ({ after = null, limit = Infinity } = {}) =>
         read(async (tx) => {
           const head = await meta(tx, 'catalog');
-          const rows = await tx.all(SQL.catalogAll, [path]);
+          const most = Number.isFinite(limit) ? limit : -1;
+          const rows = await tx.all(SQL.catalogPage, [path, after ?? '', most]);
           const out = [];
+          const sids = [];
           for (let i = 0; i < rows.length; i++) {
+            sids.push(rows[i].sid);
             try {
               out.push([rows[i].sid, JSON.parse(rows[i].row)]);
             } catch (error) {
               logger?.warn?.({ event: 'catalog.row.unreadable', sid: rows[i].sid, err: error });
             }
           }
-          return { indexes: head?.indexes ?? null, rows: out };
+          return { indexes: head?.indexes ?? null, rows: out, next: nextAfter(sids, limit) };
         }),
       save: (indexes, stamp, { all: allRows, changed, whole }) =>
         writing(async (tx) => {

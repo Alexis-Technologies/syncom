@@ -22,6 +22,8 @@ const {
   commit,
   commitAtOnce,
   conflictPause,
+  triesOf,
+  againAfter,
   transact,
   prepareOp,
   applyLocal,
@@ -157,6 +159,9 @@ const REINDEX_PAGE = 500;
 // The records another instance changed are read again a page at a time — what was heard while a page was read
 // joins the next, each sid once — and past HEARD_MAX waiting every record is read again instead (`#catchUp`).
 const HEARD_PAGE = 500;
+// The derived rows of the catalog one write set lays, and the rows one listing answers (several writers' open).
+const ROWS_PAGE = 500;
+const ROWS_LIST = 5000;
 const HEARD_MAX = 50_000;
 // A change stream that ends again while its loss is being made good is asked for again after this long, doubled at
 // every try, jittered, MAX_FOLLOW_BACKOFF at most.
@@ -211,6 +216,9 @@ class Database extends Emitter {
   // What the open said of its lock before the database's name was read — the slot held, a takeover — said once it is
   // (`#sayHeld`): a line before carried the path as `db`.
   #heldLines = [];
+  // Several writers: the records a write is being made for, each the tail of its writes in the order they were asked
+  // (`#again`) — the promise the newest one settles.
+  #lanes = new Map();
   // What the process registry keys this writer by (src/registry.js): the engine given, else the files engine's backend.
   #medium;
   #isRegistered = false;
@@ -291,6 +299,12 @@ class Database extends Emitter {
   #slotHandle = null;
   // The maintenance leader's relay of the slots no instance holds to the shared log under way, or null.
   #relaying = null;
+  // Several writers: the rows this instance derived at its open from records that had none of its definitions — the
+  // rev each record was read at, by sid — laid in the engine by the maintenance leader alone (decision 7 of review
+  // №12: every instance laying its own made two builds lay every row again at each other's every open); and the
+  // laying under way, which the close waits for.
+  #unsavedRows = null;
+  #layingRows = null;
   #retries = 0;
   #unleash = null;
   // Whether the lease's renewals are failing now (`late`, until one lands): `stats().lock.late`.
@@ -1350,6 +1364,7 @@ class Database extends Emitter {
     // One writer leads from its open on: no change of the lock tells it so.
     if (!this.#isMany) this.#sweepNames();
     this.#relayStranded();
+    this.#saveDerivedRows();
     this.#tidy();
     // A follower's collections are up: what the change stream brought while
     // the open ran is read now, in order, and what comes next as it comes.
@@ -1470,7 +1485,10 @@ class Database extends Emitter {
       fingerprintOf: (key, seq) => this.#log.fingerprintOf(key, seq),
       land: (touched, from, to) => this.#land(touched, from, to),
       // Several writes as one, from outside the queue (a plugin's method).
-      transact: (fn, options) => this.#run(() => transact(this.#core, fn, options)),
+      transact: (fn, options) =>
+        this.#isMany
+          ? this.#again(null, options, (turn) => transact(this.#core, fn, options, turn))
+          : this.#run(() => transact(this.#core, fn, options)),
       signatures: this.#signatures,
       // Signs an op of this node's own, in place, once it is final —
       // `later` on the thread pool, for a write with others queued behind it.
@@ -1555,9 +1573,24 @@ class Database extends Emitter {
   // overwritten once: a catalog several wrote is no catalog as of a log position, and one writer rebuilds it.
   async #loadShared() {
     const store = this.#db.catalog;
-    const kept = await store.rows();
-    const taken = this.#catalog.adoptShared(kept.rows);
-    if (kept.indexes !== SHARED_ROWS) {
+    // The rows a page at a time (`ROWS_PAGE`): every row in one answer was every row in memory at once.
+    const taken = new Set();
+    let indexes = null;
+    this.#catalog.beginShared();
+    try {
+      let from = null;
+      for (;;) {
+        const kept = await store.rows({ after: from, limit: ROWS_LIST });
+        indexes ??= kept.indexes;
+        this.#catalog.adoptShared(kept.rows, taken);
+        // An engine of the application's own may answer every row at once, and say no `next`.
+        from = kept.next ?? null;
+        if (from === null) break;
+      }
+    } finally {
+      this.#catalog.endShared();
+    }
+    if (indexes !== SHARED_ROWS) {
       await store.save(SHARED_ROWS, '', { all: () => [], changed: new Map(), whole: false });
     }
     const folded = new Set(this.#entries.foldedSids());
@@ -1591,26 +1624,58 @@ class Database extends Emitter {
     return count;
   }
 
-  // The rows of records that had none to take: derived from the records, read in one call, and laid in the engine
-  // at the rev each was read at — a record another instance moved meanwhile carries its own row.
+  // The rows of records that had none to take: derived from the records, read in one call — this instance's from here
+  // on, and laid in the engine at the rev each was read at by the maintenance leader (`#layDerived`): a record another
+  // instance moved meanwhile carries its own row.
   async #deriveRows(sids) {
     const found = await this.#db.records.getMany(sids);
-    const puts = [];
     for (let i = 0; i < sids.length; i++) {
       const stored = found.get(sids[i]) ?? null;
       await this.#entries.index(sids[i], stored, BARE);
-      const row = stored === null ? null : this.#catalog.shared(sids[i]);
-      if (row !== null && typeof stored.rev === 'number') puts.push([sids[i], row, stored.rev]);
-    }
-    if (puts.length > 0) {
-      try {
-        await this.#db.write({ catalog: { put: puts } });
-      } catch (error) {
-        // The rows are this instance's all the same; the next open reads these records again.
-        this.#logger.warn({ event: 'catalog.rows.unsaved', records: puts.length, err: error });
+      if (stored !== null && typeof stored.rev === 'number') {
+        this.#unsavedRows ??= new Map();
+        this.#unsavedRows.set(sids[i], stored.rev);
       }
     }
     return sids.length;
+  }
+
+  // The rows derived at the open, laid once this instance leads the maintenance — at once with one writer; the live
+  // thing let go of once they are.
+  #saveDerivedRows() {
+    if (this.#unsavedRows === null) return;
+    const maintenance = this.#maintenance;
+    let stop = null;
+    stop = maintenance.live(() => {
+      if (!maintenance.isLeader() || this.#isClosed || this.#layingRows !== null) return null;
+      this.#layingRows = this.#layDerived().finally(() => {
+        this.#layingRows = null;
+        if (this.#unsavedRows === null) stop?.();
+      });
+      return null;
+    });
+  }
+
+  async #layDerived() {
+    const unsaved = this.#unsavedRows;
+    this.#unsavedRows = null;
+    const page = [];
+    const lay = async () => {
+      try {
+        await this.#db.write({ catalog: { put: page.splice(0) } });
+      } catch (error) {
+        // The rows are this instance's all the same; the next open reads these records again.
+        this.#logger.warn({ event: 'catalog.rows.unsaved', records: unsaved.size, err: error });
+        return false;
+      }
+      return true;
+    };
+    for (const entry of unsaved) {
+      const row = this.#catalog.shared(entry[0]);
+      if (row !== null) page.push([entry[0], row, entry[1]]);
+      if (page.length >= ROWS_PAGE && !(await lay())) return;
+    }
+    if (page.length > 0) await lay();
   }
 
   async #loadCatalog() {
@@ -3522,11 +3587,69 @@ class Database extends Emitter {
 
   async #queuedCommit(type, sid, payload, options) {
     this.#commits.queued++;
-    const { op, done } = await this.#run(() => commit(this.#core, type, sid, payload, options));
+    const core = this.#core;
+    const { op, done } = this.#isMany
+      ? await this.#again([sid], options, (turn) => commit(core, type, sid, payload, options, turn))
+      : await this.#run(() => commit(core, type, sid, payload, options));
     // The queue is free once the op is appended; the caller waits for the
     // landing — the disk, the file, the hooks, the listeners.
     if (done !== null) await done;
     return op;
+  }
+
+  // Several writers: a write tried once a turn of the queue (decision 6 of review №12) — where it met a conflict, its
+  // records read again and the pause taken OUTSIDE the queue, so a record two instances fight over holds up none of the
+  // writes of the others (every write of the instance waited out every pause of it) — behind the writes asked before
+  // it of the same records (`#lanes`): a later write of one never lands ahead of the try that conflicted. `sids` null:
+  // a transaction's, known once a try of it met a conflict, which the writes asked after it of those records then wait
+  // for (it waits for none itself: two transactions never wait for each other).
+  async #again(sids, options, tryOnce) {
+    const tries = triesOf(this.#core, options);
+    const lane = this.#enterLanes(sids);
+    try {
+      await lane.ready;
+      for (let tried = 1; ; tried++) {
+        const out = await this.#run(() => tryOnce({ attempt: tried, tries }));
+        if (out === null || out === undefined || out.again === undefined) return out;
+        if (sids === null) this.#holdLanes(out.again.sids ?? [], lane);
+        await againAfter(this.#core, out.again, tried);
+      }
+    } finally {
+      lane.leave();
+    }
+  }
+
+  // The lanes of `sids` entered: each sid's tail now this write's, and `ready` once every write before it of them is
+  // done.
+  #enterLanes(sids) {
+    const lanes = this.#lanes;
+    const done = Promise.withResolvers();
+    const tails = new Map();
+    const waits = [];
+    for (let i = 0; i < (sids?.length ?? 0); i++) {
+      const before = lanes.get(sids[i]);
+      if (before !== undefined) waits.push(before);
+      lanes.set(sids[i], done.promise);
+      tails.set(sids[i], done.promise);
+    }
+    const leave = () => {
+      done.resolve();
+      for (const entry of tails) if (lanes.get(entry[0]) === entry[1]) lanes.delete(entry[0]);
+    };
+    return { ready: waits.length === 0 ? null : Promise.all(waits), done: done.promise, tails, leave };
+  }
+
+  // A transaction's records, the tail of their lanes from here on: a write asked after this of one waits for it and
+  // for whatever it waited for there, and the transaction waits for nothing.
+  #holdLanes(sids, lane) {
+    const lanes = this.#lanes;
+    for (let i = 0; i < sids.length; i++) {
+      if (lane.tails.has(sids[i])) continue;
+      const before = lanes.get(sids[i]);
+      const tail = before === undefined ? lane.done : Promise.all([before, lane.done]);
+      lanes.set(sids[i], tail);
+      lane.tails.set(sids[i], tail);
+    }
   }
 
   // A write made at once (src/commit.js commitAtOnce) — or null, and the
@@ -3906,15 +4029,12 @@ class Database extends Emitter {
   // `purge()` over several sids: the ops as one transaction, the scrubs after.
   async #purgeMany(sids, options) {
     const tries = triesIn(options);
-    const run = () =>
-      transact(
-        this.#core,
-        async (tx) => {
-          for (let i = 0; i < sids.length; i++) await tx.commit('purge', sids[i], {}, tries);
-        },
-        tries,
-      );
-    const { done } = await this.#run(run);
+    const purge = async (tx) => {
+      for (let i = 0; i < sids.length; i++) await tx.commit('purge', sids[i], {}, tries);
+    };
+    const { done } = this.#isMany
+      ? await this.#again(sids, tries, (turn) => transact(this.#core, purge, tries, turn))
+      : await this.#run(() => transact(this.#core, purge, tries));
     if (done !== null) await done;
     await this.#core.scrub(sids);
     for (let i = 0; i < sids.length; i++) this.#records.delete(sids[i]);
@@ -4281,11 +4401,12 @@ class Database extends Emitter {
     // While `fn` runs the queue is this transaction's: a write made through the database meanwhile is
     // refused (ALX_ERR_IN_TRANSACTION) where it would otherwise wait for itself.
     const guarded = (tx) => this.#task.run(() => fn(this.#transaction(tx)));
-    const run = () => transact(this.#core, guarded, options);
     const otel = this.#otel;
-    const { result, done } = await this.#run(
-      otel.enabled ? () => traced(otel, 'syncom.transact', {}, run, ({ ops }) => ({ 'syncom.ops.count': ops })) : run,
-    );
+    const tracedRun = (run) =>
+      otel.enabled ? () => traced(otel, 'syncom.transact', {}, run, ({ ops }) => ({ 'syncom.ops.count': ops })) : run;
+    const { result, done } = this.#isMany
+      ? await this.#again(null, options, (turn) => tracedRun(() => transact(this.#core, guarded, options, turn))())
+      : await this.#run(tracedRun(() => transact(this.#core, guarded, options)));
     if (done !== null) await done;
     return result;
   }
@@ -4660,6 +4781,7 @@ class Database extends Emitter {
     if (this.#locks !== null) await step('the named locks', () => this.#locks.close());
     if (this.#maintenance !== null) await step('the maintenance', () => this.#maintenance.close());
     if (this.#relaying !== null) await step('the relay of the slots no instance holds', () => this.#relaying);
+    if (this.#layingRows !== null) await step('the rows derived at the open', () => this.#layingRows);
     const seal = async () => {
       // What is in flight lands first.
       await this.#drained();

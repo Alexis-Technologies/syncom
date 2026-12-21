@@ -1120,10 +1120,9 @@ const triesOf = (core, options) => {
   return { retries, retryFor, startedMs: Date.now() };
 };
 
-// A write met a conflict: made again while it has tries and time left and the application's `onConflict` (a hook:
-// inside the queue, contained as one) does not answer `false` — the records read again and the pause taken first;
-// thrown as given up otherwise, saying why.
-const settleConflict = async (core, tries, kind, sid, attempt, error) => {
+// A write met a conflict: worth another try while it has tries and time left and the application's `onConflict` (a
+// hook: inside the queue, contained as one) does not answer `false`; thrown as given up otherwise, saying why.
+const judgeConflict = async (core, tries, kind, sid, attempt, error) => {
   const elapsed = Date.now() - tries.startedMs;
   let reason = null;
   if (attempt >= tries.retries) reason = 'retries';
@@ -1135,13 +1134,27 @@ const settleConflict = async (core, tries, kind, sid, attempt, error) => {
   // Said either way: a conflict that is made again, and one that is given up (why, and after how many tries).
   core.conflicted(reason === null ? 'retried' : 'exhausted', kind, attempt, reason);
   if (reason !== null) throw exhausted(sid, attempt, error, reason, elapsed);
+};
+
+// What comes between two tries of a write that met a conflict: the records it names read again, then the pause.
+const againAfter = async (core, error, attempt) => {
   await core.reread(error.sids ?? [], error.uniques ?? []);
   await conflictPause(attempt, core.backoff);
 };
 
-const commitLocal = async (core, type, sid, payload, options) => {
-  const tries = core.many ? triesOf(core, options) : null;
-  for (let attempt = 1; ; attempt++) {
+const settleConflict = async (core, tries, kind, sid, attempt, error) => {
+  await judgeConflict(core, tries, kind, sid, attempt, error);
+  await againAfter(core, error, attempt);
+};
+
+// What a try answers where the DATABASE makes the write again (`turn`: `{ attempt, tries }`, src/database.js
+// `#again`): the conflict, judged worth another try — the reread and the pause outside the queue, so a record two
+// instances fight over holds up none of the writes of the others (decision 6 of review №12).
+const tryAgain = (error) => ({ op: null, result: undefined, done: null, again: error });
+
+const commitLocal = async (core, type, sid, payload, options, turn = null) => {
+  const tries = core.many ? (turn?.tries ?? triesOf(core, options)) : null;
+  for (let attempt = turn?.attempt ?? 1; ; attempt++) {
     const made = await prepare(core, type, sid, payload, attempt === 1 ? options : { ...options, attempt });
     const { op } = made;
     if (op === null || op === undefined || op === MISMATCH || made.sealed === true) return outcome(op);
@@ -1151,6 +1164,10 @@ const commitLocal = async (core, type, sid, payload, options) => {
         await issued.ticket.done;
       } catch (error) {
         if (!isConflict(error)) throw error;
+        if (turn !== null) {
+          await judgeConflict(core, tries, 'write', sid, attempt, error);
+          return tryAgain(error);
+        }
         await settleConflict(core, tries, 'write', sid, attempt, error);
         continue;
       }
@@ -1263,17 +1280,22 @@ const countCommits = (otel, counted) => {
 
 // Several writers: a transaction whose group failed for a conflict is run again, its function with it (`fn` may run
 // more than once there, as an optimistic transaction does), `core.retries` times.
-const transact = async (core, fn, options = {}) => {
+const transact = async (core, fn, options = {}, turn = null) => {
   if (!core.many) return transactOnce(core, fn, options, 1);
-  const tries = triesOf(core, options);
-  for (let attempt = 1; ; attempt++) {
+  const tries = turn?.tries ?? triesOf(core, options);
+  for (let attempt = turn?.attempt ?? 1; ; attempt++) {
     try {
       const out = await transactOnce(core, fn, options, attempt);
       if (attempt > 1) core.conflicted('landed', 'transact', attempt, null);
       return out;
     } catch (error) {
       if (!isConflict(error) || error.attempts !== undefined) throw error;
-      await settleConflict(core, tries, 'transact', error.sids?.[0] ?? null, attempt, error);
+      const sid = error.sids?.[0] ?? null;
+      if (turn !== null) {
+        await judgeConflict(core, tries, 'transact', sid, attempt, error);
+        return tryAgain(error);
+      }
+      await settleConflict(core, tries, 'transact', sid, attempt, error);
     }
   }
 };
@@ -1597,21 +1619,23 @@ const transactBody = async (core, fn, { actor, source = null, message } = {}, at
 // the duration recorded covers the landing too, up to the `change`
 // listeners, because that is what the caller awaits. (A bootstrap's merges
 // are counted, never spanned.)
-const tracedCommit = async (core, type, sid, payload, options) => {
+const tracedCommit = async (core, type, sid, payload, options, turn) => {
   const { otel } = core;
   const startedMs = now();
   let out = null;
   try {
-    const task = () => commitLocal(core, type, sid, payload, options);
+    const task = () => commitLocal(core, type, sid, payload, options, turn);
     const attributes = { 'syncom.op.type': type, 'syncom.record.sid': sid };
-    out = await traced(otel, 'syncom.commit', attributes, task, ({ op }) => ({
-      'syncom.result': commitResult(op),
+    out = await traced(otel, 'syncom.commit', attributes, task, ({ op, again }) => ({
+      'syncom.result': again === undefined ? commitResult(op) : 'conflict',
       'syncom.scope': op ? (op.scope ?? GLOBAL_SCOPE) : undefined,
     }));
   } catch (error) {
     otel.recordCommit(type, 'error', now() - startedMs, 'queue');
     throw error;
   }
+  // A try to be made again is counted by the one that lands.
+  if (out.again !== undefined) return out;
   const result = commitResult(out.op);
   if (out.done === null) {
     otel.recordCommit(type, result, now() - startedMs, 'queue');
@@ -1634,24 +1658,26 @@ const tracedCommit = async (core, type, sid, payload, options) => {
  * to await for it to be durable, written and announced (null when there
  * is none).
  */
-const commit = (core, type, sid, payload, options = {}) => {
+// `turn`: where the database makes the write again from outside its queue, the try this is (`{ attempt, tries }`),
+// one try a turn; null for every try in this one.
+const commit = (core, type, sid, payload, options = {}, turn = null) => {
   if (core.upgrade !== null && !WHOLE.has(type) && options.encrypted !== true) {
-    return upgrading(core, type, sid, payload, options);
+    return upgrading(core, type, sid, payload, options, turn);
   }
-  return commitOne(core, type, sid, payload, options);
+  return commitOne(core, type, sid, payload, options, turn);
 };
 
-const commitOne = (core, type, sid, payload, options) => {
-  if (!core.otel.enabled) return commitLocal(core, type, sid, payload, options);
-  return tracedCommit(core, type, sid, payload, options);
+const commitOne = (core, type, sid, payload, options, turn = null) => {
+  if (!core.otel.enabled) return commitLocal(core, type, sid, payload, options, turn);
+  return tracedCommit(core, type, sid, payload, options, turn);
 };
 
 // A local field op on a record of an older schema version: one transaction of the migration and the op
 // (`commitIn` migrates first), so nothing reads the half state; one that makes nothing — a swap whose
 // expectation no longer holds, an unset of nothing — throws the transaction away, the migration with it. (Inside
 // a transaction of the caller's, an op that makes nothing leaves the migration in it: a record of this version.)
-const upgrading = async (core, type, sid, payload, options) => {
-  if (!isStale(core, type, await core.current(sid))) return commitOne(core, type, sid, payload, options);
+const upgrading = async (core, type, sid, payload, options, turn) => {
+  if (!isStale(core, type, await core.current(sid))) return commitOne(core, type, sid, payload, options, turn);
   const { actor, source = null, message } = options;
   let made = null;
   try {
@@ -1680,6 +1706,8 @@ module.exports = {
   rehearse,
   commitAtOnce,
   conflictPause,
+  triesOf,
+  againAfter,
   transact,
   commit,
 };

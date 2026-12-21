@@ -143,6 +143,10 @@ records stay here and the two collections stay empty.
   `locks`, the leases, `mutexes`, the [named locks](./locks), and `waits`, those who wait for one), separated by path; `uniques` holds the reservations
   of the [unique keys](../reference/engines#uniques) the storage checks. `engine.destroy()` drops the MongoDB database
   with all of them.
+- **A change stream wakes for every path of the engine.** The server looks each updated record up
+  (`fullDocument: 'updateLookup'`) before it filters the events by path, so every instance pays a lookup for a write
+  to any syncom database of the same MongoDB database. Give an application with many busy databases an engine (a
+  MongoDB database) per group of them that one instance follows, rather than one engine for all.
 - **No size report.** `db.quota()` answers nulls: the server's disk is the server's.
 
 ## Coming from RxDB

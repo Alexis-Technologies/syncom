@@ -2754,6 +2754,24 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **Several writers under load: a hot record holds up nothing else, SQLite lets the timers run, two builds share
+  their rows (code review №12, cluster 11; the owner's decisions 6, 7 and 8).** A write that met a conflict was made
+  again inside the instance's queue, its pauses with it: while one record two instances fought over waited out its
+  tries, every write of the instance waited (49 writes in 6 s where 2 965 went through). One try is a turn of the
+  queue now, the reread and the pause outside it, and a write of the same record asked meanwhile waits for it, so the
+  two land in the order they were asked. A run of awaited writes over node:sqlite never went back to the event loop
+  (20 000 inserts, no timer fired): a slot's beats starved and an opener took a live writer's slot — the lane lets
+  the loop run every 8 ms. A catalog row was stamped with the definitions of every collection: an API server that
+  defines `Task` and a worker that defines `Task` and `Job` read every record and laid every row again at each
+  other's every open — a row is stamped by its collection's definition, a row of a collection an instance defines
+  none of is taken as it is, and a row derived anew is laid by the maintenance leader alone. `catalog.rows({ after,
+  limit })` lists the rows a page by sid (`next` where it goes on): every row in one answer was 0.9 s at 200 000
+  records. The MongoDB guide says what a change stream's lookup costs across paths. MANY-7, MANY-19, MANY-23.
+  Budgets raised by measure: the main entry 110.7 (110.679 KB, 851 B of it), `/all` 260.3 (260.299 KB, 893 B),
+  `/versions` 47.5 (47.462 KB, 137 B), `/query` 19.5 (19.495 KB, 107 B), `/idb` 11 (10.952 KB, 98 B), `/chain` 4.5
+  (4.455 KB, 42 B), `/pipeline` 5.6 (5.568 KB, 39 B), `/blobs` 7.25 (7.229 KB, 35 B), `/memory` 7.05 (7.026 KB, 34 B),
+  `/testing` 11.25 (11.213 KB, 32 B), `/locks` 9.85 (9.813 KB, 28 B), `/engines` 18.55 (18.501 KB, 19 B).
+
 - **The names of locks and the slots grow without a cost that grows faster (code review №12, cluster 10).** The counts
   of the named locks were swept every 256th release, a sweep reading every count: 2 048 names asked for once read 7 176
   of them, 100 000 a week 19.5 million an instance — the next sweep comes once as many releases went by as the

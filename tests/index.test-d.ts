@@ -1293,6 +1293,11 @@ storage.document<Post>('id').then((record) => {
   });
   expectError<syncom.EngineWriteSet>({ catalog: { put: [['a']] } });
   if (db.catalog?.rows !== undefined) expectType<Array<[sid: string, row: unknown]>>((await db.catalog.rows()).rows);
+  if (db.catalog?.rows !== undefined) {
+    const page = await db.catalog.rows({ after: 'task-1', limit: 500 });
+    expectType<string | null | undefined>(page.next);
+    expectError(db.catalog.rows({ limit: '500' }));
+  }
   expectType<Promise<syncom.EngineDb>>(engine.open('app', { slot: '0' }));
   // A slot's handle opened as the holder of the slot's lock: the medium refuses its writes once the slot is another's.
   expectType<Promise<syncom.EngineDb>>(engine.open('app', { slot: '0', holder: { name: '@slot.0', id: 'x' } }));

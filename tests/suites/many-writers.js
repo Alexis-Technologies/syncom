@@ -56,6 +56,55 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     return { engine, path, open };
   };
 
+  it('should take the rows of what two builds both define and of what one does not, and lay a row only where it leads', async (t) => {
+    // The records each open reads to make a row: the sids asked of `records.getMany`.
+    let read = 0;
+    const inner = medium();
+    const engine = {
+      ...inner,
+      open: async (at, options) => {
+        const db = await inner.open(at, options);
+        const getMany = (sids, ...rest) => {
+          read += sids.length;
+          return db.records.getMany(sids, ...rest);
+        };
+        return { ...db, records: { ...db.records, getMany } };
+      },
+    };
+    const { open } = cluster(t, { engine, defer: 0, lock: { poll: 20 } });
+    if (inner.capabilities?.catalogRows !== true) return void t.skip('the engine lands no catalog rows with a set');
+    const api = { entities: { Task: { index: ['done'] } } };
+    const worker = { entities: { Task: { index: ['done'] }, Job: { index: ['state'] } } };
+    const first = await open({ schema: worker });
+    for (let i = 0; i < 20; i++) {
+      await first.set(`task-${i}`, { $type: 'Task', done: false });
+      await first.set(`job-${i}`, { $type: 'Job', state: 'new' });
+    }
+    await first.close();
+    // An API server and a worker, open in turn: neither reads a record for a row the other laid.
+    for (const schema of [api, worker, api]) {
+      read = 0;
+      const db = await open({ schema });
+      assert.strictEqual(read, 0, `${read} records read for their rows`);
+      assert.strictEqual(await db.Task.count({ done: false }), 20);
+      await db.close();
+    }
+    // A build that defines Task anew (a rolling deploy) derives its rows, and lays none while another leads.
+    const leader = await open({ schema: worker });
+    leader.maintenance.live(() => null);
+    await waitUntil(() => leader.maintenance.isLeader());
+    const next = { entities: { Task: { index: ['done'], unique: ['title'] } } };
+    read = 0;
+    const rolled = await open({ schema: next });
+    assert.ok(read >= 20, `${read} records read for their rows`);
+    await rolled.close();
+    await leader.close();
+    read = 0;
+    const again = await open({ schema: worker });
+    assert.strictEqual(read, 0, 'the rows are still the worker’s: the build that led laid none of its own');
+    await again.close();
+  });
+
   it('should relay from the maintenance leader what a slot no instance holds left out of the shared log', async (t) => {
     const log = createMemorySharedLog();
     const { open } = cluster(t, { defer: 0, lock: { poll: 20 }, sync: { sharedLog: log } });
@@ -1438,6 +1487,54 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     refuse(0);
     await db.update(sid, { n: 4 });
     assert.strictEqual((await db.get(sid)).n, 4, 'the seqs taken back: the next write goes on');
+  });
+
+  it('should make a write that met a conflict again outside the queue: the others go on, a later write of its record waits', async (t) => {
+    // The appends that name `hot` conflict while `left` says so.
+    let left = 0;
+    const inner = medium();
+    const engine = {
+      ...inner,
+      open: async (path, options) => {
+        const db = await inner.open(path, options);
+        if (options?.slot === undefined) return db;
+        const log = Object.create(db.log);
+        log.append = (entries, headers, appendOptions) => {
+          const isHot = appendOptions?.with !== undefined && entries.some((entry) => entry.op.sid === 'hot');
+          if (!isHot || left === 0) return db.log.append(entries, headers, appendOptions);
+          left--;
+          const error = Object.assign(new Error('rev moved'), {
+            code: 'ALX_ERR_WRITE_CONFLICT',
+            sids: ['hot'],
+            uniques: [],
+          });
+          appendOptions.onFail(error);
+          return Promise.resolve(false);
+        };
+        return { ...db, log };
+      },
+    };
+    // Every pause the most the backoff allows: 150 ms.
+    t.mock.method(Math, 'random', () => 1);
+    const writers = { mode: 'many', retries: 8, backoff: { step: 150, max: 150 } };
+    const db = await createDatabase({ engine, path: `hot-${++n}`, logger: false, writers });
+    t.after(() => db.close());
+    await db.set('hot', { n: 0 });
+    left = 4;
+    const startedMs = Date.now();
+    const hot = db.set('hot', { n: 1 });
+    // While the hot record's write waits out four pauses (600 ms), the other records' land.
+    for (let i = 0; i < 5; i++) await db.set(`cold-${i}`, { i });
+    const coldMs = Date.now() - startedMs;
+    await hot;
+    assert.ok(coldMs < 300, `the other records landed in ${coldMs} ms, behind the hot one's pauses`);
+    assert.deepStrictEqual(await db.get('hot'), { n: 1 });
+    // Two writes of the record asked one after the other: the second waits for the first, made again or not.
+    left = 2;
+    const first = db.set('hot', { n: 2 });
+    const second = db.set('hot', { n: 3 });
+    await Promise.all([first, second]);
+    assert.deepStrictEqual(await db.get('hot'), { n: 3 }, 'in the order they were asked');
   });
 
   it('should take a logger that throws for its own failure: the open resolves, the maintenance moves, nothing unhandled', async (t) => {

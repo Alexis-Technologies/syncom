@@ -97,7 +97,7 @@ export interface EngineCapabilities {
    */
   readonly concurrent: boolean;
   /**
-   * The catalog's rows ride in a write set (`catalog`) and are listed whole by `catalog.rows()`: several writers keep
+   * The catalog's rows ride in a write set (`catalog`) and are listed by `catalog.rows({ after, limit })`: several writers keep
    * the rows in step with the records, and an instance opens from them instead of reading every record. Where the
    * engine is `concurrent` (SQLite, MongoDB with `transactions` and `changes`, IndexedDB with a channel); false
    * elsewhere.
@@ -448,8 +448,15 @@ export interface EngineDb {
       stamp: unknown,
       rows: { all(): Array<[string, unknown]>; changed: Map<string, unknown>; whole: boolean },
     ): Promise<void>;
-    /** Where `capabilities.catalogRows`: every row the store holds, whatever its head says (`indexes`, or null). */
-    rows?(): Promise<{ indexes: unknown; rows: Array<[sid: string, row: unknown]> }>;
+    /**
+     * Where `capabilities.catalogRows`: the rows the store holds, whatever its head says (`indexes`, or null), by
+     * sid — `limit` of them after `after` (every row by default); `next` the sid the next page goes on after, or null
+     * at the end (a row that does not parse is left out of a page, never out of its count).
+     */
+    rows?(options?: {
+      after?: string | null;
+      limit?: number;
+    }): Promise<{ indexes: unknown; rows: Array<[sid: string, row: unknown]>; next?: string | null }>;
   };
   /**
    * What another instance wrote over the same database, where `capabilities.changeStream` — `{ records: sids }`

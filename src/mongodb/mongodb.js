@@ -52,7 +52,7 @@
 // a range the same fields (`{ p, sid: { $gt } }` sorted by `sid`), and the
 // index is what refuses a second document of a key — the fence's E11000.
 
-const { capabilitiesOf, prefixRange, unreadableRecord, eexist } = require('../engine.js');
+const { capabilitiesOf, nextAfter, prefixRange, unreadableRecord, eexist } = require('../engine.js');
 const { withoutLocalId } = require('../local-id.js');
 const { chunkedBlobs } = require('../blobs/chunked.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
@@ -1255,11 +1255,14 @@ const mongoEngine = (given = {}) => {
         }
         return { indexes: head.indexes, stamp: head.stamp, rows };
       },
-      // Every row the collection holds for the path, whatever the head says (`capabilities.catalogRows`: several
-      // writers land a row with its record) — a row that does not read is no row.
-      async rows() {
+      // The rows the collection holds for the path, whatever the head says (`capabilities.catalogRows`: several
+      // writers land a row with its record), a page by sid after `after` — a row that does not read is no row.
+      async rows({ after = null, limit = Infinity } = {}) {
         const head = await meta('catalog');
-        const docs = await many(collections.catalog, { p: path }, { projection: { _id: 0, sid: 1, row: 1 } });
+        const filter = after === null ? { p: path } : { p: path, sid: { $gt: after } };
+        const options = { projection: { _id: 0, sid: 1, row: 1 }, sort: { sid: 1 } };
+        if (Number.isFinite(limit)) options.limit = limit;
+        const docs = await many(collections.catalog, filter, options);
         const rows = [];
         for (let i = 0; i < docs.length; i++) {
           try {
@@ -1268,7 +1271,9 @@ const mongoEngine = (given = {}) => {
             logger?.warn?.({ event: 'catalog.row.unreadable', sid: docs[i].sid, err: error });
           }
         }
-        return { indexes: head?.indexes ?? null, rows };
+        const sids = [];
+        for (let i = 0; i < docs.length; i++) sids.push(docs[i].sid);
+        return { indexes: head?.indexes ?? null, rows, next: nextAfter(sids, limit) };
       },
       save: (indexes, stamp, { all, changed, whole }) =>
         fenced(async (session) => {

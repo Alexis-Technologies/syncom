@@ -157,6 +157,42 @@ describe('Several processes writing one SQLite file', () => {
   });
 });
 
+describe('A run of writes that never waits (SQLite, in memory)', () => {
+  it('should let the event loop run while it writes: a timer fires, and the slot’s beats keep it from an opener that waits', async () => {
+    const engine = sqliteEngine({ file: ':memory:', poll: 10 });
+    const lock = { staleAfter: 600, poll: 20 };
+    const open = (given) =>
+      createDatabase({
+        engine,
+        path: 'busy',
+        logger: false,
+        defer: 0,
+        writers: { mode: 'many', instance: 'w' },
+        ...given,
+      });
+    const a = await open({ lock });
+    // An opener of the same slot that waits for it: it takes the slot once its beats stop.
+    const waiting = open({ lock: { ...lock, mode: 'wait', timeout: 5000 } });
+    waiting.catch(() => {});
+    let ticks = 0;
+    const timer = setInterval(() => ticks++, 5);
+    // Writes awaited one after the other for well past the lease: node:sqlite answers at once.
+    const until = Date.now() + 1500;
+    try {
+      for (let i = 0; Date.now() < until; i++) await a.set(`r${i}`, { i });
+    } finally {
+      clearInterval(timer);
+    }
+    assert.ok(ticks > 10, `${ticks} timer ticks in 1.5 s of writes`);
+    // Its beats went on: the slot is still this instance's, and the opener still waits.
+    await a.set('after', { done: true });
+    assert.strictEqual(a.stats().lock.lost, false);
+    await a.close();
+    const b = await waiting;
+    await b.close();
+  });
+});
+
 describe('The slots of a database read at an open (SQLite, in memory)', () => {
   it('should read every slot’s node by one listing of their prefix and many files at a time, never one after another', async () => {
     const inner = sqliteEngine({ file: ':memory:', poll: 10 });

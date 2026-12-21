@@ -58,7 +58,7 @@ database asks nothing a medium lacks.
 | `localId` | `false` | A record read answers its `_id`, the medium's own name of the record, and `write()` the ones it made (see [records](#records)) |
 | `uniques` | `false` | A `uniques` store keeps a unique key's reservations, and a write set's `uniques` member lands with the rest (see [uniques](#uniques)) |
 | `concurrent` | `false` | Several instances write the database at once, each through a slot of its own (see [Many writers](#many-writers)) |
-| `catalogRows` | `false` | The catalog's rows ride in a write set (`catalog`) and `catalog.rows()` lists them whole: several writers keep them in step with the records and open from them (see [Many writers](#many-writers)) |
+| `catalogRows` | `false` | The catalog's rows ride in a write set (`catalog`) and `catalog.rows({ after, limit })` lists them a page by sid: several writers keep them in step with the records and open from them (see [Many writers](#many-writers)) |
 
 What the shipped engines declare:
 
@@ -291,9 +291,12 @@ the same way, the list filtered to digests; `atRest(store)` does not. A read-onl
 `catalog.load()` → `{ indexes, stamp, rows }` or `null`; `catalog.save(indexes, stamp, { all, changed, whole })`
 writes what changed (`changed`: the sids put since the last save, `null` for a row removed; `whole` when the
 store holds none of this catalog's rows and `all()` is every row). Where `capabilities.catalogRows`,
-`catalog.rows()` → `{ indexes, rows: [[sid, row]…] }` lists every row the store holds, whatever its head says
-(`indexes`: the head's, or `null`): what an instance of several writers opens from — the rows landed with the
-records, by their write sets, and no save.
+`catalog.rows({ after, limit })` → `{ indexes, rows: [[sid, row]…], next }` lists the rows the store holds by sid —
+`limit` of them after `after`, every one without a limit — whatever its head says (`indexes`: the head's, or
+`null`), `next` the sid the next page goes on after (null at the end: a row that does not parse is left out of a
+page, never out of its count): what an instance of several writers opens from, 5 000 rows a listing — the rows landed
+with the records, by their write sets, and no save. Every row in one answer was 0.9 s and every row in memory at
+once at 200 000 records.
 
 `changes.subscribe(listener)` → the unsubscribe. The listener hears `{ p, records: sids }` per write set of
 another instance (IndexedDB also `{ p, log: [first, last] }` per log group, and tells two handles of one engine

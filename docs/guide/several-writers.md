@@ -57,6 +57,10 @@ retry in step. `onConflict` is your own say: it runs before every retry with wha
 which is how you say that a [transaction](./transactions-conflicts) whose function sends an email must run
 once.
 
+The pause is taken outside the instance's queue of writes. While one record that two instances fight over waits
+for its next try, the instance's writes of other records land as they come; a write of the same record that you
+make meanwhile waits for the one before it, so the two land in the order you made them.
+
 A write that is given up rejects with `ALX_ERR_WRITE_CONFLICT`. Nothing of it was written, so it is safe to
 make it again; `error.reason` says what ended it (`retries`, `time` or `refused`) and `error.attempts` how
 many tries it took. A function passed to `transact()` runs once per try, and so do a `beforeWrite`
