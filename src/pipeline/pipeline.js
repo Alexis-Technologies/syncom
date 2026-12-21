@@ -93,6 +93,8 @@ const bind = (db) => {
     topic,
     reading: null,
     origin: writers?.origin,
+    // What takes this binding's closer off its database again (the seam's `closing`).
+    closing: null,
   };
 };
 
@@ -181,6 +183,8 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
   const unfollow = (binding) => {
     if (binding.listener !== null) binding.db.off('transaction', binding.listener);
     binding.listener = null;
+    binding.closing?.();
+    binding.closing = null;
     binding.reading?.abort();
     if (bound === binding) bound = null;
     let kept = 0;
@@ -395,9 +399,19 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
   };
 
   // Following one database: the checkpoint read, the turns since it replayed (or a rebuild), the live turns heard.
+  // The database's close stops it first, AHEAD of its engine (the seam's `closing`): the batch in flight ends, what
+  // is queued is left for the next start, and a batch the closing database refuses is nobody's failure — it was told
+  // as ALX_ERR_PIPELINE_FAILED at every plain close while one waited (review №12, R-13).
   const follow = async (binding) => {
     bound = binding;
     isRebuilt = false;
+    if (typeof binding.seam.closing === 'function') {
+      binding.closing = binding.seam.closing(() => {
+        binding.gone = true;
+        if (bound === binding) halt();
+        return running;
+      });
+    }
     const text = await binding.store.get(name);
     // Stopped, failed or let go of meanwhile: nothing to follow.
     if (bound !== binding) return;

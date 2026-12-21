@@ -22,6 +22,8 @@ const { createIdbFsi } = require('../src/idb/idb.js');
 const { runEngineTests } = require('./suites/engine.js');
 const { createTemp, cleanupTemp } = require('./utils/temp.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
+const { withSync } = require('../src/backend.js');
+const { waitUntil: waitFor } = require('./utils/mesh.js');
 
 const KEY = new Uint8Array(32).fill(7);
 let n = 0;
@@ -566,6 +568,52 @@ describe('files engine: the temporary files a crash left', () => {
     );
   });
 
+  it('should sweep a directory as it lists it, and stop at its signal: never the whole listing in hand', async (t) => {
+    const dir = await createTemp();
+    t.after(() => cleanupTemp(dir));
+    for (let i = 0; i < 50; i++) leave(dir, `r${i}.json`);
+    const stop = new AbortController();
+    stop.abort();
+    assert.strictEqual(await nodeFsi.sweep(dir, { signal: stop.signal }), 0, 'stopped before the first');
+    assert.strictEqual(leftIn(dir).length, 50);
+    assert.strictEqual(await nodeFsi.sweep(dir), 50);
+    assert.deepStrictEqual(leftIn(dir), []);
+    // The wrappers pass the signal on.
+    leave(dir, 'x.json');
+    assert.strictEqual(await withSync(nodeFsi).sweep(dir, { signal: stop.signal }), 0);
+    assert.strictEqual(await layered([memory(), nodeFsi]).sweep(dir, { signal: stop.signal }), 0);
+    assert.strictEqual(await atRest(nodeFsi, { key: KEY }).sweep(dir, { signal: stop.signal }), 0);
+    assert.strictEqual(leftIn(dir).length, 1);
+  });
+
+  it('should end a sweep before the lock goes at close: a close stops it, and lets go of the lock after', async (t) => {
+    const { createDatabase } = require('../src/all/all.js');
+    const order = [];
+    const backend = memory();
+    // A backend that sweeps slowly — a directory a turn — and says when its lock file goes.
+    const slow = {
+      ...backend,
+      sweep: async (dir, { signal } = {}) => {
+        order.push('sweep');
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return signal?.aborted ? 0 : 0;
+      },
+      remove: async (dir, name) => {
+        if (name === 'lock.json') order.push('lock.json removed');
+        return backend.remove(dir, name);
+      },
+    };
+    const db = await createDatabase({ path: '/slow-sweep', fsi: slow, logger: false, defer: 0 });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const startedMs = Date.now();
+    await db.close();
+    const lastSweep = order.lastIndexOf('sweep');
+    assert.ok(lastSweep < order.indexOf('lock.json removed'), order.join(', '));
+    // Stopped, not waited for whole: some nineteen directories at 20 ms each would be some 400 ms.
+    assert.ok(order.filter((event) => event === 'sweep').length < 19, order.join(', '));
+    assert.ok(Date.now() - startedMs < 1000, `closed in ${Date.now() - startedMs} ms`);
+  });
+
   it('should sweep every directory of a database that takes an atomic write, the wrappers passing it on', async (t) => {
     const root = await createTemp();
     t.after(() => cleanupTemp(root));
@@ -618,9 +666,11 @@ describe('files engine: the temporary files a crash left', () => {
       records.filter((record) => record.event === 'storage.temp.swept'),
       [],
     );
-    // The writer that holds the lock sweeps, in the background: its close waits for it.
+    // The writer that holds the lock sweeps, in the background — a close stops a sweep still on its way, and the next
+    // holder sweeps what is left.
     const writer = await createDatabase({ path: at, logger });
     assert.strictEqual((await writer.list()).length, 1, 'the database is as it was');
+    await waitFor(() => records.some((record) => record.event === 'storage.temp.swept'));
     await writer.close();
     assert.deepStrictEqual([leftIn(at), leftIn(path.join(at, 'index'))], [[], []]);
     const swept = records.filter((record) => record.event === 'storage.temp.swept');

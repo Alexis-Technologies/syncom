@@ -195,6 +195,49 @@ const runDatabaseNameTests = ({ browser = false } = {}) => {
       await follower.close();
     });
 
+    it('should judge an open of the same database still on its way only once it is done: closed, or refused', async () => {
+      const inner = memoryEngine();
+      // The first open stops inside its own open — after its lock, before its log — until let go: at its read of its name.
+      const held = { gate: null, reached: null };
+      const slow = {
+        ...inner,
+        open: async (at, options) => {
+          const db = await inner.open(at, options);
+          const get = async (ns, key) => {
+            if (held.gate !== null && key === 'name.json') {
+              held.reached.resolve();
+              await held.gate.promise;
+            }
+            return db.kv.get(ns, key);
+          };
+          return { ...db, kv: { ...db.kv, get } };
+        },
+      };
+      for (const [path, asked] of [
+        ['dup-close', { closeDuplicates: true }],
+        ['dup-fail', {}],
+      ]) {
+        held.gate = Promise.withResolvers();
+        held.reached = Promise.withResolvers();
+        const opening = open({ path, engine: slow });
+        await held.reached.promise;
+        const second = open({ path, engine: slow, ...asked });
+        const gate = held.gate;
+        held.gate = null;
+        gate.resolve();
+        const first = await opening;
+        if (asked.closeDuplicates) {
+          const next = await second;
+          assert.strictEqual(first.stats().closed, true, 'the one before it closed, once it had opened');
+          await next.close();
+        } else {
+          await assert.rejects(second, { code: 'ALX_ERR_LOCKED' });
+          assert.strictEqual(first.stats().closed, false);
+          await first.close();
+        }
+      }
+    });
+
     it('should close the writer before it with closeDuplicates, and keep the path its own', async () => {
       const engine = memoryEngine();
       const first = await open({ path: 'p', engine });

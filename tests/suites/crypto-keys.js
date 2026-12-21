@@ -172,6 +172,17 @@ const runCryptoKeysTests = (assert, cryptoMod, { getKeysBase, fsi } = {}) => {
     await assert.rejects(() => Promise.resolve(cryptoMod.loadKeys(base)), { code: 'ALX_ERR_KEYS_INCOMPLETE' });
   });
 
+  it('should take away the mark of a making a crash left beside a whole pair: a half lost later is refused, not made again', async (t2) => {
+    const base = await getKeysBase(t2);
+    const pair = await Promise.resolve(cryptoMod.loadKeys(base));
+    // A process that died after both halves were written and before it took its mark away.
+    await fsi.write(base, 'public.pem.making', '1');
+    assert.deepStrictEqual(await Promise.resolve(cryptoMod.loadKeys(base)), pair);
+    assert.strictEqual(await fsi.exists(base, 'public.pem.making'), false, 'the mark goes with the pair whole');
+    await fsi.remove(base, 'private.pem');
+    await assert.rejects(() => Promise.resolve(cryptoMod.loadKeys(base)), { code: 'ALX_ERR_KEYS_INCOMPLETE' });
+  });
+
   it('should refuse half a pair in loadKeys instead of minting a new one', async (t2) => {
     const base = await getKeysBase(t2);
     const keys1 = await Promise.resolve(cryptoMod.loadKeys(base));

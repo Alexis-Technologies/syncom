@@ -626,6 +626,27 @@ describe('Storage: records, integrity and options', () => {
     assert.throws(() => syncom.createDatabase(null), INVALID_ARGUMENT);
   });
 
+  it('should say of a step of its close that it takes long, which, and close once it is done', async (t) => {
+    const tempDir = await createTemp();
+    t.after(() => cleanupTemp(tempDir));
+    const records = [];
+    const logger = { debug() {}, info() {}, warn: (record) => records.push(record), error() {} };
+    const storage = await syncom.createDatabase({ defer: 0, path: tempDir, logger });
+    const { SOURCE } = require('../src/symbols.js');
+    const hung = Promise.withResolvers();
+    storage[SOURCE].closing(() => hung.promise);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const closing = storage.close();
+    await Promise.resolve();
+    t.mock.timers.tick(5000);
+    t.mock.timers.reset();
+    const slow = records.filter((record) => record.event === 'close.step.slow');
+    assert.deepStrictEqual([slow.length, slow[0]?.step], [1, 'a block of the database']);
+    hung.resolve();
+    await closing;
+    assert.strictEqual(storage.stats().closed, true);
+  });
+
   it('should let go of the cache entry of a Record the application dropped', async (t) => {
     // gc through the flag set at run time, as tests/storage.transact.test.js does: no script of the repository
     // passes --expose-gc, and a skip on its absence ran this test in no gate from 2026-10-23 to review №12.

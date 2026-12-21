@@ -59,7 +59,7 @@ const withSync = (fsi) => {
     },
   };
   if (typeof fsi.forget === 'function') wrapped.forget = (dir) => fsi.forget(dir);
-  if (typeof fsi.sweep === 'function') wrapped.sweep = (dir) => fsi.sweep(dir);
+  if (typeof fsi.sweep === 'function') wrapped.sweep = (dir, options) => fsi.sweep(dir, options);
   if (typeof fsi.create === 'function') {
     wrapped.create = async (dir, name, content) => {
       await fsi.create(dir, name, content);

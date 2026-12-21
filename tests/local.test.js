@@ -14,6 +14,14 @@ const { INVALID_ARGUMENT } = require('./utils/errors.js');
 const { turn } = require('./utils/clock.js');
 
 describe('local documents', () => {
+  it('should refuse a key that ends as a temporary file does: the sweep after a crash takes such files', async (t) => {
+    const db = await syncom.createDatabase({ path: '/tmp-key', fsi: memory(), defer: 0, logger: false });
+    t.after(() => db.close());
+    await assert.rejects(db.local.set('report.tmp~', 1), INVALID_ARGUMENT);
+    await db.local.set('report.tmp', 1);
+    assert.strictEqual(await db.local.get('report.tmp'), 1, 'a name that only begins so is a name');
+  });
+
   it('should never make a local document an op: not in the log, the catalog, a snapshot, or at a peer', async (t2) => {
     const fsi = memory();
     const schema = { entities: { Post: {} } };

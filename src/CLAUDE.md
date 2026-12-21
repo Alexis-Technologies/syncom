@@ -71,8 +71,8 @@ src/patch.js              patches — the one vocabulary of diff()/applyPatches(
 src/symbols.js            COMMIT / REFRESH / SOURCE — the module-private seams between Database and what it hands out — no requires
 src/lazy.js               lazyField, putLazy, copyData, assignData — a field read when it is read (a list's, `mod.lazy`): an accessor the data and the delta share, copied as it is — no requires
 src/options.js            normalizeStorageOptions — createDatabase()'s plain options checked and defaulted (lock, cache, chain, skew…)
-src/registry.js           openAt, hold, forget — the writers of this process by their medium (the engine given, else the files engine's
-                          backend) and path: a duplicate met before its engine opens, `closeDuplicates` — no requires
+src/registry.js           openAt, openingAt, hold, forget — the writers of this process by their medium (the engine given, else the files engine's
+                          backend) and path: a duplicate met before its engine opens — judged once the open it meets is done (`openingAt`) —, `closeDuplicates` — no requires
 src/lock.js               exclusive open: Web Locks or the root namespace's lock.json, a lease beaten under lock.<id>.beat, stale by process
                           (pid, host, start) or by its beat; acquireKey, the lease over any key, its waiters in a line of tickets (`Line`, the `waits` namespace); peekLock/peekKey, a lock read and never taken; isLockKey — requires errors.js,
                           engine.js, random.js, runtime.js only

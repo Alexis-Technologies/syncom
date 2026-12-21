@@ -760,6 +760,12 @@ expectType<boolean>(storage.stats().readOnly);
 expectType<boolean>(storage.readOnly);
 declare const engineDb: syncom.EngineDb;
 expectType<(() => void) | undefined>(engineDb.changes?.subscribe((message) => message.records));
+// The temporary files a crash left: swept by the engine's database, stopped at a signal; a backend's the same.
+expectType<Promise<number> | undefined>(engineDb.sweep?.({ signal: new AbortController().signal }));
+expectType<Promise<number> | undefined>(engineDb.sweep?.());
+expectError(engineDb.sweep?.({ signal: 'now' }));
+declare const backend: Fsi;
+expectType<Promise<number> | undefined>(backend.sweep?.('/db/index', { signal: null }));
 expectType<Promise<syncom.EngineLease> | undefined>(engineDb.lock?.({ mode: 'wait', onLost: () => {} }));
 declare const lease: syncom.EngineLease;
 expectType<number | undefined>(lease.gen);
@@ -1357,7 +1363,9 @@ storage.document<Post>('id').then((record) => {
   expectType<Promise<void>>(syncom.defaultFsi.append('dir', 'file', 'text'));
   expectType<Promise<void>>(syncom.defaultFsi.forget('dir'));
   // Optional: node:fs stages temporary files and sweeps them, OPFS stages none.
-  expectType<((dir: string) => Promise<number>) | undefined>(syncom.defaultFsi.sweep);
+  expectType<((dir: string, options?: { signal?: AbortSignal | null }) => Promise<number>) | undefined>(
+    syncom.defaultFsi.sweep,
+  );
   expectType<Promise<void>>(
     syncom.defaultFsi.write('dir', 'file', 'text', { atomic: true, durable: true, mode: 0o600 }),
   );

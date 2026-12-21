@@ -39,10 +39,13 @@ const incomplete = (where, hasPublic, files) => {
 const loadKeyPair = async (store, where, generateKeys, files = KEY_FILES) => {
   const hasPublic = await store.has(files.public);
   const hasPrivate = await store.has(files.private);
+  const mark = `${files.public}${MAKING}`;
   if (hasPublic && hasPrivate) {
+    // A making that wrote both halves and died before it took its mark away: the pair is whole, the mark goes — left,
+    // it would let a half lost later be made again in silence, a pair the node's records were never sealed to.
+    if (await store.has(mark)) await store.remove(mark);
     return { publicKey: await store.get(files.public), privateKey: await store.get(files.private) };
   }
-  const mark = `${files.public}${MAKING}`;
   if (hasPublic !== hasPrivate && !(await store.has(mark))) throw incomplete(where, hasPublic, files);
   const keys = await generateKeys();
   // Each half whole or not at all (a crash mid-write once left a PEM cut short, and the node could not open); the

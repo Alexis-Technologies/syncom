@@ -672,7 +672,8 @@ const openDb = (fsi, path, capabilities, logger) => {
   // every directory of the database that takes an atomic write — the records' take none: a record's file is written
   // in place — how many. Its caller holds the database's lock: no other process writes here.
   if (typeof fsi.sweep === 'function') {
-    db.sweep = async () => {
+    // `signal` (a close) stops it between two directories, and the backend between two files.
+    db.sweep = async ({ signal = null } = {}) => {
       const dirs = [];
       for (let i = 0; i < DIRS.length; i++) {
         if (!WRITTEN_IN_PLACE.has(DIRS[i])) dirs.push(DIRS[i]);
@@ -680,7 +681,10 @@ const openDb = (fsi, path, capabilities, logger) => {
       const tags = (await tagNames(fsi, path)) ?? [];
       for (let i = 0; i < tags.length; i++) dirs.push(tagDirs(tags[i])[1]);
       let removed = 0;
-      for (let i = 0; i < dirs.length; i++) removed += await fsi.sweep(dirOf(path, dirs[i]));
+      for (let i = 0; i < dirs.length; i++) {
+        if (signal?.aborted) break;
+        removed += await fsi.sweep(dirOf(path, dirs[i]), { signal });
+      }
       return removed;
     };
   }

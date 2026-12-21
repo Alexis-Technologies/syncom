@@ -1192,6 +1192,25 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     assert.strictEqual((await db.get(sid)).n, 4, 'the seqs taken back: the next write goes on');
   });
 
+  it('should take a logger that throws for its own failure: the open resolves, the maintenance moves, nothing unhandled', async (t) => {
+    const unhandled = [];
+    const onUnhandled = (reason) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    t.after(() => process.off('unhandledRejection', onUnhandled));
+    const throwing = () => {
+      throw new Error('the log transport is closed');
+    };
+    const logger = { debug: throwing, info: throwing, warn: throwing, error: throwing };
+    const { open } = cluster(t, { lock: { poll: 10 } });
+    const db = await open({ logger });
+    const made = [];
+    db.maintenance.live(() => void made.push(db.maintenance.isLeader()));
+    await waitUntil(() => made.includes(true));
+    await db.insert({ n: 1 });
+    await db.close();
+    assert.deepStrictEqual(unhandled, []);
+  });
+
   it('should leave every instance writing where a drop is refused, and refuse a copy of a database several write', async (t) => {
     const { engine, path, open } = cluster(t);
     const a = await open();

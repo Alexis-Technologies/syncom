@@ -16,17 +16,24 @@ const pathsOf = (medium) => {
 };
 
 /** The writer of this process open at `path` over `medium`, or null. */
-const openAt = (medium, path) => BY_MEDIUM.get(medium)?.get(path) ?? null;
+const openAt = (medium, path) => BY_MEDIUM.get(medium)?.get(path)?.instance ?? null;
 
-/** Holds `path` over `medium` for `instance`: what `openAt` answers until `forget`. */
-const hold = (medium, path, instance) => {
-  pathsOf(medium).set(path, instance);
+/**
+ * What settles once the open of the writer held at `path` over `medium` is done, whichever way, or null: a writer is
+ * held from its lock on, before its open is whole, and judged as a duplicate before then it was half made — its
+ * `stats()` read a log not there yet, and `closeDuplicates` closed it in the middle of its open.
+ */
+const openingAt = (medium, path) => BY_MEDIUM.get(medium)?.get(path)?.opening ?? null;
+
+/** Holds `path` over `medium` for `instance` (`opening` its open): what `openAt` answers until `forget`. */
+const hold = (medium, path, instance, opening = null) => {
+  pathsOf(medium).set(path, { instance, opening });
 };
 
 /** Lets go of `path` over `medium`, where `instance` holds it still. */
 const forget = (medium, path, instance) => {
   const paths = BY_MEDIUM.get(medium);
-  if (paths?.get(path) === instance) paths.delete(path);
+  if (paths?.get(path)?.instance === instance) paths.delete(path);
 };
 
-module.exports = { openAt, hold, forget };
+module.exports = { openAt, openingAt, hold, forget };

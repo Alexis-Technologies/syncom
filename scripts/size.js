@@ -368,7 +368,11 @@ const ENTRIES = [
   // drop's lock, a copy refused, an open's own mark taken off, an encrypted record refused and said with its sid, a
   // node's state told the slot's (code review №12, cluster 2) (106.785 KB measured, 575 B of it). 106.8, raised by
   // measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 106.8 },
+  // 107.2 with an open and a close in their order, their observers contained: a logger contained, a sweep listed as
+  // it goes and stopped before the lock goes, a key of a temporary file refused, a stale mark of a key pair taken
+  // away, an open on its way waited for, a pipeline stopped with its database, a slow close step said (code review
+  // №12, cluster 3) (107.150 KB measured, 376 B of it). 107.2, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 107.2 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -1152,7 +1156,11 @@ const ENTRIES = [
   // drop's lock, a copy refused, an open's own mark taken off, an encrypted record refused and said with its sid, a
   // node's state told the slot's (code review №12, cluster 2) (254.500 KB measured, 685 B of it). 254.5, raised by
   // measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 254.5 },
+  // 254.9 with an open and a close in their order, their observers contained: a logger contained, a sweep listed as
+  // it goes and stopped before the lock goes, a key of a temporary file refused, a stale mark of a key pair taken
+  // away, an open on its way waited for, a pipeline stopped with its database, a slow close step said (code review
+  // №12, cluster 3) (254.878 KB measured, 389 B of it). 254.9, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 254.9 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1258,7 +1266,11 @@ const ENTRIES = [
     // measure.
     // 7.45 with the mark of a key pair being made (src/crypto/keys.js): a pair cut short between its halves is made
     // again (7.430 KB measured, 51 B of it). 7.45, raised by measure.
-    budget: 7.45,
+    // 7.5 with an open and a close in their order, their observers contained: a logger contained, a sweep listed as
+    // it goes and stopped before the lock goes, a key of a temporary file refused, a stale mark of a key pair taken
+    // away, an open on its way waited for, a pipeline stopped with its database, a slow close step said (code review
+    // №12, cluster 3) (7.454 KB measured, 25 B of it). 7.5, raised by measure.
+    budget: 7.5,
   },
   // The chain: the blocks, SHA-256 through Web Crypto, the plugin. 2.9 with the digest module's SHA-256 in JavaScript,
   // which the chain does not call (a browser split of its own was not worth 0.4 KB). 3, raised by name.
@@ -1397,7 +1409,11 @@ const ENTRIES = [
     // 6.8, raised by measure.
     // 6.85 with a removal at the rev it was judged at and a reservation's removal from the holder judged (review
     // №11, R-3 and R-4; 2026-12-20) (6.808 KB measured, 18 B of it). 6.85, raised by measure.
-    budget: 6.85,
+    // 6.9 with an open and a close in their order, their observers contained: a logger contained, a sweep listed as
+    // it goes and stopped before the lock goes, a key of a temporary file refused, a stale mark of a key pair taken
+    // away, an open on its way waited for, a pipeline stopped with its database, a slow close step said (code review
+    // №12, cluster 3) (6.854 KB measured, 17 B of it). 6.9, raised by measure.
+    budget: 6.9,
   },
   // 1.7 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
   // place of array destructuring, the helpers the lint split out (1.655 KB measured). 1.7, raised by name.
@@ -1407,7 +1423,11 @@ const ENTRIES = [
     platform: 'browser',
     // 1.75 with the temporary files a crash left are swept (fsi.sweep, db.sweep, Database#tidy) (1.733 KB measured,
     // 39 B of it). 1.75, raised by measure.
-    budget: 1.75,
+    // 1.8 with an open and a close in their order, their observers contained: a logger contained, a sweep listed as
+    // it goes and stopped before the lock goes, a key of a temporary file refused, a stale mark of a key pair taken
+    // away, an open on its way waited for, a pipeline stopped with its database, a slow close step said (code review
+    // №12, cluster 3) (1.752 KB measured, 19 B of it). 1.8, raised by measure.
+    budget: 1.8,
   },
   // The sync of ops: the manager and the hosting unit, measured ALONE with
   // the op model (packOps), the vectors, the hooks, the scopes and the
@@ -1960,7 +1980,11 @@ const ENTRIES = [
   // drop's lock, a copy refused, an open's own mark taken off, an encrypted record refused and said with its sid, a
   // node's state told the slot's (code review №12, cluster 2) (14.895 KB measured, 341 B of it). 14.9, raised by
   // measure.
-  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 14.9 },
+  // 14.95 with an open and a close in their order, their observers contained: a logger contained, a sweep listed as
+  // it goes and stopped before the lock goes, a key of a temporary file refused, a stale mark of a key pair taken
+  // away, an open on its way waited for, a pipeline stopped with its database, a slow close step said (code review
+  // №12, cluster 3) (14.918 KB measured, 24 B of it). 14.95, raised by measure.
+  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 14.95 },
   // Connectors: a collection kept in step with a backend through pull/push handlers, the checkpoint in the `connector`
   // kv namespace (sync-parity plan, S2). The plan said 5; measured alone it brings shape.js (the id check, the canonical
   // JSON it compares a document by) and the emitter — 7.0; 7.5, raised by name.
@@ -2012,7 +2036,11 @@ const ENTRIES = [
     // 14 B of it). 11.45, raised by measure.
     // 11.6 with close() awaits the blocks' closers ahead of the engine; a connector's lastPull/lastPush (11.576 KB
     // measured, 139 B of it). 11.6, raised by measure.
-    budget: 11.6,
+    // 11.65 with an open and a close in their order, their observers contained: a logger contained, a sweep listed
+    // as it goes and stopped before the lock goes, a key of a temporary file refused, a stale mark of a key pair
+    // taken away, an open on its way waited for, a pipeline stopped with its database, a slow close step said (code
+    // review №12, cluster 3) (11.606 KB measured, 31 B of it). 11.65, raised by measure.
+    budget: 11.65,
   },
   // The connector's adapters, each over an injected client or fetch — the plan said 2 KB each (sync-parity plan, S2).
   { label: 'connector/couchdb — browser', entry: 'src/connector/couchdb.js', platform: 'browser', budget: 2 },
@@ -2249,7 +2277,11 @@ const ENTRIES = [
     // refresh, the pipeline's reader (4.955 KB measured, 866 B of it). 5, raised by measure.
     // 5.05 with /mql holds an update to the fields it touched ([VIEW], tx[CHANGED]) (5.008 KB measured, 30 B of it).
     // 5.05, raised by measure.
-    budget: 5.05,
+    // 5.1 with an open and a close in their order, their observers contained: a logger contained, a sweep listed as
+    // it goes and stopped before the lock goes, a key of a temporary file refused, a stale mark of a key pair taken
+    // away, an open on its way waited for, a pipeline stopped with its database, a slow close step said (code review
+    // №12, cluster 3) (5.066 KB measured, 60 B of it). 5.1, raised by measure.
+    budget: 5.1,
   },
   // Tombstone cleanup: a tombstone's file folded into its catalog row (collections plan, C4.5–C4.6).
   // 3.0 with a sweep spanned and counted through the writer (review №6, E7; 2026-11-02). 3.25, raised by name.

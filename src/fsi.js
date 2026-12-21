@@ -219,14 +219,20 @@ const list = async (dir) => {
 // The temporary files of atomic writes that never reached their name — their process died between the write and
 // the rename — taken out of a directory: how many. This process's own are left: one may be on its way to its name.
 // Whoever calls says that no other process writes the directory — the files engine does, under the database's lock.
-const sweep = async (dir) => {
-  const entries = await fs.readdir(dir, { withFileTypes: true }).catch((error) => {
-    if (error.code === 'ENOENT') return [];
+// Read as it is listed (`opendir`), never the whole listing in hand — a chain's directory keeps a file a landed batch
+// for good: 200 000 of them cost an open 76 MB and 180 ms — and stopped at `signal` (a close), between two entries.
+const sweep = async (dir, { signal = null } = {}) => {
+  let listing = null;
+  try {
+    listing = await fs.opendir(dir);
+  } catch (error) {
+    if (error.code === 'ENOENT') return 0;
     throw error;
-  });
+  }
   const own = `.${SELF}-`;
   let removed = 0;
-  for (const entry of entries) {
+  for await (const entry of listing) {
+    if (signal?.aborted) break;
     if (!entry.isFile() || !entry.name.endsWith(TMP) || entry.name.includes(own)) continue;
     // Gone already (another sweep's): nothing to take.
     const isTaken = await fs.unlink(path.join(dir, entry.name)).then(

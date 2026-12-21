@@ -22,6 +22,30 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const schema = { entities: { Order: { index: ['customer'] }, Total: {} } };
 
 describe('pipelines', () => {
+  it('should stop with its database: a batch waiting at the close is left for the next start, never a failure', async (t2) => {
+    const tasks = { entities: { Task: {} } };
+    const db = await syncom.createDatabase({ path: '/closing', fsi: memory(), defer: 0, logger: false, schema: tasks });
+    const errors = [];
+    db.on('error', (error) => errors.push(error.code));
+    const handled = [];
+    const pipeline = createPipeline(db, {
+      name: 'slow',
+      source: 'Task',
+      handler: async (batch) => {
+        handled.push(batch.sids.length);
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      },
+    });
+    await pipeline.start();
+    await db.Task.insert({ n: 1 });
+    await waitUntil(() => handled.length === 1);
+    await db.Task.insert({ n: 2 });
+    await db.close();
+    assert.deepStrictEqual(errors, [], 'no ALX_ERR_PIPELINE_FAILED for a database that closed');
+    assert.strictEqual(pipeline.stopped, true);
+    assert.deepStrictEqual(pipeline.errors, []);
+  });
+
   it('should resume a pipeline from its checkpoint after a reopen and handle every change once', async (t2) => {
     const fsi = memory();
     const openDb = async (options = {}) =>

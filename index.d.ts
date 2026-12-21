@@ -54,9 +54,10 @@ export interface Fsi {
   forget?(dir: string): Promise<void>;
   /**
    * The temporary files an atomic write left in `dir` when its process died before the rename, taken out — never
-   * this process's own: how many. Asked by a writer's open, under the database's lock.
+   * this process's own: how many. Asked by a writer's open, under the database's lock; `signal` (its close) stops it
+   * between two files, what was taken so far counted.
    */
-  sweep?(dir: string): Promise<number>;
+  sweep?(dir: string, options?: { signal?: AbortSignal | null }): Promise<number>;
 }
 
 /** Whether `value` has the five functions of the backend contract. */
@@ -498,9 +499,10 @@ export interface EngineDb {
   estimate?(): Promise<{ usage: number | null; quota: number | null }>;
   /**
    * Optional: the temporary files a crash left of the medium's own writes, taken out — how many. The files engine's
-   * over a backend with `sweep`; `createDatabase()` calls it once, in the background, when it holds the lock.
+   * over a backend with `sweep`; `createDatabase()` calls it once, in the background, when it holds the lock, and its
+   * close stops it (`signal`) before it lets the lock go.
    */
-  sweep?(): Promise<number>;
+  sweep?(options?: { signal?: AbortSignal | null }): Promise<number>;
   close(): Promise<void>;
 }
 

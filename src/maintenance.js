@@ -87,16 +87,20 @@ class Maintenance {
 
   #ask() {
     if (this.#acquire === null || this.#asking !== null || this.#held !== null || this.#isClosed) return;
-    this.#asking = this.#acquire(() => this.#lost(), this.#stop.signal).then(
-      (lock) => this.#granted(lock),
-      (error) => {
-        this.#asking = null;
-        if (this.#isClosed) return;
-        this.#logger.warn({ event: 'maintenance.ask.failed', err: error });
-        this.#retry = setTimeout(() => this.#ask(), RETRY);
-        this.#retry.unref?.();
-      },
-    );
+    this.#asking = this.#acquire(() => this.#lost(), this.#stop.signal)
+      .then(
+        (lock) => this.#granted(lock),
+        (error) => {
+          this.#asking = null;
+          if (this.#isClosed) return;
+          this.#logger.warn({ event: 'maintenance.ask.failed', err: error });
+          this.#retry = setTimeout(() => this.#ask(), RETRY);
+          this.#retry.unref?.();
+        },
+      )
+      // What a grant runs is contained where it runs (`#changed`); this is the last word on the chain, so nothing of
+      // it is ever an unhandled rejection.
+      .catch((error) => this.#logger.warn({ event: 'maintenance.live.failed', err: error }));
   }
 
   #granted(lock) {
@@ -119,7 +123,11 @@ class Maintenance {
   #changed(token) {
     this.#changes++;
     this.#logger.info({ event: 'maintenance.leader', leader: this.#held !== null, token });
-    this.#told(this.#held !== null);
+    try {
+      this.#told(this.#held !== null);
+    } catch (error) {
+      this.#logger.warn({ event: 'maintenance.told.failed', err: error });
+    }
     for (const entry of this.#lives) {
       this.#stopOf(entry.stop);
       try {

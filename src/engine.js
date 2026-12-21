@@ -252,9 +252,13 @@ const KV_NAMESPACES = Object.freeze([
 // (src/engines/remote.js) takes it from the other side of a port. A
 // namespace is a path of such keys (`tags/<tag>/index`), or `''` for the root.
 const KEY_MAX = 255;
+// The suffix of a temporary file an atomic write stages (src/fsi.js TMP): a key of it would be a file a listing
+// passes over and the next holder's sweep takes away (review №12, S-8). Said here again: this module requires nothing
+// of fsi.js.
+const TMP = '.tmp~';
 const isKvKey = (value) => {
   if (typeof value !== 'string' || value.length === 0 || value.length > KEY_MAX) return false;
-  if (value === '.' || value === '..') return false;
+  if (value === '.' || value === '..' || value.endsWith(TMP)) return false;
   for (let i = 0; i < value.length; i++) {
     const code = value.charCodeAt(i);
     if (code < 0x20 || code === 0x7f || code === 0x2f || code === 0x5c) return false;

@@ -127,7 +127,7 @@ const gatedDb = (db, refuse, check) => {
   };
   if (db.fsi !== undefined) wrapped.fsi = db.fsi;
   // The temporary files a crash left, taken out by the one that writes the database: never a reader's.
-  if (!isReadOnly && typeof db.sweep === 'function') wrapped.sweep = () => db.sweep();
+  if (!isReadOnly && typeof db.sweep === 'function') wrapped.sweep = (options) => db.sweep(options);
   // A named lock the engine holds itself (MongoDB's): the medium's, as the `locks` namespace is.
   if (typeof db.mutex === 'function') wrapped.mutex = (name, options) => db.mutex(name, options);
   if (typeof db.held === 'function') wrapped.held = (prefix) => db.held(prefix);

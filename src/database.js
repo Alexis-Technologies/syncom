@@ -180,6 +180,8 @@ const SHARED_ROWS = '~rows';
 const NAME_FILE = 'name.json';
 // How many origins that are no slot's an instance of several writers remembers before it starts over.
 const STRANGERS_MAX = 10_000;
+// How long a step of a close may take before it is said (`close.step.slow`), in ms.
+const CLOSE_SLOW = 5000;
 
 const createDatabase = (options) => new Database(options);
 
@@ -200,6 +202,8 @@ class Database extends Emitter {
   // What the process registry keys this writer by (src/registry.js): the engine given, else the files engine's backend.
   #medium;
   #isRegistered = false;
+  // What settles once this writer's open is done, whichever way: held in the registry beside it (`#register`).
+  #opening = null;
   #identity = null;
   #seal = null;
   #chain = null;
@@ -338,6 +342,8 @@ class Database extends Emitter {
   #closers = new Set();
   // The engine's sweep of the temporary files a crash left (the files engine's), under way from the open on.
   #tidying = null;
+  // What stops a sweep still on its way at the close (`#tidy`).
+  #tidyStop = null;
   // The leader's sweep of the lock names' counts: the timer of the next one, the one under way.
   #namesSweep = { timer: null, running: null };
   // A change stream lost and not made good yet: since when (null: none), how often it ended (`count`), the tries
@@ -499,6 +505,9 @@ class Database extends Emitter {
   // hold nothing here.
   async #checkDuplicate() {
     if (this.#isReadOnly || this.#lockOptions === null) return;
+    // An open of the same database still on its way is judged once it is done (src/registry.js `openingAt`).
+    const opening = registry.openingAt(this.#medium, this.#path);
+    if (opening !== null) await opening;
     const held = registry.openAt(this.#medium, this.#path);
     // One that lost its lease or is closing writes nothing more: the lock decides.
     if (held === null || held.stats().closed || held.stats().lock?.lost === true) return;
@@ -514,9 +523,10 @@ class Database extends Emitter {
     });
   }
 
-  // Held in the registry once the lock is this instance's.
+  // Held in the registry once the lock is this instance's, with what settles once its open is done.
   #register() {
-    registry.hold(this.#medium, this.#path, this);
+    this.#opening = Promise.withResolvers();
+    registry.hold(this.#medium, this.#path, this, this.#opening.promise);
     this.#isRegistered = true;
   }
 
@@ -668,12 +678,13 @@ class Database extends Emitter {
   #tidy() {
     const db = this.#db;
     if (this.#lock === null || this.#isReadOnly || this.#isMany || typeof db.sweep !== 'function') return;
-    this.#tidying = this.#tidyOnce(db);
+    this.#tidyStop = new AbortController();
+    this.#tidying = this.#tidyOnce(db, this.#tidyStop.signal);
   }
 
-  async #tidyOnce(db) {
+  async #tidyOnce(db, signal) {
     try {
-      const count = await db.sweep();
+      const count = await db.sweep({ signal });
       if (count > 0) this.#logger.info({ event: 'storage.temp.swept', path: this.#path, count });
     } catch (error) {
       this.#logger.warn({ event: 'storage.temp.sweep.failed', path: this.#path, err: error });
@@ -871,9 +882,11 @@ class Database extends Emitter {
         await kvNamespace(db.kv, '').remove(WRITERS_FILE);
       }
       await this.#open();
+      this.#opening?.resolve();
     } catch (error) {
       // The open's error is the one thrown: a release or a close that fails after it is said, never put in its place.
       this.#unregister();
+      this.#opening?.resolve();
       this.#unhear?.();
       await this.#lock?.release().catch((cause) => this.#logger.warn({ event: 'open.release.failed', err: cause }));
       await this.#db.close().catch((cause) => this.#logger.warn({ event: 'open.close.failed', err: cause }));
@@ -4337,20 +4350,28 @@ class Database extends Emitter {
     // for good, its own pid alive — and close() is the same close when called again: nothing tried it twice. What
     // failed is thrown after, one as it is, several as ALX_ERR_CLOSE_FAILED.
     const failures = [];
-    const step = async (run) => {
+    const step = async (name, run) => {
+      // A step past CLOSE_SLOW is said while it runs, once — which step: a close that hangs is otherwise a close
+      // nobody can tell the cause of.
+      const slow = setTimeout(() => {
+        this.#logger.warn({ event: 'close.step.slow', path: this.#path, step: name, ms: CLOSE_SLOW });
+      }, CLOSE_SLOW);
+      slow.unref?.();
       try {
         await run();
       } catch (error) {
         failures.push(error);
+      } finally {
+        clearTimeout(slow);
       }
     };
     // The blocks first, while the engine is open and nothing is sealed: each on its own, as every step here.
     const closers = [...this.#closers];
     this.#closers.clear();
-    for (let i = 0; i < closers.length; i++) await step(() => closers[i]());
-    if (this.#sync !== null) await step(() => this.#sync.close());
-    if (this.#locks !== null) await step(() => this.#locks.close());
-    if (this.#maintenance !== null) await step(() => this.#maintenance.close());
+    for (let i = 0; i < closers.length; i++) await step('a block of the database', () => closers[i]());
+    if (this.#sync !== null) await step('replication', () => this.#sync.close());
+    if (this.#locks !== null) await step('the named locks', () => this.#locks.close());
+    if (this.#maintenance !== null) await step('the maintenance', () => this.#maintenance.close());
     const seal = async () => {
       // What is in flight lands first.
       await this.#drained();
@@ -4361,7 +4382,7 @@ class Database extends Emitter {
     };
     const done = this.#queue.then(seal, seal);
     this.#queue = done.catch(() => {});
-    await step(() => done);
+    await step('the landings, the catalog and the log', () => done);
     this.#unhear?.();
     // What was heard and not read yet is nobody's to read now, and no stream is asked for again.
     if (this.#hearTimer !== null) clearTimeout(this.#hearTimer);
@@ -4370,25 +4391,29 @@ class Database extends Emitter {
     this.#lost.timer = null;
     if (this.#relanding.timer !== null) clearTimeout(this.#relanding.timer);
     this.#relanding.timer = null;
-    await step(() => this.#heard);
+    await step('what was heard', () => this.#heard);
     this.#unleash?.();
-    if (sweep) {
-      // Swept while the lock is held: nothing opens the directory meanwhile. The lock went with the rest: its
-      // release finds nothing to let go of. Its beats stop first — one landing after the sweep would make the
-      // directory again.
-      await step(async () => this.#lock?.halt?.());
-      await step(() => this.#engine.remove(this.#path));
-      await this.#lock?.release().catch(NOOP);
-    } else await step(() => this.#lock?.release());
-    // A count of the reservations under way reads the medium closed next.
+    // What runs in the background ends BEFORE the lock goes: a sweep that outlived it unlinked the temporary files of
+    // the next holder's atomic writes (review №12, M-4) — stopped where it is, not waited for whole (a directory of a
+    // chain's blocks is listed as it goes, P-1); a count of the reservations and a sweep of the lock names' counts
+    // read the medium this instance no longer holds after.
+    this.#tidyStop?.abort();
+    await this.#tidying;
     await this.#counting;
     if (this.#namesSweep.timer !== null) clearTimeout(this.#namesSweep.timer);
     this.#namesSweep.timer = null;
     await this.#namesSweep.running;
-    await this.#tidying;
-    await step(() => this.#db.close());
+    if (sweep) {
+      // Swept while the lock is held: nothing opens the directory meanwhile. The lock went with the rest: its
+      // release finds nothing to let go of. Its beats stop first — one landing after the sweep would make the
+      // directory again.
+      await step('the lock’s beats', async () => this.#lock?.halt?.());
+      await step('the drop', () => this.#engine.remove(this.#path));
+      await this.#lock?.release().catch(NOOP);
+    } else await step('the lock', () => this.#lock?.release());
+    await step('the engine', () => this.#db.close());
     // Several writers: the handle the slot's lock was held through.
-    if (this.#slotHandle !== null) await step(() => this.#slotHandle.close());
+    if (this.#slotHandle !== null) await step('the slot’s handle', () => this.#slotHandle.close());
     this.#unregister();
     notify(this, this.#logger, 'close');
     if (failures.length === 1) throw failures[0];

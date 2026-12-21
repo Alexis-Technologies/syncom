@@ -2751,6 +2751,27 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **An open and a close in their order, their observers contained (code review №12, cluster 3).** A logger that
+  threw was the operation's failure: at `maintenance.leader` it was an unhandled rejection and the live things were
+  never made again, at `storage.slot.held` it failed the open; a logger's level is contained now, as a telemetry
+  writer's method is, and the maintenance's chain ends in a catch. The temporary files a crash left were swept with
+  the directory's whole listing in hand — a chain's directory keeps a file a landed batch for good, and 200 000 of
+  them cost every writer's open 76 MB and 180 ms that `close()` then waited for — and the lock was let go of while the
+  sweep still ran, so it could unlink the next holder's own temporary files: a sweep reads its directory as it lists
+  it (`fsi.sweep(dir, { signal })`, `db.sweep({ signal })`, the wrappers passing the signal on), and a close stops it
+  and lets the lock go only after it, and after the count of the reservations and the sweep of the lock names' counts.
+  A kv key that ends as a temporary file does (`report.tmp~`) was hidden from its namespace's listing and taken away by
+  the next sweep: `isKvKey` refuses it. A mark of a key pair's making that a crash left beside a whole pair stayed, and
+  would let a half lost later be made again in silence: it goes at the next load. A second open of a database this
+  process was still opening judged it half made — `closeDuplicates` failed with a bare TypeError, or closed the
+  first in the middle of its open: it is judged once that open is done (src/registry.js `openingAt`). A pipeline's
+  batch that waited at a plain close was told as `ALX_ERR_PIPELINE_FAILED` (`ALX_ERR_CLOSED`): a pipeline stops with its
+  database now, through its closers, its queue left for the next start. A step of a close that takes five seconds is
+  said while it runs (`close.step.slow`, which step), and a connector that fails to cancel at a close says so
+  (`connector.cancel.failed`). SEC-8, BACK-6, TEL-4, PIPE-4.
+  Budgets raised by measure: the main entry 107.2 (107.150 KB, 376 B of it), `/all` 254.9 (254.878 KB, 389 B),
+  `/pipeline` 5.1 (5.066 KB, 60 B), `/connector` 11.65 (11.606 KB, 31 B), `/signing` 7.5 (7.454 KB, 25 B), `/dump`
+  14.95 (14.918 KB, 24 B), `/layered` 1.8 (1.752 KB, 19 B), `/memory` 6.9 (6.854 KB, 17 B).
 - **Nothing from outside fences the instances of a database several write (code review №12, cluster 2).** A
   `dropDatabase()` of such a database took the engine's lease before it asked whether a slot was held: it refused
   as it should (`ALX_ERR_LOCKED`), but over MongoDB the lease's generation was one up already, and every instance

@@ -447,7 +447,10 @@ class Replication extends Emitter {
     // Canceled as the database closes, AHEAD of its engine (the seam's `closing`): what is in flight ends and the
     // checkpoint is written while there is an engine to write it to — it once heard `close`, told after the engine
     // closed, and saved into nothing. A database handed in without that seam is heard by its event, as before.
-    const cancel = () => this.cancel().catch(NOOP);
+    const cancel = () =>
+      this.cancel().catch((error) =>
+        this.#logger.warn({ event: 'connector.cancel.failed', name: this.#name, err: error }),
+      );
     if (typeof this.#seam.closing === 'function') this.#closing = this.#seam.closing(cancel);
     else {
       this.#db[LISTEN]('close', cancel);
