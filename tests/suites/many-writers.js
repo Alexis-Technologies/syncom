@@ -96,6 +96,32 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     assert.strictEqual(log.entries('syncom').length, relayed, 'nothing of the tail twice');
   });
 
+  it('should hear another instance’s records without reading their chain blocks: a record read cold is checked', async (t) => {
+    const { open, engine } = cluster(t);
+    // The reads of the chain's blocks B makes, counted: a block read and hashed twice a record heard.
+    let blockReads = 0;
+    const counted = {
+      ...engine,
+      open: async (path, options) => {
+        const db = await engine.open(path, options);
+        const get = (ns, key) => {
+          if (ns === 'blockchain') blockReads++;
+          return db.kv.get(ns, key);
+        };
+        return { ...db, kv: { ...db.kv, get } };
+      },
+    };
+    const a = await open();
+    const b = await open({ engine: counted });
+    let last = null;
+    for (let i = 0; i < 200; i++) last = await a.insert({ n: i });
+    await a.flush();
+    await waitUntil(() => b.hasRecord(last));
+    await waitUntil(async () => (await b.get(last))?.n === 199);
+    assert.ok(blockReads <= 4, `${blockReads} block reads for 200 records heard`);
+    assert.strictEqual(await b.validate({ last: 5 }), true, 'what was heard checks');
+  });
+
   it('should count nothing of the catalog several writers keep: each instance’s reading, never saved', async (t) => {
     const { open } = cluster(t);
     const a = await open();

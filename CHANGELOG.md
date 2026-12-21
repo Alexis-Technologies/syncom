@@ -2751,6 +2751,23 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **What a follower heard is read, never taken as read (code review №12, cluster 7).** A follower — or an instance of
+  several writers — that lost its change stream read every record again, and a reading that FAILED was taken as done:
+  `follow.recovered` said, `stats().follow` counted it, and the instance read the old record and missed the new ones
+  for good. `#catchUp` says whether it read whole (`{ isWhole, records }`); one that did not keeps the loss open and
+  is made again after a pause that grows, and the loss is said recovered only of a reading that read every record
+  over a stream still up. A stream that ended a moment after each subscription was asked for again at once at every
+  reading that finished — 162 subscriptions and readings a second: one that ends before it outlived the pause it came
+  after is the same run, asked for again after a pause that grows. A page of what was heard whose read failed was
+  taken out of the set and never read (and a record that did not read was a log line each, 200 for one transaction):
+  it goes back to the set, read again after a pause, said once a page (`follow.failed`, `count`), counted in
+  `stats().follow.failed` — `EntryStore.index` tells such a failure to what hears, which it had logged and passed.
+  Past `HEARD_MAX` sids waiting every record is read only where the catalog holds fewer than that; what is heard while
+  an open runs is bounded the same way. Several writers heard a record with a read and two hashes of its chain block
+  (200 block reads for 200 records): it is read without that check now, kept. New: the `follow` event (`{ state:
+  'lost' | 'recovered', ms, records }`, the owner's decision 11), and `reason` and `slot` on `ALX_ERR_FOLLOW_LOST` and
+  `ALX_ERR_LEASE_LOST`. MANY-22.
+  Budgets raised by measure: the main entry 108.7 (108.676 KB, 671 B of it), `/all` 258.05 (258.026 KB, 624 B).
 - **A pipeline's rebuild reaches the live turns, and a hub saves its cursor once a second (code review №12, cluster
   6).** A pipeline of several writers that rebuilt — no position, or one the topic no longer had — waited for its
   pages to drain before it read the topic again; a rebuild longer than the hub's ring (1 024 entries) and the

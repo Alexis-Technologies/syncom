@@ -778,6 +778,11 @@ expectType<Promise<void>>(lease.release());
 expectType<{ kind: 'kv' | 'native' | 'slot'; mode: 'fail' | 'wait'; expiresAt: number | null; lost: boolean } | null>(
   storage.stats().lock,
 );
+storage.on('follow', (event) => {
+  expectType<'lost' | 'recovered'>(event.state);
+  expectType<number>(event.ms);
+  expectType<number>(event.records);
+});
 storage.on('lease', (event) => {
   expectType<'renewed' | 'late' | 'lost'>(event.state);
   expectType<string>(event.path);

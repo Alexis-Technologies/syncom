@@ -381,7 +381,10 @@ const ENTRIES = [
   // 108.05 with what a slot no instance holds left out of the shared log relayed by the maintenance leader, a
   // pipeline's turn read strictly (code review №12, cluster 6) (108.021 KB measured, 539 B of it). 108.05, raised by
   // measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 108.05 },
+  // 108.7 with what a follower heard is read, never taken as read: the catch-up whole or made again, the storm
+  // bounded, the follow event (code review №12, cluster 7) (108.676 KB measured, 671 B of it). 108.7, raised by
+  // measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 108.7 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -1193,7 +1196,10 @@ const ENTRIES = [
   // measure.
   // 257.45 with a pipeline's rebuild reads the topic on, a hub saves its cursor once a second, a turn carries its
   // stamp (code review №12, cluster 6) (257.417 KB measured, 79 B of it). 257.45, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 257.45 },
+  // 258.05 with what a follower heard is read, never taken as read: the catch-up whole or made again, the storm
+  // bounded, the follow event (code review №12, cluster 7) (258.026 KB measured, 624 B of it). 258.05, raised by
+  // measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 258.05 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).

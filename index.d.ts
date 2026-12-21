@@ -2842,6 +2842,13 @@ export interface StorageEvents {
    */
   lease: (event: { state: 'renewed' | 'late' | 'lost'; path: string; name: string }) => void;
   /**
+   * A follower, or an instance of several writers, and the change stream it hears the others through: the stream lost
+   * (`lost`, with the `error` event `ALX_ERR_FOLLOW_LOST`), and every record read again behind it once a reading
+   * finished WHOLE over a stream still up (`recovered`: `ms` the loss lasted, `records` the reading read). A reading
+   * that failed ends no loss: it is made again after a pause.
+   */
+  follow: (event: { state: 'lost' | 'recovered'; ms: number; records: number }) => void;
+  /**
    * A peer's op refused by the field-kind rule (`ALX_ERR_OP_REFUSED`,
    * `rejected`), skipped because the record would not pass its entity's
    * validator (`ALX_ERR_OP_INVALID`, `entity`, `issues`), refused for a stamp
@@ -2882,9 +2889,9 @@ export interface StorageEvents {
       /** Records logged but not written — held in memory until they land (see Health). */
       | (SyncomError & { code: 'ALX_ERR_UNPERSISTED'; sids: string[]; quota?: true })
       /** The lease (the lock key's, a slot's, the engine's) went to another instance: read-only from here on. */
-      | (SyncomError & { code: 'ALX_ERR_LEASE_LOST'; path: string; cause?: unknown })
+      | (SyncomError & { code: 'ALX_ERR_LEASE_LOST'; path: string; reason: string | null; slot: string | null; cause?: unknown })
       /** The change stream of a follower, or of an instance of several writers, ended: subscribed again, every record read again. */
-      | (SyncomError & { code: 'ALX_ERR_FOLLOW_LOST'; path: string; cause?: unknown }),
+      | (SyncomError & { code: 'ALX_ERR_FOLLOW_LOST'; path: string; reason: string | null; slot: string | null; cause?: unknown }),
   ) => void;
   /** A peer's batch is durable. */
   apply: (batch: ApplyBatchContext) => void;

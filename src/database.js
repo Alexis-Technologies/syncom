@@ -174,6 +174,13 @@ const NAMES_SWEEP_EVERY = 24 * 60 * 60 * 1000;
 // against the chain and without the entry kept — a read of the record verifies it, as any cold read. One writer's
 // rebuild (no catalog to read back: the rare path) checks every record still, and leaves out one that fails.
 const BARE = Object.freeze({ verify: false });
+// What hearing another instance's writes asks of it: a record that does not read rejects (`#reread` counts it), the
+// row alone or the record checked.
+const BARE_THROWN = Object.freeze({ verify: false, isThrown: true });
+const THROWN = Object.freeze({ isThrown: true });
+// A record another instance wrote, heard (several writers): read without its check against the chain — a block read
+// and hashed twice a record heard was most of a hearing — and kept, as any read keeps it: verified when read cold.
+const UNCHECKED_THROWN = Object.freeze({ verify: false, isThrown: true, keep: true });
 // The head of a catalog store whose rows several writers land with their records: no index key of any build, so one
 // writer that opens over it rebuilds (its catalog is one as of a log position, which these rows are not).
 const SHARED_ROWS = '~rows';
@@ -352,7 +359,24 @@ class Database extends Emitter {
   #namesSweep = { timer: null, running: null };
   // A change stream lost and not made good yet: since when (null: none), how often it ended (`count`), the tries
   // to subscribe again, the timer of the next, and whether a reading of every record is queued or running.
-  #lost = { since: null, count: 0, tries: 0, timer: null, isReading: false };
+  // A loss of the change stream: since when, how many, the run of tries and the pause of the last (`pause`), when the
+  // stream asked for last came up (`upSince`), the timer of the next ask, whether a reading is queued — and the run of
+  // readings that did not finish, with the timer of the next one.
+  #lost = {
+    since: null,
+    count: 0,
+    tries: 0,
+    pause: FOLLOW_BACKOFF,
+    upSince: null,
+    timer: null,
+    isReading: false,
+    reads: 0,
+    readTimer: null,
+  };
+  // What was heard and could not be read: a pause that grows before the set is read again, and whether every record
+  // must be read again (the set let go of past its bound, a reading of them all that did not finish).
+  #hearRetries = 0;
+  #isOverflowing = false;
   #options;
   #nodeId = null;
   #clock = new Clock();
@@ -1309,6 +1333,11 @@ class Database extends Emitter {
       const early = this.#heardEarly;
       this.#heardEarly = [];
       for (let i = 0; i < early.length; i++) this.#hearChange(early[i]);
+      // Heard past what the open keeps: every record read once now.
+      if (this.#isOverflowing && !this.#isRereading) {
+        this.#isRereading = true;
+        this.#heard = this.#heard.then(() => this.#rereadWaiting());
+      }
     }
     // What the observable gauges sample, when a meter was given.
     this.#otel.gauges(() => ({
@@ -1680,7 +1709,13 @@ class Database extends Emitter {
       this,
       this.#logger,
       'error',
-      new SyncomError(message, { code: 'ALX_ERR_LEASE_LOST', path: this.#path, cause }),
+      new SyncomError(message, {
+        code: 'ALX_ERR_LEASE_LOST',
+        path: this.#path,
+        reason: cause?.reason ?? null,
+        slot: this.#slot,
+        cause,
+      }),
     );
     notify(this, this.#logger, 'lease', { state: 'lost', path: this.#path, name: this.#name });
   }
@@ -1712,6 +1747,7 @@ class Database extends Emitter {
   // The engine's change stream, subscribed: what it brings goes to #hearChange.
   #subscribeChanges() {
     this.#unhear = this.#db.changes.subscribe((message) => this.#hearChange(message));
+    this.#lost.upSince = Date.now();
   }
 
   // A record another instance wrote, heard through the engine's change
@@ -1720,7 +1756,12 @@ class Database extends Emitter {
   // stream's end (`{ error }`) is a loss: subscribed again, read again whole.
   #hearChange(message) {
     if (this.#isClosed || message === null || typeof message !== 'object') return;
-    if (!this.#isHearing) return void this.#heardEarly.push(message);
+    if (!this.#isHearing) {
+      // Heard while the open runs: kept as messages, a bounded few — past them, every record is read after the open.
+      if (this.#heardEarly.length < HEARD_MAX) this.#heardEarly.push(message);
+      else this.#isOverflowing = true;
+      return;
+    }
     if (message.error !== undefined) return void this.#followLost(message.error);
     if (!Array.isArray(message.records)) return;
     const sids = message.records;
@@ -1739,12 +1780,17 @@ class Database extends Emitter {
   // The records heard and not read yet, a page a read of the engine: a change stream tells of one document a
   // message (MongoDB's), so a transaction of a thousand records was a thousand reads, one after another, on every
   // instance that heard it — two pages now. Past HEARD_MAX waiting the set is let go of for a read of every record.
+  // A page that did not read is put back and read again after a pause that grows: taken out of the set before its
+  // read, it was never read at all. The bound is the larger of HEARD_MAX and the records this instance knows: a
+  // reading of every record costs more than a set that size.
   async #rereadWaiting() {
     const waiting = this.#heardSids;
-    while (waiting.size > 0 && !this.#isClosed) {
-      if (waiting.size > HEARD_MAX) {
+    while ((waiting.size > 0 || this.#isOverflowing) && !this.#isClosed) {
+      if (this.#isOverflowing || waiting.size > Math.max(HEARD_MAX, this.#catalog.size)) {
         waiting.clear();
-        await this.#catchUp();
+        this.#isOverflowing = true;
+        if (!(await this.#catchUp()).isWhole) return void this.#rereadLater();
+        this.#isOverflowing = false;
         continue;
       }
       const sids = [];
@@ -1753,10 +1799,31 @@ class Database extends Emitter {
         if (sids.length >= HEARD_PAGE) break;
       }
       for (let i = 0; i < sids.length; i++) waiting.delete(sids[i]);
-      await this.#rereadHeard(sids);
+      const unread = await this.#rereadHeard(sids);
       if (this.#otel.enabled) this.#otel.recordFollow(sids.length);
+      if (unread.length > 0) {
+        for (let i = 0; i < unread.length; i++) waiting.add(unread[i]);
+        return void this.#rereadLater();
+      }
+      this.#hearRetries = 0;
     }
     this.#isRereading = false;
+  }
+
+  // What was heard and did not read, read again after FOLLOW_BACKOFF doubled at every try, jittered, on the timer
+  // `close()` clears.
+  #rereadLater() {
+    if (this.#isClosed) return;
+    const ceiling = Math.min(MAX_FOLLOW_BACKOFF, FOLLOW_BACKOFF * 2 ** Math.min(this.#hearRetries, 16));
+    this.#hearRetries++;
+    this.#hearTimer = setTimeout(
+      () => {
+        this.#hearTimer = null;
+        this.#heard = this.#heard.then(() => this.#rereadWaiting());
+      },
+      ceiling * (0.75 + Math.random() / 2),
+    );
+    this.#hearTimer.unref?.();
   }
 
   // Several writers, a write that met another instance's: the records it named and the holders of the values it
@@ -1798,7 +1865,7 @@ class Database extends Emitter {
         if (this.#isClosed) break;
         const sid = sids[i];
         const isRead =
-          this.#entries.landedSince(sid, mark) || (await this.#reread(sid, found.get(sid) ?? null, false, isThrown));
+          this.#entries.landedSince(sid, mark) || (await this.#reread(sid, found.get(sid) ?? null, { isThrown }));
         if (isRead) read.add(sid);
       }
       return read;
@@ -1808,31 +1875,48 @@ class Database extends Emitter {
   }
 
   // The records heard, read in one call; one by one where the engine cannot (a record gone reads as null). A record
-  // this instance landed since the read began is left as it is: what the read has of it is older.
+  // this instance landed since the read began is left as it is: what the read has of it is older. Answers the sids
+  // that did not read — said once a page (`follow.failed`, how many: a line a record was 200 of one transaction).
+  // Several writers read a record heard without its check against the chain (`isUnchecked`): its block was read and
+  // hashed twice a record heard; the record is verified when it is read cold.
   async #rereadHeard(sids) {
     const mark = this.#entries.readMark();
+    const unread = [];
+    let cause = null;
     try {
       let found = null;
       try {
         found = await this.#db.records.getMany(sids);
       } catch (error) {
-        this.#logger.warn({ event: 'follow.failed', sid: null, err: error });
+        cause = error;
       }
+      const how = { isUnchecked: this.#isMany, isQuiet: true };
       for (let i = 0; i < sids.length; i++) {
-        if (this.#isClosed) return;
+        if (this.#isClosed) return unread;
         if (this.#entries.landedSince(sids[i], mark)) continue;
-        await this.#reread(sids[i], found === null ? undefined : (found.get(sids[i]) ?? null));
+        const stored = found === null ? undefined : (found.get(sids[i]) ?? null);
+        if (!(await this.#reread(sids[i], stored, how))) unread.push(sids[i]);
       }
     } finally {
       this.#entries.readDone();
     }
+    if (unread.length > 0 || cause !== null) {
+      this.#logger.warn({ event: 'follow.failed', path: this.#path, count: unread.length, err: cause });
+    }
+    return unread;
   }
 
   // One record as the engine holds it now: the cache dropped, the row made
   // again (a record gone loses it), a live Document refreshed. Whether it is as the engine holds it here now: false
   // where the reading failed.
-  // `isThrown`: a record that does not read rejects, its own failure (a page read strictly for a pipeline).
-  async #reread(sid, stored = undefined, isBare = false, isThrown = false) {
+  // `isThrown`: a record that does not read rejects, its own failure (a page read strictly for a pipeline); `isQuiet`:
+  // its failure is counted and its caller says it, once for the page; `isBare`: the row alone where nobody holds a
+  // Document of it (several writers). Answers whether it read.
+  async #reread(
+    sid,
+    stored = undefined,
+    { isBare = false, isThrown = false, isQuiet = false, isUnchecked = false } = {},
+  ) {
     // An entry held — logged here and not landed, kept for the next open's replay — is the only copy of what its
     // batch made: never dropped for what another instance wrote since.
     if (this.#entries.held(sid)) return true;
@@ -1841,17 +1925,17 @@ class Database extends Emitter {
       // Several writers, every record read again (a catch-up): one no Document is held of needs its row alone —
       // verified when it is read.
       if (isBare && stored !== undefined && stored !== null && this.#live(sid) === undefined) {
-        await this.#entries.index(sid, stored, BARE);
+        await this.#entries.index(sid, stored, BARE_THROWN);
         return true;
       }
-      await this.#entries.index(sid, stored);
+      await this.#entries.index(sid, stored, isUnchecked ? UNCHECKED_THROWN : THROWN);
       const entry = this.#entries.peek(sid) ?? null;
       const isLiveRecord = entry !== null && isAlive(entry);
       this.#emitUpdate(sid, isLiveRecord ? entry.data : null, isLiveRecord ? { ...entry.data } : {}, null, entry);
       return true;
     } catch (error) {
       this.#followStats.failed++;
-      this.#logger.warn({ event: 'follow.failed', sid, err: error });
+      if (!isQuiet) this.#logger.warn({ event: 'follow.failed', path: this.#path, sid, err: error });
       if (isThrown) throw error;
       return false;
     }
@@ -1874,16 +1958,21 @@ class Database extends Emitter {
     const lost = this.#lost;
     lost.count++;
     this.#followStats.lost++;
+    // A stream that ended before it outlived the pause it came after is the same run of losses: asked for again after
+    // a pause that grows. Asked again at once at every reading that finished, a stream that failed a moment after
+    // each subscription was subscribed 178 times a second.
+    const isEarly = lost.count > 1 && lost.upSince !== null && Date.now() - lost.upSince < lost.pause;
+    if (!isEarly) lost.tries = 0;
+    lost.upSince = null;
     if (lost.since !== null) return void this.#followLater();
     lost.since = Date.now();
     this.#logger.warn({ event: 'follow.lost', path: this.#path, err: cause });
     const message = `Database ${this.#where()} lost the writer's change stream: every record is read again`;
-    notify(
-      this,
-      this.#logger,
-      'error',
-      new SyncomError(message, { code: 'ALX_ERR_FOLLOW_LOST', path: this.#path, cause }),
-    );
+    // What the cause said of itself, on the error the application hears (the stream's end names no reason of its own).
+    const fields = { code: 'ALX_ERR_FOLLOW_LOST', path: this.#path, reason: cause?.reason ?? null, slot: this.#slot };
+    notify(this, this.#logger, 'error', new SyncomError(message, { ...fields, cause }));
+    notify(this, this.#logger, 'follow', { state: 'lost', ms: 0, records: 0 });
+    if (isEarly) return void this.#followLater();
     this.#followAgain();
   }
 
@@ -1908,6 +1997,7 @@ class Database extends Emitter {
     if (lost.timer !== null) return;
     const ceiling = Math.min(MAX_FOLLOW_BACKOFF, FOLLOW_BACKOFF * 2 ** Math.min(lost.tries, 16));
     lost.tries++;
+    lost.pause = ceiling;
     lost.timer = setTimeout(
       () => {
         lost.timer = null;
@@ -1929,28 +2019,55 @@ class Database extends Emitter {
     this.#heard = this.#heard.then(() => this.#readAll(at));
   }
 
-  // The reading itself, `at` the losses counted when it was queued.
+  // The reading itself, `at` the losses counted when it was queued. One that did not finish ends no loss: read again
+  // after a pause (`#readLater`) — said recovered, it left the follower reading what it read before for good.
   async #readAll(at) {
     const lost = this.#lost;
-    await this.#catchUp();
+    const { isWhole, records } = await this.#catchUp();
     lost.isReading = false;
-    if (this.#isClosed || this.#unhear === null) return;
+    if (this.#isClosed) return;
+    if (!isWhole) return void this.#readLater();
+    lost.reads = 0;
+    if (this.#unhear === null) return;
     if (lost.count !== at) return void this.#readAllAgain();
     const ms = Date.now() - lost.since;
     lost.since = null;
-    lost.tries = 0;
     this.#followStats.recovered++;
-    this.#logger.info({ event: 'follow.recovered', path: this.#path, ms });
+    this.#logger.info({ event: 'follow.recovered', path: this.#path, ms, records });
+    notify(this, this.#logger, 'follow', { state: 'recovered', ms, records });
+  }
+
+  // A reading of every record that did not finish, queued again after FOLLOW_BACKOFF doubled at every try, jittered,
+  // on the timer `close()` clears.
+  #readLater() {
+    const lost = this.#lost;
+    if (lost.readTimer !== null || this.#isClosed) return;
+    const ceiling = Math.min(MAX_FOLLOW_BACKOFF, FOLLOW_BACKOFF * 2 ** Math.min(lost.reads, 16));
+    lost.reads++;
+    lost.readTimer = setTimeout(
+      () => {
+        lost.readTimer = null;
+        this.#readAllAgain();
+      },
+      ceiling * (0.75 + Math.random() / 2),
+    );
+    lost.readTimer.unref?.();
   }
 
   // Every record read again, a page of sids at a time — the loop a catalog
-  // rebuild runs — and the row of every record gone meanwhile taken.
+  // rebuild runs — and the row of every record gone meanwhile taken. Answers
+  // `{ isWhole, records }`: whether every record read (a failed page or a
+  // record that did not read is no catch-up: said once, and read again), and
+  // how many it read.
   async #catchUp() {
     const page = 500;
     const seen = new Set();
+    const how = { isBare: this.#isMany, isQuiet: true };
     let after = null;
+    let unread = 0;
+    let records = 0;
     for (;;) {
-      if (this.#isClosed) return;
+      if (this.#isClosed) return { isWhole: false, records };
       let sids = null;
       let found = null;
       const mark = this.#entries.readMark();
@@ -1959,12 +2076,14 @@ class Database extends Emitter {
           sids = await this.#db.records.sids({ after, limit: page });
           found = await this.#db.records.getMany(sids);
         } catch (error) {
-          return void this.#logger.warn({ event: 'follow.failed', sid: null, err: error });
+          this.#logger.warn({ event: 'follow.failed', path: this.#path, count: null, err: error });
+          return { isWhole: false, records };
         }
         for (let i = 0; i < sids.length; i++) {
           seen.add(sids[i]);
           if (this.#entries.landedSince(sids[i], mark)) continue;
-          await this.#reread(sids[i], found.get(sids[i]) ?? null, this.#isMany);
+          if (await this.#reread(sids[i], found.get(sids[i]) ?? null, how)) records++;
+          else unread++;
         }
       } finally {
         this.#entries.readDone();
@@ -1978,8 +2097,23 @@ class Database extends Emitter {
     for (let i = 0; i < held.length; i++) {
       if (!seen.has(held[i])) gone.push(held[i]);
     }
-    for (let i = 0; i < gone.length; i++) await this.#reread(gone[i]);
+    for (let i = 0; i < gone.length; i++) {
+      if (!(await this.#reread(gone[i], undefined, how))) unread++;
+    }
+    if (unread > 0) {
+      this.#logger.warn({ event: 'follow.failed', path: this.#path, count: unread, err: null });
+      return { isWhole: false, records };
+    }
     this.#followStats.caughtUp++;
+    return { isWhole: true, records };
+  }
+
+  // Every record read again, or a rejection where one did not read: a pipeline's rebuild hands over what it read.
+  async #catchUpStrictly() {
+    const { isWhole } = await this.#catchUp();
+    if (isWhole || this.#isClosed) return;
+    const message = `Database ${this.#where()} could not read every record again`;
+    throw new SyncomError(message, { code: 'ALX_ERR_FOLLOW_LOST', path: this.#path, reason: 'read', slot: this.#slot });
   }
 
   // The Record the application holds for `sid`, if it still does.
@@ -2394,7 +2528,9 @@ class Database extends Emitter {
       // A page of sids (a pipeline's turn) is read STRICTLY: a record not read rejects, and the turn is read again —
       // taken as read, it was handed over without the record and its position passed (review №12, R-4).
       refresh: (sids) => {
-        const run = this.#heard.then(() => (sids === null ? this.#catchUp() : this.#rereadStrictly(sids, true)));
+        const run = this.#heard.then(() =>
+          sids === null ? this.#catchUpStrictly() : this.#rereadStrictly(sids, true),
+        );
         this.#heard = run.catch(NOOP);
         return run;
       },
@@ -4490,6 +4626,8 @@ class Database extends Emitter {
     // What was heard and not read yet is nobody's to read now, and no stream is asked for again.
     if (this.#hearTimer !== null) clearTimeout(this.#hearTimer);
     this.#hearTimer = null;
+    if (this.#lost.readTimer !== null) clearTimeout(this.#lost.readTimer);
+    this.#lost.readTimer = null;
     if (this.#lost.timer !== null) clearTimeout(this.#lost.timer);
     this.#lost.timer = null;
     if (this.#relanding.timer !== null) clearTimeout(this.#relanding.timer);

@@ -22,6 +22,7 @@ const { createFakeMongo } = require('./utils/fake-mongo.js');
 const { readOnlyDb } = require('../src/readonly.js');
 const { hasStreams } = require('../src/blobs/stream.js');
 const { DB } = require('../src/symbols.js');
+const { waitUntil } = require('./utils/mesh.js');
 const { bytesOf, pattern } = require('./suites/blobs.js');
 
 const settle = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -272,6 +273,129 @@ describe('a read-only database', () => {
     assert.strictEqual(errors.length, 1);
     await follower.close();
     await writer.close();
+  });
+});
+
+describe('a follower that hears another instance: what it heard is read, never taken as read', () => {
+  // The follower's engine: its change stream muted and ended at will, its reads failing while a count runs down.
+  const flaky = (inner) => {
+    // `endAfter`: every subscription ends that many ms after it is made, once.
+    const state = { listener: null, muted: false, failing: 0, subscriptions: 0, endAfter: null };
+    const away = () => {
+      state.failing--;
+      return Promise.reject(new Error('ECONNRESET: the medium failed a read'));
+    };
+    const engine = {
+      ...inner,
+      open: async (path, options) => {
+        const db = await inner.open(path, options);
+        const records = {
+          ...db.records,
+          sids: (...args) => (state.failing > 0 ? away() : db.records.sids(...args)),
+          getMany: (...args) => (state.failing > 0 ? away() : db.records.getMany(...args)),
+          get: (...args) => (state.failing > 0 ? away() : db.records.get(...args)),
+        };
+        const changes = {
+          subscribe: (fn) => {
+            state.subscriptions++;
+            state.listener = fn;
+            let isOn = true;
+            const off = db.changes.subscribe((message) => (state.muted || !isOn ? undefined : fn(message)));
+            if (state.endAfter !== null) {
+              setTimeout(() => isOn && fn({ error: new Error('ended again') }), state.endAfter);
+            }
+            return () => {
+              isOn = false;
+              off();
+            };
+          },
+        };
+        return { ...db, records, changes };
+      },
+    };
+    return { engine, state };
+  };
+  const logged = () => {
+    const records = [];
+    const keep = (record) => void records.push(record);
+    return { records, logger: { debug() {}, info: keep, warn: keep, error: keep } };
+  };
+
+  it('should keep a loss open while its reading fails, read again after a pause, and say recovered once it read whole', async (t) => {
+    const inner = memoryEngine();
+    const writer = await createDatabase({ engine: inner, path: 'p', logger: false, defer: 0 });
+    t.after(() => writer.close());
+    const sid = await writer.insert({ title: 'v1' });
+    const { engine, state } = flaky(inner);
+    const { records, logger } = logged();
+    const follower = await createDatabase({ engine, path: 'p', readOnly: true, logger, defer: 0 });
+    t.after(() => follower.close());
+    const told = [];
+    follower.on('error', () => {});
+    follower.on('follow', (info) => told.push(info));
+    // The stream goes down: what the writer lands now is not heard; it ends, and the reading of every record fails.
+    state.muted = true;
+    await writer.update(sid, { title: 'v2' });
+    const second = await writer.insert({ title: 'new while down' });
+    state.failing = 1;
+    state.muted = false;
+    state.listener({ error: new Error('the stream ended') });
+    await waitUntil(() => records.some((record) => record.event === 'follow.failed'));
+    assert.strictEqual(follower.stats().follow.recovered, 0, 'a reading that failed is no recovery');
+    assert.deepStrictEqual(
+      told.map((info) => info.state),
+      ['lost'],
+    );
+    // Read again after its pause: whole now.
+    await waitUntil(() => follower.stats().follow.recovered === 1, { timeout: 5000 });
+    assert.strictEqual((await follower.get(sid)).title, 'v2');
+    assert.strictEqual(follower.hasRecord(second), true);
+    assert.deepStrictEqual(
+      told.map((info) => info.state),
+      ['lost', 'recovered'],
+    );
+    assert.strictEqual(typeof told[1].ms, 'number');
+    assert.ok(told[1].records >= 2, 'how many it read');
+  });
+
+  it('should ask a stream that fails at once again after a pause that grows, not hundreds of times a second', async (t) => {
+    const inner = memoryEngine();
+    const writer = await createDatabase({ engine: inner, path: 'p', logger: false, defer: 0 });
+    t.after(() => writer.close());
+    await writer.insert({ title: 'v1' });
+    const { engine, state } = flaky(inner);
+    const follower = await createDatabase({ engine, path: 'p', readOnly: true, logger: false, defer: 0 });
+    t.after(() => follower.close());
+    follower.on('error', () => {});
+    // Every subscription ends a moment after it is made.
+    state.endAfter = 5;
+    const before = state.subscriptions;
+    state.listener({ error: new Error('the stream ended') });
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    state.endAfter = null;
+    // Asked again at once at every reading that finished, it was 178 subscriptions in a second.
+    assert.ok(state.subscriptions - before < 15, `${state.subscriptions - before} subscriptions in a second`);
+  });
+
+  it('should read again a page of what it heard that did not read, said once, never dropped', async (t) => {
+    const inner = memoryEngine();
+    const writer = await createDatabase({ engine: inner, path: 'p', logger: false, defer: 0 });
+    t.after(() => writer.close());
+    const { engine, state } = flaky(inner);
+    const { records, logger } = logged();
+    const follower = await createDatabase({ engine, path: 'p', readOnly: true, logger, defer: 0 });
+    t.after(() => follower.close());
+    // A transaction of 200 records lands while the follower's reads fail: one line for the page, then read again.
+    state.failing = 201;
+    const sids = await writer.transact(async (tx) => {
+      const made = [];
+      for (let i = 0; i < 200; i++) made.push(await tx.insert({ n: i }));
+      return made;
+    });
+    await waitUntil(() => sids.every((sid) => follower.hasRecord(sid)), { timeout: 5000 });
+    const failed = records.filter((record) => record.event === 'follow.failed');
+    assert.ok(failed.length >= 1 && failed.length <= 3, `${failed.length} lines for one page`);
+    assert.ok(follower.stats().follow.failed >= 1);
   });
 });
 

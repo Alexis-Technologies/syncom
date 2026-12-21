@@ -886,12 +886,17 @@ class EntryStore {
   // open, a record read for its row alone, and the check — a block read and
   // two hashes a record — was most of that open; the record is verified when
   // it is read, as any cold read.
-  async index(sid, stored = undefined, { verify = true } = {}) {
+  // `isThrown`: a record that does not read rejects, for its caller to count — what hears another instance's writes
+  // (src/database.js `#reread`): skipped and logged, it read as done, and the follower read the old record for good.
+  // `keep`: a record read without its check (`verify: false`) kept in the cache all the same, as a load keeps it.
+  async index(sid, stored = undefined, { verify = true, isThrown = false, keep = false } = {}) {
     let entry = null;
     try {
       const isBare = !verify && stored !== undefined && stored !== null;
       entry = isBare ? await this.#fromStored(sid, stored, false) : await this.load(sid, stored);
+      if (isBare && keep) this.remember(sid, entry);
     } catch (error) {
+      if (isThrown) throw error;
       return void this.#logger.warn({ event: 'catalog.skipped', sid, err: error });
     }
     this.#catalog.put(sid, await this.row(sid, entry));
