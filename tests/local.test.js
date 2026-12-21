@@ -11,8 +11,7 @@ const { memory } = require('../src/memory/memory.js');
 const { toStore } = require('../src/store/store.js');
 const { createMesh, settle } = require('./utils/mesh.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
-
-const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+const { turn } = require('./utils/clock.js');
 
 describe('local documents', () => {
   it('should never make a local document an op: not in the log, the catalog, a snapshot, or at a peer', async (t2) => {
@@ -55,12 +54,12 @@ describe('local documents', () => {
     const store = toStore(a.local, 'layout');
     const snapshots = [];
     const unsubscribe = store.subscribe((value) => snapshots.push(value));
-    await tick();
+    await turn(5);
     await a.local.set('draft', 'again');
     await a.local.set('layout', { panel: 100 });
     await a.local.delete('draft');
     await a.local.delete('nope');
-    await tick();
+    await turn(5);
     assert.deepStrictEqual(seen, ['again', null]);
     assert.deepStrictEqual(snapshots, [undefined, { panel: 320 }, { panel: 100 }]);
     stop();

@@ -25,7 +25,7 @@ or `modify()` is not told apart there and would wait for the queue it holds — 
 factory carries `createStorage.browser === true`, never runs it blind. The browser half hashes through Web Crypto,
 a turn of the event loop per digest — a record read cold is verified against its chain block that way — so a live
 query there delivers in turns of the loop where Node's delivers in microtasks: a test waits for the delivery it
-means (`waitUntil`), never for a time (`tick()`), which a loaded machine outruns (it did, 2026-12-12: one full run in
+means (`waitUntil`), never for a time (`turn(ms)`), which a loaded machine outruns (it did, 2026-12-12: one full run in
 three). Cross-platform behaviour goes in `tests/suites/`
 and is run against both halves (`schema`, `catalog`, `query`, `search`, `purge`,
 `hooks`, `fsi`, `sync-engine`, `signatures`, `signing`, each with a `*.test.js`
@@ -46,9 +46,12 @@ step), the recipes of `docs/guide/replication-websocket.md` and `docs/guide/repl
 each skipped when its subpath is absent — plus syncom over a fake WebRTC data channel
 (`tests/utils/fake-channel.js`) attached to an `RpcServer` and to a
 `PeerHost`, and skips when `@alexify/wrpc` (3.x) is not installed. Two things bite there: two nodes'
-clocks are independent, so "later" needs a `tick()` between writes on
-different nodes; and `settle()` ignores `@~` vector keys, because the streams
-of a joined state never reach the node it came from.
+clocks are independent, so a write is "later" than another node's only once the wall clock is past every stamp
+either holds — `later(...nodes)` of `tests/utils/clock.js` between them, never a timer: a node's clock runs ahead of
+the wall after a few writes in one millisecond, and a 3 ms `tick()` left a tie the origins decided, one run in two
+(review №12; `tests/package/test-hygiene.test.js` refuses a `tick` or `later` of `setTimeout`, and a `skip` that is a
+bare comparison with no reason); `turn(ms)` there lets the event loop run, under a name that orders nothing; and
+`settle()` ignores `@~` vector keys, because the streams of a joined state never reach the node it came from.
 
 The S3 blobs store runs over the AWS SDK in memory (`tests/utils/fake-aws-sdk.js`: the command classes, the outputs
 and the errors in the SDK's shapes — a ranged GetObject's 206 and `ContentRange`, `InvalidRange`, a multipart upload

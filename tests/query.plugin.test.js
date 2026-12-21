@@ -10,8 +10,7 @@ const core = require('../index.js');
 const { memory } = require('../src/memory/memory.js');
 const { query } = require('../src/query/query.js');
 const { schema } = require('../src/schema/schema.js');
-
-const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
+const { turn } = require('./utils/clock.js');
 
 describe('query as a plugin', () => {
   it('should make select() and count() PLUGIN_MISSING without the plugin; the catalog still indexes', async (t2) => {
@@ -70,9 +69,9 @@ describe('query as a plugin', () => {
     assert.strictEqual(await storage.Post.count({ n: { $lte: 2 } }), 2);
     const seen = [];
     const stop = storage.Post.select({ n: { $gte: 5 } }).watch((matched) => seen.push(matched.length));
-    await tick();
+    await turn(10);
     await storage.Post.insert({ n: 6 });
-    await tick();
+    await turn(10);
     stop();
     assert.deepStrictEqual(seen, [1, 2]);
   });

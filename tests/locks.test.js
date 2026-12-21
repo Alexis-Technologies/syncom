@@ -30,6 +30,7 @@ const { createFakeMongo } = require('./utils/fake-mongo.js');
 const { createFakeLocks } = require('./utils/fake-locks.js');
 const { createLeaderPort } = require('./utils/fake-port.js');
 const { waitUntil } = require('./utils/mesh.js');
+const { turn } = require('./utils/clock.js');
 const { serviceSkip } = require('./utils/services.js');
 const { runLockTests } = require('./suites/locks.js');
 
@@ -254,7 +255,7 @@ describe('Named locks', () => {
       // Nothing asks a named lock before its holder's work goes on: told lost while the lock is still its own.
       const { code, reason, cause } = lost.job[0];
       assert.deepStrictEqual([code, reason, cause.code], ['ALX_ERR_LOCK_LOST', 'late', 'EIO']);
-      await new Promise((resolve) => setTimeout(resolve, 80));
+      await turn(80);
       assert.deepStrictEqual(lost.slot, [], 'the medium asks a slot’s holder at every write: late, never lost');
       isDown = false;
       await waitUntil(() => held.lock.expiresAt > Date.now(), { timeout: 2000 });
@@ -387,7 +388,7 @@ describe('Named locks', () => {
       // A follower writes nothing: what it finds stays for the writer.
       await raw.kv.put('locks', 'left~gen', old());
       const follower = await createDatabase({ engine, path: 'led', logger: false, readOnly: true });
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      await turn(30);
       await follower.close();
       assert.notStrictEqual(await raw.kv.get('locks', 'left~gen'), null, 'never a follower’s sweep');
       await one.close();
@@ -402,7 +403,7 @@ describe('Named locks', () => {
       await root.kv.put('locks', 'left~gen', old());
       const instance = await createDatabase(fleet);
       t.after(() => instance.close().catch(() => {}));
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await turn(50);
       assert.notStrictEqual(await root.kv.get('locks', 'left~gen'), null, 'nobody leads yet: nothing swept');
       const stop = instance.maintenance.live(() => () => {});
       await waitUntil(() => instance.maintenance.isLeader());
@@ -492,10 +493,15 @@ describe('Named locks', () => {
         tickets[0],
       );
       // While the name is held: the head asks for the lock every poll, the k-th in line looks every k polls.
-      const before = { ...calls };
+      const before = { ...calls, at: Date.now() };
       await pause(300);
+      // A rate over the time that really went by: a loaded machine stretches the pause and the polls with it.
+      const spent = Date.now() - before.at;
       const asked = calls.get - before.get + (calls.list - before.list);
-      assert.ok(asked < 330, `${asked} reads by ten waiters in 300 ms (each one polling: 600)`);
+      assert.ok(
+        asked < 330 * (spent / 300),
+        `${asked} reads by ten waiters in ${spent} ms (each one polling: 600 / 300 ms)`,
+      );
       await holder.release();
       const tokens = await Promise.all(waiting);
       assert.deepStrictEqual(order, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], 'first come, first served');
@@ -610,9 +616,14 @@ describe('Named locks', () => {
         calls.count++;
         return count(...args);
       };
+      const from = Date.now();
       await pause(300);
-      assert.ok(calls.take <= 45, `${calls.take} takes in 300 ms: the head's alone (six polling: 180)`);
-      assert.ok(calls.count <= 75, `${calls.count} looks at the line by the five behind it`);
+      const scale = (Date.now() - from) / 300;
+      assert.ok(
+        calls.take <= 45 * scale,
+        `${calls.take} takes in ${Date.now() - from} ms: the head's alone (six polling: 180 / 300 ms)`,
+      );
+      assert.ok(calls.count <= 75 * scale, `${calls.count} looks at the line by the five behind it`);
       // A newcomer that will not wait passes nobody, though the name is free this moment.
       waits.countDocuments = count;
       mutexes.findOneAndUpdate = take;
@@ -659,15 +670,20 @@ describe('Named locks', () => {
       const leader = await ask('@maintenance', { mode: 'fail' });
       const waiting = ask('@maintenance', { mode: 'wait', timeout: Infinity, isPatient: true });
       await waitUntil(async () => (await raw.kv.list('waits')).length === 1);
-      const before = calls.get + calls.list;
+      const before = { reads: calls.get + calls.list, at: Date.now() };
       await pause(600);
-      const reads = calls.get + calls.list - before;
+      const spent = Date.now() - before.at;
+      const reads = calls.get + calls.list - before.reads;
       // 10, 20, 40, 80, 160, then 200 ms apart (twenty polls): a handful of looks, where every poll was sixty.
-      assert.ok(reads <= 30, `${reads} reads in 600 ms by one patient waiter (a poll each: 120)`);
-      const released = Date.now();
+      assert.ok(reads <= 30 * (spent / 600), `${reads} reads in ${spent} ms by one patient waiter (a poll each: 120)`);
+      const released = calls.get + calls.list;
       await leader.release();
       const next = await waiting;
-      assert.ok(Date.now() - released < 20 * 10 * 1.25 + 150, `taken ${Date.now() - released} ms after the release`);
+      // Taken at its first ask after the release (or the one in flight): a few reads, whatever the time between.
+      assert.ok(
+        calls.get + calls.list - released <= 10,
+        `taken ${calls.get + calls.list - released} reads after the release`,
+      );
       await next.release();
       // Over MongoDB: one statement an ask, as far apart.
       const client = createFakeMongo();
@@ -685,8 +701,10 @@ describe('Named locks', () => {
         takes++;
         return take(...args);
       };
+      const started = Date.now();
       await pause(600);
-      assert.ok(takes <= 12, `${takes} statements in 600 ms (a poll each: 60)`);
+      const took = Date.now() - started;
+      assert.ok(takes <= 12 * (took / 600), `${takes} statements in ${took} ms (a poll each: 60 / 600 ms)`);
       mutexes.findOneAndUpdate = take;
       await held.release();
       await (await patient).release();
@@ -736,8 +754,13 @@ describe('Named locks', () => {
       calls.take = 0;
       calls.find = 0;
       const waiting = slot({ mode: 'wait', poll: 10, timeout: 20_000 });
+      const asked = Date.now();
       await pause(600);
-      assert.ok(calls.find <= 12 && calls.take === 0, `${calls.find} looks and ${calls.take} takes in 600 ms`);
+      const waited = Date.now() - asked;
+      assert.ok(
+        calls.find <= 12 * (waited / 600) && calls.take === 0,
+        `${calls.find} looks and ${calls.take} takes in ${waited} ms`,
+      );
       await held[1].lock.release();
       const fifth = await waiting;
       assert.strictEqual(fifth.slot, '1');

@@ -20,6 +20,7 @@ const cm = optional(['@codemirror/state', '@codemirror/view'], () => ({
 const skip = cm === null ? '@codemirror/* is not installed' : false;
 const CM = require('../src/codemirror/codemirror.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
+const { turn } = require('./utils/clock.js');
 
 // What an EditorView is to the adapter: its state, and a dispatch that applies at once.
 const viewOf = (extensions) => ({
@@ -34,8 +35,6 @@ const createDatabase = async (t, name, options = {}) => {
   t.after(() => storage.close().catch(() => {}));
   return storage;
 };
-
-const tick = () => new Promise((resolve) => setTimeout(resolve, 3));
 
 // What a range is replaced with: text mostly, now and then a line break or nothing.
 const insertOf = (random, tag) => {
@@ -110,7 +109,7 @@ describe('CodeMirror', { skip }, () => {
       const random = prng(seed);
       for (let i = 0; i < 50; i++) {
         randomEdit(random() < 0.5 ? va : vb, random, random() < 0.5 ? 'a' : 'b');
-        if (random() < 0.3) await tick();
+        if (random() < 0.3) await turn();
       }
       await Promise.all([a.binding.flush(), b.binding.flush()]);
       await settle([sa, sb]);
@@ -148,7 +147,7 @@ describe('CodeMirror', { skip }, () => {
     const quiet = own();
     await Promise.all([a.attach(va).ready, b.attach(vb).ready]);
     await Promise.all([a.binding.flush(), b.binding.flush()]);
-    for (let i = 0; i < 5; i++) await tick();
+    for (let i = 0; i < 5; i++) await turn();
     await settle([sa, sb]);
     assert.deepStrictEqual(own(), quiet, 'opening the editors wrote nothing');
     assert.deepStrictEqual(
@@ -174,7 +173,7 @@ describe('CodeMirror', { skip }, () => {
       'one line break where each was',
     );
     const after = own();
-    for (let i = 0; i < 5; i++) await tick();
+    for (let i = 0; i < 5; i++) await turn();
     await settle([sa, sb]);
     assert.deepStrictEqual(own(), after, 'nothing answered the edits');
   });

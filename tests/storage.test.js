@@ -626,27 +626,27 @@ describe('Storage: records, integrity and options', () => {
     assert.throws(() => syncom.createDatabase(null), INVALID_ARGUMENT);
   });
 
-  it(
-    'should let go of the cache entry of a Record the application dropped',
-    { skip: typeof globalThis.gc !== 'function' },
-    async (t) => {
-      const tempDir = await createTemp();
-      t.after(() => cleanupTemp(tempDir));
-      const storage = await syncom.createDatabase({ defer: 0, path: tempDir, logger: false, cache: { max: 2 } });
-      t.after(() => storage.close());
-      let dropped = await storage.document(await storage.insert({ n: 1 }));
-      const droppedId = dropped.sid;
-      const kept = await storage.document(await storage.insert({ n: 2 }));
-      dropped = null;
-      globalThis.gc();
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      globalThis.gc();
-      for (let i = 0; i < 5; i++) await storage.insert({ i });
-      assert.strictEqual(storage.getCachedData(kept.sid)?.n, 2, 'a held Record pins its entry');
-      assert.strictEqual(storage.getCachedData(droppedId), null, 'a dropped one does not');
-      assert.strictEqual(storage.hasRecord(droppedId), true, 'the record itself is still there, in the catalog');
-    },
-  );
+  it('should let go of the cache entry of a Record the application dropped', async (t) => {
+    // gc through the flag set at run time, as tests/storage.transact.test.js does: no script of the repository
+    // passes --expose-gc, and a skip on its absence ran this test in no gate from 2026-10-23 to review №12.
+    require('node:v8').setFlagsFromString('--expose-gc');
+    const gc = require('node:vm').runInNewContext('gc');
+    const tempDir = await createTemp();
+    t.after(() => cleanupTemp(tempDir));
+    const storage = await syncom.createDatabase({ defer: 0, path: tempDir, logger: false, cache: { max: 2 } });
+    t.after(() => storage.close());
+    let dropped = await storage.document(await storage.insert({ n: 1 }));
+    const droppedId = dropped.sid;
+    const kept = await storage.document(await storage.insert({ n: 2 }));
+    dropped = null;
+    gc();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    gc();
+    for (let i = 0; i < 5; i++) await storage.insert({ i });
+    assert.strictEqual(storage.getCachedData(kept.sid)?.n, 2, 'a held Record pins its entry');
+    assert.strictEqual(storage.getCachedData(droppedId), null, 'a dropped one does not');
+    assert.strictEqual(storage.hasRecord(droppedId), true, 'the record itself is still there, in the catalog');
+  });
 
   it('should hand the same live Record instance while held, and a new one after delete', async (t) => {
     const tempDir = await createTemp();

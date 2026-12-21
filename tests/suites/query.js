@@ -9,6 +9,7 @@ const { memory } = require('../../src/memory/memory.js');
 const { createMesh, settle, waitUntil } = require('../utils/mesh.js');
 const { INVALID_ARGUMENT } = require('../utils/errors.js');
 const { bare } = require('../utils/rows.js');
+const { turn } = require('../utils/clock.js');
 
 const counting = (fsi) => {
   let reads = 0;
@@ -26,8 +27,6 @@ const counting = (fsi) => {
     reset: () => void (reads = 0),
   };
 };
-
-const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
 
 // -1, 0 or 1 as `a` sorts before, with or after `b`.
 const compare = (a, b) => {
@@ -187,9 +186,9 @@ const runQueryTests = (assert, createStorage) => {
     // A remove drops the element's posting, and watch() hears it.
     const seen = [];
     const stop = storage.Issue.select({ tags: 't0' }).watch((found) => seen.push(found.length));
-    await tick();
+    await turn(5);
     await storage.remove(ids[0], 'tags', ['t0']);
-    await tick();
+    await turn(5);
     stop();
     assert.deepStrictEqual(seen, [1, 0]);
     assert.strictEqual(await storage.Issue.count({ tags: 'bug' }), 10, 'bug is still on it');
@@ -275,10 +274,10 @@ const runQueryTests = (assert, createStorage) => {
       .order('n')
       .projection(['name', 'n'])
       .watch((rows) => calls.push(rows));
-    await tick();
+    await turn(5);
     assert.strictEqual(calls.length, 1);
     await storage.Project.update(made[1].sid, { name: 'changed' });
-    await tick();
+    await turn(5);
     assert.strictEqual(calls.length, 2);
     const [before, after] = calls;
     assert.notStrictEqual(before, after, 'a new array');
@@ -288,10 +287,10 @@ const runQueryTests = (assert, createStorage) => {
     assert.deepStrictEqual(bare(after[1]), { sid: made[1].sid, name: 'changed', n: 1 });
     // A write that leaves a projected row as it was: no emit; one that moves a row: the same copies, placed again.
     await storage.Project.update(made[0].sid, { note: 'dropped by the projection' });
-    await tick();
+    await turn(5);
     assert.strictEqual(calls.length, 2);
     await storage.Project.update(made[2].sid, { n: -1 });
-    await tick();
+    await turn(5);
     const moved = calls[2];
     assert.deepStrictEqual(
       moved.map((row) => row.name),
@@ -305,7 +304,7 @@ const runQueryTests = (assert, createStorage) => {
       .order('n')
       .projection(['name', 'n'])
       .watch((rows) => late.push(rows));
-    await tick();
+    await turn(5);
     assert.strictEqual(late[0][0], moved[0]);
     stop();
     stopLate();
@@ -329,7 +328,7 @@ const runQueryTests = (assert, createStorage) => {
         throw new Error('worse');
       },
     });
-    await tick();
+    await turn(5);
     stop();
     assert.deepStrictEqual(logged, [['watch.error', null, 'worse']]);
     logged.length = 0;
@@ -349,17 +348,17 @@ const runQueryTests = (assert, createStorage) => {
     const stop = storage.Project.select({ orgId: 'o' })
       .order('name')
       .watch((rows) => calls.push(rows.map((r) => r.name)));
-    await tick();
+    await turn(5);
     assert.deepStrictEqual(calls, [['a']], 'the initial run');
     const second = await storage.Project.insert({ orgId: 'o', name: 'b', slug: 'b' });
-    await tick();
+    await turn(5);
     assert.deepStrictEqual(calls.at(-1), ['a', 'b']);
     await storage.Project.update(first.sid, { name: 'c' });
-    await tick();
+    await turn(5);
     assert.deepStrictEqual(calls.at(-1), ['b', 'c']);
     await storage.Tag.insert({ name: 'tag' });
     await storage.insert({ loose: true });
-    await tick();
+    await turn(5);
     assert.strictEqual(calls.length, 3, 'another collection, or none, does not wake it');
     // A peer's batch of several ops is one run.
     const before = calls.length;
@@ -381,15 +380,15 @@ const runQueryTests = (assert, createStorage) => {
         data: { orgId: 'o', name: 'e', slug: 'e', $type: 'Project' },
       },
     ]);
-    await tick();
+    await turn(5);
     assert.deepStrictEqual(calls.at(-1), ['b', 'c', 'd', 'e']);
     assert.ok(calls.length - before <= 2, 'coalesced');
     await storage.delete(second.sid);
-    await tick();
+    await turn(5);
     assert.deepStrictEqual(calls.at(-1), ['c', 'd', 'e']);
     stop();
     await storage.Project.insert({ orgId: 'o', name: 'z', slug: 'z' });
-    await tick();
+    await turn(5);
     assert.deepStrictEqual(calls.at(-1), ['c', 'd', 'e'], 'silent after stop');
     // A failing run reaches onError, or the logger.
     const errors = [];
@@ -400,11 +399,11 @@ const runQueryTests = (assert, createStorage) => {
       throw new Error('boom');
     });
     const stopBad = bad.watch(() => {}, { onError: (error) => errors.push(error.message) });
-    await tick();
+    await turn(5);
     assert.deepStrictEqual(errors, ['boom']);
     stopBad();
     const stopQuiet = bad.watch(() => {});
-    await tick();
+    await turn(5);
     assert.ok(debug.includes('watch.error'));
     stopQuiet();
     const stopThrowing = noisy.Project.select().watch(
@@ -413,7 +412,7 @@ const runQueryTests = (assert, createStorage) => {
       },
       { onError: (error) => errors.push(error.message) },
     );
-    await tick();
+    await turn(5);
     assert.deepStrictEqual(errors, ['boom', 'listener']);
     stopThrowing();
   });
@@ -452,7 +451,7 @@ const runQueryTests = (assert, createStorage) => {
     ];
     const seen = cursors.map(() => []);
     const stops = cursors.map((cursor, i) => cursor.watch((rows) => seen[i].push(rows)));
-    await tick();
+    await turn(5);
     for (let step = 0; step < 120; step++) {
       const id = ids[Math.floor(random() * ids.length)];
       const roll = random();
@@ -484,7 +483,7 @@ const runQueryTests = (assert, createStorage) => {
       } catch (error) {
         if (error.code !== 'ALX_ERR_NOT_FOUND') throw error;
       }
-      await tick();
+      await turn(5);
       for (let i = 0; i < cursors.length; i++) {
         const fresh = await cursors[i].fetch();
         assert.deepStrictEqual(seen[i].at(-1), fresh, `step ${step}, cursor ${i}`);
@@ -501,7 +500,7 @@ const runQueryTests = (assert, createStorage) => {
     const before = seen.map((list) => list.length);
     await storage.Tag.insert({ name: 'tag' });
     await storage.Project.insert({ orgId: 'o5', name: 'far', slug: 'far', n: 99, k: 0 });
-    await tick();
+    await turn(5);
     assert.deepStrictEqual(
       seen.map((list) => list.length),
       before.map((n, i) => (i === 4 ? n + 1 : n)),
@@ -526,21 +525,21 @@ const runQueryTests = (assert, createStorage) => {
       .order('n')
       .limit(2)
       .watchCount((n) => windowed.push(n));
-    await tick();
+    await turn(5);
     assert.deepStrictEqual(counts, [4]);
     assert.deepStrictEqual(covered, [6]);
     assert.deepStrictEqual(windowed, [6]);
     fsi.reset();
     await storage.Project.update(ids[1], { n: 50 });
-    await tick();
+    await turn(5);
     assert.deepStrictEqual(counts, [4, 5]);
     assert.ok(fsi.dataReads() <= 1, 'the record that changed, read once at most');
     await storage.Project.update(ids[1], { note: 'x' });
-    await tick();
+    await turn(5);
     assert.deepStrictEqual(counts, [4, 5], 'still in: no emission');
     await storage.delete(ids[7]);
     await storage.Project.insert({ orgId: 'a', name: 'new', slug: 'new', n: 9 });
-    await tick();
+    await turn(5);
     assert.deepStrictEqual(counts, [4, 5, 4, 5]);
     assert.deepStrictEqual(covered, [6, 5, 6]);
     assert.deepStrictEqual(windowed, [6, 5, 6], 'the window aside');
@@ -549,7 +548,7 @@ const runQueryTests = (assert, createStorage) => {
     stopCovered();
     stopWindowed();
     await storage.delete(ids[9]);
-    await tick();
+    await turn(5);
     assert.deepStrictEqual(counts, [4, 5, 4, 5], 'silent after stop');
   });
 

@@ -14,6 +14,7 @@ const { createDatabase } = require('../src/all/all.js');
 const { runEngineTests, stored } = require('./suites/engine.js');
 const { runBlobStreamTests, bytesOf, pattern } = require('./suites/blobs.js');
 const { waitUntil } = require('./utils/mesh.js');
+const { turn } = require('./utils/clock.js');
 
 require('./utils/quiet-sqlite.js');
 const { DatabaseSync } = require('node:sqlite');
@@ -1000,7 +1001,7 @@ describe('SQLite engine: several writers, each through a slot', () => {
     await waitUntil(() => heard.flatMap((message) => message.records).includes('x'));
     // A set that writes no record notes nothing.
     await far.write({ kv: { put: [['index', 'k.json', '1']] } });
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    await turn(40);
     const sids = heard.flatMap((message) => message.records);
     assert.ok(
       heard.every((message) => message.p === '/heard' && message.error === undefined),
@@ -1010,19 +1011,19 @@ describe('SQLite engine: several writers, each through a slot', () => {
     stop();
     const count = heard.length;
     await far.write({ records: [{ sid: 'y', stored: stored({}), rev: 0 }] });
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    await turn(40);
     assert.strictEqual(heard.length, count, 'nothing after the unsubscribe');
     // A handle's close ends its subscriptions; so does the engine's.
     const late = [];
     sibling.changes.subscribe((message) => late.push(message));
     await sibling.close();
     await far.write({ records: [{ sid: 'z', stored: stored({}), rev: 0 }] });
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    await turn(40);
     assert.deepStrictEqual(late, []);
     me.changes.subscribe((message) => late.push(message));
     await engine.close();
     await far.write({ records: [{ sid: 'w', stored: stored({}), rev: 0 }] });
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    await turn(40);
     assert.deepStrictEqual(late, [], 'the engine closed: nothing polls, nothing opens the file again');
   });
 
@@ -1068,12 +1069,12 @@ describe('SQLite engine: several writers, each through a slot', () => {
     const reader = await sqliteEngine({ file: engine.file, poll: 10 }).open('/trim', { slot: 'r' });
     const heard = [];
     reader.changes.subscribe((message) => heard.push(message));
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await turn(30);
     const writing = new DatabaseSync(engine.file);
     writing.prepare("INSERT INTO changes (p, n, w, sids, at) VALUES (?, 5, 'x', '[\"q\"]', 0)").run('/trim');
     writing.close();
     await waitUntil(() => heard.length > 0);
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await turn(30);
     assert.strictEqual(heard.length, 1, 'once, and the subscription is over');
     assert.deepStrictEqual(
       [heard[0].p, heard[0].error.code, heard[0].error.reason],
@@ -1082,7 +1083,7 @@ describe('SQLite engine: several writers, each through a slot', () => {
     // A row that does not read is the same loss.
     const garbled = [];
     reader.changes.subscribe((message) => garbled.push(message));
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await turn(30);
     const again = new DatabaseSync(engine.file);
     again.prepare("INSERT INTO changes (p, n, w, sids, at) VALUES (?, 6, 'x', '{not', 0)").run('/trim');
     again.close();
@@ -1120,7 +1121,7 @@ describe('SQLite engine: several writers, each through a slot', () => {
     const second = [];
     db.changes.subscribe((message) => first.push(message));
     db.changes.subscribe((message) => second.push(message));
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await turn(30);
     failing = 1;
     await waitUntil(() => first.length > 0 && second.length > 0);
     assert.deepStrictEqual(
@@ -1129,7 +1130,7 @@ describe('SQLite engine: several writers, each through a slot', () => {
     );
     const heard = [];
     db.changes.subscribe((message) => heard.push(message));
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await turn(30);
     await writer.write({ records: [{ sid: 'r', stored: stored({}) }] });
     await waitUntil(() => heard.length > 0);
     assert.deepStrictEqual(heard, [{ p: '/poll', records: ['r'] }]);
@@ -1167,9 +1168,16 @@ describe('SQLite engine: several writers, each through a slot', () => {
     const db = await engine.open('/rest', { slot: 'a' });
     const heard = [];
     db.changes.subscribe((message) => heard.push(message));
-    await new Promise((resolve) => setTimeout(resolve, 600));
-    // 10, 20, 40, 80 ms apart, then every 100: a dozen looks at the file where sixty were made.
-    assert.ok(polls >= 4 && polls <= 16, `${polls} polls in 600 ms of nothing`);
+    // 10, 20, 40, 80 ms apart, then every 100: a dozen looks at the file where sixty were made. Counted against the
+    // time that really went by — a loaded machine stretches a pause, and its polls with it — never against 600 ms.
+    await waitUntil(() => polls >= 4);
+    const resting = { polls, at: Date.now() };
+    await turn(600);
+    const restMs = Date.now() - resting.at;
+    assert.ok(
+      polls - resting.polls <= Math.ceil(restMs / 100) + 1,
+      `${polls - resting.polls} polls in ${restMs} ms of rest`,
+    );
     // Its own writes are no news to it: alone on its connection, a writer reads no row back and asks no sooner.
     const before = { polls, reads };
     for (let i = 0; i < 20; i++) await db.write({ records: [{ sid: `own-${i}`, stored: stored({}) }] });
@@ -1178,14 +1186,15 @@ describe('SQLite engine: several writers, each through a slot', () => {
     assert.deepStrictEqual(heard, []);
     // Another connection writes: heard within the rest (100 ms), and asked every poll again while there is news.
     const other = await sqliteEngine({ file: engine.file }).open('/rest', { slot: 'b' });
-    const started = Date.now();
+    const asking = polls;
     await other.write({ records: [{ sid: 'theirs', stored: stored({}) }] });
     await waitUntil(() => heard.length === 1);
-    assert.ok(Date.now() - started < 400, `heard ${Date.now() - started} ms after it landed`);
+    // Heard by the first poll after it landed (or the one in flight), whatever the time a loaded machine took.
+    assert.ok(polls - asking <= 2, `heard ${polls - asking} polls after it landed`);
     const busy = polls;
     for (let i = 0; i < 5; i++) {
       await other.write({ records: [{ sid: `theirs-${i}`, stored: stored({}) }] });
-      await new Promise((resolve) => setTimeout(resolve, 12));
+      await turn(12);
     }
     await waitUntil(() => heard.length >= 2);
     assert.ok(polls - busy >= 3, `${polls - busy} polls in 60 ms of news: back to every poll`);

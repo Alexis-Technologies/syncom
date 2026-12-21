@@ -9,6 +9,7 @@
 const { it } = require('node:test');
 const { memory } = require('../../src/memory/memory.js');
 const { createSearch } = require('../../src/search/search.js');
+const { turn } = require('../utils/clock.js');
 
 const counting = (fsi) => {
   const reads = [];
@@ -27,7 +28,6 @@ const counting = (fsi) => {
   };
 };
 
-const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
 const titles = (rows) => rows.map((row) => row.title);
 
 const runSearchTests = (assert, createStorage) => {
@@ -197,13 +197,13 @@ const runSearchTests = (assert, createStorage) => {
     await storage.Post.insert({ title: 'first fox' });
     const calls = [];
     const stop = storage.Post.select({ $text: 'fox' }).watch((rows) => calls.push(titles(rows)));
-    await tick();
+    await turn(5);
     assert.deepStrictEqual(calls, [['first fox']]);
     await storage.Post.insert({ title: 'second fox' });
-    await tick();
+    await turn(5);
     assert.deepStrictEqual(calls.at(-1), ['first fox', 'second fox']);
     await storage.Tag.insert({ title: 'fox' });
-    await tick();
+    await turn(5);
     assert.strictEqual(calls.length, 2, 'another collection does not wake it');
     stop();
   });

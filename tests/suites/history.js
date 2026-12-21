@@ -6,9 +6,8 @@
 
 const { it } = require('node:test');
 const { createMesh, settle, waitUntil } = require('../utils/mesh.js');
+const { later, turn } = require('../utils/clock.js');
 const { INVALID_ARGUMENT } = require('../utils/errors.js');
-
-const tick = () => new Promise((resolve) => setTimeout(resolve, 3));
 
 const runHistoryTests = (assert, createStorage) => {
   it('should list one version per op in history(), newest first, and read each back with get(id, { at })', async (t2) => {
@@ -142,9 +141,9 @@ const runHistoryTests = (assert, createStorage) => {
     // Apart: B writes first by the clock, A later; A applies B's op last.
     await b.update(id, { fromB: 1 });
     await b.inc(id, 'hits', 1);
-    await tick();
+    await later(a, b);
     const between = Date.now();
-    await tick();
+    await later(a, b);
     await a.update(id, { fromA: 1 });
     const beforeB = a.log.lastEventId;
     const vectorBeforeB = a.vector;
@@ -291,7 +290,7 @@ const runHistoryTests = (assert, createStorage) => {
     // Two stamps apart by more than one: a timer under load can fire before its time (libuv times it
     // from a loop time already behind), so wait for the clock itself.
     const first = (await storage.history(id)).versions[0].ts;
-    while (Date.now() <= first + 2) await tick();
+    while (Date.now() <= first + 2) await turn(1);
     await storage.inc(id, 'hits', 1);
     const newest = (await storage.history(id)).versions[0].ts;
     // A peer's whole-record write stamped below the newest increment lands
@@ -327,7 +326,7 @@ const runHistoryTests = (assert, createStorage) => {
     const id = await a.insert({ n: 0 });
     for (let i = 0; i < 8; i++) await a.inc(id, 'hits', 1);
     const before = Date.now();
-    await tick();
+    await later(a);
     assert.ok(a.log.floor > 1, 'A compacted; B must bootstrap');
     const b = mesh.get('B');
     await b.sync.addNode({ url: 'mem://A' });

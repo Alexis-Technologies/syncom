@@ -158,13 +158,17 @@ describe('Several processes writing one SQLite file', () => {
 });
 
 // SIGSTOP and SIGCONT: a process frozen for real. Windows has neither.
-describe('A process stopped past its lease (SQLite, a file)', { skip: process.platform === 'win32' }, () => {
-  const held = scratch();
+describe(
+  'A process stopped past its lease (SQLite, a file)',
+  { skip: process.platform === 'win32' ? 'no SIGSTOP on Windows' : false },
+  () => {
+    const held = scratch();
 
-  it('should refuse the writes of a holder woken after another process took its slot, nothing of it in the log after', async (t) => {
-    const engine = held.engine();
-    const open = (lock, writers) => createDatabase({ engine, path: 'board', logger: false, lock, writers });
-    const told = await pausedPastLease(t, { options: { engine: 'sqlite', file: engine.file, path: 'board' }, open });
-    assertTakenOver(told);
-  });
-});
+    it('should refuse the writes of a holder woken after another process took its slot, nothing of it in the log after', async (t) => {
+      const engine = held.engine();
+      const open = (lock, writers) => createDatabase({ engine, path: 'board', logger: false, lock, writers });
+      const told = await pausedPastLease(t, { options: { engine: 'sqlite', file: engine.file, path: 'board' }, open });
+      assertTakenOver(told);
+    });
+  },
+);

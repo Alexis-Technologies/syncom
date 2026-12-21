@@ -14,6 +14,7 @@ const { layered } = require('../src/layered/layered.js');
 const { runFsiTests } = require('./suites/fsi.js');
 const { createTemp, cleanupTemp } = require('./utils/temp.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
+const { turn } = require('./utils/clock.js');
 
 // The five functions over a memory backend, with what the test adds.
 const over = (inner, extra = {}) => ({
@@ -50,8 +51,6 @@ const gated = () => {
     release: () => release(),
   };
 };
-
-const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
 
 describe('layered backends', () => {
   it('should land a write through on every layer in order, read the first hit filled upward and list the union', async () => {
@@ -117,7 +116,7 @@ describe('layered backends', () => {
     // The queue is full (queue: 1): the next write waits for room.
     let third = false;
     const writing = fsi.write('d', 'c.json', '3').then(() => (third = true));
-    await tick();
+    await turn(10);
     assert.strictEqual(third, false);
     // A read that hits the top never waits.
     assert.strictEqual(await fsi.read('d', 'a.json'), '1');
@@ -137,7 +136,7 @@ describe('layered backends', () => {
     );
     const existing = fsi.exists('d', 'a.json');
     const listing = fsi.list('d');
-    await tick();
+    await turn(10);
     slow.release();
     assert.deepStrictEqual([await reading, await existing, await listing], ['ENOENT', false, ['b.json', 'c.json']]);
     await fsi.flush();

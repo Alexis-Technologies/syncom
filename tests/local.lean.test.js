@@ -9,8 +9,7 @@ const core = require('../index.js');
 const { memory } = require('../src/memory/memory.js');
 const { local } = require('../src/local/local.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
-
-const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+const { turn } = require('./utils/clock.js');
 
 describe('local documents (lean core, plugins by hand)', () => {
   it('should never log a local document nor list it in the catalog, tell its changes and keep a collection’s under its prefix', async (t) => {
@@ -29,7 +28,7 @@ describe('local documents (lean core, plugins by hand)', () => {
     const stop = db.local.observe('n', (value) => seen.push(value));
     await db.local.set('n', 2);
     await db.local.delete('n');
-    await tick();
+    await turn(5);
     stop();
     assert.strictEqual(seen[0], 2);
     assert.strictEqual(seen.length, 2, 'the change and the deletion');

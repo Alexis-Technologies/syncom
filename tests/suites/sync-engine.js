@@ -9,10 +9,9 @@
 const { it } = require('node:test');
 const { createMesh, settle, waitUntil, prng } = require('../utils/mesh.js');
 const { applyChanges, comparable } = require('../utils/changes.js');
-
-// Two nodes' clocks are independent: a write on B one tick after a write on
-// A is only "later" once the millisecond has moved on.
-const tick = () => new Promise((resolve) => setTimeout(resolve, 3));
+// Two nodes' clocks are independent: a write on B is "later" than one on A once the wall clock is past every stamp
+// either holds (`later`), never after a timer.
+const { later } = require('../utils/clock.js');
 
 const runSyncEngineTests = (assert, createStorage) => {
   const dump = async (storage) => {
@@ -104,7 +103,7 @@ const runSyncEngineTests = (assert, createStorage) => {
     // Partition, then write on both sides.
     link.disconnect();
     await a.update(id, { title: 'from A', tag: 'a' });
-    await tick();
+    await later(a, b);
     await b.update(id, { title: 'from B' });
     await a.inc(id, 'hits', 2);
     await b.inc(id, 'hits', 3);
@@ -130,7 +129,7 @@ const runSyncEngineTests = (assert, createStorage) => {
     link.disconnect();
     await a.add(id, 'tags', ['p']);
     await a.remove(id, 'tags', ['x', 'shared']);
-    await tick();
+    await later(a, b);
     // B, cut off, drops x too, then adds it back: A's remove never observed
     // that add, so x survives everywhere; shared, removed on both, is gone.
     await b.add(id, 'tags', ['q']);
@@ -162,14 +161,14 @@ const runSyncEngineTests = (assert, createStorage) => {
     await settle([a, b]);
     link.disconnect();
     await a.delete(first);
-    await tick();
+    await later(a, b);
     await b.update(first, { n: 10 }); // newer than the delete, a field op: delete wins
     await b.inc(first, 'hits', 1); // the same
     await b.delete(second);
-    await tick();
+    await later(a, b);
     await a.set(second, { n: 20 }); // newer than B's delete, a whole-record write: revives
     await a.delete(third);
-    await tick();
+    await later(a, b);
     await b.add(third, 'tags', ['t']); // newer, a field op: delete wins
     await link.reconnect();
     await settle([a, b]);
@@ -213,7 +212,7 @@ const runSyncEngineTests = (assert, createStorage) => {
     link.disconnect();
     // Apart: both change the first marker, B later; A cuts the embed while B types beside it.
     await a.updateBlock(id, 'body', 0, { type: 'heading', attrs: { level: 1 } });
-    await tick();
+    await later(a, b);
     await b.updateBlock(id, 'body', 0, { type: 'heading', attrs: { level: 2 } });
     await a.splice(id, 'body', 6, 1);
     await b.splice(id, 'body', 7, 0, '!');
@@ -261,7 +260,7 @@ const runSyncEngineTests = (assert, createStorage) => {
     // Apart: A types on at the end, B types at the end too and cuts the
     // start; both edit the list at one spot.
     for (const ch of ' AAA') await a.push(id, 'body', ch);
-    await tick();
+    await later(a, b);
     for (const ch of ' BBB') await b.push(id, 'body', ch);
     await b.splice(id, 'body', 0, 1);
     await a.splice(id, 'items', 1, 1, ['a']);
@@ -289,7 +288,7 @@ const runSyncEngineTests = (assert, createStorage) => {
     const before = (await a.get(id)).items;
     link.disconnect();
     await a.move(id, 'items', before.indexOf('x'), before.length - 1);
-    await tick();
+    await later(a, b);
     await b.move(id, 'items', before.indexOf('x'), 0);
     await b.setAt(id, 'items', 0, 'X');
     await link.reconnect();
@@ -306,7 +305,7 @@ const runSyncEngineTests = (assert, createStorage) => {
     await settle([a, b]);
     link.disconnect();
     await a.treeMove(id, 'outline', 'x', 'y');
-    await tick();
+    await later(a, b);
     await b.treeMove(id, 'outline', 'y', 'x');
     await link.reconnect();
     await settle([a, b]);
@@ -319,7 +318,7 @@ const runSyncEngineTests = (assert, createStorage) => {
     // the mover is hidden with it, and comes back with it.
     link.disconnect();
     await a.treeRemove(id, 'outline', 'y');
-    await tick();
+    await later(a, b);
     await b.treeMove(id, 'outline', 'z', 'x');
     await link.reconnect();
     await settle([a, b]);
@@ -336,7 +335,7 @@ const runSyncEngineTests = (assert, createStorage) => {
     await settle([a, b]);
     link.disconnect();
     await a.splice(id, 'body', 5, 0, '!');
-    await tick();
+    await later(a, b);
     await b.splice(id, 'body', 5, 0, '?');
     await b.mark(id, 'body', 7, 12, 'em', true, { expand: 'none' }); // 'world' in B's 'hello? world'
     await link.reconnect();
@@ -367,7 +366,7 @@ const runSyncEngineTests = (assert, createStorage) => {
     await settle([a, b]);
     link.disconnect();
     await a.updateText(id, 'body', 'ONE two three');
-    await tick();
+    await later(a, b);
     await b.updateText(id, 'body', 'one two THREE');
     await link.reconnect();
     await settle([a, b]);

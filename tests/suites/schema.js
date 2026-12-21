@@ -6,6 +6,7 @@
 
 const { describe, it } = require('node:test');
 const { createMesh, settle, waitUntil } = require('../utils/mesh.js');
+const { later } = require('../utils/clock.js');
 const { MemoryLink } = require('../utils/memory-link.js');
 const { INVALID_ARGUMENT } = require('../utils/errors.js');
 const { packOps } = require('../../src/sync/wire.js');
@@ -385,8 +386,8 @@ const runSchemaTests = (assert, createStorage) => {
     assert.strictEqual(errors[0].entity, 'Post');
     assert.deepStrictEqual(errors[0].issues, [{ path: ['secret'], message: 'no secrets', code: 'forbidden' }]);
     // A later set that would make the record invalid is skipped too.
-    const later = await storage.applyRemote([remoteOp('peer', 4, 'set', 'r2', { data: { secret: 1 } })]);
-    assert.deepStrictEqual(later, {
+    const refused = await storage.applyRemote([remoteOp('peer', 4, 'set', 'r2', { data: { secret: 1 } })]);
+    assert.deepStrictEqual(refused, {
       applied: 1,
       skipped: 1,
       duplicates: 0,
@@ -448,7 +449,6 @@ const runSchemaTests = (assert, createStorage) => {
     const errors = [];
     a.on('error', (error) => errors.push(error));
     b.on('error', (error) => errors.push(error));
-    const tick = () => new Promise((resolve) => setTimeout(resolve, 3));
     const ids = [];
     for (const carry of [true, false]) {
       const task = await a.Task.insert({ title: 'x', done: false });
@@ -457,7 +457,7 @@ const runSchemaTests = (assert, createStorage) => {
       const link = mesh.links.get('mem://B');
       link.disconnect();
       await a.Task.delete(task.sid, carry ? { data: {} } : {});
-      await tick();
+      await later(a, b);
       await b.Task.update(task.sid, { done: true });
       await b.inc(task.sid, 'votes', 1);
       await link.reconnect();
@@ -982,8 +982,6 @@ const runSchemaTests = (assert, createStorage) => {
     entities: { Task: {} },
     migrations: { 2: { Task: { up: ({ title, ...rest }) => ({ ...rest, name: title }) } } },
   };
-  // Two nodes' clocks are independent: "later" needs the millisecond to move on.
-  const later = () => new Promise((resolve) => setTimeout(resolve, 3));
 
   it('should write in a migration what the lens changed and nothing else: a text keeps its block, a counter its slots, a peer’s concurrent edit lands', async (t2) => {
     // phone — server — laptop: the two ends still run version 1.
@@ -1229,7 +1227,7 @@ const runSchemaTests = (assert, createStorage) => {
     link.disconnect();
     await server.Task.update(one.sid, { done: true });
     assert.strictEqual((await metaOf(server, one.sid)).v, 2, 'migrated on the server');
-    await later();
+    await later(...both);
     await phone.Task.set(one.sid, { title: 'again' });
     await link.reconnect();
     await settle(both);
@@ -1242,7 +1240,7 @@ const runSchemaTests = (assert, createStorage) => {
     await settle(both);
     link.disconnect();
     await phone.Task.set(two.sid, { title: 'again', done: false });
-    await later();
+    await later(...both);
     await server.Task.update(two.sid, { done: true });
     await link.reconnect();
     await settle(both);

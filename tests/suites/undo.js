@@ -8,10 +8,9 @@
 
 const { it } = require('node:test');
 const { createMesh, settle } = require('../utils/mesh.js');
+const { later } = require('../utils/clock.js');
 const { createUndo } = require('../../src/undo/undo.js');
 const { INVALID_ARGUMENT } = require('../utils/errors.js');
-
-const tick = () => new Promise((resolve) => setTimeout(resolve, 3));
 
 const runUndoTests = (assert, createStorage) => {
   it('should take back and do again every kind of op', async (t2) => {
@@ -75,7 +74,7 @@ const runUndoTests = (assert, createStorage) => {
     await storage.splitBlock(id, 'body', 0, { type: 'heading', attrs: { level: 2 } });
     const undo = createUndo(storage, { mergeInterval: 0 });
     await storage.insertEmbed(id, 'body', 6, { type: 'image', attrs: { src: 'a.png' } });
-    await tick();
+    await later(storage);
     await storage.joinBlock(id, 'body', 0);
     assert.strictEqual((await storage.get(id)).body, 'hello\uFFFC world');
     await undo.undo();
@@ -96,7 +95,7 @@ const runUndoTests = (assert, createStorage) => {
       isEmbed: true,
     });
     // A marker changed and taken back: the old marker, by a setAt patch.
-    await tick();
+    await later(storage);
     await storage.updateBlock(id, 'body', 0, { type: 'paragraph' });
     assert.strictEqual((await storage.block(id, 'body', 0)).type, 'paragraph');
     await undo.undo();
@@ -139,9 +138,9 @@ const runUndoTests = (assert, createStorage) => {
     // group(): one step whatever the interval, nested groups one; mark() inside splits.
     const value = await undo.group(async () => {
       await storage.update(a, { n: 2 });
-      await tick();
+      await later(storage);
       await undo.group(async () => storage.update(b, { n: 2 }));
-      await tick();
+      await later(storage);
       await storage.update(a, { n: 3 });
       return 'done';
     });
@@ -152,7 +151,7 @@ const runUndoTests = (assert, createStorage) => {
     assert.strictEqual(undo.size.undo, 5, 'the group is closed');
     undo.groupStart();
     await storage.update(b, { n: 3 });
-    await tick();
+    await later(storage);
     await storage.update(b, { n: 4 });
     undo.mark();
     await storage.update(b, { n: 5 });
@@ -383,7 +382,7 @@ const runUndoTests = (assert, createStorage) => {
     const link = mesh.links.get('mem://B');
     link.disconnect();
     await a.update(id, { title: 'A', n: 2 });
-    await tick();
+    await later(a, b);
     await b.update(id, { title: 'B' });
     await link.reconnect();
     await settle([a, b]);
@@ -401,7 +400,7 @@ const runUndoTests = (assert, createStorage) => {
     // to another field is no conflict.
     link.disconnect();
     await a.set(id, { title: 'reset' });
-    await tick();
+    await later(a, b);
     await b.inc(id, 'hits', 1);
     await link.reconnect();
     await settle([a, b]);
@@ -414,7 +413,7 @@ const runUndoTests = (assert, createStorage) => {
     // the counter the reset dropped comes back on top of it.
     link.disconnect();
     await a.set(id, { title: 'reset', extra: 1 });
-    await tick();
+    await later(a, b);
     await b.inc(id, 'hits', 1);
     await link.reconnect();
     await settle([a, b]);
@@ -430,7 +429,7 @@ const runUndoTests = (assert, createStorage) => {
     // change the step is skipped whole, unless forced.
     link.disconnect();
     await a.delete(id);
-    await tick();
+    await later(a, b);
     await b.inc(id, 'hits', 1);
     await link.reconnect();
     await settle([a, b]);
@@ -448,7 +447,7 @@ const runUndoTests = (assert, createStorage) => {
     await settle([a, b]);
     link.disconnect();
     await a.delete(id);
-    await tick();
+    await later(a, b);
     await b.inc(id, 'hits', 1);
     await link.reconnect();
     await settle([a, b]);
@@ -470,7 +469,7 @@ const runUndoTests = (assert, createStorage) => {
     const link = mesh.links.get('mem://B');
     link.disconnect();
     await a.add(id, 'tags', ['x']);
-    await tick();
+    await later(a, b);
     await b.add(id, 'tags', ['x']);
     await link.reconnect();
     await settle([a, b]);
@@ -489,7 +488,7 @@ const runUndoTests = (assert, createStorage) => {
     await settle([a, b]);
     link.disconnect();
     await b.inc(id, 'hits', 1);
-    await tick();
+    await later(a, b);
     await link.reconnect();
     await settle([a, b]);
     await undo.undo();

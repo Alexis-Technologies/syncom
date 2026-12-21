@@ -13,8 +13,7 @@ const { createMesh, settle, waitUntil, prng } = require('../utils/mesh.js');
 const { createPresence } = require('../../src/presence/presence.js');
 const E = require('../../src/editor/editor.js');
 const { INVALID_ARGUMENT } = require('../utils/errors.js');
-
-const tick = () => new Promise((resolve) => setTimeout(resolve, 3));
+const { turn } = require('../utils/clock.js');
 
 // A fake editor: a Quill-shaped document that reports its own edits.
 const createEditor = () => {
@@ -103,7 +102,7 @@ const runEditorTests = (assert, createStorage) => {
     await storage.unmark(id, 'body', 0, 5, 'italic');
     await storage.updateBlock(id, 'body', 7, { type: 'image', attrs: { src: 'b.png' }, isEmbed: true });
     await waitUntil(async () => editor.text() === `Hello, ${E.EMBED}world` && binding.shadow === editor.text());
-    await tick();
+    await turn();
     assert.deepStrictEqual(canon(editor.getContents()), await reading(storage, id));
     assert.deepStrictEqual(
       E.deltaToSpans(editor.getContents()).find((span) => span.type === 'embed'),
@@ -117,7 +116,7 @@ const runEditorTests = (assert, createStorage) => {
     binding.stop();
     editor.type(0, 'zzz');
     await storage.splice(id, 'body', 0, 1);
-    await tick();
+    await turn();
     assert.strictEqual((await storage.get(id)).body, `ello, ${E.EMBED}world`);
     assert.strictEqual(editor.text(), `zzzHello, ${E.EMBED}world`);
     // Arguments.
@@ -149,7 +148,7 @@ const runEditorTests = (assert, createStorage) => {
       const random = prng(seed);
       for (let i = 0; i < 40; i++) {
         randomEdit(random() < 0.5 ? a : b, random, random() < 0.5 ? 'A' : 'B');
-        if (random() < 0.2) await tick();
+        if (random() < 0.2) await turn();
       }
       await Promise.all([ba.flush(), bb.flush()]);
       await waitUntil(async () => {
@@ -178,7 +177,7 @@ const runEditorTests = (assert, createStorage) => {
     const random = prng(7);
     for (let i = 0; i < 60; i++) {
       randomEdit(random() < 0.5 ? a : b, random, random() < 0.5 ? 'A' : 'B');
-      if (random() < 0.3) await tick();
+      if (random() < 0.3) await turn();
     }
     await Promise.all([ba.flush(), bb.flush()]);
     await settle([sa, sb]);
@@ -712,7 +711,7 @@ const runEditorTests = (assert, createStorage) => {
       scope: '*',
       s: [['late', 1, Date.now(), { cursor: { sid: id, field: 'body', anchor: at[1] } }]],
     });
-    await tick();
+    await turn();
     assert.deepStrictEqual([drawn.length, presence.local.cursor.anchor], [before, at[4]]);
   });
 
@@ -811,14 +810,14 @@ const runEditorTests = (assert, createStorage) => {
     );
     assert.strictEqual(steps.redo(true), false, 'no step to redo: nothing runs');
     assert.strictEqual(steps.undo(false), true, 'a dry run answers and takes nothing');
-    await tick();
+    await turn();
     assert.deepStrictEqual(taken, []);
     assert.strictEqual(steps.undo(true), true);
     binding = { flush: async () => void flushed++ };
     assert.strictEqual(steps.undo(true), true);
     manager.canRedo = true;
     steps.redo(true);
-    await tick();
+    await turn();
     assert.deepStrictEqual(taken, ['undo', 'undo']);
     assert.strictEqual(flushed, 2, 'the binding flushed before each step it was there for');
     assert.deepStrictEqual(failures, ['redo failed'], 'a step that fails is reported, never thrown');

@@ -7,9 +7,8 @@
 
 const { it } = require('node:test');
 const { createMesh, settle } = require('../utils/mesh.js');
+const { later } = require('../utils/clock.js');
 const { INVALID_ARGUMENT } = require('../utils/errors.js');
-
-const tick = () => new Promise((resolve) => setTimeout(resolve, 3));
 
 const runPatchTests = (assert, createStorage) => {
   it('should name in diff() what turns one version into another, per field by kind', async (t2) => {
@@ -142,10 +141,10 @@ const runPatchTests = (assert, createStorage) => {
     await a.treeRemove(id, 'outline', 'a');
     await a.delete(id);
     await a.set(id, { title: 'c' });
-    const later = (await a.history(id)).versions;
+    const newer = (await a.history(id)).versions;
     // Back to each earlier version in turn — oldest first, then the newest
     // back to the oldest; the record reads as it did then.
-    const all = [...versions, ...later];
+    const all = [...versions, ...newer];
     for (const version of [...all.reverse(), ...all.reverse()]) {
       await a.restore(id, version.eventId);
       assert.deepStrictEqual(await a.get(id), version.data, `${version.type} @ ${version.seq}`);
@@ -153,7 +152,7 @@ const runPatchTests = (assert, createStorage) => {
     await settle([a, b]);
     assert.deepStrictEqual(await b.get(id), await a.get(id), 'a restore is ops like any other');
     // A restore is a version of its own: the history grows, nothing is rewritten.
-    await a.restore(id, later[0].eventId);
+    await a.restore(id, newer[0].eventId);
     const before = (await a.history(id, { limit: Infinity })).versions.length;
     const ops = await a.restore(id, versions.at(-1).eventId);
     assert.ok(ops > 0);
@@ -303,7 +302,7 @@ const runPatchTests = (assert, createStorage) => {
     a.on('commit', (event) => commits.push(event));
     await a.add(id, 'tags', ['x']);
     const added = commits.at(-1).op;
-    await tick();
+    await later(a, b);
     await b.add(id, 'tags', ['x']);
     // Undo A's add alone: B's concurrent add of the same element survives.
     const ops = await a.applyPatches(
