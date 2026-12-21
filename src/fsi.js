@@ -94,8 +94,25 @@ const write = async (dir, filename, content, options) => {
 // Exclusive: the file must not exist, or the write fails with EEXIST. What
 // the directory lock uses to make two openers racing for a free lock lose
 // deterministically — the optional sixth function of the contract.
+// Exclusive AND whole: the text written to a file of its own, then linked in place — `link` fails with EEXIST where
+// the name is taken, and the name never names a file half written. An open with `wx` made the file, then wrote it: a
+// reader between the two read a lock empty and judged a live holder stale (decision 10 of review №12). A file system
+// that links nothing (EPERM, ENOTSUP, ENOSYS, EXDEV) is written as it was.
+const LINKLESS = new Set(['EPERM', 'ENOTSUP', 'ENOSYS', 'EXDEV', 'EOPNOTSUPP']);
 const create = (dir, filename, content) =>
-  inDir(dir, () => fs.writeFile(path.join(dir, filename), content, { flag: 'wx' }));
+  inDir(dir, async () => {
+    const target = path.join(dir, filename);
+    const staged = path.join(dir, temporary(filename));
+    await fs.writeFile(staged, content, { flag: 'wx' });
+    try {
+      await fs.link(staged, target);
+    } catch (error) {
+      if (!LINKLESS.has(error?.code)) throw error;
+      await fs.writeFile(target, content, { flag: 'wx' });
+    } finally {
+      await fs.unlink(staged).catch(() => {});
+    }
+  });
 
 // Descriptors held open for appends. A log appends to one file for a while,
 // and an open, a write and a close per append cost about ten times a write

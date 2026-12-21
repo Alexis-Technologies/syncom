@@ -400,6 +400,45 @@ describe('a follower that hears another instance: what it heard is read, never t
 });
 
 describe('the lease an engine holds a database by (MongoDB)', () => {
+  it('should give up a lease whose renewals the server never answers, at its margin, never hold it on', async (t) => {
+    const client = createFakeMongo();
+    // The server stops answering the renewals: the `locks` collection's writes hang, they do not fail.
+    const state = { hang: false };
+    const bound = (target, value) => (typeof value === 'function' ? value.bind(target) : value);
+    const locksOf = (collection) =>
+      new Proxy(collection, {
+        get: (target, key) => {
+          const value = Reflect.get(target, key);
+          if (key !== 'updateOne' && key !== 'bulkWrite') return bound(target, value);
+          return (...args) => (state.hang ? new Promise(() => {}) : value.apply(target, args));
+        },
+      });
+    const dbOf = (db) =>
+      new Proxy(db, {
+        get: (target, key) => {
+          if (key !== 'collection') return bound(target, Reflect.get(target, key));
+          return (name, ...rest) => {
+            const collection = target.collection(name, ...rest);
+            return name === 'locks' ? locksOf(collection) : collection;
+          };
+        },
+      });
+    const hanging = new Proxy(client, {
+      get: (target, key) =>
+        key === 'db' ? (...args) => dbOf(target.db(...args)) : bound(target, Reflect.get(target, key)),
+    });
+    const engine = mongoEngine({ client: hanging, name: 'hung' });
+    const db = await createDatabase({ ...base, path: 'app', engine, lock: { staleAfter: 300, poll: 20 } });
+    t.after(() => db.close().catch(() => {}));
+    const errors = [];
+    db.on('error', (error) => errors.push(error));
+    state.hang = true;
+    // A renewal the server never answered held the lease for good — `isRenewing` too, for every lease of the engine.
+    await waitUntil(() => errors.some((error) => error.code === 'ALX_ERR_LEASE_LOST'), { timeout: 3000 });
+    assert.strictEqual(db.stats().lock.lost, true);
+    state.hang = false;
+  });
+
   it('should be LOCKED while another instance holds the lease, take it once it lapsed and wait for it under lock: wait', async () => {
     const client = createFakeMongo();
     const engine = mongoEngine({ client, name: 'leased' });

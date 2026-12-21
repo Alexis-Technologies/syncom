@@ -2751,6 +2751,26 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A lease neither hangs nor lies (code review №12, cluster 8).** A beat the medium never answered — a call that
+  hangs rather than fails — was never late and never lost: the holder of a named lock went on while another instance
+  took the name once the beat was stale, two holders at once. A beat not answered by the fence is `late` now; a lease
+  nothing asks is lost there, before anyone may take the name, and a gated one refuses its writes
+  (`ALX_ERR_ENGINE_UNREACHABLE`, `reason: 'timeout'`) after `poll` ms of waiting rather than waiting without end;
+  a close waits for a hung beat that long. MongoDB's renewals answer within their margin (`maxTimeMS` and a timer) or
+  fail — a hung one held `isRenewing`, and every lease of the engine with it — and its `expiresAt` counts from when
+  a renewal was asked, as the server's does. A grant that could not read its lock back after its count rejected and
+  left the lease beating for good: it lets go. Decision 10: a beat is written atomic, node:fs's `create` is exclusive
+  AND whole (a file of its own linked in place), and a lock or a beat that does not parse is judged only after two
+  equal reads `poll` apart — a beat read between its truncation and its write took a live holder's lock. A stale lock
+  beneath four stale claims could never be taken and `'fail'` never answered: the deepest claim past two leases is
+  removed, and `'fail'` answers after one more try. A clock set back spun the grant's count for as long as it went
+  back (bounded now), a dead holder's beat from the future kept its lock live until this clock passed it (judged by
+  whether it moves), and a beat that answered past the fence was laid as a plain beat (it takes the lock again). An
+  open of several writers waited for the unique keys' marker lock with no bound: `lock.timeout` and `lock.signal`
+  hold it. LOCK-1, LOCK-3, UNIQ-3.
+  Budgets raised by measure: the main entry 109.2 (109.185 KB, 521 B of it), `/all` 258.6 (258.591 KB, 578 B),
+  `/encryption` 18.7 (18.663 KB, 560 B), `/locks` 9.5 (9.500 KB, 495 B), `/dump` 15.5 (15.474 KB, 490 B), `/engines`
+  18.3 (18.260 KB, 471 B).
 - **What a follower heard is read, never taken as read (code review №12, cluster 7).** A follower — or an instance of
   several writers — that lost its change stream read every record again, and a reading that FAILED was taken as done:
   `follow.recovered` said, `stats().follow` counted it, and the instance read the old record and missed the new ones

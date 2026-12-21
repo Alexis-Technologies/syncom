@@ -123,6 +123,101 @@ describe('the lock key: a takeover under a claim', () => {
     }
   });
 
+  it('should take a stale lock beneath more stale claims than an opener goes down, the deepest long gone, and answer a try either way', async () => {
+    // Four takers that died one under the other: deeper than an opener goes (three), the deepest made long ago.
+    const data = new Map();
+    data.set(LOCK_FILE, JSON.stringify(dead('gone')));
+    let key = claimKeyOf('gone');
+    const takers = ['t1', 't2', 't3', 't4'];
+    for (let i = 0; i < takers.length; i++) {
+      data.set(key, JSON.stringify(dead(takers[i])));
+      key = `${key}.takeover.${takers[i]}`;
+    }
+    const store = {
+      get: async (k) => data.get(k) ?? null,
+      has: async (k) => data.has(k),
+      put: async (k, value) => void data.set(k, value),
+      remove: async (k) => void data.delete(k),
+      create: async (k, value) => {
+        if (data.has(k)) throw coded('exists', 'EEXIST');
+        data.set(k, value);
+      },
+      list: async () => [...data.keys()],
+    };
+    // Beneath them the lock could never be taken, and `fail` never answered (a loop with no deadline).
+    const lease = await open(store, { staleAfter: 30_000 });
+    assert.strictEqual(JSON.parse(data.get(LOCK_FILE)).id, lease.id);
+    await lease.release();
+    // A chain whose deepest claim is fresh is a live taker's: `fail` answers LOCKED, at once.
+    data.set(LOCK_FILE, JSON.stringify(dead('gone')));
+    key = claimKeyOf('gone');
+    for (let i = 0; i < takers.length; i++) {
+      const fresh = i === takers.length - 1;
+      data.set(key, JSON.stringify(fresh ? { ...dead(takers[i]), since: Date.now() } : dead(takers[i])));
+      key = `${key}.takeover.${takers[i]}`;
+    }
+    await assert.rejects(open(store, { staleAfter: 30_000 }), { code: 'ALX_ERR_LOCKED' });
+  });
+
+  it('should judge a holder whose beat comes from the future by whether it moves: the same beat a lease on is a holder gone', async () => {
+    const data = new Map();
+    // A holder on another host whose clock ran a minute ahead, gone now: its last beat is a minute in the future.
+    data.set(
+      LOCK_FILE,
+      JSON.stringify({ id: 'ahead', pid: 1, host: 'elsewhere', since: Date.now() - 120_000, ttl: 100 }),
+    );
+    data.set(beatKeyOf('ahead'), JSON.stringify({ at: Date.now() + 60_000 }));
+    const store = {
+      get: async (k) => data.get(k) ?? null,
+      has: async (k) => data.has(k),
+      put: async (k, value) => void data.set(k, value),
+      remove: async (k) => void data.delete(k),
+      create: async (k, value) => {
+        if (data.has(k)) throw coded('exists', 'EEXIST');
+        data.set(k, value);
+      },
+      list: async () => [...data.keys()],
+    };
+    // Waited for, it is taken once its beat stood still a lease long — not a minute on, when this clock passes it.
+    const started = Date.now();
+    const lease = await open(store, { mode: 'wait', staleAfter: 100, poll: 10, timeout: 5000 });
+    assert.ok(Date.now() - started < 5000);
+    assert.strictEqual(JSON.parse(data.get(LOCK_FILE)).id, lease.id);
+    await lease.release();
+  });
+
+  it('should judge a beat that reads torn only once it reads so twice apart: a live holder in the middle of a write keeps its lock', async () => {
+    // A holder on another host — judged by its beat alone — beating as it should; its beat file is caught between its
+    // truncation and its write, for two reads in a row.
+    const data = new Map();
+    data.set(
+      LOCK_FILE,
+      JSON.stringify({ id: 'live', pid: 1, host: 'elsewhere', since: Date.now() - 120_000, ttl: 30_000 }),
+    );
+    data.set(beatKeyOf('live'), JSON.stringify({ at: Date.now() }));
+    let torn = 2;
+    const store = {
+      get: async (key) => {
+        if (key === beatKeyOf('live') && torn > 0) {
+          torn--;
+          return '';
+        }
+        return data.get(key) ?? null;
+      },
+      has: async (key) => data.has(key),
+      put: async (key, value) => void data.set(key, value),
+      remove: async (key) => void data.delete(key),
+      create: async (key, value) => {
+        if (data.has(key)) throw coded('exists', 'EEXIST');
+        data.set(key, value);
+      },
+      list: async () => [...data.keys()],
+    };
+    // Read empty twice at once, the beat was none, the lock aged by its `since`: taken from a live holder.
+    await assert.rejects(open(store), { code: 'ALX_ERR_LOCKED' });
+    assert.strictEqual(JSON.parse(data.get(LOCK_FILE)).id, 'live');
+  });
+
   it('should take a lock that does not read under the mark of one, by one opener', async () => {
     for (let seed = 1; seed <= 60; seed++) {
       const { data, store } = interleaved(seed);

@@ -92,11 +92,34 @@ const sleep = (ms, signal = null) =>
   });
 
 // One collection's leases renewed in one bulk write; a bulk that lands short or fails hands each its own renewal.
-const renewGroup = async ({ collection, ops, held }) => {
+// A call of the server's answered within `ms`, or a rejection: a renewal the server never answers is a failure at its
+// margin — it held `isRenewing` for good once, and every lease of the engine with it.
+const answeredWithin = async (call, ms) => {
+  let timer = null;
+  const waited = new Promise((resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(
+        new SyncomError(`A renewal did not answer within ${ms} ms`, {
+          code: 'ALX_ERR_ENGINE_UNREACHABLE',
+          reason: 'timeout',
+        }),
+      );
+    }, ms);
+    timer.unref?.();
+  });
   try {
-    const result = await collection.bulkWrite(ops);
+    return await Promise.race([call, waited]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+const renewGroup = async ({ collection, ops, held, margin }) => {
+  const askedAt = Date.now();
+  try {
+    const result = await answeredWithin(collection.bulkWrite(ops, { maxTimeMS: margin }), margin);
     if (result.matchedCount === ops.length) {
-      for (let i = 0; i < held.length; i++) held[i].renewed();
+      for (let i = 0; i < held.length; i++) held[i].renewed(askedAt);
       return;
     }
   } catch {
@@ -134,9 +157,10 @@ const createRenewals = () => {
       const lease = ready[i];
       let group = groups.get(lease.collection);
       if (group === undefined) {
-        group = { collection: lease.collection, ops: [], held: [] };
+        group = { collection: lease.collection, ops: [], held: [], margin: lease.margin };
         groups.set(lease.collection, group);
       }
+      if (lease.margin < group.margin) group.margin = lease.margin;
       group.ops.push({
         updateOne: { filter: lease.match, update: [{ $set: { expires: { $add: ['$$NOW', lease.staleAfter] } } }] },
       });
@@ -341,18 +365,23 @@ const holdLease = async (engine, collection, key, options, errors) => {
     if (retry !== null) clearTimeout(retry);
     if (onLost !== null) onLost(error);
   };
-  const renewed = () => {
-    lastRenewed = Date.now();
+  // `at`: when the renewal was asked — the server laid `expires` from then, and a slow answer counted from its own time
+  // made `expiresAt` later than the server's.
+  const renewed = (at = Date.now()) => {
+    lastRenewed = at;
     isLate = false;
     tell({ state: 'renewed' });
   };
   const renew = async () => {
     if (!isHolding || isRenewingLease) return;
     isRenewingLease = true;
+    const askedAt = Date.now();
     try {
-      const result = await collection.updateOne(match, [{ $set: { expires: { $add: ['$$NOW', staleAfter] } } }]);
+      const update = [{ $set: { expires: { $add: ['$$NOW', staleAfter] } } }];
+      // Answered within the margin, or a failure there: one the server never answered held the lease for good.
+      const result = await answeredWithin(collection.updateOne(match, update, { maxTimeMS: margin }), margin);
       if (result.matchedCount === 0) return void lost(errors.lost('taken', null));
-      renewed();
+      renewed(askedAt);
     } catch (error) {
       if (Date.now() >= lastRenewed + staleAfter - margin) return void lost(errors.lost('late', error));
       if (!isLate) {

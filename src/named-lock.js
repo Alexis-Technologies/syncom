@@ -42,6 +42,9 @@ const GEN_SUFFIX = '~gen';
 const GEN_KEEP = 7 * 24 * 60 * 60 * 1000;
 // How many polls apart a wait that may last for good comes to ask (`isPatient`); a slot's wait the same.
 const PATIENT_POLLS = 20;
+// The wait for the clock to pass the lock's making is bounded: a clock set back spun here for as long as it went back
+// (the token is `last + 1` past it all the same).
+const MAX_TICK_WAIT = 50;
 
 /** Whether `value` names a lock: a sid's class. */
 const isLockName = (value) => typeof value === 'string' && LOCK_NAME.test(value);
@@ -88,7 +91,7 @@ const namedErrors = (path, name) => {
 // grant fit in one over a fast medium). A millisecond at most, at a grant. Under Web Locks nothing is lost and no
 // count is laid late: `made` is 0.
 const countGrant = async (store, key, made, signal) => {
-  while (Date.now() <= made) {
+  for (let waited = 0; Date.now() <= made && waited < MAX_TICK_WAIT; waited++) {
     if (signal?.aborted) throw signal.reason;
     await sleep(1, signal);
   }
@@ -279,14 +282,18 @@ const acquireNamed = async ({
       queue: isQueued ? { store: kvNamespace(db.kv, WAITS_NAMESPACE), name } : null,
     });
     let token = 0;
+    let isStill = false;
     try {
       token = await countGrant(store, keys.gen, Date.now(), signal);
+      // Still this opener's once counted: one that paused past its lease since it made the lock hands out nothing.
+      // Read inside the `try`: a read that failed rejected the request and left the lease beating for good — the
+      // name held by nobody's request, LOCKED to every other, after a reopen too.
+      isStill = parseLock(await store.get(keys.lock))?.id === lease.id;
     } catch (error) {
       await letGo(lease);
       throw error;
     }
-    // Still this opener's once counted: one that paused past its lease since it made the lock hands out nothing.
-    if (parseLock(await store.get(keys.lock))?.id === lease.id) return kvGrant(name, token, lease);
+    if (isStill) return kvGrant(name, token, lease);
     await letGo(lease);
     if (mode === 'fail') throw errors.held();
     if (Date.now() >= deadlineMs) throw errors.still(timeout);

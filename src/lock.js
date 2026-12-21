@@ -69,6 +69,12 @@ const MAX_CLAIM_DEPTH = 3;
 const BEAT_PREFIX = 'lock.';
 const BEAT_SUFFIX = '.beat';
 const DEFAULT_STALE = 30 * 1000;
+// How far apart two reads of a lock that does not parse are, where nothing says (a peek), and how often it is read
+// again before it is judged as it reads.
+const DEFAULT_POLL = 100;
+const SETTLE_ROUNDS = 3;
+// A beat written whole or not at all, where the medium writes in steps (an fsi's file).
+const ATOMIC = Object.freeze({ atomic: true });
 // The namespace of the named locks (src/named-lock.js): a holder's, never copied.
 const LOCKS_NAMESPACE = 'locks';
 // The namespace of the tickets of those who wait for one: a waiter's, never copied.
@@ -178,6 +184,43 @@ const readState = async (store, keys) => {
   return { raw, lock, beatRaw, beat: parseLock(beatRaw) };
 };
 
+// A text there that does not parse — a lock or a beat read between two steps of its writer, a medium without whole
+// writes — is judged as it reads only where two reads `poll` apart are the same text; another text read is the one
+// judged (decision 10 of review №12: a read empty took a live holder's lock).
+const isTorn = (seen) => (seen.raw !== null && seen.lock === null) || (seen.beatRaw !== null && seen.beat === null);
+const readSettled = async (store, keys, poll) => {
+  let seen = await readState(store, keys);
+  for (let round = 0; round < SETTLE_ROUNDS && isTorn(seen); round++) {
+    await sleep(poll);
+    const again = await readState(store, keys);
+    if (again.raw === seen.raw && again.beatRaw === seen.beatRaw) return again;
+    seen = again;
+  }
+  return seen;
+};
+
+// The medium of a lease did not answer within `ms`: the engine unreachable, its time out.
+const hung = (path, ms) =>
+  new SyncomError(`The lock of ${path} did not answer within ${ms} ms`, {
+    code: 'ALX_ERR_ENGINE_UNREACHABLE',
+    reason: 'timeout',
+    path,
+  });
+
+// Whether a lock that reads live by a beat from the future — its holder's clock ahead of this one — is a holder gone:
+// the same beat text read again past a lease since this opener first saw it. A dead holder's future beat kept its lock
+// live until this clock passed it, however long that was. `future` is the opener's own memory of its tries.
+const isStill = (future, seen, ttl) => {
+  if (future === undefined || seen.beat === null || typeof seen.beat.at !== 'number') return false;
+  if (seen.beat.at <= Date.now()) return false;
+  if (future.raw !== seen.beatRaw) {
+    future.raw = seen.beatRaw;
+    future.seenAt = Date.now();
+    return false;
+  }
+  return Date.now() - future.seenAt > ttl;
+};
+
 // A pause the open's signal cuts short, its timer and listener let go of either way.
 const sleep = (ms, signal) =>
   new Promise((resolve) => {
@@ -263,7 +306,14 @@ const takeClaim = async (store, keys, claimKey, me, ttl, depth) => {
   if (raw === null) return (await createKey(store, claimKey, body)) ? claimKey : null;
   const held = parseLock(raw);
   if (held !== null && !stale(held, null, ttl, me)) return null;
-  if (depth >= MAX_CLAIM_DEPTH) return null;
+  if (depth >= MAX_CLAIM_DEPTH) {
+    // The deepest claim this opener goes to: one stale past two leases is a taker long gone, removed and made anew —
+    // under it, a stale lock beneath four stale claims could never be taken, and `'fail'` never answered.
+    const since = typeof held?.since === 'number' ? held.since : 0;
+    if (Date.now() - since <= 2 * ttl || (await store.get(claimKey)) !== raw) return null;
+    await store.remove(claimKey);
+    return (await createKey(store, claimKey, body)) ? claimKey : null;
+  }
   const inner = await takeClaim(store, keys, keys.claimOf(claimKey, incarnationOf(held)), me, ttl, depth + 1);
   if (inner === null) return null;
   try {
@@ -307,9 +357,9 @@ const unsupported = (message, details) => new DataError(message, { code: 'ALX_ER
 
 // Whether the lease over `keys` of `store` is a live holder's now: read, never taken — what an opener that must not
 // take the lock asks (several writers of one writer's lock, one writer of the slots).
-const peekKey = async ({ store, keys, staleAfter = DEFAULT_STALE }) => {
+const peekKey = async ({ store, keys, staleAfter = DEFAULT_STALE, poll = DEFAULT_POLL }) => {
   const me = whoAmI();
-  const seen = await readState(store, keys);
+  const seen = await readSettled(store, keys, poll);
   return seen.lock !== null && !stale(seen.lock, seen.beat, staleAfter, me);
 };
 
@@ -336,8 +386,8 @@ const TAKEN = Symbol('taken');
 // was free or stale and another opener was the one to take it.
 const tryKey = async (asked) => {
   const { store, keys, path, staleAfter, poll, onLost, errors, id, me, isGated } = asked;
-  const seen = await readState(store, keys);
-  if (seen.lock !== null && !stale(seen.lock, seen.beat, staleAfter, me)) {
+  const seen = await readSettled(store, keys, poll);
+  if (seen.lock !== null && !stale(seen.lock, seen.beat, staleAfter, me) && !isStill(asked.future, seen, staleAfter)) {
     // Who has it: what a refusal says.
     asked.holder = holderOf(seen.lock);
     return TAKEN;
@@ -373,16 +423,21 @@ const acquireKey = async (given) => {
   const line = queue === null ? null : new Line(queue, id, me, staleAfter);
   const deadlineMs = Number.isFinite(timeout) ? Date.now() + timeout : Infinity;
   let apart = poll;
+  // A beat from the future (its holder's clock ahead of this one), as first read: judged by whether its text moves.
+  const future = { raw: null, seenAt: 0 };
+  let misses = 0;
   try {
     for (;;) {
       if (signal?.aborted) throw signal.reason;
       const places = line === null ? 0 : await line.ahead();
-      const mine = { store, keys, path, staleAfter, poll, onLost, errors, id, me, isGated, holder: null };
+      const mine = { store, keys, path, staleAfter, poll, onLost, errors, id, me, isGated, holder: null, future };
       const found = places === 0 ? await tryKey(mine) : TAKEN;
       if (found !== TAKEN && found !== null) return found;
       // Held, or others wait before this one: no lock for an opener that will not wait. (One that found the lock
-      // stale and lost it to another taker asks once more: the other's lock is live by then.)
-      if (mode === 'fail' && found === TAKEN) throw errors.held(mine.holder);
+      // stale and lost it to another taker asks once more: the other's lock is live by then — and no more than once,
+      // or a lock it can never take kept `'fail'` from answering at all.)
+      if (found === null) misses++;
+      if (mode === 'fail' && (found === TAKEN || misses > 1)) throw errors.held(mine.holder);
       if (Date.now() >= deadlineMs) throw errors.still(timeout);
       if (line !== null) await line.stay();
       // Jittered, so openers waiting on one lock do not ask in step; the k-th in line every k polls, a long wait
@@ -495,6 +550,8 @@ class KvLease {
   // The lock taken again under the claim on its own incarnation, past the fence: what every write waits for meanwhile.
   #reclaiming = null;
   #timer = null;
+  // The watch on a beat on its way, fired at the fence: a beat the medium never answers is late there.
+  #watchdog = null;
 
   constructor({ store, keys, lostOf, path, id, ttl, poll, onLost, me, isGated, replaced = null }) {
     this.#isGated = isGated;
@@ -535,8 +592,23 @@ class KvLease {
   /** Stops beating without letting go — before a sweep takes the directory — once the beat on its way is done. */
   async halt() {
     this.#stop();
-    await this.#inflight;
+    await this.#answered();
     await this.#settled();
+  }
+
+  // The beat on its way, waited for — `poll` ms at most: one the medium never answers held a close for good.
+  async #answered() {
+    if (this.#inflight === null) return true;
+    let timer = null;
+    const waited = new Promise((resolve) => {
+      timer = setTimeout(() => resolve(false), this.#poll);
+      timer.unref?.();
+    });
+    try {
+      return await Promise.race([this.#inflight.then(() => true), waited]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   // The lock being taken again, done one way or the other: a store's failure of it is its asker's to hear.
@@ -559,7 +631,7 @@ class KvLease {
   async release() {
     const wasHolding = this.#isHolding;
     this.#stop();
-    await this.#inflight;
+    await this.#answered();
     await this.#settled();
     this.#listeners.clear();
     const { lock, claimOf, beat } = this.#keys;
@@ -596,6 +668,8 @@ class KvLease {
     this.#isHolding = false;
     if (this.#timer !== null) clearTimeout(this.#timer);
     this.#timer = null;
+    if (this.#watchdog !== null) clearTimeout(this.#watchdog);
+    this.#watchdog = null;
   }
 
   #lost(reason, cause) {
@@ -615,9 +689,30 @@ class KvLease {
     this.#timer = null;
     if (!this.#isHolding || this.#inflight !== null || this.#reclaiming !== null) return;
     if (Date.now() - this.#lastRenewed > this.#fence) return void this.#reclaimUnasked();
+    this.#watch();
     this.#inflight = this.#beatOnce().finally(() => {
       this.#inflight = null;
+      if (this.#watchdog !== null) clearTimeout(this.#watchdog);
+      this.#watchdog = null;
     });
+  }
+
+  // A beat that has not answered by the fence: the medium hangs rather than fails, and nothing else would say so —
+  // a holder of a name went on past a lock another instance took once the beat was stale. Late there; a lease
+  // nothing asks is lost (its holder's work cannot go on past a lock it cannot say it holds), a gated one stays late,
+  // its writes refused until the medium answers (`#reclaim`).
+  #watch() {
+    const left = this.#fence - (Date.now() - this.#lastRenewed);
+    this.#watchdog = setTimeout(() => this.#overdue(), Math.max(0, left));
+    this.#watchdog.unref?.();
+  }
+
+  #overdue() {
+    this.#watchdog = null;
+    if (!this.#isHolding || this.#inflight === null) return;
+    const error = hung(this.#path, this.#fence);
+    this.#late(error);
+    if (!this.#isGated) this.#lost('late', error);
   }
 
   #renewed(at) {
@@ -632,8 +727,13 @@ class KvLease {
       const current = parseLock(await this.#store.get(this.#keys.lock));
       if (!this.#isHolding) return;
       if (current?.id !== this.#id) return void this.#lost('taken', null);
+      // Past the fence by the time the read answered: a plain beat there is the two-writers bug — the lock is taken
+      // again under its claim, by the beat that comes at once (the fence was judged before the read, never after).
+      if (Date.now() - this.#lastRenewed > this.#fence) return void this.#schedule(0);
       const at = Date.now();
-      await this.#store.put(this.#keys.beat(this.#id), JSON.stringify({ at }));
+      // Whole or not at all: a beat read between a truncation and its write parsed as none, and its live holder was
+      // judged by the lock's age alone.
+      await this.#store.put(this.#keys.beat(this.#id), JSON.stringify({ at }), ATOMIC);
       if (this.#isHolding) this.#renewed(at);
     } catch (error) {
       this.#failed(error);
@@ -670,7 +770,18 @@ class KvLease {
     if (this.#timer !== null) clearTimeout(this.#timer);
     this.#timer = null;
     this.#reclaiming = (async () => {
-      await this.#inflight;
+      // A beat the medium never answers is waited for `poll` ms, no more: the write that asked is refused — the lease
+      // late, asked again — where every write waited for it without end.
+      if (!(await this.#answered())) {
+        const error = hung(this.#path, this.#poll);
+        this.#late(error);
+        if (!this.#isGated) {
+          this.#lost('late', error);
+          return false;
+        }
+        this.#schedule(this.#poll);
+        throw error;
+      }
       return this.#reclaimOnce();
     })().finally(() => {
       this.#reclaiming = null;
@@ -699,7 +810,7 @@ class KvLease {
           return false;
         }
         const at = Date.now();
-        await this.#store.put(beat(this.#id), JSON.stringify({ at }));
+        await this.#store.put(beat(this.#id), JSON.stringify({ at }), ATOMIC);
         if (!this.#isHolding) return false;
         // Past its fence and its own again: said before the beat it laid.
         this.#tell({ state: 'fenced' });

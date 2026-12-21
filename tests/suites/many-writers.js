@@ -27,6 +27,7 @@ const { MemoryLink } = require('../utils/memory-link.js');
 const { createMemorySharedLog } = require('../utils/shared-log.js');
 const { SOURCE } = require('../../src/symbols.js');
 const { copyEngine } = require('../../src/engines/copy.js');
+const { acquireNamed } = require('../../src/named-lock.js');
 
 let n = 0;
 
@@ -120,6 +121,24 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     await waitUntil(async () => (await b.get(last))?.n === 199);
     assert.ok(blockReads <= 4, `${blockReads} block reads for 200 records heard`);
     assert.strictEqual(await b.validate({ last: 5 }), true, 'what was heard checks');
+  });
+
+  it('should wait for the lock of the unique keys’ marker as long as the database waits for its own, no longer', async (t) => {
+    const { open, engine, path } = cluster(t);
+    const first = await open({ schema: { entities: { User: {} } } });
+    await first.insert({ $type: 'User', email: 'ann@x' });
+    // Another instance holds the marker's lock and never lets go (a process that hung over it).
+    const raw = await engine.open(path, { logger: null });
+    const held = await acquireNamed({ db: raw, path, name: '@uniques', mode: 'fail' });
+    t.after(async () => {
+      await held.release().catch(() => {});
+      await raw.close();
+    });
+    // An instance whose schema adds a unique key moves the marker: it waits for the lock `lock.timeout` ms, not forever.
+    const started = Date.now();
+    const schema = { entities: { User: { unique: ['email'] } } };
+    await assert.rejects(open({ schema, lock: { timeout: 200 } }), { code: 'ALX_ERR_LOCKED' });
+    assert.ok(Date.now() - started < 5000);
   });
 
   it('should count nothing of the catalog several writers keep: each instance’s reading, never saved', async (t) => {

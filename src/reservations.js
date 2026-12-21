@@ -17,6 +17,8 @@ const { SyncomError, ArgumentError } = require('./errors.js');
 const UNIQUES = 'uniques';
 const RESERVED_FILE = 'keys.json';
 const RESERVE_PAGE = 500;
+// How long an open waits for another instance to move the marker, where the database's lock says no `timeout`.
+const UNIQUES_TIMEOUT = 60 * 1000;
 
 // The unique keys of `entities` the storage keeps reservations of, by collection — a key's own `check`, else the
 // database's `unique` (`fallback`) — refused (`label`) where the engine keeps none (`hasUniques`).
@@ -148,6 +150,8 @@ const syncReservations = async (state, canDrop) => {
   if (moves === null) return;
   if (!state.isMany) return void (await moveReservations(state, moves));
   const lock = state.lock ?? {};
+  // Waited for as the database's own lock is: for its `timeout` (60 s by default) and its `signal` — no bound once,
+  // and an open over a medium where the lock's holder hung waited with no end.
   const held = await acquireNamed({
     db: state.root,
     path: state.path,
@@ -155,6 +159,8 @@ const syncReservations = async (state, canDrop) => {
     mode: 'wait',
     staleAfter: lock.staleAfter,
     poll: lock.poll,
+    timeout: lock.timeout ?? UNIQUES_TIMEOUT,
+    signal: lock.signal ?? null,
   });
   try {
     // Read again under the lock: another instance may have moved the marker while this one waited.

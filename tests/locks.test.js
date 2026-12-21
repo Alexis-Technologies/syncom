@@ -114,6 +114,88 @@ describe('Named locks', () => {
   });
 
   describe("what a medium's own", () => {
+    it('should let go of a name whose grant could not read its lock back: free for the next request', async (t) => {
+      const inner = memoryEngine();
+      // The read of the lock just made, after its count, fails once: the medium hiccups.
+      let armed = false;
+      let isSpent = false;
+      const engine = {
+        ...inner,
+        open: async (at, options) => {
+          const db = await inner.open(at, options);
+          const kv = {
+            ...db.kv,
+            create: async (ns, key, value) => {
+              const made = await db.kv.create(ns, key, value);
+              if (ns === 'locks' && key === 'job' && !isSpent) armed = true;
+              return made;
+            },
+            get: (ns, key) => {
+              if (armed && ns === 'locks' && key === 'job') {
+                armed = false;
+                isSpent = true;
+                return Promise.reject(new Error('ECONNRESET: the medium failed a read'));
+              }
+              return db.kv.get(ns, key);
+            },
+          };
+          return { ...db, kv };
+        },
+      };
+      const db = await createDatabase({ engine, path: 'grant', plugins: [locks], logger: false, defer: 0 });
+      t.after(() => db.close());
+      await assert.rejects(
+        db.locks.request('job', () => 'never'),
+        /the medium failed a read/,
+      );
+      // Its lease was let go of with the request: the name is free at once, not LOCKED for good.
+      assert.strictEqual(await db.locks.request('job', { ifAvailable: true }, (lease) => lease !== null), true);
+    });
+
+    it('should lose a name whose medium hangs at its fence, before another instance can take it', async (t) => {
+      const inner = memoryEngine();
+      // The first instance's engine: the `locks` namespace stops answering once `hang` is set — a mount that hangs,
+      // never one that fails.
+      let hang = false;
+      const never = new Promise(() => {});
+      const engine = {
+        ...inner,
+        open: async (at, options) => {
+          const db = await inner.open(at, options);
+          const kv = {};
+          for (const name of ['get', 'has', 'list', 'put', 'remove', 'create']) {
+            if (typeof db.kv[name] !== 'function') continue;
+            kv[name] = (ns, ...rest) => (hang && ns === 'locks' ? never : db.kv[name](ns, ...rest));
+          }
+          return { ...db, kv };
+        },
+      };
+      const lock = { staleAfter: 300, poll: 20 };
+      const db = await createDatabase({ engine, path: 'hung', plugins: [locks], logger: false, defer: 0, lock });
+      const raw = await inner.open('hung', { logger: null });
+      const other = db.locks[Symbol.for('syncom.locks.over')](raw, lock);
+      t.after(async () => {
+        await other.close();
+        await raw.close();
+        await db.close();
+      });
+      let signal = null;
+      const held = Promise.withResolvers();
+      const first = db.locks.request('job', async (lease) => {
+        signal = lease.signal;
+        hang = true;
+        held.resolve();
+        await new Promise((resolve) => lease.signal.addEventListener('abort', resolve, { once: true }));
+        return 'A';
+      });
+      first.catch(() => {});
+      await held.promise;
+      // B takes the name once A's beat is stale: by then A was told, at its fence.
+      const abortedWhenTaken = await other.request('job', { timeout: 2000 }, () => signal.aborted);
+      assert.strictEqual(abortedWhenTaken, true, 'A was told before B held the name');
+      assert.strictEqual(signal.reason.code, 'ALX_ERR_LOCK_LOST');
+    });
+
     it('should take a named lock over from a holder that is gone, by its beat, the token counting on', async (t) => {
       const engine = memoryEngine();
       const db = await createDatabase({
