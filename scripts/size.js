@@ -1160,7 +1160,10 @@ const ENTRIES = [
   // it goes and stopped before the lock goes, a key of a temporary file refused, a stale mark of a key pair taken
   // away, an open on its way waited for, a pipeline stopped with its database, a slow close step said (code review
   // №12, cluster 3) (254.878 KB measured, 389 B of it). 254.9, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 254.9 },
+  // 255.9 with what a pipeline makes is bounded: the letters of a value, the stages, the rows handed out, one budget
+  // of nulls an update, a heap for a sort before a limit (code review №12, cluster 4) (255.888 KB measured, 1034 B
+  // of it). 255.9, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 255.9 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1902,7 +1905,10 @@ const ENTRIES = [
   // it). 22.35, raised by measure.
   // 23.3 with createDatabase({ mql }) narrows what a caller may hand the driver syntax (src/mql/settings.js) (23.252
   // KB measured, 959 B of it). 23.3, raised by measure.
-  { label: 'mql — browser (@alexify/syncom/mql)', entry: 'src/mql/mql.js', platform: 'browser', budget: 23.3 },
+  // 24.15 with what a pipeline makes is bounded: the letters of a value, the stages, the rows handed out, one budget
+  // of nulls an update, a heap for a sort before a limit (code review №12, cluster 4) (24.147 KB measured, 917 B of
+  // it). 24.15, raised by measure.
+  { label: 'mql — browser (@alexify/syncom/mql)', entry: 'src/mql/mql.js', platform: 'browser', budget: 24.15 },
   // Persistent app state by name and path, over a record or a local document — measured with the paths and the
   // shapes it shares with the core (collections plan, C4.2). 2.9 measured; 3.
   // 3.1 (over by bytes) with isQuotaError's walk of the cause in errors.js, which it bundles (review №7, E7.3; 2026-11-07).

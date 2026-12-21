@@ -1,4 +1,4 @@
-import { expectType, expectError, expectAssignable } from 'tsd';
+import { expectType, expectError, expectAssignable, expectNotAssignable } from 'tsd';
 import { mql, WRITERS } from '../src/mql/mql.js';
 import type {
   Plugin,
@@ -65,6 +65,8 @@ expectType<Promise<UpdateResult>>(db.User.updateMany({}, { $set: { seen: true } 
 expectError(db.User.deleteOne({}, { retries: '1' }));
 // What the driver syntax takes from a caller, narrowed by the database.
 expectAssignable<Parameters<typeof createDatabase>[0]>({ mql: { regex: false, limits: { stageRows: 10, batch: 5 } } });
+expectAssignable<Parameters<typeof createDatabase>[0]>({ mql: { limits: { text: 1024, stages: 8, rowsOut: 500 } } });
+expectNotAssignable<Parameters<typeof createDatabase>[0]>({ mql: { limits: { rows: 5 } } });
 expectAssignable<MqlOptions>({ limits: { pattern: 100 } });
 expectError<MqlOptions>({ regex: 'no' });
 expectError<MqlOptions>({ limits: { rows: 1 } });

@@ -123,8 +123,9 @@ leader as JSON, with a `RegExp` sent as `{ $regex, $options }`.
 the event loop. When a filter, an update or a pipeline comes from the caller of a request, say so in
 `createDatabase({ mql })`. `regex: false` refuses a pattern anywhere in what a method is handed, with an
 `ArgumentError` before anything is read; `limits` lowers how many rows a pipeline's stage may hold (`stageRows`),
-how long a pattern may be (`pattern`) and how many documents one `insertMany()` or `bulkWrite()` takes (`batch`).
-A limit can only be lowered. What a caller may read and write is still yours to check: a filter matches any record
+how many letters a value a stage makes may hold (`text`), how many stages a pipeline may have (`stages`) and rows it
+may hand out (`rowsOut`), how long a pattern may be (`pattern`) and how many documents one `insertMany()` or
+`bulkWrite()` takes (`batch`). A limit can only be lowered: the bounds of a pipeline hold in every database. What a caller may read and write is still yours to check: a filter matches any record
 of the collection.
 
 ## Limitations

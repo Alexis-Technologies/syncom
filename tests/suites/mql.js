@@ -10,7 +10,8 @@ const assert = require('node:assert/strict');
 const syncom = require('../../src/all/all.js');
 const { mql, WRITERS } = require('../../src/mql/mql.js');
 const { ROW_CODES: MQL_ROW_CODES } = require('../../src/mql/writes.js');
-const { MAX_STAGE_ROWS } = require('../../src/mql/aggregate.js');
+const { MAX_STAGE_ROWS, MAX_STAGES, MAX_ROWS_OUT, planOf, runStages } = require('../../src/mql/aggregate.js');
+const { MAX_TEXT } = require('../../src/mql/expressions.js');
 const { ROW_CODES } = require('../../src/collection.js');
 const { openShared } = require('../../src/shared/shared.js');
 const { createSearch } = require('../../src/search/search.js');
@@ -996,8 +997,15 @@ const runMqlTests = () => {
       // A $sort with a $limit after it holds the limit alone.
       const [first] = await db.User.aggregate([{ $unwind: '$many' }, { $sort: { many: -1 } }, { $limit: 1 }]).toArray();
       assert.strictEqual(first.many, MAX_STAGE_ROWS);
-      // A large limit too — gathered to twice the limit and cut back, never the stage's bound of rows held — and the
-      // same rows in the same order as a small one keeps: ties in the order they came.
+      // What the pipeline hands out is bounded too: an $unwind makes as many rows as the array holds.
+      await assert.rejects(db.User.aggregate([{ $unwind: '$many' }]).toArray(), {
+        code: 'ALX_ERR_STAGE_LIMIT',
+        stage: null,
+        limit: 'rowsOut',
+        max: MAX_ROWS_OUT,
+      });
+      // A large limit too — the worst of the rows kept on top of a heap, never the stage's bound of rows held — and
+      // the same rows in the same order as a small one keeps: ties in the order they came.
       const keyed = [{ $unwind: '$many' }, { $addFields: { half: { $subtract: ['$many', { $mod: ['$many', 2] }] } } }];
       const top = async (limit) => {
         const rows = await db.User.aggregate([...keyed, { $sort: { half: -1 } }, { $limit: limit }]).toArray();
@@ -1012,6 +1020,82 @@ const runMqlTests = () => {
         MAX_STAGE_ROWS - 4,
       ]);
       assert.deepStrictEqual(large.slice(0, 1000), await top(1000), 'as the small limit keeps them');
+    });
+
+    it('should keep the best rows of a $sort before a $limit in a heap: sorted once, each key read once a row', async (t) => {
+      // A limit as large as the stage's bound once sorted every row held again at each better row past it: rows twice
+      // the limit that came worst first, 20 000 of them, took 37 s; 100 000 never finished.
+      const limit = 2000;
+      const count = 2 * limit;
+      let reads = 0;
+      const rows = async function* () {
+        for (let i = 0; i < count; i++) {
+          const row = { n: i };
+          Object.defineProperty(row, 'rank', {
+            enumerable: true,
+            get: () => {
+              reads++;
+              return i;
+            },
+          });
+          yield row;
+        }
+      };
+      const plan = planOf([{ $set: {} }, { $sort: { rank: -1 } }, { $limit: limit }]);
+      const limits = { stageRows: limit, text: MAX_TEXT, rowsOut: limit };
+      const out = [];
+      // Every sort of an array while the stage runs, counted.
+      const native = Array.prototype.sort;
+      let sorted = 0;
+      // oxlint-disable-next-line no-extend-native
+      Array.prototype.sort = function counted(order) {
+        sorted++;
+        return Reflect.apply(native, this, [order]);
+      };
+      try {
+        for await (const row of runStages(rows(), plan.stages, () => () => true, limits)) out.push(row.n);
+      } finally {
+        // oxlint-disable-next-line no-extend-native
+        Array.prototype.sort = native;
+      }
+      assert.strictEqual(sorted, 1, 'one sort, at the end');
+      assert.strictEqual(reads, count, 'a row’s key is read once');
+      assert.strictEqual(out.length, limit);
+      assert.deepStrictEqual([out[0], out[1], out.at(-1)], [count - 1, count - 2, count - limit]);
+      // So through a database whose stage holds the limit: once, not once a better row.
+      const bounded = await open(t, { mql: { limits: { stageRows: limit } } });
+      const ranked = [];
+      for (let i = 0; i < count; i++) ranked.push({ sid: `r${i}`, rank: i });
+      await bounded.User.insertMany(ranked);
+      sorted = 0;
+      // oxlint-disable-next-line no-extend-native
+      Array.prototype.sort = function counted(order) {
+        sorted++;
+        return Reflect.apply(native, this, [order]);
+      };
+      let best = [];
+      try {
+        best = await bounded.User.aggregate([{ $set: {} }, { $sort: { rank: -1 } }, { $limit: limit }]).toArray();
+      } finally {
+        // oxlint-disable-next-line no-extend-native
+        Array.prototype.sort = native;
+      }
+      assert.ok(sorted <= 2, `${sorted} sorts`);
+      assert.deepStrictEqual([best.length, best[0].rank, best.at(-1).rank], [limit, count - 1, count - limit]);
+      // And past the limit, the best rows: ties in the order they came.
+      const db = await open(t);
+      await db.User.insertMany([
+        { sid: 'a', k: 1 },
+        { sid: 'b', k: 2 },
+        { sid: 'c', k: 1 },
+        { sid: 'd', k: 3 },
+        { sid: 'e', k: 2 },
+      ]);
+      const pipeline = [{ $set: {} }, { $sort: { k: -1 } }, { $limit: 3 }];
+      assert.deepStrictEqual(
+        (await db.User.aggregate(pipeline).toArray()).map((doc) => doc.sid),
+        ['d', 'b', 'e'],
+      );
     });
   });
 
@@ -1458,6 +1542,25 @@ const runMqlTests = () => {
         await assert.rejects(open(t, { mql: given }), { name: 'ArgumentError', message }, JSON.stringify(given));
       }
     });
+
+    it('should hold the cursor’s own $sort to the rows a stage holds where the database lowers them', async (t) => {
+      const db = await people(t, { mql: { limits: { stageRows: 3 } } });
+      const { User } = db;
+      const sortLimit = { code: 'ALX_ERR_STAGE_LIMIT', stage: '$sort', limit: 'stageRows', max: 3 };
+      await assert.rejects(User.aggregate([{ $sort: { name: 1 } }]).toArray(), sortLimit, 'all at once');
+      const iterated = async () => {
+        const out = [];
+        for await (const doc of User.aggregate([{ $sort: { name: 1 } }, { $set: { seen: true } }])) out.push(doc);
+        return out;
+      };
+      await assert.rejects(iterated(), sortLimit, 'row by row');
+      await assert.rejects(User.aggregate([{ $sort: { name: 1 } }, { $limit: 4 }]).toArray(), sortLimit);
+      const three = await User.aggregate([{ $sort: { name: 1 } }, { $limit: 3 }]).toArray();
+      assert.deepStrictEqual(names(three), ['Ada', 'Bob', 'Cy']);
+      // Where nothing is lowered the cursor sorts every match, as ever.
+      const unbound = await people(t);
+      assert.strictEqual((await unbound.User.aggregate([{ $sort: { name: 1 } }]).toArray()).length, 5);
+    });
   });
 
   describe('mql: what an update changed', () => {
@@ -1693,6 +1796,84 @@ const runMqlTests = () => {
       assert.strictEqual(await User.findOne({ sid: 'zed' }), null);
     });
 
+    it('should bound what a pipeline makes: the letters of a value, its stages and the rows it hands out', async (t) => {
+      const db = await people(t);
+      const { User } = db;
+      const ada = { $match: { sid: 'ada' } };
+      const repeat = (stage, times) => {
+        const out = [ada];
+        for (let i = 0; i < times; i++) out.push(stage);
+        return out;
+      };
+      const textLimit = (stage, max = MAX_TEXT) => ({ code: 'ALX_ERR_STAGE_LIMIT', stage, limit: 'text', max });
+      // A text doubled a stage: 23 stages of `$concat` made 80 million letters of ten, and a process ended on them.
+      const doubled = repeat({ $set: { name: { $concat: ['$name', '$name'] } } }, 30);
+      await assert.rejects(User.aggregate(doubled).toArray(), textLimit('$set'));
+      // An array doubled a stage held one copy and named it twice: 2^30 elements, never made, are refused all the same.
+      const lists = repeat({ $set: { tags: ['$tags', '$tags'] } }, 40);
+      await assert.rejects(User.aggregate(lists).toArray(), textLimit('$set'));
+      // So is the row named twice in itself, a stage after a stage.
+      const rooted = repeat({ $set: { left: '$$ROOT', right: '$$ROOT' } }, 60);
+      await assert.rejects(User.aggregate(rooted).toArray(), textLimit('$set'));
+      // Under the bound a stage makes what it makes.
+      const [twice] = await User.aggregate(repeat({ $set: { name: { $concat: ['$name', '$name'] } } }, 3)).toArray();
+      assert.strictEqual(twice.name, 'Ada'.repeat(8));
+      // A database lowers the letters: a projection of find() as a stage's, a group's array as it grows.
+      const small = await people(t, { mql: { limits: { text: 5 } } });
+      const fiveLetters = textLimit('$project', 5);
+      await assert.rejects(
+        small.User.find({}, { projection: { x: { $concat: ['$name', '$name', '$name'] } } }).toArray(),
+        fiveLetters,
+      );
+      await assert.rejects(
+        small.User.aggregate([{ $project: { x: { $toUpper: { $concat: ['$name', '$name'] } } } }]).toArray(),
+        fiveLetters,
+      );
+      await assert.rejects(
+        small.User.aggregate([{ $group: { _id: null, all: { $push: '$name' } } }]).toArray(),
+        textLimit('$group', 5),
+      );
+      assert.deepStrictEqual(
+        (
+          await small.User.find({ sid: 'bob' }, { projection: { _id: 0, x: { $concat: ['$name', 'b'] } } }).toArray()
+        )[0],
+        { x: 'Bobb' },
+      );
+      // A pipeline has MAX_STAGES stages at most, or the database's fewer.
+      const many = [];
+      for (let i = 0; i <= MAX_STAGES; i++) many.push({ $set: { n: i } });
+      assert.throws(() => User.aggregate(many), {
+        ...INVALID_ARGUMENT,
+        message: /takes 100 stages at most \(mql\.limits\.stages\): 101 given/,
+      });
+      assert.strictEqual((await User.aggregate(many.slice(1)).toArray()).length, 5);
+      const few = await people(t, { mql: { limits: { stages: 3, rowsOut: 3 } } });
+      const four = [{ $set: { a: 1 } }, { $set: { b: 1 } }, { $set: { c: 1 } }, { $set: { d: 1 } }];
+      assert.throws(() => few.User.aggregate(four), { ...INVALID_ARGUMENT, message: /takes 3 stages at most/ });
+      // The rows a pipeline hands out: an $unwind of an array a stage made makes many rows of one record.
+      const rowsLimit = { code: 'ALX_ERR_STAGE_LIMIT', stage: null, limit: 'rowsOut', max: 3 };
+      const unwound = [ada, { $set: { tags: [1, 2, 3, 4] } }, { $unwind: '$tags' }];
+      await assert.rejects(few.User.aggregate(unwound).toArray(), rowsLimit);
+      await assert.rejects(few.User.aggregate([{ $match: {} }]).toArray(), rowsLimit, 'the cursor’s own rows');
+      const iterated = async () => {
+        const out = [];
+        for await (const doc of few.User.aggregate([])) out.push(doc);
+        return out;
+      };
+      await assert.rejects(iterated(), rowsLimit, 'row by row');
+      assert.strictEqual((await few.User.aggregate([{ $limit: 3 }]).toArray()).length, 3);
+      assert.deepStrictEqual(await few.User.aggregate([{ $count: 'n' }]).toArray(), [{ n: 5 }]);
+      // The bounds are lowered, never raised.
+      for (const [limits, message] of [
+        [{ text: MAX_TEXT + 1 }, /text is a positive integer, 16777216 at most/],
+        [{ stages: MAX_STAGES + 1 }, /stages is a positive integer, 100 at most/],
+        [{ rowsOut: MAX_ROWS_OUT + 1 }, /rowsOut is a positive integer, 100000 at most/],
+        [{ text: 0 }, /text is a positive integer/],
+      ]) {
+        await assert.rejects(open(t, { mql: { limits } }), { name: 'ArgumentError', message });
+      }
+    });
+
     it('should refuse an array index far past the end, and a value or an expression nested past its bound, as arguments', async (t) => {
       const db = await people(t);
       const { User } = db;
@@ -1713,6 +1894,29 @@ const runMqlTests = () => {
       assert.deepStrictEqual((await User.findOne({ sid: 'ed' })).tags, [null, null, null, 'x']);
       await User.updateOne({ sid: 'ed' }, { $set: { 'tags.1003': 'far' } });
       assert.strictEqual((await User.findOne({ sid: 'ed' })).tags.length, 1004, 'a thousand past the end is the bound');
+      // The thousand nulls are ONE budget of the update, its paths together: a ladder of paths, each a thousand past
+      // the end the one before it left, made an array of a million elements of 16 KB of paths.
+      const ladder = {};
+      for (let i = 1; i <= 1000; i++) ladder[`rungs.${i * 1000}`] = 1;
+      await User.updateOne({ sid: 'bob' }, { $set: { rungs: [] } });
+      await assert.rejects(User.updateOne({ sid: 'bob' }, { $set: ladder }), {
+        ...INVALID_ARGUMENT,
+        message: /past the array's end by more nulls than the update has left \(0\)/,
+      });
+      await assert.rejects(
+        User.updateOne({ sid: 'bob' }, { $set: { 'rungs.600': 1 }, $inc: { 'rungs.1200': 1 } }),
+        INVALID_ARGUMENT,
+      );
+      assert.deepStrictEqual((await User.findOne({ sid: 'bob' })).rungs, [], 'nothing written');
+      await User.updateOne({ sid: 'bob' }, { $set: { 'rungs.500': 1, 'rungs.1000': 2 } });
+      assert.strictEqual((await User.findOne({ sid: 'bob' })).rungs.length, 1001, 'within the budget, both laid');
+      // An upsert's record and the rest run over it after its insert spend one budget too.
+      const upsert = { $set: { 'list.600': 1 }, $inc: { 'list.1200': 1 } };
+      await assert.rejects(User.updateOne({ sid: 'new', list: [] }, upsert, { upsert: true }), {
+        ...INVALID_ARGUMENT,
+        message: /has left \(400\)/,
+      });
+      assert.strictEqual(await User.findOne({ sid: 'new' }), null);
       // A value and an expression are walked by recursion: nested by the thousand, each is an argument refused —
       // never a RangeError of the stack, which has no code.
       const nested = (depth, leaf, wrap) => {

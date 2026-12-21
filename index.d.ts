@@ -2486,8 +2486,17 @@ export interface MqlOptions {
    */
   regex?: boolean;
   limits?: {
-    /** How many rows a stage of a pipeline that holds rows may hold: 100 000 by default, and at most. */
+    /**
+     * How many rows a stage of a pipeline that holds rows may hold: 100 000 by default, and at most. Lowered, it
+     * holds a pipeline's leading `$sort` too.
+     */
     stageRows?: number;
+    /** How many letters a value a stage makes may hold (a text's, every key's and one each other value): 16 777 216 by default, and at most. */
+    text?: number;
+    /** How many stages a pipeline may have: 100 by default, and at most. */
+    stages?: number;
+    /** How many rows a pipeline may hand out: 100 000 by default, and at most. */
+    rowsOut?: number;
     /** How long a pattern may be, in characters: 1 000 by default, and at most. */
     pattern?: number;
     /** How many documents one `insertMany()`, and operations one `bulkWrite()`, takes: no bound by default. */

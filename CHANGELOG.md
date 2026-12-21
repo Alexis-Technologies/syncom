@@ -2751,6 +2751,25 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **What a pipeline makes is bounded in every database (code review №12, cluster 4).** `aggregate()` bounded the
+  rows a stage holds and nothing it made or handed out, and `limits.stageRows` changed neither: 23 stages of
+  `$set … $concat ['$name', '$name']` (1.1 KB) made a field of ten letters 83 886 080 long and the process died of
+  its heap on the sixth row, and an `$unwind` after a `$set` of an array made 10 000 rows of one record under
+  `stageRows: 10`. Now a value a stage makes holds 16 777 216 letters at most — a text's own, every key's of an array
+  or an object and one each other value, measured once an object where it is laid (a value named twice, a stage after
+  a stage, doubles without a copy), a text held to it as `$concat`, `$toLower` and `$toUpper` make it, a `$group`'s
+  array as it grows, a computed field of a `find()` projection as a `$project`'s; a pipeline has 100 stages at most
+  (an `ArgumentError`) and hands out 100 000 rows, the cursor's own included — `ALX_ERR_STAGE_LIMIT` gains `limit`
+  (`'stageRows'`, `'text'`, `'rowsOut'`; `stage: null` for the rows handed out). The database lowers each:
+  `mql.limits.text`, `limits.stages`, `limits.rowsOut`; a lowered `stageRows` holds the cursor's leading `$sort` too,
+  which holds what it sorts. An update's array index was bounded a path, so a ladder — `tags.1000`, `tags.2000`… a
+  thousand paths of 16 KB — made an array of a million elements, 5 MB replicated as one op, and 16 000 paths ended a
+  process of 512 MiB: the 1 000 nulls are one budget of the update (an upsert's record and the rest run over it
+  after its insert spend one). A `$sort` before a `$limit` as large as the bound sorted every row it held again at
+  each better row — 20 000 that came worst first took 37 s, 100 000 never finished, the event loop held throughout:
+  it keeps the best rows in a heap, the worst on top, sorts once at the end, and reads a row's keys once (each
+  comparison split every path again). `maxTimeMS` is said to be taken and not applied. MQL-7, MQL-9, MQL-10.
+  Budgets raised by measure: `/all` 255.9 (255.888 KB, 1034 B of it), `/mql` 24.15 (24.147 KB, 917 B).
 - **An open and a close in their order, their observers contained (code review №12, cluster 3).** A logger that
   threw was the operation's failure: at `maintenance.leader` it was an unhandled rejection and the live things were
   never made again, at `storage.slot.held` it failed the open; a logger's level is contained now, as a telemetry

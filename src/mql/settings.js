@@ -2,25 +2,32 @@
 
 // What a database lets /mql do with what a caller hands it (`createDatabase({ mql: { regex, limits } })`): whether a
 // pattern runs at all — `$regex`, a RegExp — and how much one call may hold: the rows of a pipeline's stage, the
-// length of a pattern, the documents of one `insertMany` or `bulkWrite`. Without it /mql is what it was, an API for
-// the application's own code; a setting only narrows — a pattern refused, a limit lowered, never one raised past the
-// zone's own bound. Held at the methods' doors, before anything is translated: `narrowed` wraps the methods of a
-// database whose settings narrow something (none is wrapped otherwise), `checkPatterns` walks a filter, an update
-// or a pipeline as /mcp walks a query. Requires base.js and aggregate.js only.
+// letters of a value a stage makes, the stages of a pipeline and the rows it hands out, the length of a pattern, the
+// documents of one `insertMany` or `bulkWrite`. Without it /mql is what it was, an API for the application's own
+// code, within the zone's own bounds (MAX_STAGE_ROWS, MAX_TEXT, MAX_STAGES, MAX_ROWS_OUT: always held); a setting
+// only narrows — a pattern refused, a limit lowered, never one raised past the zone's own bound. A pattern and a
+// batch are held at the methods' doors, before anything is translated: `narrowed` wraps the methods of a database
+// whose settings narrow one (none is wrapped otherwise), `checkPatterns` walks a filter, an update or a pipeline as
+// /mcp walks a query; the bounds of a pipeline are handed to it. Requires base.js, expressions.js and aggregate.js
+// only.
 
 const { refuse, isPlainObject } = require('./base.js');
-const { MAX_STAGE_ROWS } = require('./aggregate.js');
+const { MAX_TEXT } = require('./expressions.js');
+const { MAX_STAGE_ROWS, MAX_STAGES, MAX_ROWS_OUT } = require('./aggregate.js');
 
 // The longest pattern a query takes: the cursor's own bound of every select (src/query/cursor.js MAX_REGEX).
 const MAX_PATTERN = 1000;
 // How deep a filter, an update or a pipeline is walked for a pattern; the translation refuses deeper ones itself.
 const MAX_WALK = 64;
 const KEYS = new Set(['regex', 'limits']);
-const LIMITS = new Set(['stageRows', 'pattern', 'batch']);
+const LIMITS = new Set(['stageRows', 'text', 'stages', 'rowsOut', 'pattern', 'batch']);
 // What /mql does where nothing is set: `isOpen` says no method needs a wrapper.
 const DEFAULTS = Object.freeze({
   regex: true,
   stageRows: MAX_STAGE_ROWS,
+  text: MAX_TEXT,
+  stages: MAX_STAGES,
+  rowsOut: MAX_ROWS_OUT,
   pattern: MAX_PATTERN,
   batch: Infinity,
   isOpen: true,
@@ -58,7 +65,7 @@ const limitOf = (limits, name, most) => {
   return given;
 };
 
-/** The settings of `createDatabase({ mql })`, checked: `{ regex, stageRows, pattern, batch, isOpen }`. */
+/** The settings of `createDatabase({ mql })`, checked: `{ regex, stageRows, text, stages, rowsOut, pattern, batch, isOpen }`. */
 const settingsOf = (given) => {
   if (given === undefined) return DEFAULTS;
   if (!isPlainObject(given)) throw refuse('createDatabase({ mql }): mql is an object { regex, limits }');
@@ -72,10 +79,14 @@ const settingsOf = (given) => {
     if (!LIMITS.has(key)) throw refuse(`createDatabase({ mql: { limits } }): unknown limit '${key}'`);
   }
   const stageRows = limitOf(limits, 'stageRows', MAX_STAGE_ROWS);
+  const text = limitOf(limits, 'text', MAX_TEXT);
+  const stages = limitOf(limits, 'stages', MAX_STAGES);
+  const rowsOut = limitOf(limits, 'rowsOut', MAX_ROWS_OUT);
   const pattern = limitOf(limits, 'pattern', MAX_PATTERN);
   const batch = limitOf(limits, 'batch', Infinity);
+  // The bounds of a pipeline are its own: only a pattern and a batch are held at the doors.
   const isOpen = regex && pattern === MAX_PATTERN && batch === Infinity;
-  return Object.freeze({ regex, stageRows, pattern, batch, isOpen });
+  return Object.freeze({ regex, stageRows, text, stages, rowsOut, pattern, batch, isOpen });
 };
 
 // A pattern's source held to the settings: refused where patterns are off, and where it is longer than they allow.

@@ -251,24 +251,32 @@ held to one rule before it is used, and no number in them sizes what the process
 | --- | --- |
 | A field name: a segment of a dotted path, an output field of a stage, a key of an expression's object | Non-empty, no `$` first, no control character, never `__proto__`; anything else is an `ArgumentError` before a record is read or written |
 | A key of a document or of a value (an insert, a replacement, an operator's value) | Never `__proto__` (`JSON.parse` makes it an own key): an `ArgumentError` |
-| An array index in an update path (`items.5`) | At most 1 000 past the array's end: the elements between are laid as `null`, stored and replicated. Farther is an `ArgumentError` naming the path. A number under a field that holds no array is a key of an object |
+| An array index in an update path (`items.5`) | The elements between it and the array's end are laid as `null`, stored and replicated: 1 000 of them at most for ONE update, every path of it together (a ladder of paths, each past the end the one before left, is one budget). More is an `ArgumentError` naming the path. A number under a field that holds no array is a key of an object |
 | How deep a value nests | 64 levels, the bound of every write; deeper is an `ArgumentError` |
 | How deep an expression nests | 64 levels, checked once where the projection or the stage is parsed; deeper is an `ArgumentError` |
 | How deep a filter nests | 32 levels of `$and`, `$or`, `$nor`, `$not`, `$elemMatch` |
+| How many stages a pipeline has | 100: more is an `ArgumentError` |
+| How many letters a value a stage makes holds — an expression's, a `$group`'s array as it grows, a computed field of a `find()` projection | 16 777 216 (MongoDB's 16 MiB a document): a text's own letters, every key's of an array or an object and one each other value, so a value named twice, a stage after a stage, counts each time. A text is held to it as `$concat`, `$toLower` and `$toUpper` make it. Past it, `ALX_ERR_STAGE_LIMIT` with `limit: 'text'` |
+| How many rows a stage that holds rows holds | 100 000: a `$sort` (all its rows, or the `$limit` after it), a `$group` (its groups and the values its `$push`/`$addToSet` keep). Past it, `ALX_ERR_STAGE_LIMIT` with `limit: 'stageRows'` |
+| How many rows a pipeline hands out | 100 000, the cursor's own rows included (an `$unwind` makes many of one record). Past it, `ALX_ERR_STAGE_LIMIT` with `stage: null` and `limit: 'rowsOut'` |
 
-A `$regex` from a caller is run as it is, and a stage holds up to 100 000 rows — unless the database narrows what
+These bounds hold in every database; a `$regex` from a caller is run as it is — unless the database narrows what
 the methods take:
 
 | `createDatabase({ mql })` | Default | What it does |
 | --- | --- | --- |
 | `regex` | `true` | `false` refuses a pattern — a `RegExp`, a `$regex` — anywhere in a filter, an update (a `$pull`'s condition), a projection (`$elemMatch`), a pipeline or a bulk's operations: an `ArgumentError`, thrown by `find()` and `aggregate()`, a rejection of the others. Nothing is read or written |
 | `limits.pattern` | 1 000 | How long a pattern may be, in characters; longer is an `ArgumentError`. 1 000 at most: the cursor's own bound |
-| `limits.stageRows` | 100 000 | How many rows a stage that holds rows may hold; past it, `ALX_ERR_STAGE_LIMIT` with `max` the limit. 100 000 at most |
+| `limits.stageRows` | 100 000 | How many rows a stage that holds rows may hold; past it, `ALX_ERR_STAGE_LIMIT` with `max` the limit. 100 000 at most. Lowered, it holds a pipeline's leading `$sort` too — the cursor's, which holds what it sorts |
+| `limits.text` | 16 777 216 | How many letters a value a stage makes may hold; past it, `ALX_ERR_STAGE_LIMIT` with `limit: 'text'`. 16 777 216 at most |
+| `limits.stages` | 100 | How many stages a pipeline may have; more is an `ArgumentError`. 100 at most |
+| `limits.rowsOut` | 100 000 | How many rows a pipeline may hand out; past it, `ALX_ERR_STAGE_LIMIT` with `limit: 'rowsOut'`. 100 000 at most |
 | `limits.batch` | none | How many documents one `insertMany()`, and operations one `bulkWrite()`, takes; more is an `ArgumentError` and nothing of the batch lands |
 
 A setting only narrows: a limit is a positive integer at most the bound it lowers, and a setting of another shape or
-name is an `ArgumentError` at the open. The methods are checked at their doors, before a filter is translated, and
-only in a database that set something: with none, no call costs anything more. On a follower of a shared database
+name is an `ArgumentError` at the open. A pattern and a batch are checked at the methods' doors, before a filter is
+translated, and only in a database that set one: with none, no call costs anything more; the bounds of a pipeline
+are its own. `maxTimeMS` is taken and not applied: nothing stops a pipeline that runs long but these bounds. On a follower of a shared database
 the readers are held to its own instance's settings and the writers to the leader's as well. What a filter may READ
 and an update may WRITE is still the application's to authorize (see
 [Security](https://github.com/Alexis-Technologies/syncom/blob/main/SECURITY.md)).

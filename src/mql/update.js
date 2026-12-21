@@ -175,7 +175,7 @@ const takeTop = (doc, before, path) => {
  * MongoDB runs it, and the field is set whole — a value a register holds is one value, and a path field of syncom's
  * beside it would read over it rather than change it. `matcherOf(condition)` tests an array's element.
  */
-const deltaOf = (update, before, matcherOf) => {
+const deltaOf = (update, before, matcherOf, room = backfillOf()) => {
   const delta = {};
   const unset = [];
   const nested = {};
@@ -193,8 +193,8 @@ const deltaOf = (update, before, matcherOf) => {
       }
       tops.add(takeTop(nested, before, path));
       if (op === '$rename') tops.add(takeTop(nested, before, value));
-      if (op === '$currentDate') applyTo(nested, '$set', path, now, matcherOf);
-      else applyTo(nested, op, path, value, matcherOf);
+      if (op === '$currentDate') applyTo(nested, '$set', path, now, matcherOf, room);
+      else applyTo(nested, op, path, value, matcherOf, room);
     }
   }
   for (const top of tops) {
@@ -232,17 +232,18 @@ const pathsOf = (doc, prefix = '', out = []) => {
 const touches = (a, b) => a === b || a.startsWith(`${b}.`) || b.startsWith(`${a}.`);
 
 /**
- * What an upsert that inserts writes: `{ doc, rest }` — the record (the filter's equalities, then `$setOnInsert`,
- * `$set` and `$currentDate` laid on them, and every other operator that names a field of it run on it in memory)
- * and the update of the rest, to run over the record once it is in (null for none).
+ * What an upsert that inserts writes: `{ doc, rest, room }` — the record (the filter's equalities, then
+ * `$setOnInsert`, `$set` and `$currentDate` laid on them, and every other operator that names a field of it run on it
+ * in memory), the update of the rest, to run over the record once it is in (null for none), and the nulls left to lay
+ * of the update's one budget (`deltaOf`'s for the rest).
  */
-const upsertOf = (seed, update, matcherOf) => {
+const upsertOf = (seed, update, matcherOf, room = backfillOf()) => {
   const doc = seed;
   const now = new Date().toISOString();
   for (const op of Object.keys(update)) {
     if (!LAID.has(op)) continue;
     for (const path of Object.keys(update[op])) {
-      applyTo(doc, '$set', path, op === '$currentDate' ? now : update[op][path], matcherOf);
+      applyTo(doc, '$set', path, op === '$currentDate' ? now : update[op][path], matcherOf, room);
     }
   }
   const held = pathsOf(doc);
@@ -256,7 +257,7 @@ const upsertOf = (seed, update, matcherOf) => {
       for (let i = 0; i < held.length && !isHeld; i++) {
         isHeld = touches(path, held[i]) || (target !== null && touches(target, held[i]));
       }
-      if (isHeld) applyTo(doc, op, path, update[op][path], matcherOf);
+      if (isHeld) applyTo(doc, op, path, update[op][path], matcherOf, room);
       else {
         rest[op] ??= {};
         rest[op][path] = update[op][path];
@@ -264,12 +265,16 @@ const upsertOf = (seed, update, matcherOf) => {
       }
     }
   }
-  return { doc, rest: isRest ? rest : null };
+  return { doc, rest: isRest ? rest : null, room };
 };
 
 const INDEX = /^(?:0|[1-9]\d*)$/;
-// How far past an array's end an update may lay an element, the gap filled with nulls.
+// How many nulls one update may lay in a record's arrays, padding them to the elements it names past their end: ONE
+// budget of the update's paths together — a bound a path, `tags.1000`, `tags.2000`… a thousand paths of 16 KB made an
+// array of a million elements, five megabytes an op.
 const MAX_BACKFILL = 1000;
+
+const backfillOf = () => ({ left: MAX_BACKFILL });
 
 // What a segment of a path names in `at`: an object's key, an array's index (a key that is no index refused).
 const keyIn = (at, segment, path) => {
@@ -280,7 +285,7 @@ const keyIn = (at, segment, path) => {
 
 // The object or array holding the last segment of a dotted path — made on the way, objects, where `isMade` — or
 // null where it is not there; a value that holds no field on the way is refused, as MongoDB refuses it.
-const holderOf = (doc, parts, isMade, path) => {
+const holderOf = (doc, parts, isMade, path, room) => {
   let at = doc;
   for (let i = 0; i < parts.length - 1; i++) {
     const key = keyIn(at, parts[i], path);
@@ -291,20 +296,24 @@ const holderOf = (doc, parts, isMade, path) => {
     }
     if (next !== undefined && next !== null) throw refuse(`${path}: ${parts[i]} holds no fields to reach into`);
     if (!isMade) return null;
-    layIn(at, key, {}, path);
+    layIn(at, key, {}, path, room);
     at = at[key];
   }
   return at;
 };
 
 // A value laid in an object by key, or in an array by index — the elements before it, where there are none, null:
-// every one of them stored and replicated, so an index more than MAX_BACKFILL past the array's end is refused (one
-// update of `tags.16000000` ended the process, out of memory).
-const layIn = (holder, key, value, path) => {
+// every one of them stored and replicated, so the nulls are taken from the update's budget (`room`) and an index past
+// what it has left is refused (one update of `tags.16000000` ended the process, out of memory).
+const layIn = (holder, key, value, path, room) => {
   if (Array.isArray(holder)) {
-    if (key > holder.length + MAX_BACKFILL) {
-      throw refuse(`${path}: element ${key} is more than ${MAX_BACKFILL} past the array's end`);
+    const gap = key - holder.length;
+    if (gap > room.left) {
+      throw refuse(
+        `${path}: element ${key} is past the array's end by more nulls than the update has left (${room.left})`,
+      );
     }
+    if (gap > 0) room.left -= gap;
     while (holder.length < key) holder.push(null);
   }
   holder[key] = value;
@@ -318,36 +327,36 @@ const numberAt = (op, path, current) => {
 };
 
 /** One operator of an update over one path of a document in memory, as MongoDB runs it. */
-const applyTo = (doc, op, path, value, matcherOf) => {
+const applyTo = (doc, op, path, value, matcherOf, room) => {
   const parts = path.split('.');
   const isMade = op !== '$unset' && op !== '$pull' && op !== '$pullAll' && op !== '$pop' && op !== '$rename';
-  const holder = holderOf(doc, parts, isMade, path);
+  const holder = holderOf(doc, parts, isMade, path, room);
   if (holder === null) return;
   const last = keyIn(holder, parts[parts.length - 1], path);
   const current = Object.hasOwn(holder, last) ? holder[last] : undefined;
-  if (op === '$set') layIn(holder, last, valueOf(value), path);
+  if (op === '$set') layIn(holder, last, valueOf(value), path, room);
   else if (op === '$unset') {
     // An array keeps its length: its element is null, as MongoDB leaves it.
     if (Array.isArray(holder)) {
       if (current !== undefined) holder[last] = null;
     } else delete holder[last];
-  } else if (op === '$inc') layIn(holder, last, (numberAt(op, path, current) ?? 0) + value, path);
-  else if (op === '$mul') layIn(holder, last, (numberAt(op, path, current) ?? 0) * value, path);
+  } else if (op === '$inc') layIn(holder, last, (numberAt(op, path, current) ?? 0) + value, path, room);
+  else if (op === '$mul') layIn(holder, last, (numberAt(op, path, current) ?? 0) * value, path, room);
   else if (op === '$min' || op === '$max') {
     // The core's rule, as over a field: a number, a string or a boolean against a value of its own type.
     const given = valueOf(value);
-    if (better(op, current, given)) layIn(holder, last, given, path);
+    if (better(op, current, given)) layIn(holder, last, given, path, room);
   } else if (op === '$rename') {
     if (current === undefined) return;
     delete holder[last];
-    applyTo(doc, '$set', value, current, matcherOf);
+    applyTo(doc, '$set', value, current, matcherOf, room);
   } else if (op === '$push' || op === '$addToSet') {
     if (current !== undefined && !Array.isArray(current)) {
       throw refuse(`${op} ${path} takes a field that holds an array`);
     }
     // `$push` and its modifiers are the core's (`pushOf` checks them, `pushedInto` lays them), as over a field.
     const next = op === '$push' ? pushedInto(current ?? [], pushOf(pushValue(value))) : addedTo(current ?? [], value);
-    layIn(holder, last, next, path);
+    layIn(holder, last, next, path, room);
   } else if (Array.isArray(current)) holder[last] = shrunk(op, current, value, matcherOf);
 };
 

@@ -6,17 +6,38 @@
 // `$addFields`/`$set`, `$unset`, `$group` (`$sum`, `$avg`, `$min`, `$max`, `$first`, `$last`, `$push`, `$addToSet`,
 // `$count`), `$sort`, `$skip`, `$limit`, `$count`, `$unwind`, the expressions `expressions.js` evaluates. A stage
 // that holds rows — `$group`'s groups and the values its `$push`/`$addToSet` keep, a `$sort` (all its rows, or as
-// many as the `$limit` after it) — holds MAX_STAGE_ROWS of them at most, `ALX_ERR_STAGE_LIMIT` past it; any other
-// stage is an ArgumentError naming it. Requires filter.js, base.js, expressions.js, sorted.js and errors.js only.
+// many as the `$limit` after it, the worst of them on top of a heap) — holds MAX_STAGE_ROWS of them at most, a value
+// a stage makes MAX_TEXT letters, a pipeline MAX_STAGES stages and hands out MAX_ROWS_OUT rows: `ALX_ERR_STAGE_LIMIT`
+// past a bound of the rows or the letters, an ArgumentError past the stages and for any stage /mql does not run — each
+// bound lowered by the database's `mql.limits`. Requires filter.js, base.js, expressions.js, sorted.js and errors.js
+// only.
 
 const { toQuery, toSort } = require('./filter.js');
 const { refuse, isPlainObject, isName, isDotted } = require('./base.js');
-const { evaluate, fieldValue, keyOf, projectionOf, checkExpression, REMOVE } = require('./expressions.js');
+const {
+  evaluate,
+  pathValue,
+  keyOf,
+  projectionOf,
+  checkExpression,
+  boundOf,
+  sizeOf,
+  measured,
+  tooLarge,
+  REMOVE,
+  MAX_TEXT,
+} = require('./expressions.js');
 const { compare } = require('../sorted.js');
 const { SyncomError } = require('../errors.js');
 
 /** How many rows (or groups and the values they keep) one stage holds at most. */
 const MAX_STAGE_ROWS = 100_000;
+/** How many stages a pipeline has at most. */
+const MAX_STAGES = 100;
+/** How many rows a pipeline hands out at most: an `$unwind` makes many of one (it made 10 000 of a record). */
+const MAX_ROWS_OUT = 100_000;
+// The bounds of a pipeline where the database lowers none (src/mql/settings.js).
+const LIMITS = Object.freeze({ stageRows: MAX_STAGE_ROWS, text: MAX_TEXT, rowsOut: MAX_ROWS_OUT });
 const STAGES = new Set([
   '$match',
   '$project',
@@ -30,16 +51,16 @@ const STAGES = new Set([
   '$count',
   '$unwind',
 ]);
-// How many rows a `$sort` with a `$limit` after it keeps in order as they come; past it, gathered and sorted.
-const SORTED_LIMIT = 1024;
 const ACCUMULATORS = new Set(['$sum', '$avg', '$min', '$max', '$first', '$last', '$push', '$addToSet', '$count']);
 
+// A bound of the rows past: a stage's (`stageRows`), or — `stage` null — what the pipeline hands out (`rowsOut`).
 const limited = (stage, max) =>
-  new SyncomError(`aggregate(): ${stage} holds more than ${max} rows`, {
-    code: 'ALX_ERR_STAGE_LIMIT',
-    stage,
-    max,
-  });
+  new SyncomError(
+    stage === null
+      ? `aggregate(): the pipeline hands out more than ${max} rows (mql.limits.rowsOut)`
+      : `aggregate(): ${stage} holds more than ${max} rows`,
+    { code: 'ALX_ERR_STAGE_LIMIT', stage, max, limit: stage === null ? 'rowsOut' : 'stageRows' },
+  );
 
 // A pipeline's stage as `{ name, spec }`: one key, a stage /mql runs.
 const stageOf = (stage) => {
@@ -58,10 +79,14 @@ const countOf = (name, value) => {
 
 /**
  * What of a pipeline the cursor answers — `{ query, sort, skip, limit, stages }`: the filter of a leading `$match`, a
- * `$sort`, `$skip` and `$limit` after it, and the stages left to run in memory, every one checked.
+ * `$sort`, `$skip` and `$limit` after it, and the stages left to run in memory, every one checked; `most` stages at
+ * most (the database's `mql.limits.stages`).
  */
-const planOf = (pipeline) => {
+const planOf = (pipeline, most = MAX_STAGES) => {
   if (!Array.isArray(pipeline)) throw refuse('aggregate() takes an array of stages');
+  if (pipeline.length > most) {
+    throw refuse(`aggregate() takes ${most} stages at most (mql.limits.stages): ${pipeline.length} given`);
+  }
   const stages = [];
   for (let i = 0; i < pipeline.length; i++) stages.push(stageOf(pipeline[i]));
   const out = { query: {}, sort: [], skip: 0, limit: Infinity, stages: [] };
@@ -172,12 +197,62 @@ const objectPath = (doc, path) => {
   return at;
 };
 
-const byKeys = (keys) => (a, b) => {
+// A `$sort`'s keys, each path split once: `{ parts, isDescending }`.
+const sortKeysOf = (keys) => {
+  const out = [];
   for (let i = 0; i < keys.length; i++) {
-    const order = compare(fieldValue(a, keys[i].field) ?? null, fieldValue(b, keys[i].field) ?? null);
+    const { field, isDescending } = keys[i];
+    out.push({ parts: field.split('.'), isDescending });
+  }
+  return out;
+};
+
+// A row as a `$sort` holds it: its values of the keys read once, and the place it came in — the last tie of a sort
+// (equal rows keep the order they came in, as a stable sort leaves them).
+const entryOf = (row, at, keys) => {
+  const values = [];
+  for (let i = 0; i < keys.length; i++) values.push(pathValue(row, keys[i].parts) ?? null);
+  return { row, at, values };
+};
+
+const byValues = (keys) => (a, b) => {
+  for (let i = 0; i < keys.length; i++) {
+    const order = compare(a.values[i], b.values[i]);
     if (order !== 0) return keys[i].isDescending ? -order : order;
   }
-  return 0;
+  return a.at - b.at;
+};
+
+const swap = (heap, i, j) => {
+  const held = heap[i];
+  heap[i] = heap[j];
+  heap[j] = held;
+};
+
+// A heap of entries, the WORST on top (`order` says which comes later): what a `$sort` before a `$limit` keeps.
+const siftUp = (heap, from, order) => {
+  let at = from;
+  let parent = (at - 1) >> 1;
+  while (at > 0 && order(heap[at], heap[parent]) > 0) {
+    swap(heap, at, parent);
+    at = parent;
+    parent = (at - 1) >> 1;
+  }
+};
+
+const siftDown = (heap, order) => {
+  let at = 0;
+  let worst = -1;
+  while (worst !== at) {
+    if (worst !== -1) {
+      swap(heap, at, worst);
+      at = worst;
+    }
+    worst = at;
+    const left = 2 * at + 1;
+    if (left < heap.length && order(heap[left], heap[worst]) > 0) worst = left;
+    if (left + 1 < heap.length && order(heap[left + 1], heap[worst]) > 0) worst = left + 1;
+  }
 };
 
 const matchStage = async function* (rows, test) {
@@ -211,48 +286,28 @@ const countStage = async function* (rows, name) {
   if (count > 0) yield { [name]: count };
 };
 
-// `$sort`: every row held and sorted (`limit` 0), or — a `$limit` after it — the first `limit` kept as they come.
-// A small limit keeps them in order, each row put in its place (a shift of the rows after it); past SORTED_LIMIT
-// rows that shift is the cost — 20 000 of 50 000 kept so took three times the scan — so the rows are gathered to
-// twice the limit (MAX_STAGE_ROWS at most), sorted and cut back to it, and a row no better than the worst kept is
-// passed by: the same rows in the same order, never more held than a stage may hold.
-const sortStage = async function* (rows, keys, limit, max) {
-  const order = byKeys(keys);
+// `$sort`: every row held and sorted once (`limit` 0), or — a `$limit` after it — the best `limit` kept in a heap
+// whose top is the worst of them, a better row taking its place in O(log limit): the same rows in the same order as
+// a sort of them all, never more held than a stage may hold. (Kept sorted and cut back each time a better row came,
+// a limit as large as the bound sorted its rows again at every row: 100 000 of them did not finish in three minutes.)
+const sortStage = async function* (rows, given, limit, max) {
+  const keys = sortKeysOf(given);
+  const order = byValues(keys);
   const held = [];
-  const isGathered = limit > SORTED_LIMIT;
-  const room = Math.min(limit * 2, max);
-  let worst = null;
+  let at = 0;
   for await (const row of rows) {
-    if (limit === 0) {
+    const entry = entryOf(row, at++, keys);
+    if (limit === 0 || held.length < limit) {
       if (held.length >= max) throw limited('$sort', max);
-      held.push(row);
-      continue;
+      held.push(entry);
+      if (limit !== 0) siftUp(held, held.length - 1, order);
+    } else if (order(entry, held[0]) < 0) {
+      held[0] = entry;
+      siftDown(held, order);
     }
-    if (isGathered) {
-      if (worst !== null && order(row, worst) >= 0) continue;
-      held.push(row);
-      if (held.length > room && held.length > limit) {
-        held.sort(order);
-        held.length = limit;
-        worst = held[limit - 1];
-      } else if (held.length > max) throw limited('$sort', max);
-      continue;
-    }
-    if (held.length === limit && order(row, held[held.length - 1]) >= 0) continue;
-    let low = 0;
-    let high = held.length;
-    while (low < high) {
-      const mid = (low + high) >>> 1;
-      if (order(held[mid], row) <= 0) low = mid + 1;
-      else high = mid;
-    }
-    held.splice(low, 0, row);
-    if (held.length > limit) held.pop();
-    if (held.length > max) throw limited('$sort', max);
   }
-  if (limit === 0 || isGathered) held.sort(order);
-  if (isGathered && held.length > limit) held.length = limit;
-  for (let i = 0; i < held.length; i++) yield held[i];
+  held.sort(order);
+  for (let i = 0; i < held.length; i++) yield held[i].row;
 };
 
 const unwindStage = async function* (rows, spec) {
@@ -276,13 +331,14 @@ const unwindStage = async function* (rows, spec) {
 const startOf = (op) => {
   if (op === '$sum' || op === '$count') return { value: 0 };
   if (op === '$avg') return { sum: 0, count: 0 };
-  if (op === '$push') return { value: [] };
-  if (op === '$addToSet') return { value: [], keys: new Set() };
+  if (op === '$push') return { value: [], letters: 1 };
+  if (op === '$addToSet') return { value: [], keys: new Set(), letters: 1 };
   return { value: undefined, isSet: false };
 };
 
-// A row through one accumulator: what it holds more (a value `$push`/`$addToSet` kept) is counted.
-const accumulate = (op, state, value) => {
+// A row through one accumulator: what it holds more (a value `$push`/`$addToSet` kept) is counted, and the letters of
+// what it keeps held to `bound` as it grows.
+const accumulate = (op, state, value, bound) => {
   if (op === '$count') state.value++;
   else if (op === '$sum') {
     if (typeof value === 'number') state.value += value;
@@ -301,18 +357,19 @@ const accumulate = (op, state, value) => {
       state.isSet = true;
     }
   } else if (op === '$last') state.value = value ?? null;
-  else if (value !== undefined) return keep(op, state, value);
+  else if (value !== undefined) return keep(op, state, value, bound);
   return 0;
 };
 
-const keep = (op, state, value) => {
-  if (op === '$push') {
-    state.value.push(value);
-    return 1;
+const keep = (op, state, value, bound) => {
+  if (op === '$addToSet') {
+    const key = keyOf(value);
+    if (state.keys.has(key)) return 0;
+    state.keys.add(key);
   }
-  const key = keyOf(value);
-  if (state.keys.has(key)) return 0;
-  state.keys.add(key);
+  // The array a group ends with is a value it makes: its letters held to the bound as it grows.
+  state.letters += sizeOf(value, bound);
+  if (state.letters > bound.text) throw tooLarge(bound);
   state.value.push(value);
   return 1;
 };
@@ -322,11 +379,11 @@ const endOf = (op, state) => {
   return state.value ?? null;
 };
 
-const groupStage = async function* (rows, spec, max) {
+const groupStage = async function* (rows, spec, max, bound) {
   const groups = new Map();
   let held = 0;
   for await (const row of rows) {
-    const id = evaluate(spec.id, row);
+    const id = measured(evaluate(spec.id, row, bound), bound);
     const key = keyOf(id === undefined || id === REMOVE ? null : id);
     let group = groups.get(key);
     if (group === undefined) {
@@ -338,8 +395,8 @@ const groupStage = async function* (rows, spec, max) {
     }
     for (let i = 0; i < spec.fields.length; i++) {
       const { op, expression } = spec.fields[i];
-      const value = op === '$count' ? undefined : evaluate(expression, row);
-      held += accumulate(op, group.states[i], value === REMOVE ? undefined : value);
+      const value = op === '$count' ? undefined : evaluate(expression, row, bound);
+      held += accumulate(op, group.states[i], value === REMOVE ? undefined : value, bound);
       if (held > max) throw limited('$group', max);
     }
   }
@@ -350,28 +407,43 @@ const groupStage = async function* (rows, spec, max) {
   }
 };
 
-// `$addFields` / `$set`: every field's expression over the row as it came, laid on a copy.
-const addFields = (spec) => (row) => {
+// `$addFields` / `$set`: every field's expression over the row as it came, laid on a copy — each held to `bound`.
+const addFields = (spec, bound) => (row) => {
   let out = row;
-  for (const path of Object.keys(spec)) out = withValue(out, path, evaluate(spec[path], row));
+  for (const path of Object.keys(spec)) out = withValue(out, path, measured(evaluate(spec[path], row, bound), bound));
   return out;
+};
+
+// The rows a pipeline hands out, `max` at most.
+const handOut = async function* (rows, max) {
+  let given = 0;
+  for await (const row of rows) {
+    if (++given > max) throw limited(null, max);
+    yield row;
+  }
 };
 
 /**
  * The stages `planOf` left, run in memory over `rows` (an async iterable): an async iterable of what comes out.
  * `predicateOf(query)` is the row test of a `$match` (the collection's cursor, src/query/cursor.js `matches`);
- * `max` how many rows a stage that holds rows may hold (the database's `mql.limits.stageRows`).
+ * `limits` the database's `mql.limits` of a pipeline: `{ stageRows, text, rowsOut }` — the rows a stage that holds
+ * rows may hold, the letters of a value a stage makes, the rows handed out.
  */
-const runStages = (rows, stages, predicateOf, max = MAX_STAGE_ROWS) => {
+const runStages = (rows, stages, predicateOf, limits = LIMITS) => {
+  const max = limits.stageRows;
+  // One map of the sizes measured a run: a value one stage made is measured once, whatever names it after.
+  const sizes = new WeakMap();
   let out = rows;
   for (let i = 0; i < stages.length; i++) {
     const { name, spec } = stages[i];
+    const bound = boundOf(name, limits.text, sizes);
     if (name === '$match') {
       if (Object.hasOwn(spec, '$text')) throw refuse('$text is a first $match stage’s alone');
       out = matchStage(out, predicateOf(spec));
-    } else if (name === '$project' || name === '$unset') out = spec === null ? out : mapStage(out, spec);
-    else if (name === '$addFields' || name === '$set') out = mapStage(out, addFields(spec));
-    else if (name === '$group') out = groupStage(out, spec, max);
+    } else if (name === '$project' || name === '$unset') {
+      out = spec === null ? out : mapStage(out, (row) => spec(row, bound));
+    } else if (name === '$addFields' || name === '$set') out = mapStage(out, addFields(spec, bound));
+    else if (name === '$group') out = groupStage(out, spec, max, bound);
     else if (name === '$sort') {
       out = sortStage(out, spec, stages[i + 1]?.name === '$limit' ? stages[i + 1].spec : 0, max);
     } else if (name === '$skip') out = skipStage(out, spec);
@@ -379,7 +451,7 @@ const runStages = (rows, stages, predicateOf, max = MAX_STAGE_ROWS) => {
     else if (name === '$count') out = countStage(out, spec);
     else out = unwindStage(out, spec);
   }
-  return out;
+  return handOut(out, limits.rowsOut);
 };
 
-module.exports = { MAX_STAGE_ROWS, planOf, runStages };
+module.exports = { MAX_STAGE_ROWS, MAX_STAGES, MAX_ROWS_OUT, limited, planOf, runStages };

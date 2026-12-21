@@ -11,8 +11,8 @@ src/mql/mql.js            @alexify/syncom/mql — the `mql` plugin (requires `qu
                           writers }`, the readers and the writers below, WRITERS the ones a follower forwards — requires reads.js,
                           writes.js and settings.js only
 src/mql/settings.js       settingsOf (`createDatabase({ mql: { regex, limits } })` checked), narrowed (the methods behind a check
-                          of what they were handed, where a setting narrows), checkPatterns, MAX_PATTERN — requires base.js and
-                          aggregate.js only
+                          of what they were handed, where a setting narrows), checkPatterns, MAX_PATTERN — requires base.js,
+                          expressions.js and aggregate.js only
 src/mql/reads.js          findOf, countOf, aggregateOf; a record as a document (`documentFrom`: `{ _id, sid, ...data }`, `$type`
                           left out), `landed` (an `_id` once the record landed), `matcherOf`, `selectOf`, `optionsOf` — requires
                           filter.js, base.js, expressions.js, aggregate.js and cursor.js only
@@ -28,10 +28,12 @@ src/mql/filter.js         toQuery (a filter of MongoDB's as syncom's query), toS
 src/mql/update.js         updateOf (checked), deltaOf (syncom's operators over a field, a path into one in memory), upsertOf,
                           applyTo (one operator in memory, MongoDB's walk), documentOf — requires base.js, operators.js and
                           shape.js only
-src/mql/expressions.js    evaluate (an aggregation expression), checkExpression, projectionOf, fieldValue — requires base.js,
-                          shape.js and sorted.js only
-src/mql/aggregate.js      planOf (what the cursor answers of a pipeline), runStages (the rest in memory), MAX_STAGE_ROWS — requires
-                          filter.js, base.js, expressions.js, sorted.js and errors.js only
+src/mql/expressions.js    evaluate (an aggregation expression, a text it makes held to its bound), checkExpression, projectionOf,
+                          fieldValue; MAX_TEXT, boundOf, measured (the letters of a value a stage makes) — requires base.js,
+                          shape.js, sorted.js and errors.js only
+src/mql/aggregate.js      planOf (what the cursor answers of a pipeline, MAX_STAGES at most), runStages (the rest in memory, a
+                          `$sort` before a `$limit` a heap), MAX_STAGE_ROWS, MAX_ROWS_OUT — requires filter.js, base.js,
+                          expressions.js, sorted.js and errors.js only
 src/mql/cursor.js         MqlCursor, FindCursor, AggregationCursor — the driver's cursor shapes — requires argument-errors.js only
 ```
 
@@ -44,8 +46,10 @@ src/mql/cursor.js         MqlCursor, FindCursor, AggregationCursor — the drive
   key copied) where it is PARSED, and every walk that makes or reads a property on the way reads own keys alone
   (`Object.hasOwn` in `layAt`, `compute`, `withValue`, the update's `holderOf`): `out['__proto__']` read is
   `Object.prototype`, and a write under it was every object's of the process. A new place that takes a name checks it
-  there; a new walker reads own keys. An update lays an array's element at most `MAX_BACKFILL` (1 000) past its end
-  (`layIn`: the nulls between are stored and replicated — `tags.16000000` ended the process), a value nests
+  there; a new walker reads own keys. An update lays `MAX_BACKFILL` (1 000) nulls at most in a record's arrays, ONE
+  budget of its paths together (`layIn` spends `room`, made once by `deltaOf`/`upsertOf` and handed on: the nulls
+  between are stored and replicated — `tags.16000000` ended the process, and a ladder of paths each a bound a path
+  past the one before made a million elements of 16 KB), a value nests
   `MAX_VALUE_DEPTH` (64, the core's of a local write) and an expression `MAX_EXPRESSION_DEPTH` (64), the first held
   by `valueOf`'s own count and the second ONCE where the expression is parsed (`checkExpression`, the core's
   iterative `nestsWithin`) — never by the recursion that would walk it: a RangeError of the stack has no code.
@@ -86,17 +90,25 @@ $options }`, which the filter takes). A reader reads through `this.select` alone
 - **A database may narrow what a caller hands the methods; it never widens it.** `/mql` is an API for the
   application's code (SECURITY.md), so by default a pattern runs and the bounds are the zone's own. An application
   that lets a request's caller through sets the database's `mql` option — `regex: false`, `limits.stageRows`,
-  `limits.pattern`, `limits.batch` (./settings.js, checked at the open: a limit is a positive integer at most the
-  zone's bound — lowered, never raised; `batch` has no bound of the zone's). `narrowed` wraps the methods ONCE a database, and only where
+  `limits.text`, `limits.stages`, `limits.rowsOut`, `limits.pattern`, `limits.batch` (./settings.js, checked at the
+  open: a limit is a positive integer at most the zone's bound — lowered, never raised; `batch` has no bound of the
+  zone's). `narrowed` wraps the methods ONCE a database, and only where
   a setting narrows (`isOpen`: none wrapped by default, nothing walked): every pattern in a method's filter, update,
   projection or pipeline (`checkPatterns`: a RegExp, a `$regex`, own keys, arrays, MAX_WALK deep — /mcp's
   `forbidRegex` in this zone's words) is refused with `regex: false` or past `pattern`, a batch past `batch` — an
   ArgumentError thrown by the methods that answer a cursor (`find`, `aggregate`), a rejection of the others.
-  `stageRows` is handed to `runStages`. A new method that takes a filter gets its line in `WALKED`.
-- **A stage holds MAX_STAGE_ROWS (100 000) at most.** The cursor answers a pipeline's leading `$match`, `$sort`, `$skip`,
-  `$limit`; the rest streams through ./aggregate.js. A `$sort` with a `$limit` after it keeps the limit (a TopK), a
-  `$group` counts its groups and the values it keeps; past the bound, `ALX_ERR_STAGE_LIMIT`. Values sort as syncom's
-  catalog sorts them (src/sorted.js `compare`), so a stage sorts as the cursor would.
+  The bounds of a pipeline are handed to it (`planOf`, `runStages`, `projectionOf`) — a lowered `stageRows` holds the
+  cursor's leading `$sort` too. A new method that takes a filter gets its line in `WALKED`.
+- **A pipeline is bounded in every database: what it holds, what it makes, what it hands out.** The cursor answers a
+  pipeline's leading `$match`, `$sort`, `$skip`, `$limit`; the rest streams through ./aggregate.js. A stage holds
+  MAX_STAGE_ROWS (100 000) rows: a `$sort` with a `$limit` after it keeps the limit in a heap, the worst on top, and
+  sorts once at the end (kept sorted and cut back at every better row, a limit as large as the bound never finished),
+  a `$group` counts its groups and the values it keeps. A value a stage makes holds MAX_TEXT letters (`measured`, a
+  WeakMap of the sizes one run measured: a value named twice, a stage after a stage, doubles without a copy, so it is
+  measured where it is laid, never where it is first read), a text held to it as it is made; a pipeline has
+  MAX_STAGES stages and hands out MAX_ROWS_OUT rows. Past a bound of rows or letters, `ALX_ERR_STAGE_LIMIT` (its
+  `limit` says which); past the stages, an ArgumentError. The database's `limits` only lowers each. Values sort as
+  syncom's catalog sorts them (src/sorted.js `compare`), so a stage sorts as the cursor would.
 - **MongoDB's is read as a specification, never copied.** The methods, the operators, the stages and the result
   shapes are written from the MongoDB manual and the Node.js driver's documented signatures (driver Apache-2.0,
   server SSPL: `THIRD_PARTY_NOTICES.md` says so); no code, no test and no message of theirs is taken. A behaviour

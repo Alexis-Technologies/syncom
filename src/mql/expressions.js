@@ -8,11 +8,16 @@
 // `$concat`, `$toLower`, `$toUpper`, `$size`, `$arrayElemAt`, `$in` — anything else an ArgumentError naming it, as
 // is an operator over a value of the wrong type. Values compare in the order a query sorts by (src/sorted.js
 // `compare`: nothing, booleans, numbers, strings, then the rest) and are equal as JSON is (src/shape.js
-// `deepEqual`). Requires base.js, shape.js and sorted.js only.
+// `deepEqual`). A value a stage makes holds `bound.text` letters at most (`boundOf`, `measured`: MongoDB's 16 MiB a
+// document, `mql.limits.text` lowers it) — a text's, every key's of an array or an object and one each other value,
+// measured once an object — and a text is held to it as it is made (`$concat`, `$toLower`, `$toUpper`): 23 stages of
+// `$concat` made 80 million letters of ten, and a stage that named the field the one before it made grew it twice a
+// stage while it held one copy. Requires base.js, shape.js, sorted.js and errors.js only.
 
 const { refuse, isDate, isPlainObject, isName, isDotted, valueOf } = require('./base.js');
 const { canonical, deepEqual, nestsWithin } = require('../shape.js');
 const { compare } = require('../sorted.js');
+const { SyncomError } = require('../errors.js');
 
 const OPERATORS = new Set([
   '$literal',
@@ -45,8 +50,49 @@ const REMOVE = Symbol('mql.remove');
 // How deep an expression may nest: `evaluate` walks one by recursion, and an expression nested by the thousand
 // ended it as a RangeError with no code.
 const MAX_EXPRESSION_DEPTH = 64;
+/** How many letters a value an expression makes holds at most: MongoDB's 16 MiB a document. */
+const MAX_TEXT = 16 * 1024 * 1024;
 
 const isNothing = (value) => value === undefined || value === null;
+
+/**
+ * What a stage may make (`stage` names it in a refusal): values of `text` letters at most, the sizes of the objects
+ * measured kept in `sizes` — one map a pipeline, so a value one stage made is never walked again by the next.
+ */
+const boundOf = (stage, text = MAX_TEXT, sizes = new WeakMap()) => ({ stage, text, sizes });
+
+const tooLarge = (bound) =>
+  new SyncomError(`${bound.stage} makes a value of more than ${bound.text} letters (mql.limits.text)`, {
+    code: 'ALX_ERR_STAGE_LIMIT',
+    stage: bound.stage,
+    max: bound.text,
+    limit: 'text',
+  });
+
+// How many letters a value holds: a text's own, every key's and one each other value — an object's kept in
+// `bound.sizes`, so only what no stage measured yet is walked. Past `bound.text`, refused.
+const sizeOf = (value, bound) => {
+  if (typeof value === 'string') return value.length;
+  if (typeof value !== 'object' || value === null) return 1;
+  const known = bound.sizes.get(value);
+  if (known !== undefined) return known;
+  let size = 1;
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length && size <= bound.text; i++) size += sizeOf(value[i], bound);
+  } else {
+    const keys = Object.keys(value);
+    for (let i = 0; i < keys.length && size <= bound.text; i++) size += keys[i].length + sizeOf(value[keys[i]], bound);
+  }
+  if (size > bound.text) throw tooLarge(bound);
+  bound.sizes.set(value, size);
+  return size;
+};
+
+/** `value`, a value a stage lays, held to the letters `bound` allows: ALX_ERR_STAGE_LIMIT past them. */
+const measured = (value, bound) => {
+  if (sizeOf(value, bound) > bound.text) throw tooLarge(bound);
+  return value;
+};
 
 // The value at a dotted path of a document, MongoDB's walk: through an object by its key, through an array by each
 // element (the values found, an array of them) — undefined where nothing is there.
@@ -97,15 +143,15 @@ const typeOf = (value) => {
   return typeof value;
 };
 
-const evaluateAll = (args, doc) => {
+const evaluateAll = (args, doc, bound) => {
   const out = [];
-  for (let i = 0; i < args.length; i++) out.push(evaluate(args[i], doc));
+  for (let i = 0; i < args.length; i++) out.push(evaluate(args[i], doc, bound));
   return out;
 };
 
-const arithmetic = (op, given, doc) => {
+const arithmetic = (op, given, doc, bound) => {
   const counts = op === '$add' || op === '$multiply' ? undefined : [2];
-  const values = numbersOf(op, evaluateAll(argsOf(op, given, counts), doc));
+  const values = numbersOf(op, evaluateAll(argsOf(op, given, counts), doc, bound));
   if (values === null) return null;
   if (op === '$add') {
     let sum = 0;
@@ -122,8 +168,8 @@ const arithmetic = (op, given, doc) => {
   return op === '$divide' ? values[0] / values[1] : values[0] % values[1];
 };
 
-const comparisonOf = (op, given, doc) => {
-  const values = evaluateAll(argsOf(op, given, [2]), doc);
+const comparisonOf = (op, given, doc, bound) => {
+  const values = evaluateAll(argsOf(op, given, [2]), doc, bound);
   const a = values[0];
   const b = values[1];
   if (op === '$eq') return deepEqual(a, b);
@@ -136,63 +182,67 @@ const comparisonOf = (op, given, doc) => {
   return order <= 0;
 };
 
-const logical = (op, given, doc) => {
-  if (op === '$not') return !isTruthy(evaluate(argsOf(op, given, [1])[0], doc));
+const logical = (op, given, doc, bound) => {
+  if (op === '$not') return !isTruthy(evaluate(argsOf(op, given, [1])[0], doc, bound));
   const args = argsOf(op, given);
   for (let i = 0; i < args.length; i++) {
-    const truth = isTruthy(evaluate(args[i], doc));
+    const truth = isTruthy(evaluate(args[i], doc, bound));
     if (op === '$and' && !truth) return false;
     if (op === '$or' && truth) return true;
   }
   return op === '$and';
 };
 
-const condOf = (given, doc) => {
+const condOf = (given, doc, bound) => {
   let branches = given;
   if (isPlainObject(given)) branches = [given.if, given.then, given.else];
   if (!Array.isArray(branches) || branches.length !== 3) {
     throw refuse('$cond takes [if, then, else] or { if, then, else }');
   }
-  return isTruthy(evaluate(branches[0], doc)) ? evaluate(branches[1], doc) : evaluate(branches[2], doc);
+  const branch = isTruthy(evaluate(branches[0], doc, bound)) ? branches[1] : branches[2];
+  return evaluate(branch, doc, bound);
 };
 
-const ifNullOf = (given, doc) => {
+const ifNullOf = (given, doc, bound) => {
   const args = argsOf('$ifNull', given);
   if (args.length < 2) throw refuse('$ifNull takes two arguments or more');
   for (let i = 0; i < args.length - 1; i++) {
-    const value = evaluate(args[i], doc);
+    const value = evaluate(args[i], doc, bound);
     if (!isNothing(value)) return value;
   }
-  return evaluate(args[args.length - 1], doc);
+  return evaluate(args[args.length - 1], doc, bound);
 };
 
-const textOf = (op, given, doc) => {
+// A text an expression makes is held to the bound as it is made: one past it is never put together.
+const textOf = (op, given, doc, bound) => {
   if (op === '$concat') {
-    const values = evaluateAll(argsOf(op, given), doc);
+    const values = evaluateAll(argsOf(op, given), doc, bound);
     let out = '';
     for (let i = 0; i < values.length; i++) {
       if (isNothing(values[i])) return null;
       if (typeof values[i] !== 'string') throw refuse(`$concat takes strings (${typeOf(values[i])} given)`);
+      if (out.length + values[i].length > bound.text) throw tooLarge(bound);
       out += values[i];
     }
     return out;
   }
-  const value = evaluate(argsOf(op, given, [1])[0], doc);
+  const value = evaluate(argsOf(op, given, [1])[0], doc, bound);
   if (isNothing(value)) return '';
   if (typeof value !== 'string' && typeof value !== 'number') {
     throw refuse(`${op} takes a string (${typeOf(value)} given)`);
   }
   const text = String(value);
+  if (text.length > bound.text) throw tooLarge(bound);
   return op === '$toLower' ? text.toLowerCase() : text.toUpperCase();
 };
 
-const arrayOf = (op, given, doc) => {
+const arrayOf = (op, given, doc, bound) => {
   if (op === '$size') {
-    const value = evaluate(argsOf(op, given, [1])[0], doc);
+    const value = evaluate(argsOf(op, given, [1])[0], doc, bound);
     if (!Array.isArray(value)) throw refuse(`$size takes an array (${typeOf(value)} given)`);
     return value.length;
   }
-  const values = evaluateAll(argsOf(op, given, [2]), doc);
+  const values = evaluateAll(argsOf(op, given, [2]), doc, bound);
   if (op === '$in') {
     if (!Array.isArray(values[1])) {
       throw refuse(`$in takes an array as its second argument (${typeOf(values[1])} given)`);
@@ -207,17 +257,17 @@ const arrayOf = (op, given, doc) => {
   return at >= 0 && at < values[0].length ? values[0][at] : undefined;
 };
 
-const operate = (op, given, doc) => {
+const operate = (op, given, doc, bound) => {
   if (op === '$literal') return given;
   if (op === '$add' || op === '$subtract' || op === '$multiply' || op === '$divide' || op === '$mod') {
-    return arithmetic(op, given, doc);
+    return arithmetic(op, given, doc, bound);
   }
-  if (op === '$and' || op === '$or' || op === '$not') return logical(op, given, doc);
-  if (op === '$cond') return condOf(given, doc);
-  if (op === '$ifNull') return ifNullOf(given, doc);
-  if (op === '$concat' || op === '$toLower' || op === '$toUpper') return textOf(op, given, doc);
-  if (op === '$size' || op === '$arrayElemAt' || op === '$in') return arrayOf(op, given, doc);
-  return comparisonOf(op, given, doc);
+  if (op === '$and' || op === '$or' || op === '$not') return logical(op, given, doc, bound);
+  if (op === '$cond') return condOf(given, doc, bound);
+  if (op === '$ifNull') return ifNullOf(given, doc, bound);
+  if (op === '$concat' || op === '$toLower' || op === '$toUpper') return textOf(op, given, doc, bound);
+  if (op === '$size' || op === '$arrayElemAt' || op === '$in') return arrayOf(op, given, doc, bound);
+  return comparisonOf(op, given, doc, bound);
 };
 
 // `$$ROOT`, `$$CURRENT` (the document, a path of it after a dot) and `$$REMOVE`; no other variable.
@@ -231,27 +281,30 @@ const variable = (expression, doc) => {
   return dot === -1 ? doc : fieldValue(doc, expression.slice(dot + 1));
 };
 
-/** The value of an aggregation expression over `doc`; an ArgumentError names an operator /mql does not take. */
-const evaluate = (expression, doc) => {
+/**
+ * The value of an aggregation expression over `doc`, a text it makes held to `bound` (`boundOf`); an ArgumentError
+ * names an operator /mql does not take.
+ */
+const evaluate = (expression, doc, bound) => {
   if (typeof expression === 'string') {
     if (expression.startsWith('$$')) return variable(expression, doc);
     if (expression.startsWith('$')) return fieldValue(doc, expression.slice(1));
     return expression;
   }
-  if (Array.isArray(expression)) return evaluateAll(expression, doc);
+  if (Array.isArray(expression)) return evaluateAll(expression, doc, bound);
   // A Date is the ISO text it is stored and compared as (it once read as an object of no fields).
   if (isDate(expression)) return valueOf(expression);
   if (!isPlainObject(expression)) return expression;
   const keys = Object.keys(expression);
   if (keys.length === 1 && keys[0].startsWith('$')) {
     if (!OPERATORS.has(keys[0])) throw refuse(`expression operator ${keys[0]} is not supported`);
-    return operate(keys[0], expression[keys[0]], doc);
+    return operate(keys[0], expression[keys[0]], doc, bound);
   }
   const out = {};
   for (let i = 0; i < keys.length; i++) {
     if (keys[i].startsWith('$')) throw refuse(`${keys[i]}: an expression object names one operator, or fields`);
     if (!isName(keys[i])) throw refuse(`${JSON.stringify(keys[i])} is no field name`);
-    const value = evaluate(expression[keys[i]], doc);
+    const value = evaluate(expression[keys[i]], doc, bound);
     if (value !== undefined && value !== REMOVE) out[keys[i]] = value;
   }
   return out;
@@ -367,8 +420,8 @@ const arrayLeaf = (value, node) => {
   return undefined;
 };
 
-// The computed fields of an inclusion projection, laid on `out` by their paths.
-const compute = (out, doc, tree) => {
+// The computed fields of an inclusion projection, laid on `out` by their paths, each held to `bound`.
+const compute = (out, doc, tree, bound) => {
   for (const key of Object.keys(tree)) {
     const node = tree[key];
     if (isTree(node)) {
@@ -378,10 +431,10 @@ const compute = (out, doc, tree) => {
         if (held !== undefined || !hasComputed(node)) continue;
         out[key] = {};
       }
-      compute(out[key], doc, node);
+      compute(out[key], doc, node, bound);
     } else if (typeof node === 'object' && node.expression !== undefined) {
-      const value = evaluate(node.expression, doc);
-      if (value !== undefined && value !== REMOVE) out[key] = value;
+      const value = evaluate(node.expression, doc, bound);
+      if (value !== undefined && value !== REMOVE) out[key] = measured(value, bound);
     }
   }
 };
@@ -398,10 +451,11 @@ const hasComputed = (tree) => {
  * A projection of MongoDB's as a function of a document: inclusion (`{ a: 1 }`, `_id` kept unless 0), exclusion
  * (`{ a: 0 }`) or computed fields (an expression, inclusion's), dotted paths nested — `sid` a field as any other;
  * `matcherOf(condition)` — the element test of a `find()` projection's `$elemMatch`, null for a `$project` stage —
- * admits `$slice` and `$elemMatch`. Answers `{ project, fields }`: `fields` the top-level fields an inclusion reads
- * (the cursor's projection, so a covered query reads the catalog alone), null for all.
+ * admits `$slice` and `$elemMatch`; `text` the letters a computed field makes at most. Answers `{ project, fields }`:
+ * `project(doc, bound)` the projected document, `fields` the top-level fields an inclusion reads (the cursor's
+ * projection, so a covered query reads the catalog alone), null for all.
  */
-const projectionOf = (spec, matcherOf = null) => {
+const projectionOf = (spec, matcherOf = null, text = MAX_TEXT) => {
   if (spec === undefined || spec === null) return { project: null, fields: null };
   if (!isPlainObject(spec)) throw refuse('a projection is an object');
   const tree = Object.create(null);
@@ -428,9 +482,10 @@ const projectionOf = (spec, matcherOf = null) => {
   if (isIdKept && tree._id === undefined) tree._id = true;
   const fields = [];
   for (const key of Object.keys(tree)) if (key !== '_id' && key !== 'sid') fields.push(key);
-  const project = (doc) => {
+  // A `find()` projection is a `$project` of its own row by row; a pipeline's hands its stage's bound.
+  const project = (doc, bound = boundOf('$project', text)) => {
     const out = include(doc, tree);
-    compute(out, doc, tree);
+    compute(out, doc, tree, bound);
     return out;
   };
   return { project, fields: hasComputed(tree) ? null : fields };
@@ -444,4 +499,17 @@ const hasArrayLeaves = (tree) => {
   return false;
 };
 
-module.exports = { REMOVE, fieldValue, keyOf, evaluate, checkExpression, projectionOf };
+module.exports = {
+  REMOVE,
+  MAX_TEXT,
+  boundOf,
+  tooLarge,
+  sizeOf,
+  measured,
+  pathValue,
+  fieldValue,
+  keyOf,
+  evaluate,
+  checkExpression,
+  projectionOf,
+};

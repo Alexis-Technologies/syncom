@@ -6,14 +6,16 @@
 // record's, the collection's `$type` left out. `findOf` makes a FindCursor over the collection's cursor — its filter
 // translated, sorted, windowed, projected in memory (the top-level fields of an inclusion handed to the cursor's
 // projection, so a covered query reads the catalog alone), read `BATCH` rows a page; `aggregateOf` an
-// AggregationCursor over the cursor of a pipeline's first stages and the rest run in memory. A call's options are
-// checked here (`optionsOf`): the ones that change nothing are left, the ones that mean what syncom has not
-// refused. Requires filter.js, base.js, expressions.js, aggregate.js and cursor.js only.
+// AggregationCursor over the cursor of a pipeline's first stages and the rest run in memory, each held to the
+// database's bounds (src/mql/settings.js) — the cursor's own `$sort` too where the database lowers the rows a stage
+// holds. A call's options are checked here (`optionsOf`): the ones that change nothing are left (`maxTimeMS` among
+// them: taken, not applied), the ones that mean what syncom has not refused. Requires filter.js, base.js,
+// expressions.js, aggregate.js and cursor.js only.
 
 const { toQuery, toSort } = require('./filter.js');
 const { refuse, isPlainObject } = require('./base.js');
 const { projectionOf } = require('./expressions.js');
-const { planOf, runStages } = require('./aggregate.js');
+const { MAX_STAGE_ROWS, limited, planOf, runStages } = require('./aggregate.js');
 const { FindCursor, AggregationCursor } = require('./cursor.js');
 
 // How many rows a cursor reads at once from the collection's.
@@ -142,9 +144,10 @@ const documentsOf = (collection, storage, read) => {
   return { open, all: async () => shaped(await cursor.fetch()) };
 };
 
-// A FindCursor's state — the driver's filter, sort, window and projection — as a read of syncom's.
-const readOf = (collection, state) => {
-  const projection = projectionOf(state.projection, matcherOf(collection));
+// A FindCursor's state — the driver's filter, sort, window and projection — as a read of syncom's, a computed
+// field of the projection held to the letters the database allows.
+const readOf = (collection, state, settings) => {
+  const projection = projectionOf(state.projection, matcherOf(collection), settings.text);
   const limit = Math.abs(state.limit);
   return {
     query: toQuery(state.where),
@@ -157,15 +160,16 @@ const readOf = (collection, state) => {
 };
 
 /** A FindCursor over the documents `filter` matches: `{ sort, skip, limit, projection }` checked now. */
-const findOf = (collection, storage, filter, given) => {
+const findOf = (collection, storage, filter, given, settings) => {
   const options = optionsOf('find', given, FIND_OPTIONS);
   const state = { where: filter, sort: options.sort, skip: options.skip ?? 0, limit: options.limit ?? 0 };
   state.projection = options.projection;
   if (!Number.isSafeInteger(state.skip) || state.skip < 0) throw refuse('find(): skip takes a non-negative integer');
   if (!Number.isSafeInteger(state.limit)) throw refuse('find(): limit takes an integer');
   // Checked now, as a malformed query is at select(): the read itself is made at the first one.
-  readOf(collection, state);
-  return new FindCursor((shaped) => documentsOf(collection, storage, readOf(collection, shaped)), state);
+  readOf(collection, state, settings);
+  const read = (shaped) => documentsOf(collection, storage, readOf(collection, shaped, settings));
+  return new FindCursor(read, state);
 };
 
 /** How many documents `filter` matches, `skip` and `limit` applied. */
@@ -178,11 +182,26 @@ const countOf = async (collection, filter, given) => {
   return options.limit > 0 ? Math.min(left, options.limit) : left;
 };
 
-/** An AggregationCursor over what `pipeline` makes of the collection's documents. */
-const aggregateOf = (collection, storage, pipeline, given, maxRows) => {
+// The rows a leading `$sort` hands on, `max` at most.
+const sortedTo = async function* (rows, max) {
+  let given = 0;
+  for await (const row of rows) {
+    if (++given > max) throw limited('$sort', max);
+    yield row;
+  }
+};
+
+/** An AggregationCursor over what `pipeline` makes of the collection's documents, held to the database's bounds. */
+const aggregateOf = (collection, storage, pipeline, given, settings) => {
   optionsOf('aggregate', given, []);
-  const plan = planOf(pipeline);
-  const read = { query: plan.query, sort: plan.sort, skip: plan.skip, limit: plan.limit, project: null, fields: null };
+  const plan = planOf(pipeline, settings.stages);
+  // A leading `$sort` is the cursor's, which holds what it sorts: where the database lowers the rows a stage holds it
+  // is held to them too, the read asking one row past the bound. With no stage after the cursor's, what it reads is
+  // what the pipeline hands out.
+  const sortMax = plan.sort.length > 0 && settings.stageRows < MAX_STAGE_ROWS ? settings.stageRows : Infinity;
+  const outMax = plan.stages.length === 0 ? settings.rowsOut : Infinity;
+  const limit = Math.min(plan.limit, sortMax + 1, outMax + 1);
+  const read = { query: plan.query, sort: plan.sort, skip: plan.skip, limit, project: null, fields: null };
   // The pushed-down query checked now: its cursor is made at the first read.
   collection.select(plan.query);
   const docs = () => documentsOf(collection, storage, read);
@@ -190,8 +209,17 @@ const aggregateOf = (collection, storage, pipeline, given, maxRows) => {
     const cursor = collection.select(query);
     return (doc) => cursor.matches(doc);
   };
-  const open = () => runStages(docs().open(), plan.stages, predicateOf, maxRows);
-  return new AggregationCursor(open, plan.stages.length === 0 ? () => docs().all() : null);
+  const open = () => {
+    const rows = docs().open();
+    return runStages(sortMax === Infinity ? rows : sortedTo(rows, sortMax), plan.stages, predicateOf, settings);
+  };
+  const all = async () => {
+    const rows = await docs().all();
+    if (rows.length > sortMax) throw limited('$sort', sortMax);
+    if (rows.length > outMax) throw limited(null, outMax);
+    return rows;
+  };
+  return new AggregationCursor(open, plan.stages.length === 0 ? all : null);
 };
 
 module.exports = { optionsOf, documentFrom, rowFor, landed, matcherOf, selectOf, findOf, countOf, aggregateOf };

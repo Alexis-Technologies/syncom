@@ -35,11 +35,11 @@ const WRITERS = Object.freeze([
 const readersOf = (storage, settings) => ({
   /** A FindCursor over the documents `filter` matches: `{ sort, skip, limit, projection }`. */
   find(filter = {}, options = {}) {
-    return findOf(this, storage, filter, options);
+    return findOf(this, storage, filter, options, settings);
   },
   /** The first document `filter` matches (in `sort`'s order), or null. */
   async findOne(filter = {}, options = {}) {
-    return findOf(this, storage, filter, options).limit(1).next();
+    return findOf(this, storage, filter, options, settings).limit(1).next();
   },
   /** How many documents `filter` matches, `skip` and `limit` applied. */
   async countDocuments(filter = {}, options = {}) {
@@ -52,7 +52,7 @@ const readersOf = (storage, settings) => ({
   },
   /** An AggregationCursor over what `pipeline` makes of the collection's documents. */
   aggregate(pipeline = [], options = {}) {
-    return aggregateOf(this, storage, pipeline, options, settings.stageRows);
+    return aggregateOf(this, storage, pipeline, options, settings);
   },
 });
 

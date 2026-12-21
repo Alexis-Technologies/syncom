@@ -129,7 +129,7 @@ const upsertIn = async (collection, storage, filter, change, options) => {
   await storage.transact(async (tx) => {
     sid = await tx.insert({ ...data, $type: collection.name }, { actor: options.actor });
     if (made === null || made.rest === null) return;
-    const delta = deltaOf(made.rest, await tx.get(sid), matcher);
+    const delta = deltaOf(made.rest, await tx.get(sid), matcher, made.room);
     if (delta !== null) await tx.update(sid, delta, { actor: options.actor });
   }, transactOf(options));
   return { sid, _id: (await landed(storage, [sid]))[0] };
