@@ -2529,6 +2529,12 @@ export interface WritersOptions {
    * operation, a throw is the write's `HookError`, and a write to the database from it is `ALX_ERR_IN_HOOK`.
    */
   onConflict?: (info: WriteConflictInfo) => boolean | void | Promise<boolean | void>;
+  /**
+   * Over a shared log (`sync.sharedLog`): how often, in ms, the maintenance leader relays to the topic what a slot no
+   * instance holds wrote and its hub never appended — a process gone before the topic took it (default 30 000; first
+   * as the instance comes to lead).
+   */
+  relay?: number;
 }
 
 export interface StorageDataOptions extends RetryOptions {

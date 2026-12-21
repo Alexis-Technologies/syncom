@@ -22,6 +22,7 @@ const { openShared } = require('../../src/shared/shared.js');
 const { exportJSON, importJSON } = require('../../src/dump/dump.js');
 const { attachments } = require('../../src/attachments/attachments.js');
 const { waitUntil } = require('../utils/mesh.js');
+const { turn } = require('../utils/clock.js');
 const { MemoryLink } = require('../utils/memory-link.js');
 const { createMemorySharedLog } = require('../utils/shared-log.js');
 const { SOURCE } = require('../../src/symbols.js');
@@ -53,6 +54,47 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     };
     return { engine, path, open };
   };
+
+  it('should relay from the maintenance leader what a slot no instance holds left out of the shared log', async (t) => {
+    const log = createMemorySharedLog();
+    const { open } = cluster(t, { defer: 0, lock: { poll: 20 }, sync: { sharedLog: log } });
+    const writers = (instance) => ({ writers: { mode: 'many', instance, relay: 50 } });
+    const a = await open(writers('api-1'));
+    a.on('error', () => {});
+    const b = await open(writers('api-2'));
+    b.on('error', () => {});
+    const unit = b.sync.unit({ access: 'public' });
+    const client = await createDatabase({
+      path: `client-${++n}`,
+      engine: memoryEngine(),
+      logger: false,
+      defer: 0,
+      sync: { connect: () => new MemoryLink(unit), autoStart: false },
+    });
+    t.after(() => client.close().catch(() => {}));
+    await client.sync.addNode({ url: 'mem://b' });
+    await client.sync.start();
+    const first = await a.insert({ by: 'a', n: 0 });
+    await waitUntil(async () => (await client.get(first)) !== null);
+    // The broker is away for api-1's next appends; api-1 confirms a write, then its process ends — and nobody opens
+    // `api-1` again (a pod back under another name, a pool that shrank).
+    log.fail('syncom', 50);
+    const sid = await a.insert({ by: 'a', n: 1 });
+    await waitUntil(async () => (await b.get(sid)) !== null);
+    await a.close().catch(() => {});
+    // The broker is back: the countdown spent by one append that fails and lays nothing.
+    log.fail('syncom', 1);
+    await log.append('syncom', 'spent', {}).catch(() => {});
+    // B leads the maintenance now: it takes api-1's slot for the while, appends its tail, lets the slot go.
+    await waitUntil(async () => (await client.get(sid))?.n === 1);
+    assert.deepStrictEqual(await client.get(sid), { by: 'a', n: 1 });
+    // The slot's watermark moved: a hub opened under api-1 later appends nothing of it again.
+    const relayed = log.entries('syncom').length;
+    const again = await open(writers('api-1'));
+    again.on('error', () => {});
+    await turn(100);
+    assert.strictEqual(log.entries('syncom').length, relayed, 'nothing of the tail twice');
+  });
 
   it('should count nothing of the catalog several writers keep: each instance’s reading, never saved', async (t) => {
     const { open } = cluster(t);
@@ -630,6 +672,52 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     assert.deepStrictEqual([...sidsOf(handled[other])], [late]);
     assert.strictEqual(pipes[other].rebuilt, false);
     assert.strictEqual(pipes[other].stopped, false);
+  });
+
+  it('should read a turn of a pipeline again whose records did not read, never pass it', async (t) => {
+    const schema = { entities: { Task: {} } };
+    const { open, engine } = cluster(t, { schema, lock: { poll: 20 } });
+    const log = createMemorySharedLog();
+    // The instance that follows reads through an engine whose reads fail while `failing` counts down.
+    let failing = 0;
+    const flaky = {
+      ...engine,
+      open: async (path, options) => {
+        const db = await engine.open(path, options);
+        const away = () => {
+          failing--;
+          return Promise.reject(new Error('the medium is away'));
+        };
+        const getMany = (sids) => (failing > 0 ? away() : db.records.getMany(sids));
+        const get = (sid) => (failing > 0 ? away() : db.records.get(sid));
+        return { ...db, records: { ...db.records, getMany, get } };
+      },
+    };
+    const follower = await open({ engine: flaky, sync: { sharedLog: log } });
+    follower.on('error', () => {});
+    const writer = await open({ sync: { sharedLog: log } });
+    const handled = new Set();
+    const pipe = createPipeline(follower, {
+      name: 'audit',
+      source: 'Task',
+      handler: (batch) => {
+        for (const sid of batch.sids) handled.add(sid);
+      },
+      leader: follower.maintenance,
+    });
+    t.after(() => pipe.stop());
+    await pipe.start();
+    // Opened first, the follower leads the maintenance: the pipeline runs there.
+    await waitUntil(() => follower.maintenance.isLeader());
+    const before = await writer.insert({ $type: 'Task', n: 0 });
+    await waitUntil(() => handled.has(before), { timeout: 5000 });
+    // The writer's next record lands while the follower cannot read it: its turn is read again, not passed.
+    failing = 2;
+    const during = await writer.insert({ $type: 'Task', n: 1 });
+    await waitUntil(() => handled.has(during), { timeout: 10_000 });
+    assert.strictEqual(pipe.stopped, false);
+    const after = await writer.insert({ $type: 'Task', n: 2 });
+    await waitUntil(() => handled.has(after), { timeout: 5000 });
   });
 
   it('should hand a pipeline every record once where the shared log no longer has its position', async (t) => {

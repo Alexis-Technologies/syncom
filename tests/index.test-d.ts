@@ -1319,6 +1319,8 @@ storage.document<Post>('id').then((record) => {
     },
   });
   expectAssignable<syncom.WritersOptions>({ onConflict: async () => {} });
+  expectAssignable<syncom.WritersOptions>({ mode: 'many', relay: 10_000 });
+  expectError<syncom.WritersOptions>({ relay: '30s' });
   expectError<syncom.WritersOptions>({ backoff: 4 });
   expectError<syncom.WritersOptions>({ backoff: { nope: 1 } });
   expectError<syncom.WritersOptions>({ onConflict: true });

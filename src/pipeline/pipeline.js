@@ -371,13 +371,15 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
         for await (const turn of binding.topic.turns(cursor, signal)) {
           if (signal.aborted) return;
           backoff = 0;
-          cursor = turn.id;
           isTaking = true;
           try {
             await take(binding, turn);
           } finally {
             isTaking = false;
           }
+          // Past a turn once it is taken: one whose records did not read is read again from the turn before it
+          // (moved first, the read after a failure began past it, and its records were never handed over).
+          cursor = turn.id;
           if (queue.length > 1 && running !== null) await running;
           else if (pipeline.idle()) settle();
         }

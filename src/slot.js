@@ -47,6 +47,23 @@ const readOrigins = async (db, origins) => {
   return origins;
 };
 
+/** Every slot the database's root namespace names, by name — its origin (the slot's node) — a Map. */
+const slotNames = async (db) => {
+  const out = new Map();
+  const keys = await db.kv.list('');
+  for (let i = 0; i < keys.length; i++) {
+    if (!keys[i].startsWith(SLOT_FILE) || !keys[i].endsWith(SLOT_SUFFIX)) continue;
+    let origin = null;
+    try {
+      origin = JSON.parse(await db.kv.get('', keys[i]))?.origin ?? null;
+    } catch {
+      origin = null;
+    }
+    if (typeof origin === 'string') out.set(keys[i].slice(SLOT_FILE.length, -SLOT_SUFFIX.length), origin);
+  }
+  return out;
+};
+
 /** The slots of the database at `path` a live instance holds now, by name — read, none taken (`heldNames`). */
 const heldSlots = async ({ db, path, staleAfter }) => {
   const names = await heldNames({ db, path, prefix: SLOT_LOCKS, staleAfter });
@@ -195,6 +212,7 @@ module.exports = {
   isMarkedMany,
   slotFile,
   readOrigins,
+  slotNames,
   heldSlots,
   refuseHeldSlots,
   NODE_NAMESPACES,

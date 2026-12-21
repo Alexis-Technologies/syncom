@@ -2751,6 +2751,21 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **What a slot no instance holds left out of the shared log reaches it, and a pipeline's turn is never passed
+  unread (code review №12, cluster 6).** Under several writers a write lands — records and the slot's log in one
+  transaction — before its hub appends it to the shared log, and nothing but a start of the SAME slot appended what a
+  hub had not: an instance gone between the two (a crash, a broker away until it closed) left its write out of the
+  topic, so the clients of every hub and every pipeline missed a confirmed write until a pod came back under that
+  slot's name — never, where the pool shrank or the name went. The maintenance leader relays it now: as it comes to
+  lead and every `writers.relay` ms (30 000 by default; the owner's decision), each slot no instance holds is held
+  for the while (`'fail'`), its log opened read-only, its tail above its watermark appended under the slot's node
+  (`SharedHub.relayOf`), its watermark moved, the slot let go of (`shared.relay.stranded`, `shared.relay.failed`). A
+  pipeline of several writers read a turn's records through a refresh that swallowed a failed read, took the turn as
+  read and moved its position first — a record landed while the medium was away was handed over to nobody, the
+  pipeline running on: a turn's records are read strictly (the seam's `refresh` rejects for a record not read) and
+  the position moves once the turn is taken, so the turn is read again after the pause. MANY-4, MANY-20.
+  Budgets raised by measure: the main entry 108.05 (108.021 KB, 539 B of it), `/all` 257.35 (257.340 KB, 726 B),
+  `/sync` 52 (51.966 KB, 209 B).
 - **An insert reads its record once, a full cache evicts by one walk, a key pair is one listing (code review №12,
   cluster 5).** The notes of the sids read and found absent — what tells the engine a record is made where none was
   (`fresh`), so it reads no file to keep its `_id` — were let go of all at once at 4 096: a transaction of 10 000

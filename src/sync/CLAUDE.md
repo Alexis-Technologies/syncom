@@ -164,6 +164,8 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   one else's to read, and a second writer over the same inbox reads what it missed from the topic. The loops begin a turn after `start()` (setImmediate), so a listener
   attached right after the open hears the first read's failure. A read's 410/400 means the position is not the
   log's — the codes wrpc's brokers and `mongoSharedLog` answer; a log of another shape must answer them too.
+  `relayOf({ node, log, kv })` appends ANOTHER slot's tail — a slot no instance holds — under its node and moves its
+  watermark (src/database.js `#relaySlot`, the maintenance leader's), on this hub's chain.
   Under several writers (`writers: 'many'`, `#isMany`) every hub writes, and what another instance appended is in
   the records they share: the topic is SHADOWED as a read-only hub's is, never applied, no inbox is read, and
   `vector()` answers this hub's relayed vector joined with the shadow. A pipeline there follows the topic through

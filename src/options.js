@@ -100,7 +100,10 @@ const DEFAULT_RETRIES = 8;
 // `max` at most — long enough for an instance that writes one record over and over to drain its queue.
 const DEFAULT_BACKOFF = Object.freeze({ step: 4, max: 250 });
 const BACKOFF_KEYS = ['step', 'max'];
-const WRITER_KEYS = new Set(['mode', 'instance', 'slots', 'retries', 'backoff', 'retryFor', 'onConflict']);
+// How often the maintenance leader relays the tail of a slot no instance holds to a shared log (`writers.relay`, ms):
+// a slot's lease ages out in 30 s, so a dead process's writes reach the clients within a minute.
+const DEFAULT_RELAY = 30_000;
+const WRITER_KEYS = new Set(['mode', 'instance', 'slots', 'retries', 'backoff', 'retryFor', 'onConflict', 'relay']);
 // A slot's own name, as a lock's (src/named-lock.js): letters, digits, `_ @ - .`, 128 at most, no leading dot.
 const INSTANCE = /^[A-Za-z0-9_@-][A-Za-z0-9._@-]{0,127}$/;
 
@@ -127,8 +130,9 @@ const normalizeBackoff = (backoff) => {
 
 // `writers`: `'one'` (the database held by one instance — the lock, or the engine's lease) or `'many'` (each
 // instance through a slot of its own), or the object form: `{ mode, instance, slots, retries, backoff, retryFor,
-// onConflict }` — the last four say how a write another instance moved first is made again: so many tries, the pause
-// between them, for so long at most, and the application's own word on each (`false` gives the write up).
+// onConflict, relay }` — four say how a write another instance moved first is made again: so many tries, the pause
+// between them, for so long at most, and the application's own word on each (`false` gives the write up); `relay`
+// how often the maintenance leader relays to a shared log what a slot no instance holds left unrelayed.
 const normalizeWriters = (writers) => {
   // `isGiven`: one writer asked for by name — what makes a database several instances wrote one writer's again.
   if (writers === undefined || writers === 'one') return { mode: 'one', isGiven: writers === 'one' };
@@ -141,6 +145,7 @@ const normalizeWriters = (writers) => {
       backoff: DEFAULT_BACKOFF,
       retryFor: Infinity,
       onConflict: null,
+      relay: DEFAULT_RELAY,
     };
   }
   if (!isPlainObject(writers)) {
@@ -173,7 +178,11 @@ const normalizeWriters = (writers) => {
     throw new ArgumentError('createDatabase({ writers }): writers.onConflict must be a function');
   }
   const backoff = normalizeBackoff(writers.backoff);
-  return { mode: 'many', instance, slots: slotCount, retries: tries, backoff, retryFor, onConflict };
+  const { relay = DEFAULT_RELAY } = writers;
+  if (typeof relay !== 'number' || !(relay >= 1 && relay <= MAX_TIMER)) {
+    throw new ArgumentError(`createDatabase({ writers }): writers.relay must be 1 to ${MAX_TIMER} ms`);
+  }
+  return { mode: 'many', instance, slots: slotCount, retries: tries, backoff, retryFor, onConflict, relay };
 };
 
 const normalizeStorageOptions = (options) => {

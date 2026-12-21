@@ -51,6 +51,7 @@ const {
   WRITERS_FILE,
   slotFile,
   readOrigins,
+  slotNames,
   isMarkedMany,
   heldSlots,
   refuseHeldSlots,
@@ -278,6 +279,8 @@ class Database extends Emitter {
   #staging = new WeakMap();
   #slot = null;
   #slotHandle = null;
+  // The maintenance leader's relay of the slots no instance holds to the shared log under way, or null.
+  #relaying = null;
   #retries = 0;
   #unleash = null;
   // A follower (`readOnly: true`), or a writer whose lease was lost: every write is ALX_ERR_READ_ONLY.
@@ -960,6 +963,85 @@ class Database extends Emitter {
     }
   }
 
+  // Several writers over a shared log (decision 3 of review №12): what a slot no instance holds wrote and its hub
+  // never appended — a process gone before the topic took it — reaches the topic all the same. The maintenance
+  // leader relays every such slot as it comes to lead and every `writers.relay` ms; nothing waited for it but a pod
+  // back under the SAME slot's name, and a pool that shrank, or a name gone for good, kept the tail out for good.
+  #relayStranded() {
+    if (!this.#isMany || this.#isReadOnly) return;
+    const hub = this.#sync?.[TOPIC]?.() ?? null;
+    if (hub === null) return;
+    this.#maintenance.live(() => {
+      if (!this.#maintenance.isLeader()) return null;
+      let timer = null;
+      let isStopped = false;
+      const run = () => {
+        timer = null;
+        this.#relaying = this.#relaySlots(hub)
+          .catch((error) => this.#logger.warn({ event: 'shared.relay.failed', path: this.#path, err: error }))
+          .finally(() => {
+            this.#relaying = null;
+            if (isStopped || this.#isClosed) return;
+            timer = setTimeout(run, this.#settings.writers.relay);
+            timer.unref?.();
+          });
+      };
+      run();
+      return () => {
+        isStopped = true;
+        if (timer !== null) clearTimeout(timer);
+      };
+    });
+  }
+
+  // Every slot the root names that no live instance holds, but this one's, relayed one at a time.
+  async #relaySlots(hub) {
+    const lock = this.#lockOptions ?? {};
+    const held = new Set(await heldSlots({ db: this.#slotHandle, path: this.#path, staleAfter: lock.staleAfter }));
+    const named = await slotNames(this.#slotHandle);
+    let relayed = 0;
+    for (const entry of named) {
+      if (this.#isClosed || !this.#maintenance.isLeader()) break;
+      if (entry[0] === this.#slot || held.has(entry[0])) continue;
+      relayed += await this.#relaySlot(hub, entry[0], entry[1]);
+    }
+    if (relayed > 0) this.#logger.info({ event: 'shared.relay.stranded', path: this.#path, ops: relayed });
+  }
+
+  // One slot's tail: the slot held for the while (`'fail'`: an instance that took it meanwhile relays its own), its
+  // log opened as a follower opens one — read, never written — and its tail handed to the hub, the slot let go of.
+  async #relaySlot(hub, name, origin) {
+    const lock = this.#lockOptions ?? {};
+    let held = null;
+    try {
+      held = await acquireSlot({
+        db: this.#slotHandle,
+        path: this.#path,
+        instance: name,
+        slots: 0,
+        mode: 'fail',
+        staleAfter: lock.staleAfter,
+        poll: lock.poll,
+      });
+    } catch (error) {
+      if (error?.code === 'ALX_ERR_LOCKED') return 0;
+      throw error;
+    }
+    let opened = null;
+    try {
+      const options = { logger: this.#logger, durable: this.#settings.durable, slot: name, holder: held.lock.holder };
+      opened = checkEngineDb(await this.#engine.open(this.#path, options), 'createDatabase({ engine })');
+      const view = slotView(opened, name);
+      const read = readOnlyDb(view, (what) => this.#refused(what));
+      const log = await new OpLog(this.#path, { store: read.log, logger: this.#logger });
+      log.readOnly(read.log);
+      return await hub.relayOf({ node: origin, log, kv: view.kv });
+    } finally {
+      await opened?.close().catch((error) => this.#logger.warn({ event: 'shared.relay.failed', err: error }));
+      await held.lock.release().catch((error) => this.#logger.warn({ event: 'shared.relay.failed', err: error }));
+    }
+  }
+
   // Several writers: the named lock `@maintenance`, waited for as long as it takes (the close cuts it short).
   #askMaintenance(onLost, signal) {
     const lock = this.#lockOptions ?? {};
@@ -1218,6 +1300,7 @@ class Database extends Emitter {
     );
     // One writer leads from its open on: no change of the lock tells it so.
     if (!this.#isMany) this.#sweepNames();
+    this.#relayStranded();
     this.#tidy();
     // A follower's collections are up: what the change stream brought while
     // the open ran is read now, in order, and what comes next as it comes.
@@ -1706,7 +1789,7 @@ class Database extends Emitter {
 
   // The records `sids` names read again in one call that fails where the medium fails (no record by record after it):
   // the sids read — laid here, held here, or landed by this instance since the read began (its own write is newer).
-  async #rereadStrictly(sids) {
+  async #rereadStrictly(sids, isThrown = false) {
     const mark = this.#entries.readMark();
     try {
       const found = await this.#db.records.getMany(sids);
@@ -1714,7 +1797,9 @@ class Database extends Emitter {
       for (let i = 0; i < sids.length; i++) {
         if (this.#isClosed) break;
         const sid = sids[i];
-        if (this.#entries.landedSince(sid, mark) || (await this.#reread(sid, found.get(sid) ?? null))) read.add(sid);
+        const isRead =
+          this.#entries.landedSince(sid, mark) || (await this.#reread(sid, found.get(sid) ?? null, false, isThrown));
+        if (isRead) read.add(sid);
       }
       return read;
     } finally {
@@ -1746,7 +1831,8 @@ class Database extends Emitter {
   // One record as the engine holds it now: the cache dropped, the row made
   // again (a record gone loses it), a live Document refreshed. Whether it is as the engine holds it here now: false
   // where the reading failed.
-  async #reread(sid, stored = undefined, isBare = false) {
+  // `isThrown`: a record that does not read rejects, its own failure (a page read strictly for a pipeline).
+  async #reread(sid, stored = undefined, isBare = false, isThrown = false) {
     // An entry held — logged here and not landed, kept for the next open's replay — is the only copy of what its
     // batch made: never dropped for what another instance wrote since.
     if (this.#entries.held(sid)) return true;
@@ -1766,6 +1852,7 @@ class Database extends Emitter {
     } catch (error) {
       this.#followStats.failed++;
       this.#logger.warn({ event: 'follow.failed', sid, err: error });
+      if (isThrown) throw error;
       return false;
     }
   }
@@ -2304,9 +2391,12 @@ class Database extends Emitter {
       topic: () => (this.#sync === null ? null : this.#sync[TOPIC]()),
       // Records another instance may have moved, read again from the engine behind what was heard before — every
       // record for `null` (several writers: what the topic names is in the records before this instance hears of it).
+      // A page of sids (a pipeline's turn) is read STRICTLY: a record not read rejects, and the turn is read again —
+      // taken as read, it was handed over without the record and its position passed (review №12, R-4).
       refresh: (sids) => {
-        this.#heard = this.#heard.then(() => (sids === null ? this.#catchUp() : this.#rereadHeard(sids)));
-        return this.#heard;
+        const run = this.#heard.then(() => (sids === null ? this.#catchUp() : this.#rereadStrictly(sids, true)));
+        this.#heard = run.catch(NOOP);
+        return run;
       },
       // A record as a reader of data sees it: the lensed view, or a sealed record's data as the key here opens
       // it (a copy: registers alone, no meta to compose) — a query over sealed records is answered from the
@@ -4384,6 +4474,7 @@ class Database extends Emitter {
     if (this.#sync !== null) await step('replication', () => this.#sync.close());
     if (this.#locks !== null) await step('the named locks', () => this.#locks.close());
     if (this.#maintenance !== null) await step('the maintenance', () => this.#maintenance.close());
+    if (this.#relaying !== null) await step('the relay of the slots no instance holds', () => this.#relaying);
     const seal = async () => {
       // What is in flight lands first.
       await this.#drained();

@@ -528,8 +528,7 @@ class SharedHub {
     }
   }
 
-  async #appendPages(ops) {
-    const node = this.#storage.nodeId;
+  async #appendPages(ops, node = this.#storage.nodeId) {
     const headers = { by: this.#token };
     for (let i = 0; i < ops.length; i += this.#pageSize) {
       await this.#log.append(this.#topic, entryText(node, ops.slice(i, i + this.#pageSize)), { headers });
@@ -639,6 +638,42 @@ class SharedHub {
     } catch (error) {
       this.#fallBehind(error);
     }
+  }
+
+  /**
+   * The tail of ANOTHER slot's log — a slot no instance holds, whose hub never appended what its process wrote before
+   * it went — appended to the topic under that slot's `node`, on this hub's chain, and that slot's watermark moved past
+   * it (decision 3 of review №12: the maintenance leader's, src/database.js `#relaySlot`). `log` is the slot's log,
+   * read only; `kv` the slot's kv, where its hub keeps the cursor. Answers how many ops went.
+   */
+  async relayOf({ node, log, kv }) {
+    if (!this.#isRunning) return 0;
+    let saved = null;
+    try {
+      const text = await kv.get(SHARED, CURSOR);
+      if (text !== null) saved = JSON.parse(text);
+    } catch {
+      saved = null;
+    }
+    const appended = isPlainObject(saved) ? parseEventId(saved.appended) : null;
+    const from = appended !== null && appended.epoch === log.epoch ? log.formatId(appended.seq) : null;
+    // A watermark the slot's log no longer reaches: what it retains goes, as a start of its own hub would send it.
+    const entries = log.since(from) ?? log.since(log.formatId(log.floor - 1)) ?? [];
+    if (entries.length === 0) return 0;
+    const ops = [];
+    let last = 0;
+    for (let i = 0; i < entries.length; i++) {
+      ops.push(entries[i].op);
+      if (entries[i].seq > last) last = entries[i].seq;
+    }
+    const run = this.#appending.then(() => this.#appendPages(ops, node));
+    this.#appending = run.catch(NOOP);
+    await run;
+    const cursor = isPlainObject(saved) ? saved : { topic: null, inbox: null };
+    await kv.put(SHARED, CURSOR, JSON.stringify({ ...cursor, appended: log.formatId(last) }), { atomic: true });
+    this.#stats.relayed += ops.length;
+    if (this.#otel.enabled) this.#otel.recordShared('relayed', ops.length);
+    return ops.length;
   }
 
   // The consumer

@@ -378,7 +378,10 @@ const ENTRIES = [
   // position (code review №12, cluster 5) (107.377 KB measured, 147 B of it). 107.4, raised by measure.
   // 107.5 with an insert reads its record once, a full cache evicts by one walk, a key pair one listing, a write's
   // keys walked once (code review №12, cluster 5) (107.494 KB measured, 120 B of it). 107.5, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 107.5 },
+  // 108.05 with what a slot no instance holds left out of the shared log relayed by the maintenance leader, a
+  // pipeline's turn read strictly (code review №12, cluster 6) (108.021 KB measured, 539 B of it). 108.05, raised by
+  // measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 108.05 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -1185,7 +1188,10 @@ const ENTRIES = [
   // position (code review №12, cluster 5) (256.442 KB measured, 141 B of it). 256.45, raised by measure.
   // 256.65 with an insert reads its record once, a full cache evicts by one walk, a key pair one listing, a write's
   // keys walked once (code review №12, cluster 5) (256.631 KB measured, 193 B of it). 256.65, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 256.65 },
+  // 257.35 with what a slot no instance holds left out of the shared log relayed by the maintenance leader, a
+  // pipeline's turn read strictly (code review №12, cluster 6) (257.340 KB measured, 726 B of it). 257.35, raised by
+  // measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 257.35 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1664,7 +1670,9 @@ const ENTRIES = [
   // 51.75, raised by measure.
   // 51.8 with an insertMany's unnamed documents minted ahead and read in one read, one bound and one list (code
   // review №12, cluster 4) (51.762 KB measured, 17 B of it). 51.8, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 51.8 },
+  // 52 with what a slot no instance holds left out of the shared log relayed by the maintenance leader, a pipeline's
+  // turn read strictly (code review №12, cluster 6) (51.966 KB measured, 209 B of it). 52, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 52 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in

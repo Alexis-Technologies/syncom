@@ -129,7 +129,10 @@ keeps track of.
 
 - **Hosting other nodes needs a shared log.** An instance serves [replication](./replication-server) to
   laptops and phones only with `sync.sharedLog`, so that a client reads what every instance wrote and not one
-  slot's part of it. [Scaling](./server-scaling) shows the setup.
+  slot's part of it. [Scaling](./server-scaling) shows the setup. A write lands before its instance appends it to
+  the shared log; where the process goes in between (or the broker is away until it does), the instance that leads
+  the maintenance takes that slot for a moment, appends what it left, and lets it go — as it comes to lead and every
+  `writers.relay` ms (30 s), so the write reaches the clients within a minute whatever name the pod comes back under.
 - **Some things belong to one writer.** [Tags](./versions), `drop()`, [branches](./branches),
   `openShared()`, a [connector](./replication) (`replicate()`), [encrypted records](./encryption) and
   `copyEngine()` (and so rotating an at-rest key) are refused with `ALX_ERR_MANY_WRITERS`. An encrypted record is
