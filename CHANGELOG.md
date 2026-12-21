@@ -2751,6 +2751,21 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **An insert reads its record once, a full cache evicts by one walk, a key pair is one listing (code review №12,
+  cluster 5).** The notes of the sids read and found absent — what tells the engine a record is made where none was
+  (`fresh`), so it reads no file to keep its `_id` — were let go of all at once at 4 096: a transaction of 10 000
+  inserts read 18 192 record files, not 10 000, and a bulk's page read ahead (`tx[WARM]`) noted none. The notes hold
+  a whole batch (`MAX_BATCH`), the oldest let go of one at a time, a page read ahead notes its own, and several
+  writers — who write no `fresh` — note nothing. A cache at its bound began a walk of its oldest entries at every
+  write, passing again every pinned entry and every hole the walks before had left (an insert into a full cache was a
+  tenth slower): the walk is one, kept from a write to the next, never taking the newest. An open asked a key pair
+  three times whether its halves and the mark of its making were there: one listing of the store now. The read-only
+  gate's `append` made a closure a group where the lease holds, and a write's keys were walked twice, by
+  `localIdRule` and by `opOf`: once, `_id` dropped from a whole record and refused from a set in that one walk. A
+  bench row, `insert — small record, the cache full`. TXN-5, EVT-7.
+  Budgets raised by measure: the main entry 107.5 (107.494 KB, 120 B of it), `/all` 256.65 (256.631 KB, 193 B),
+  `/signing` 7.55 (7.534 KB, 73 B), `/encryption` 18.15 (18.116 KB, 70 B), `/versions` 47.35 (47.328 KB, 65 B),
+  `/dump` 15 (14.995 KB, 58 B), `/engines` 17.8 (17.800 KB, 57 B).
 - **A catalog row is counted once, and nothing is kept where nobody saves (code review №12, cluster 5).** The
   catalog kept every sid put since its last save for a rows store to write, and nothing let them go where no rows
   store was there to: a text catalog (`catalog.json`, the files engine and any fsi), and every catalog of several

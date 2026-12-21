@@ -22,7 +22,7 @@
 // ones, left on disk and never read. A read assembles the block whole;
 // `file()` hands it whole too, so a copy of it (a tag's) stands alone.
 
-const { isRecordSid, isPlainObject } = require('./shape.js');
+const { isRecordSid, isPlainObject, MAX_BATCH } = require('./shape.js');
 const { kvNamespace } = require('./engine.js');
 const { isAlive } = require('./ops.js');
 const { SyncomError } = require('./errors.js');
@@ -48,8 +48,8 @@ const typeOfGone = (entry) => (typeof entry.data?.$type === 'string' ? entry.dat
 
 // How many of the oldest cached entries one write looks at for one to evict.
 const EVICT_SCAN = 64;
-// How many sids read and found absent are remembered for the engine's sake (`fresh`).
-const ABSENT_MAX = 4096;
+// How many sids read and found absent are remembered for the engine's sake (`fresh`): a transaction's whole batch.
+const ABSENT_MAX = MAX_BATCH;
 
 // A catalog view with the record's storage `_id` (src/engine.js).
 const withLocalId = (view, localId) => {
@@ -120,6 +120,8 @@ class EntryStore {
   #folded = new Set();
   // The sids read cold and found absent, until their record is staged: what `fresh` is said of.
   #absent = new Set();
+  // The walk of the oldest cached entries an eviction goes on with (`remember`), or null.
+  #evicting = null;
   // Several writers: the landings of this instance while a read of what the others wrote is on its way — a record
   // read before one of its own writes landed is no newer than it, and laid over it the write is gone from here (the
   // cache, the catalog, a live Document) until the record moves again (`readMark`, `landedSince`). Kept only while a
@@ -308,10 +310,12 @@ class EntryStore {
     return entry?._id ?? this.#cache.get(sid)?._id ?? this.#catalog.row(sid)?._id;
   }
 
-  // A sid the medium was read for and held no record of: kept until its record is staged, a bounded few (a read of
-  // a record that is never made leaves its note; past the bound every note goes, and those rows cost their read).
+  // A sid the medium was read for and held no record of: kept until its record is staged, a bounded few — a read of
+  // a record that is never made leaves its note, and past the bound the OLDEST goes, one (every note went at 4 096,
+  // and a transaction of more inserts paid each its read again). Several writers write no `fresh`: no note.
   #noteAbsent(sid) {
-    if (this.#absent.size >= ABSENT_MAX) this.#absent.clear();
+    if (this.#isConcurrent) return;
+    if (this.#absent.size >= ABSENT_MAX) this.#absent.delete(this.#absent.values().next().value);
     this.#absent.add(sid);
   }
 
@@ -372,15 +376,24 @@ class EntryStore {
   // until it lands. Absent sids are never cached — the catalog knows what
   // exists. The oldest are looked at a few at a time: what cannot go is
   // passed over, so a cache over its bound by what it must keep stays over
-  // it, and a write never walks the whole cache.
+  // it, and a write never walks the whole cache. The walk is ONE, kept from a
+  // write to the next (`#evicting`) and begun again once it reached the end:
+  // begun at every write, it passed again every entry the walks before had
+  // passed over and the holes their deletions left (an insert into a full
+  // cache was a tenth slower).
   remember(sid, entry) {
     this.#cache.delete(sid);
     this.#cache.set(sid, entry);
     if (this.#cache.size <= this.#max) return;
-    let looked = 0;
-    for (const key of this.#cache.keys()) {
-      if (this.#cache.size <= this.#max || looked++ >= EVICT_SCAN) break;
-      if (this.#pinned(key) || this.#held.has(key)) continue;
+    for (let looked = 0; looked < EVICT_SCAN && this.#cache.size > this.#max; looked++) {
+      this.#evicting ??= this.#cache.keys();
+      const step = this.#evicting.next();
+      if (step.done) {
+        this.#evicting = null;
+        continue;
+      }
+      const key = step.value;
+      if (key === sid || this.#pinned(key) || this.#held.has(key)) continue;
       this.#cache.delete(key);
     }
   }
@@ -585,6 +598,8 @@ class EntryStore {
     for (let i = 0; i < wanted.length; i++) {
       const stored = found.get(wanted[i]) ?? null;
       if (stored === null) {
+        // Read, and none there: said where the record is made, as a load says it (a bulk's page read so).
+        this.#noteAbsent(wanted[i]);
         const folded = await this.#fromTombstone(wanted[i]);
         if (folded !== null) out.set(wanted[i], folded);
         continue;

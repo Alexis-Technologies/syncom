@@ -647,6 +647,23 @@ describe('Storage: records, integrity and options', () => {
     assert.strictEqual(storage.stats().closed, true);
   });
 
+  it('should keep a full cache at its bound by one walk of the oldest, passing what is pinned once, the newest kept', async (t) => {
+    const tempDir = await createTemp();
+    t.after(() => cleanupTemp(tempDir));
+    const storage = await syncom.createDatabase({ defer: 0, path: tempDir, logger: false, cache: { max: 50 } });
+    t.after(() => storage.close());
+    // Ten Records the application holds: their entries pinned, at the front of the walk, passed over and kept.
+    const pinned = [];
+    for (let i = 0; i < 10; i++) pinned.push(await storage.document(await storage.insert({ pinned: i })));
+    let last = null;
+    for (let i = 0; i < 2000; i++) {
+      last = await storage.insert({ n: i });
+      assert.ok(storage.stats().cache.size <= 50, `${storage.stats().cache.size} entries after ${i}`);
+    }
+    assert.notStrictEqual(storage.getCachedData(last), null, 'the newest stays');
+    for (const record of pinned) assert.notStrictEqual(storage.getCachedData(record.sid), null, 'a pinned one stays');
+  });
+
   it('should let go of the cache entry of a Record the application dropped', async (t) => {
     // gc through the flag set at run time, as tests/storage.transact.test.js does: no script of the repository
     // passes --expose-gc, and a skip on its absence ran this test in no gate from 2026-10-23 to review №12.

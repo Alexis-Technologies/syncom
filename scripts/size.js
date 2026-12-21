@@ -376,7 +376,9 @@ const ENTRIES = [
   // review №12, cluster 4) (107.233 KB measured, 79 B of it). 107.25, raised by measure.
   // 107.4 with a catalog row counted once, nothing kept where nobody saves, the catalog saved as of the applied
   // position (code review №12, cluster 5) (107.377 KB measured, 147 B of it). 107.4, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 107.4 },
+  // 107.5 with an insert reads its record once, a full cache evicts by one walk, a key pair one listing, a write's
+  // keys walked once (code review №12, cluster 5) (107.494 KB measured, 120 B of it). 107.5, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 107.5 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -520,7 +522,9 @@ const ENTRIES = [
     // drop's lock, a copy refused, an open's own mark taken off, an encrypted record refused and said with its sid,
     // a node's state told the slot's (code review №12, cluster 2) (17.713 KB measured, 380 B of it). 17.75, raised
     // by measure.
-    budget: 17.75,
+    // 17.8 with an insert reads its record once, a full cache evicts by one walk, a key pair one listing, a write's
+    // keys walked once (code review №12, cluster 5) (17.800 KB measured, 57 B of it). 17.8, raised by measure.
+    budget: 17.8,
   },
   // A store of their own for the attachments' bytes: the contract's check, the engine wrapper and its door, the store
   // in memory — with the engine contract (engine.js) and the blobs' door it stands on (2.633 KB measured,
@@ -1179,7 +1183,9 @@ const ENTRIES = [
   // review №12, cluster 4) (256.305 KB measured, 159 B of it). 256.35, raised by measure.
   // 256.45 with a catalog row counted once, nothing kept where nobody saves, the catalog saved as of the applied
   // position (code review №12, cluster 5) (256.442 KB measured, 141 B of it). 256.45, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 256.45 },
+  // 256.65 with an insert reads its record once, a full cache evicts by one walk, a key pair one listing, a write's
+  // keys walked once (code review №12, cluster 5) (256.631 KB measured, 193 B of it). 256.65, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 256.65 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1289,7 +1295,9 @@ const ENTRIES = [
     // it goes and stopped before the lock goes, a key of a temporary file refused, a stale mark of a key pair taken
     // away, an open on its way waited for, a pipeline stopped with its database, a slow close step said (code review
     // №12, cluster 3) (7.454 KB measured, 25 B of it). 7.5, raised by measure.
-    budget: 7.5,
+    // 7.55 with an insert reads its record once, a full cache evicts by one walk, a key pair one listing, a write's
+    // keys walked once (code review №12, cluster 5) (7.534 KB measured, 73 B of it). 7.55, raised by measure.
+    budget: 7.55,
   },
   // The chain: the blocks, SHA-256 through Web Crypto, the plugin. 2.9 with the digest module's SHA-256 in JavaScript,
   // which the chain does not call (a browser split of its own was not worth 0.4 KB). 3, raised by name.
@@ -1390,7 +1398,9 @@ const ENTRIES = [
     // drop's lock, a copy refused, an open's own mark taken off, an encrypted record refused and said with its sid,
     // a node's state told the slot's (code review №12, cluster 2) (18.020 KB measured, 365 B of it). 18.05, raised
     // by measure.
-    budget: 18.05,
+    // 18.15 with an insert reads its record once, a full cache evicts by one walk, a key pair one listing, a write's
+    // keys walked once (code review №12, cluster 5) (18.116 KB measured, 70 B of it). 18.15, raised by measure.
+    budget: 18.15,
   },
   // The backends as blocks: the Map in memory; the multi-level cache over
   // several (with the contract check it shares with the core).
@@ -1857,7 +1867,9 @@ const ENTRIES = [
     // by measure.
     // 47.3 with a catalog row counted once, nothing kept where nobody saves, the catalog saved as of the applied
     // position (code review №12, cluster 5) (47.265 KB measured, 23 B of it). 47.3, raised by measure.
-    budget: 47.3,
+    // 47.35 with an insert reads its record once, a full cache evicts by one walk, a key pair one listing, a write's
+    // keys walked once (code review №12, cluster 5) (47.328 KB measured, 65 B of it). 47.35, raised by measure.
+    budget: 47.35,
   },
   // Local documents: a store over the `local` kv namespace, the plugin — measured with the kv namespace and the
   // contained event it shares with the core (collections plan, C4.1). 2.3 measured; 2.5.
@@ -2025,7 +2037,9 @@ const ENTRIES = [
   // it goes and stopped before the lock goes, a key of a temporary file refused, a stale mark of a key pair taken
   // away, an open on its way waited for, a pipeline stopped with its database, a slow close step said (code review
   // №12, cluster 3) (14.918 KB measured, 24 B of it). 14.95, raised by measure.
-  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 14.95 },
+  // 15 with an insert reads its record once, a full cache evicts by one walk, a key pair one listing, a write's keys
+  // walked once (code review №12, cluster 5) (14.995 KB measured, 58 B of it). 15, raised by measure.
+  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 15 },
   // Connectors: a collection kept in step with a backend through pull/push handlers, the checkpoint in the `connector`
   // kv namespace (sync-parity plan, S2). The plan said 5; measured alone it brings shape.js (the id check, the canonical
   // JSON it compares a document by) and the emitter — 7.0; 7.5, raised by name.

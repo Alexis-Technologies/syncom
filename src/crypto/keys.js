@@ -36,17 +36,31 @@ const incomplete = (where, hasPublic, files) => {
 // Half a pair under the mark of its making is another thing: the process that made it died between the two halves,
 // at a node's first open — before the open finished, so nothing was sealed to that pair or signed by it. Such a node
 // refused every open after (found by killing a process after each file it wrote, 2026-12-20); the pair is made again.
+// What the store holds of a pair — its two halves and the mark of its making — from ONE listing where it lists (an
+// open asked three times a pair), else asked key by key.
+const presentIn = async (store, keys) => {
+  const out = new Set();
+  if (typeof store.list === 'function') {
+    const listed = new Set(await store.list());
+    for (let i = 0; i < keys.length; i++) if (listed.has(keys[i])) out.add(keys[i]);
+    return out;
+  }
+  for (let i = 0; i < keys.length; i++) if (await store.has(keys[i])) out.add(keys[i]);
+  return out;
+};
+
 const loadKeyPair = async (store, where, generateKeys, files = KEY_FILES) => {
-  const hasPublic = await store.has(files.public);
-  const hasPrivate = await store.has(files.private);
   const mark = `${files.public}${MAKING}`;
+  const present = await presentIn(store, [files.public, files.private, mark]);
+  const hasPublic = present.has(files.public);
+  const hasPrivate = present.has(files.private);
   if (hasPublic && hasPrivate) {
     // A making that wrote both halves and died before it took its mark away: the pair is whole, the mark goes — left,
     // it would let a half lost later be made again in silence, a pair the node's records were never sealed to.
-    if (await store.has(mark)) await store.remove(mark);
+    if (present.has(mark)) await store.remove(mark);
     return { publicKey: await store.get(files.public), privateKey: await store.get(files.private) };
   }
-  if (hasPublic !== hasPrivate && !(await store.has(mark))) throw incomplete(where, hasPublic, files);
+  if (hasPublic !== hasPrivate && !present.has(mark)) throw incomplete(where, hasPublic, files);
   const keys = await generateKeys();
   // Each half whole or not at all (a crash mid-write once left a PEM cut short, and the node could not open); the
   // private one owner-only where the store has permissions, a hint elsewhere.

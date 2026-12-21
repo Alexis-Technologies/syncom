@@ -61,6 +61,35 @@ describe('files engine over memory()', () => {
     ]);
     assert.deepStrictEqual(DIRS.slice(0, 3), ['', 'keys', 'blockchain']);
   });
+  it('should read a record an insert makes once, a transaction of a whole batch and a bulk’s page too', async (t) => {
+    const { createDatabase } = require('../src/all/all.js');
+    const fsi = memory();
+    // The reads of a record's file, counted: an insert reads its record to see it absent, and its landing — told so
+    // (`fresh`) — reads it no more. Past 4 096 notes every note went, and each insert after paid a second read.
+    let reads = 0;
+    const counted = {
+      ...fsi,
+      read: (dir, file, ...rest) => {
+        if (dir.endsWith('/data')) reads++;
+        return fsi.read(dir, file, ...rest);
+      },
+    };
+    const schema = { entities: { Item: {} } };
+    const db = await createDatabase({ path: 'reads', engine: filesEngine(counted), logger: false, schema });
+    t.after(() => db.close().catch(() => {}));
+    const count = 10_000;
+    await db.transact(async (tx) => {
+      for (let i = 0; i < count; i++) await tx.insert({ sid: `t${i}`, $type: 'Item', n: i });
+    });
+    await db.flush();
+    assert.strictEqual(reads, count, 'a read an insert, in one transaction of 10 000');
+    reads = 0;
+    const rows = [];
+    for (let i = 0; i < count; i++) rows.push({ sid: `b${i}`, n: i });
+    await db.Item.insertMany(rows);
+    await db.flush();
+    assert.strictEqual(reads, count, 'a bulk’s page read in one read, each record of it once');
+  });
   it('should refuse what is no fsi in filesEngine()', () => {
     assert.throws(() => filesEngine({ read() {} }), { name: 'ArgumentError', message: /adapter has no write\(\)/ });
     assert.strictEqual(isEngine(filesEngine(memory())), true);

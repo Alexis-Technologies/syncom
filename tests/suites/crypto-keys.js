@@ -183,6 +183,26 @@ const runCryptoKeysTests = (assert, cryptoMod, { getKeysBase, fsi } = {}) => {
     await assert.rejects(() => Promise.resolve(cryptoMod.loadKeys(base)), { code: 'ALX_ERR_KEYS_INCOMPLETE' });
   });
 
+  it('should tell a pair’s two halves and the mark of its making from one listing of the store', async (t2) => {
+    const base = await getKeysBase(t2);
+    const pair = await Promise.resolve(cryptoMod.loadKeys(base));
+    // The calls an open of the pair makes, counted: three questions a pair once, one listing now.
+    const asked = { exists: 0, list: 0 };
+    const counted = {
+      ...fsi,
+      exists: (...args) => {
+        asked.exists++;
+        return fsi.exists(...args);
+      },
+      list: (...args) => {
+        asked.list++;
+        return fsi.list(...args);
+      },
+    };
+    assert.deepStrictEqual(await Promise.resolve(cryptoMod.loadKeys(base, { fsi: counted })), pair);
+    assert.deepStrictEqual(asked, { exists: 0, list: 1 });
+  });
+
   it('should refuse half a pair in loadKeys instead of minting a new one', async (t2) => {
     const base = await getKeysBase(t2);
     const keys1 = await Promise.resolve(cryptoMod.loadKeys(base));

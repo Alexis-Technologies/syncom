@@ -41,6 +41,13 @@ const main = async () => {
 
     await bench('insert — small record', () => storage.insert(record), { warmup: 20 });
 
+    // The same insert into a cache at its bound: every write evicts, through one walk of the oldest entries kept from
+    // a write to the next (begun again at each, it cost an insert a tenth).
+    const full = await createDatabase({ path: `${root}-full`, lock: false, cache: { max: 1000 } });
+    for (let i = 0; i < 1000; i++) await full.insert(record);
+    await bench('insert — small record, the cache full', () => full.insert(record), { warmup: 20 });
+    await full.close();
+
     // The same insert over a memory layer ahead of the disk, the disk written
     // from the queue: what a node that answers from memory and still persists
     // pays per write.
@@ -145,7 +152,8 @@ const main = async () => {
       { warmup: 1, measureMs: 2000 },
     );
   } finally {
-    await fs.rm(root, { recursive: true, force: true });
+    // The directories beside the root too: the layered stack's and the full cache's.
+    for (const dir of [root, `${root}-layered`, `${root}-full`]) await fs.rm(dir, { recursive: true, force: true });
   }
 };
 

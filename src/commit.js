@@ -668,8 +668,11 @@ const isObject = (value) => value !== null && typeof value === 'object';
 // it, or a path under it, is refused whatever its type: a set's fields, an unset's names, and the `key` of a
 // counter's, a set's, a list's, a text's and a tree's op (`inc(sid, '_id', 5)` once made the field, which read as
 // the storage's id of another record). src/paths.js says what is under it; src/ops.js holds a peer to the same.
-const localIdRule = (type, payload) => {
+// `isWalked`: the op is made by `opOf`, whose one walk of a write's and a set's keys drops and refuses `_id` as it
+// checks each — walked here too, every write walked its keys twice.
+const localIdRule = (type, payload, isWalked = false) => {
   const { data, value, key } = payload;
+  if (isWalked && (type === 'write' || type === 'set')) return payload;
   if ((type === 'write' || type === 'delete') && isObject(data)) {
     let isCarrying = false;
     for (const field of Object.keys(data)) {
@@ -695,6 +698,15 @@ const localIdRule = (type, payload) => {
   }
   if (isNaming) throw new ArgumentError(`${type}(): _id is the storage's own id of the record, read-only`);
   return payload;
+};
+
+// A whole record's data less `_id` and what is under it: the medium's, never a field.
+const withoutLocalIdFields = (data) => {
+  const rest = {};
+  for (const field of Object.keys(data)) {
+    if (!isUnderLocalId(field)) rest[field] = data[field];
+  }
+  return rest;
 };
 
 const copyPayload = (payload) => {
@@ -787,10 +799,10 @@ const prepare = async (core, type, sid, payload, options) => {
   if ((type === 'set' || type === 'unset') && current && !current.encrypted && isAlive(current)) {
     immutables(core, type, sid, payload, current.data);
   }
-  payload = copyPayload(localIdRule(type, payload));
   // Sealed: this write is encrypted, or the record already is. An
   // encrypted record has no op log — writes to it stay local.
   const sealed = encrypted || current?.encrypted === true;
+  payload = copyPayload(localIdRule(type, payload, !sealed));
   // The hook context — what beforeWrite and afterWrite are handed — is made
   // only where one of them is set; null otherwise.
   const { beforeWrite, afterWrite } = core.hooks;
@@ -836,9 +848,15 @@ const prepare = async (core, type, sid, payload, options) => {
 const opOf = (core, type, sid, payload, current, visible, who, from, opMessage, context) => {
   if (type === 'write' || type === 'set') {
     // Every key a field name or a path of them: a key that is neither would
-    // be left out of the op without a word.
-    for (const key of Object.keys(payload.data ?? {})) fieldName(type === 'write' ? 'set' : 'update', key);
-    const data = sameType(type, sid, payload.data, visible);
+    // be left out of the op without a word. `_id` is the medium's: dropped from a whole record, refused from a set
+    // (`fieldName`) — the one walk of the keys (`localIdRule` leaves them to it).
+    const method = type === 'write' ? 'set' : 'update';
+    let isCarrying = false;
+    for (const key of Object.keys(payload.data ?? {})) {
+      if (type === 'write' && isUnderLocalId(key)) isCarrying = true;
+      else fieldName(method, key);
+    }
+    const data = sameType(type, sid, isCarrying ? withoutLocalIdFields(payload.data) : payload.data, visible);
     if (context !== null) context.data = data;
     payload = { ...payload, data };
     // A set that makes a record says what version the record is of, as the `version` op carrying its fields: a
@@ -919,7 +937,7 @@ const signAll = async (core, ops, count) => {
 const commitAtOnce = (core, type, sid, payload, options, current, answer, tally) => {
   const { source = null, via = null, from = null, actor, message } = options;
   const opMessage = messageArg(message);
-  payload = copyPayload(localIdRule(type, payload));
+  payload = copyPayload(localIdRule(type, payload, true));
   const visible = visibleOf(core, current, type === 'write' || type === 'set');
   const op = opOf(core, type, sid, payload, current, visible, core.actorOf(actor), from, opMessage, null);
   if (op === null) return Promise.resolve(answer ? null : undefined);

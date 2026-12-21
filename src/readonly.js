@@ -20,6 +20,12 @@ const LOCKS_NAMESPACE = 'locks';
 const WAITS_NAMESPACE = 'waits';
 const isMediums = (ns) => ns === LOCKS_NAMESPACE || ns === WAITS_NAMESPACE;
 
+// A log group refused: told through `onFail`, as a medium that cannot write tells it.
+const appendFailed = (options, error) => {
+  options.onFail(error);
+  return Promise.resolve(false);
+};
+
 const gatedDb = (db, refuse, check) => {
   const isReadOnly = refuse !== null;
   // A write of `target`: refused (read-only), or asked of the lease first.
@@ -65,19 +71,19 @@ const gatedDb = (db, refuse, check) => {
     // log at once, with no promise of this wrapper's own between (it was an async function awaiting nothing: two
     // promises and a turn a write).
     append(entries, headers, options) {
-      const failed = (error) => {
-        options.onFail(error);
-        return Promise.resolve(false);
-      };
-      if (isReadOnly) return failed(refuse('log.append'));
+      if (isReadOnly) return appendFailed(options, refuse('log.append'));
       let verdict;
       try {
         verdict = check('log.append');
       } catch (error) {
-        return failed(error);
+        return appendFailed(options, error);
       }
       if (verdict === undefined) return db.log.append(entries, headers, options);
-      return verdict.then(() => db.log.append(entries, headers, options), failed);
+      // Past the fence alone: the closures of the wait.
+      return verdict.then(
+        () => db.log.append(entries, headers, options),
+        (error) => appendFailed(options, error),
+      );
     },
     seal: logWrite('seal'),
     sealed: logWrite('sealed'),
