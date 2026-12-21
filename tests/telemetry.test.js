@@ -573,6 +573,35 @@ describe('createTelemetry: what enables it', () => {
       otel.recordLogRoll(1, 1);
     });
   });
+
+  it('should record through no instrument of a meter that threw halfway, the ones it made before included', () => {
+    const recorded = [];
+    let made = 0;
+    const instrument = (name) => ({
+      add: (value) => void recorded.push(name),
+      record: (value) => void recorded.push(name),
+    });
+    // The last instrument refused: every one before it was made, and recorded where the reset left it.
+    const meter = {
+      createCounter: (name) => {
+        made++;
+        if (name === 'syncom.follow.records') throw new Error('the meter gave out');
+        return instrument(name);
+      },
+      createHistogram: (name) => {
+        made++;
+        return instrument(name);
+      },
+    };
+    const otel = createTelemetry({ meter });
+    assert.ok(made > 40, `${made} asked for`);
+    otel.recordCommit('write', 'applied', 1);
+    otel.recordLock('wait', 5, 'granted');
+    otel.recordWriteConflict('retried', 'write');
+    otel.recordMaintenance(true);
+    otel.recordFollow(3);
+    assert.deepStrictEqual(recorded, []);
+  });
 });
 
 describe('spans', () => {

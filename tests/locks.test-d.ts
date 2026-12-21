@@ -2,7 +2,7 @@ import { expectType, expectError } from 'tsd';
 import { locks } from '../src/locks/locks.js';
 import type { Plugin, Locks, HeldLock, LocksSnapshot } from '../src/locks/locks.js';
 import { createDatabase } from '../index.js';
-import type { EngineDb, EngineHolder, EngineMutex } from '../index.js';
+import type { EngineDb, EngineHolder, EngineMutex, LockHolder } from '../index.js';
 
 expectType<Plugin>(locks);
 const db = await createDatabase({ plugins: [locks] });
@@ -39,6 +39,10 @@ if (engineDb.mutex !== undefined) {
   expectType<EngineMutex>(held);
   expectType<number>(held.token);
   expectType<EngineHolder | undefined>(held.holder);
+  // Whose it was, where a lapsed lock was taken over.
+  expectType<LockHolder | null | undefined>(held.replaced);
+  if (held.replaced)
+    expectType<[number, string | null, number | null]>([held.replaced.pid, held.replaced.host, held.replaced.ttl]);
   // What is leased now, read and never taken.
   if (engineDb.held !== undefined) expectType<{ lock: boolean; names: string[] }>(await engineDb.held('@slot.'));
   expectType<Promise<void>>(held.release());

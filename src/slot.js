@@ -170,11 +170,14 @@ const acquireSlot = async (given) => {
   // How far apart a wait for a slot asks: twice as far each round, up to twenty polls (a third of the lease at most).
   const farthest = Math.min((staleAfter ?? DEFAULT_STALE) / 3, PATIENT_POLLS * poll);
   let apart = poll;
+  // Who holds the slot an instance named, as its last try read it: what the refusal names.
+  let holder = null;
   for (;;) {
     if (signal?.aborted) throw signal.reason;
     // Where the engine says which names are held (MongoDB: one read), only the free slots are tried: slot K once
-    // cost K tries that failed.
-    const taken = typeof db.held === 'function' ? new Set((await db.held(SLOT_LOCKS)).names) : null;
+    // cost K tries that failed. A slot named is tried itself, which reads its holder.
+    const isListed = names.length > 1 && typeof db.held === 'function';
+    const taken = isListed ? new Set((await db.held(SLOT_LOCKS)).names) : null;
     for (let i = 0; i < names.length; i++) {
       if (taken !== null && taken.has(`${SLOT_LOCKS}${names[i]}`)) continue;
       try {
@@ -195,11 +198,14 @@ const acquireSlot = async (given) => {
         return { slot: names[i], lock };
       } catch (error) {
         if (error?.code !== 'ALX_ERR_LOCKED') throw error;
+        holder = error.holder ?? holder;
       }
     }
     if (mode !== 'wait' || Date.now() >= deadlineMs) {
       const which = instance === null ? `every one of its ${slots} slots` : `slot ${instance}`;
-      throw new SyncomError(`Database at ${path}: ${which} held by another instance`, { code: 'ALX_ERR_LOCKED', path });
+      // The holder of the slot named (`{ pid, host, since, ttl }` where the medium says); of many, none is THE one.
+      const fields = { code: 'ALX_ERR_LOCKED', path, holder: instance === null ? undefined : (holder ?? undefined) };
+      throw new SyncomError(`Database at ${path}: ${which} held by another instance`, fields);
     }
     // Jittered, so instances waiting for a slot do not ask in step; never past the deadline, cut short by the signal.
     await sleep(Math.min(apart * (0.75 + Math.random() / 2), deadlineMs - Date.now()), signal);

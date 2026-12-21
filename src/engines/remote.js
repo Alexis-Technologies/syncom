@@ -422,7 +422,7 @@ const serveEngine = (engine, port, { allow = null, logger = null } = {}) => {
       const lockId = next++;
       const held = await db.lock({ ...leaseOptions(message.lock, 'lock options'), onLost: lostOver(lockId) });
       await kept(lockId, held);
-      return { id: lockId, gen: held.gen, expiresAt: held.expiresAt ?? null };
+      return { id: lockId, gen: held.gen, expiresAt: held.expiresAt ?? null, replaced: held.replaced ?? null };
     },
     async mutex(message, db) {
       if (typeof db.mutex !== 'function') throw refused('the engine has no named locks');
@@ -431,7 +431,7 @@ const serveEngine = (engine, port, { allow = null, logger = null } = {}) => {
       const lockId = next++;
       const held = await db.mutex(lockName, { ...leaseOptions(options, 'mutex options'), onLost: lostOver(lockId) });
       await kept(lockId, held);
-      return { id: lockId, token: held.token, expiresAt: held.expiresAt ?? null };
+      return { id: lockId, token: held.token, expiresAt: held.expiresAt ?? null, replaced: held.replaced ?? null };
     },
     async release(message) {
       const held = locks.get(message.release);
@@ -854,27 +854,37 @@ const remoteEngine = (port, { name, capabilities: declared, timeout = DEFAULT_TI
             return await tryOnce(options);
           } catch (error) {
             if (mode !== 'wait' || error?.code !== 'ALX_ERR_LOCKED') throw error;
-            if (Date.now() >= deadlineMs) throw still(waitMs);
+            // Who held it at the last try, and why the medium said so (`busy`), as its refusal named them.
+            if (Date.now() >= deadlineMs) throw still(waitMs, error);
             await pause(Math.min(poll ?? 100, deadlineMs - Date.now()), signal);
           }
         }
       };
       db.lock = async (given = {}) => {
-        const still = (ms) =>
-          new SyncomError(`Storage at ${path} is still leased after ${ms} ms`, { code: 'ALX_ERR_LOCKED', path });
+        const still = (ms, last) =>
+          new SyncomError(`Storage at ${path} is still leased after ${ms} ms`, {
+            code: 'ALX_ERR_LOCKED',
+            path,
+            holder: last.holder ?? undefined,
+            reason: last.reason ?? undefined,
+          });
         const answer = await waited(given, (options) => value({ h: handle, lock: options }), still);
-        return { gen: answer.gen, ...leaseOver(handle, answer.id, answer.expiresAt, given.onLost ?? null) };
+        const lease = leaseOver(handle, answer.id, answer.expiresAt, given.onLost ?? null);
+        return { gen: answer.gen, replaced: answer.replaced ?? null, ...lease };
       };
       db.mutex = async (lockName, given = {}) => {
-        const still = (ms) =>
+        const still = (ms, last) =>
           new SyncomError(`Lock ${lockName} of ${path} is still held after ${ms} ms`, {
             code: 'ALX_ERR_LOCKED',
             path,
             lock: lockName,
+            holder: last.holder ?? undefined,
+            reason: last.reason ?? undefined,
           });
         const tryOnce = (options) => value({ h: handle, mutex: { name: lockName, options } });
         const answer = await waited(given, tryOnce, still);
-        return { token: answer.token, ...leaseOver(handle, answer.id, answer.expiresAt, given.onLost ?? null) };
+        const lease = leaseOver(handle, answer.id, answer.expiresAt, given.onLost ?? null);
+        return { token: answer.token, replaced: answer.replaced ?? null, ...lease };
       };
     }
     return Object.freeze(db);

@@ -2754,6 +2754,22 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **Who holds a lock, and what the instances count, said where it was dropped (code review №12, cluster 9; the
+  owner's decision 11).** MongoDB's lease and its named locks named nobody: their documents carry `pid`, `host`,
+  `since` and `ttl` as a lock key's body does (format 1), so `ALX_ERR_LOCKED` names its `holder` there too; a wait
+  given up — the database's, a named lock's, a slot an instance named, over a port as well — named none where one at
+  once did; a take MongoDB ran out of time on behind a transaction read as a lock held, and is `reason: 'busy'`; a
+  takeover was said of one writer's lock key alone, and is said of a slot and of MongoDB's lease, never of one let go
+  of (a release lays `pid` null); what the open said of its lock was said before the database's name was read, under
+  its path, and is said after it. A backfill that found 1 000 duplicates was 1 000 lines of warn: the first 32, and
+  `unsaid` on `uniques.backfill`. The rows an open took and derived, the orphans let go of and the counts of names
+  swept were counted and thrown away (`catalog.rows`, `tombstones.orphans`, `uniques.orphans`, `locks.swept`, debug),
+  and a whole reading after a loss was missing from `syncom.follow.records`. The adapter's instruments are one table
+  made whole or not at all: a meter that threw halfway left the instruments made before it recording, and the reset
+  named 20 of 50. `storage.slot.held` says `ms`, as every other duration. LOCK-8, UNIQ-3, TEL-1.
+  Budgets raised by measure: the main entry 109.7 (109.657 KB, 261 B of it), `/all` 259.15 (259.147 KB, 277 B),
+  `/telemetry` 6.05 (6.034 KB, 94 B), `/locks` 9.7 (9.651 KB, 82 B), `/engines` 18.35 (18.331 KB, 72 B).
+
 - **A slot's lease, the maintenance and the named locks say what happens to them (code review №12, cluster 9).** A
   slot's lease told nothing until it was lost — six beats that failed made no line and no event: it tells `late`,
   `renewed` and the rest as one writer's lock does (the grants' `subscribe`), `stats().lock.late` says a run of late

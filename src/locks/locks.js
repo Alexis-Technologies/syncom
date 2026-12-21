@@ -268,8 +268,9 @@ class Locks {
       if (!isHeld) throw error;
       if (ifAvailable) return null;
       // The time its caller asked for, whichever medium gave the wait up: an engine's own lease and a port said
-      // what was LEFT of it when they were asked — "still held after 39 ms" of a timeout of 40.
-      throw errors.still(timeout);
+      // what was LEFT of it when they were asked — "still held after 39 ms" of a timeout of 40. Who holds it, and
+      // why the medium said so (MongoDB's `busy`), as the medium's refusal names them.
+      throw errors.still(timeout, error.holder ?? null, error.reason ?? null);
     }
   }
 
@@ -346,7 +347,8 @@ class Locks {
   // The counts of the names nobody asked for in a week, out of the medium; never a release's failure.
   async #sweep() {
     try {
-      await sweepCounts({ db: this.#db });
+      const count = await sweepCounts({ db: this.#db });
+      if (count > 0) this.#logger.debug({ event: 'locks.swept', path: this.#path, count });
     } catch (error) {
       this.#logger.warn({ event: 'locks.sweep.failed', err: error });
     } finally {

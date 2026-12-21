@@ -426,6 +426,8 @@ const acquireKey = async (given) => {
   // A beat from the future (its holder's clock ahead of this one), as first read: judged by whether its text moves.
   const future = { raw: null, seenAt: 0 };
   let misses = 0;
+  // Who held it at the last try that read a holder: what a wait given up names.
+  let holder = null;
   try {
     for (;;) {
       if (signal?.aborted) throw signal.reason;
@@ -433,12 +435,13 @@ const acquireKey = async (given) => {
       const mine = { store, keys, path, staleAfter, poll, onLost, errors, id, me, isGated, holder: null, future };
       const found = places === 0 ? await tryKey(mine) : TAKEN;
       if (found !== TAKEN && found !== null) return found;
+      holder = mine.holder ?? holder;
       // Held, or others wait before this one: no lock for an opener that will not wait. (One that found the lock
       // stale and lost it to another taker asks once more: the other's lock is live by then — and no more than once,
       // or a lock it can never take kept `'fail'` from answering at all.)
       if (found === null) misses++;
-      if (mode === 'fail' && (found === TAKEN || misses > 1)) throw errors.held(mine.holder);
-      if (Date.now() >= deadlineMs) throw errors.still(timeout);
+      if (mode === 'fail' && (found === TAKEN || misses > 1)) throw errors.held(holder);
+      if (Date.now() >= deadlineMs) throw errors.still(timeout, holder);
       if (line !== null) await line.stay();
       // Jittered, so openers waiting on one lock do not ask in step; the k-th in line every k polls, a long wait
       // further and further apart, never slower than its ticket is kept; never past the deadline.
@@ -856,7 +859,7 @@ const acquireLock = async ({
 }) => {
   const errors = {
     held: (holder) => locked(path, undefined, holder),
-    still: (ms) => locked(path, `is still locked after ${ms} ms`),
+    still: (ms, holder) => locked(path, `is still locked after ${ms} ms`, holder),
     lost: leaseLost,
   };
   const locks = webLocks();

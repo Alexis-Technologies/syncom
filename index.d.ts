@@ -218,9 +218,19 @@ export interface EngineUniques {
  * (MongoDB: one up at every takeover — every document the holder writes carries it, and none of an older lease
  * is ever written over a newer one's).
  */
+/** Who held a lock, as it named itself: its process, host, since when (ms) and its lease's length (ms). */
+export interface LockHolder {
+  readonly pid: number;
+  readonly host: string | null;
+  readonly since: number | null;
+  readonly ttl: number | null;
+}
+
 export interface EngineLease {
   release(): Promise<void>;
   readonly gen?: number;
+  /** Who held the lease before this take, where it lapsed without being let go of (a takeover); `null` otherwise. */
+  readonly replaced?: LockHolder | null;
   /** When the lease lapses unless renewed, on this clock; `null` once let go or lost. Absent where the engine does not say. */
   readonly expiresAt?: number | null;
   /**
@@ -248,6 +258,8 @@ export interface EngineMutex {
   readonly token: number;
   /** Who holds the name, for a handle opened as its holder (`engine.open(path, { slot, holder })`). */
   readonly holder?: EngineHolder;
+  /** Who held the name before this take, where it lapsed without being let go of; `null` otherwise. */
+  readonly replaced?: LockHolder | null;
   /** When the lease lapses unless renewed, on this clock; `null` once let go or lost. */
   readonly expiresAt?: number | null;
   /** The lease's life, as `EngineLease.subscribe`. */

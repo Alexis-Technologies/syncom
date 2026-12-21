@@ -389,7 +389,9 @@ const ENTRIES = [
   // measure.
   // 109.45 with a slot's lease, the maintenance and the named locks say what happens to them (code review №12,
   // cluster 9) (109.406 KB measured, 231 B of it). 109.45, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 109.45 },
+  // 109.7 with who holds a lock, and what the instances count, said where it was dropped (code review №12, cluster
+  // 9) (109.657 KB measured, 261 B of it). 109.7, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 109.7 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -538,7 +540,9 @@ const ENTRIES = [
     // 18.3 with a lease neither hangs nor lies: a hung beat late at its fence, renewals bounded, torn reads read
     // twice, deep claims taken (code review №12, cluster 8) (18.260 KB measured, 471 B of it). 18.3, raised by
     // measure.
-    budget: 18.3,
+    // 18.35 with who holds a lock, and what the instances count, said where it was dropped (code review №12, cluster
+    // 9) (18.331 KB measured, 72 B of it). 18.35, raised by measure.
+    budget: 18.35,
   },
   // A store of their own for the attachments' bytes: the contract's check, the engine wrapper and its door, the store
   // in memory — with the engine contract (engine.js) and the blobs' door it stands on (2.633 KB measured,
@@ -1212,7 +1216,9 @@ const ENTRIES = [
   // measure.
   // 258.9 with a slot's lease, the maintenance and the named locks say what happens to them (code review №12,
   // cluster 9) (258.880 KB measured, 302 B of it). 258.9, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 258.9 },
+  // 259.15 with who holds a lock, and what the instances count, said where it was dropped (code review №12, cluster
+  // 9) (259.147 KB measured, 277 B of it). 259.15, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 259.15 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1761,7 +1767,9 @@ const ENTRIES = [
     // `closeDuplicates`) (2026-12-18) (5.529 KB measured, 160 B of it). 5.55, raised by measure.
     // 5.95 with what the instances do is told: conflicts, locks, the maintenance, the follow (5.908 KB measured, 389
     // B of it). 5.95, raised by measure.
-    budget: 5.95,
+    // 6.05 with who holds a lock, and what the instances count, said where it was dropped (code review №12, cluster
+    // 9) (6.034 KB measured, 94 B of it). 6.05, raised by measure.
+    budget: 6.05,
   },
   // Queries: the predicate, the planner and the cursor, measured ALONE with
   // the catalog's value keys it shares with the core.
@@ -1967,7 +1975,9 @@ const ENTRIES = [
   // deep claims taken (code review №12, cluster 8) (9.500 KB measured, 495 B of it). 9.5, raised by measure.
   // 9.6 with a slot's lease, the maintenance and the named locks say what happens to them (code review №12, cluster
   // 9) (9.571 KB measured, 77 B of it). 9.6, raised by measure.
-  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 9.6 },
+  // 9.7 with who holds a lock, and what the instances count, said where it was dropped (code review №12, cluster 9)
+  // (9.651 KB measured, 82 B of it). 9.7, raised by measure.
+  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 9.7 },
   // MongoDB's driver syntax over the collections: the filter, update and pipeline translated, the cursors, the
   // expressions — measured with the shapes, the order of values and the errors it shares with the core (2026-12-19).
   // 18.332 measured; 18.35.

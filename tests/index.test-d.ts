@@ -772,6 +772,7 @@ expectType<Promise<number> | undefined>(backend.sweep?.('/db/index', { signal: n
 expectType<Promise<syncom.EngineLease> | undefined>(engineDb.lock?.({ mode: 'wait', onLost: () => {} }));
 declare const lease: syncom.EngineLease;
 expectType<number | undefined>(lease.gen);
+expectType<syncom.LockHolder | null | undefined>(lease.replaced);
 expectType<number | null | undefined>(lease.expiresAt);
 expectType<(() => void) | undefined>(lease.subscribe?.((event) => expectType<'renewed' | 'late'>(event.state)));
 expectType<Promise<void>>(lease.release());

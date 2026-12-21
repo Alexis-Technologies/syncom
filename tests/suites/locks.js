@@ -68,6 +68,30 @@ const runLockTests = (make, deps) => {
     assert.ok((await other.request('nightly', (lock) => lock.token)) > third, 'let go of after a throw');
   });
 
+  it('should name who holds a name in what refuses a wait for it, where the medium says who', async (t) => {
+    const { mine, other, browser } = await open(t);
+    const holding = Promise.withResolvers();
+    const letGo = Promise.withResolvers();
+    const held = mine.request('job', async () => {
+      holding.resolve();
+      await letGo.promise;
+    });
+    await holding.promise;
+    await assert.rejects(
+      other.request('job', { timeout: 150 }, () => 'never'),
+      (error) => {
+        assert.strictEqual(error.code, 'ALX_ERR_LOCKED');
+        assert.match(error.message, /still held after 150 ms/);
+        // Web Locks name nobody; a lease that names its process does: the one holding it, here.
+        if (browser) assert.strictEqual(error.holder, undefined);
+        else assert.deepStrictEqual([error.holder?.pid, typeof error.holder?.since], [process.pid, 'number']);
+        return true;
+      },
+    );
+    letGo.resolve();
+    await held;
+  });
+
   it('should queue the requests of one name in one instance, first come first served', async (t) => {
     const { mine } = await open(t);
     const order = [];

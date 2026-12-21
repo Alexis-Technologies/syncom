@@ -9,9 +9,11 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const os = require('node:os');
 require('./utils/quiet-sqlite.js');
-const { createDatabase, memoryEngine } = require('../src/all/all.js');
+const { createDatabase, memoryEngine, locks } = require('../src/all/all.js');
 const { memory } = require('../src/memory/memory.js');
 const { sqliteEngine } = require('../src/sqlite/sqlite.js');
+const { mongoEngine } = require('../src/mongodb/mongodb.js');
+const { createFakeMongo } = require('./utils/fake-mongo.js');
 const { createTelemetry } = require('../src/telemetry/telemetry.js');
 const { LOCK_FILE } = require('../src/lock.js');
 const { processInfo } = require('../src/runtime.js');
@@ -96,6 +98,80 @@ describe('what the instances say of themselves', () => {
     await free.close();
   });
 
+  it('should name who holds a slot an instance asks for, and whose slot or MongoDB lease an open took over, under the database’s name', async () => {
+    const engine = sqliteEngine({ file: ':memory:', poll: 10 });
+    const open = (given) => createDatabase({ engine, path: 'app', writers: { mode: 'many', ...given }, logger: false });
+    // Named on the first open: an open that names nothing takes it, and says what it held under it.
+    const named = await createDatabase({
+      engine,
+      path: 'app',
+      name: 'shop',
+      writers: { mode: 'many', instance: 'api-1' },
+    });
+    await assert.rejects(open({ instance: 'api-1' }), (error) => {
+      assert.strictEqual(error.code, 'ALX_ERR_LOCKED');
+      assert.deepStrictEqual([error.holder?.pid, error.holder?.host], [process.pid, os.hostname()]);
+      return true;
+    });
+    // A slot an instance gone left: its lock as that process wrote it, never let go of.
+    const gone = {
+      id: 'gone',
+      pid: 2 ** 31 - 1,
+      host: os.hostname(),
+      space: processInfo().space,
+      since: 1_700_000_000_000,
+      ttl: 30_000,
+    };
+    const raw = await engine.open('app', { logger: null });
+    await raw.kv.put('locks', '@slot.api-2', JSON.stringify(gone));
+    await raw.close();
+    const { logger, of } = logging();
+    const next = await createDatabase({ engine, path: 'app', writers: { mode: 'many', instance: 'api-2' }, logger });
+    const [takeover] = of('storage.lock.takeover');
+    assert.deepStrictEqual(
+      [takeover?.slot, takeover?.holder, takeover?.db],
+      ['api-2', { pid: gone.pid, host: gone.host, since: gone.since, ttl: gone.ttl }, 'shop'],
+    );
+    assert.strictEqual(of('storage.slot.held')[0].db, 'shop', 'said under the name, never the path');
+    await next.close();
+    await named.close();
+    // MongoDB's lease names its process too: a lease that lapsed unreleased is a takeover, one let go of is not.
+    const client = createFakeMongo();
+    const mongo = mongoEngine({ client });
+    const since = new Date(1_700_000_000_000);
+    const lapsed = {
+      p: 'board',
+      owner: 'gone',
+      gen: 4,
+      expires: new Date(0),
+      pid: 4242,
+      host: 'elsewhere',
+      since,
+      ttl: 30_000,
+    };
+    await client.db('syncom').collection('locks').insertOne(lapsed);
+    const taken = logging();
+    const board = await createDatabase({ engine: mongo, path: 'board', logger: taken.logger });
+    assert.deepStrictEqual(
+      taken.of('storage.lock.takeover').map((record) => record.holder),
+      [{ pid: 4242, host: 'elsewhere', since: since.getTime(), ttl: 30_000 }],
+    );
+    await assert.rejects(createDatabase({ engine: mongoEngine({ client }), path: 'board', logger: false }), (error) => {
+      assert.strictEqual(error.code, 'ALX_ERR_LOCKED');
+      assert.deepStrictEqual(
+        [error.holder?.pid, error.holder?.host, error.holder?.ttl],
+        [process.pid, os.hostname(), 30_000],
+      );
+      assert.ok(Math.abs(Date.now() - error.holder.since) < 60_000);
+      return true;
+    });
+    await board.close();
+    const quiet = logging();
+    const again = await createDatabase({ engine: mongo, path: 'board', logger: quiet.logger });
+    assert.deepStrictEqual(quiet.of('storage.lock.takeover'), [], 'a lease let go of is nobody’s');
+    await again.close();
+  });
+
   it('should say a lease that fenced itself and went on, in the log and never as a state of the lease event', async () => {
     const { logger, of } = logging();
     const db = await createDatabase({ path: 'fenced', fsi: memory(), logger, defer: 0, lock: { staleAfter: 300 } });
@@ -125,7 +201,7 @@ describe('what the instances say of themselves', () => {
     const b = await open(second);
     const [held] = first.of('storage.slot.held');
     assert.deepStrictEqual([held.level, held.slot, held.path], ['info', a.stats().writers.slot, 'app']);
-    assert.ok(Number.isInteger(held.waitMs) && held.waitMs >= 0 && Number.isSafeInteger(held.token));
+    assert.ok(Number.isInteger(held.ms) && held.ms >= 0 && Number.isSafeInteger(held.token));
     assert.notStrictEqual(second.of('storage.slot.held')[0].slot, held.slot);
     // The slot is on every record of the instance's log from there on, and the wait is the open's lock wait.
     assert.ok(first.of('maintenance.leader').every((record) => record.slot === held.slot));
@@ -193,6 +269,29 @@ describe('what the instances say of themselves', () => {
     await db.close();
   });
 
+  it('should keep the counts an open and a sweep compute: the rows taken and derived, the counts of names taken out', async () => {
+    const engine = sqliteEngine({ file: ':memory:', poll: 10 });
+    const first = await createDatabase({ engine, path: 'rows', writers: 'many', logger: false, defer: 0 });
+    for (let i = 0; i < 3; i++) await first.insert({ n: i });
+    await first.close();
+    const { logger, of } = logging();
+    const second = await createDatabase({ engine, path: 'rows', writers: 'many', logger, defer: 0 });
+    const [rows] = of('catalog.rows');
+    assert.deepStrictEqual([rows?.level, rows?.taken + rows?.derived, rows?.gone], ['debug', 3, 0]);
+    await second.close();
+    // A count of a name nobody asked for in a week, taken out at the first release here: said with how many.
+    const kept = memoryEngine();
+    const raw = await kept.open('names');
+    await raw.kv.put('locks', `report-2024${'~gen'}`, JSON.stringify({ gen: 7, at: 0 }));
+    await raw.close();
+    const swept = logging();
+    const db = await createDatabase({ engine: kept, path: 'names', plugins: [locks], logger: swept.logger });
+    await db.locks.request('job', () => null);
+    await waitUntil(() => swept.of('locks.swept').length > 0, { timeout: 3000 });
+    assert.ok(swept.of('locks.swept').every((record) => record.count === 1));
+    await db.close();
+  });
+
   it('should say what the backfill of a unique key found — in the log and the count, where no listener can be yet', async () => {
     const engine = memoryEngine();
     const plain = await createDatabase({ engine, path: 'dup', logger: false, schema: { entities: { User: {} } } });
@@ -213,7 +312,23 @@ describe('what the instances say of themselves', () => {
     assert.deepStrictEqual([duplicate.level, duplicate.sid, duplicate.other], ['warn', 'u2', 'u1']);
     assert.ok(!JSON.stringify(duplicate).includes('ann@x'), 'never the value');
     assert.deepStrictEqual(told.conflicts, ['unique']);
+    assert.strictEqual(backfill.unsaid, 0);
     await db.close();
+    // Many duplicates: the first 32 a line each, the rest counted — a conflict for every one.
+    const crowd = await createDatabase({ engine, path: 'crowd', logger: false, schema: { entities: { User: {} } } });
+    await crowd.transact(async (tx) => {
+      for (let i = 0; i < 100; i++) await tx.set(`c${i}`, { $type: 'User', email: 'same@x' });
+    });
+    await crowd.close();
+    const many = logging();
+    const counted = await createDatabase({ engine, path: 'crowd', logger: many.logger, schema, unique: 'storage' });
+    assert.strictEqual(many.of('uniques.duplicate').length, 32);
+    assert.deepStrictEqual(
+      [many.of('uniques.backfill')[0].duplicates, many.of('uniques.backfill')[0].unsaid],
+      [99, 67],
+    );
+    assert.strictEqual(counted.stats().uniques.duplicates, 99, 'every one counted');
+    await counted.close();
     // The marker of the keys reserved, unreadable: a code, the key named — it was a bare SyntaxError.
     const raw = await engine.open('dup');
     await raw.kv.put('uniques', 'keys.json', 'not json {');

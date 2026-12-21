@@ -752,7 +752,11 @@ it reads anything, with one of two mechanisms:
   filesystem, coordinate yourself and pass `lock: false`.
 - **The engine's lease** (`capabilities.lock: 'native'`, MongoDB). A document per path in `locks`,
   `{ p, owner, gen, expires }` (unique by `p`), on the server's clock (`$$NOW`, never the client's): made, or taken once it
-  lapsed with its generation `gen` one up. Every lease the engine holds is renewed every third of `staleAfter`
+  lapsed with its generation `gen` one up. It names its holder as a lock key does — `pid`, `host`, `since` (the
+  server's clock at the take) and `ttl` — which `ALX_ERR_LOCKED` carries as `holder`; a take keeps the holder of a
+  document that lapsed with its `pid` on (`priorPid`, `priorHost`, `priorSince`, `priorTtl`: a takeover, the lease's
+  `replaced`), and a release lays `pid` null (let go of, no takeover). A take that ran out of its `maxTimeMS` behind a
+  transaction is `ALX_ERR_LOCKED` with `reason: 'busy'`. Every lease the engine holds is renewed every third of `staleAfter`
   in one bulk write a tick; a renewal that fails is tried again every `poll` ms until two thirds of
   `staleAfter` have passed since the last one that landed, then the lease is lost. A release leaves the
   document lapsed, so the generation counts on. Every document a holder writes carries its `gen`, and every
@@ -789,8 +793,8 @@ instance over the medium, and hands a fencing token out at every grant. Its medi
   `syncom:lock:` followed by `[path, name]` as JSON, released by the browser when its tab or worker goes, never lost.
   The token is the count `<name>~gen` of the `locks` kv namespace, `{ gen, at }`, which the holder moves once it
   holds the lock: one up, or the clock in ms where that is more.
-- **The engine's own** (`db.mutex`, MongoDB). A document of `mutexes` per name, `{ p, name, owner, gen, expires }`,
-  unique by `{ p, name }`: the code of the database's lease over another key — made, or taken once `$$NOW` passed
+- **The engine's own** (`db.mutex`, MongoDB). A document of `mutexes` per name, `{ p, name, owner, gen, expires }`
+  and its holder's `pid`, `host`, `since`, `ttl` (and the `prior*` of a takeover), unique by `{ p, name }`: the code of the database's lease over another key — made, or taken once `$$NOW` passed
   `expires`, by the one statement, with `gen` the larger of one up and the server's clock in ms (`$toLong` of
   `$$NOW`: a name whose document is gone is never granted from 1 again), renewed on the server's clock in the engine's one renewal tick, lost
   where a renewal finds it another owner's (`reason: 'taken'`) or renewals failed for two thirds of `staleAfter`

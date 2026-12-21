@@ -39,8 +39,8 @@
 //   blobs       p, digest         id, size, count, gen — a blob's head
 //   blobParts   p, id, n          b, gen — a part of a blob's bytes
 //   uniques     p, entity, key, value  sid, gen — a unique key's reservation: the record that holds the value
-//   locks       p                 owner, gen, expires — the lease: its holder's token, its generation, when it lapses (a Date, the server's)
-//   mutexes     p, name           owner, gen, expires — a named lock (`db.mutex`): the lease's fields, no fence
+//   locks       p                 owner, gen, expires, pid, host, since, ttl, prior* — the lease: its holder's token, its generation, when it lapses (a Date, the server's), who holds it and who it replaced
+//   mutexes     p, name           owner, gen, expires, pid, host, since, ttl, prior* — a named lock (`db.mutex`): the lease's fields, no fence
 //   waits       p, name, id       since, seen — the ticket of one who waits for a named lock: when it came, when it last said so (Dates, the server's)
 //
 // `_id` is MongoDB's: the ObjectId the server gives a document at its insert,
@@ -1180,6 +1180,7 @@ const mongoEngine = (given = {}) => {
       gen = held.gen;
       return {
         gen: held.gen,
+        replaced: held.replaced,
         get expiresAt() {
           return held.expiresAt;
         },
@@ -1199,6 +1200,7 @@ const mongoEngine = (given = {}) => {
         token: held.gen,
         // Who holds the name, as the lease document says it: what a slot's handle is opened with (`open`'s `holder`).
         holder: Object.freeze({ name: lockName, owner: held.owner, gen: held.gen }),
+        replaced: held.replaced,
         get expiresAt() {
           return held.expiresAt;
         },

@@ -208,6 +208,9 @@ class Database extends Emitter {
   // and what every log record of it carries (`{ db }`).
   #name;
   #logFields;
+  // What the open said of its lock before the database's name was read — the slot held, a takeover — said once it is
+  // (`#sayHeld`): a line before carried the path as `db`.
+  #heldLines = [];
   // What the process registry keys this writer by (src/registry.js): the engine given, else the files engine's backend.
   #medium;
   #isRegistered = false;
@@ -606,6 +609,12 @@ class Database extends Emitter {
   // The name the database was first opened with (`name.json` of its root namespace): one given that is another is
   // refused (ALX_ERR_NAME_MISMATCH), none given takes it. Whether one was there: a writer of a database that has none
   // writes its own once the identity is read (a moved source writes nothing).
+  #sayHeld() {
+    const lines = this.#heldLines;
+    this.#heldLines = [];
+    for (let i = 0; i < lines.length; i++) this.#logger.info(lines[i]);
+  }
+
   async #loadName() {
     const store = kvNamespace(this.#rootDb().kv, '');
     const text = await store.get(NAME_FILE);
@@ -736,7 +745,8 @@ class Database extends Emitter {
   async #sweepNamesOnce() {
     const sweep = this.#namesSweep;
     try {
-      await sweepCounts({ db: this.#rootDb() });
+      const count = await sweepCounts({ db: this.#rootDb() });
+      if (count > 0) this.#logger.debug({ event: 'locks.swept', path: this.#path, count });
     } catch (error) {
       this.#logger.warn({ event: 'locks.sweep.failed', err: error });
     } finally {
@@ -901,10 +911,11 @@ class Database extends Emitter {
         // A lease that tells of its renewals (an engine's own; one served over a port does not): the `lease` events.
         this.#unleash = this.#lock.subscribe?.((event) => this.#leaseState(event)) ?? null;
         this.#lockWaitMs = now() - startedMs;
-        // A stale lock taken over: whose it was — the one thing an operator asks after a crash.
+        // A stale lock taken over (the lock key's, the engine's lease): whose it was — the one thing an operator asks
+        // after a crash.
         const replaced = this.#lock.replaced ?? null;
         if (replaced !== null) {
-          this.#logger.info({ event: 'storage.lock.takeover', path: this.#path, holder: replaced });
+          this.#heldLines.push({ event: 'storage.lock.takeover', path: this.#path, holder: replaced });
         }
         this.#register();
       }
@@ -917,6 +928,8 @@ class Database extends Emitter {
       this.#opening?.resolve();
     } catch (error) {
       // The open's error is the one thrown: a release or a close that fails after it is said, never put in its place.
+      // What the lock's taking said is said all the same (a takeover before an open that failed).
+      this.#sayHeld();
       this.#unregister();
       this.#opening?.resolve();
       this.#unhear?.();
@@ -1130,14 +1143,19 @@ class Database extends Emitter {
       // log from here on, and the wait is the open's lock wait.
       this.#lockWaitMs = now() - slotAskedMs;
       this.#logFields.slot = held.slot;
-      const waitMs = Math.round(this.#lockWaitMs);
-      this.#logger.info({
+      const ms = Math.round(this.#lockWaitMs);
+      this.#heldLines.push({
         event: 'storage.slot.held',
         path: this.#path,
         slot: held.slot,
-        waitMs,
+        ms,
         token: held.lock.token,
       });
+      // A slot taken over from an instance gone without letting it go: whose it was.
+      const replaced = held.lock.replaced ?? null;
+      if (replaced !== null) {
+        this.#heldLines.push({ event: 'storage.lock.takeover', path: this.#path, slot: held.slot, holder: replaced });
+      }
       await this.#refuseBesideOne();
       // The handle carries the slot's holder: the medium refuses its writes once the slot is another's.
       const opened = await engine.open(this.#path, { ...options, slot: held.slot, holder: held.lock.holder ?? null });
@@ -1147,6 +1165,7 @@ class Database extends Emitter {
       if (db.changes !== undefined) this.#subscribeChanges();
       await this.#open();
     } catch (error) {
+      this.#sayHeld();
       this.#unhear?.();
       await this.#lock?.release().catch((cause) => this.#logger.warn({ event: 'open.release.failed', err: cause }));
       if (isMarked) await this.#unmarkFailed();
@@ -1168,8 +1187,10 @@ class Database extends Emitter {
     if (this.#isReadOnly && typeof this.#options.sync?.connect === 'function') {
       throw new ArgumentError('createDatabase({ readOnly }): a read-only database does not dial — it reads and serves');
     }
-    // The name first: the plugins set up under it (a span's `syncom.db`).
+    // The name first: the plugins set up under it (a span's `syncom.db`), and what the lock's taking said is said
+    // under it.
     const isNameStored = await this.#loadName();
+    this.#sayHeld();
     const context = {
       fsi,
       db,
@@ -1564,6 +1585,9 @@ class Database extends Emitter {
     for (const sid of folded) {
       if (this.#catalog.row(sid) === null) await this.#entries.index(sid);
     }
+    // How the rows came: taken as the engine kept them, derived from records that had none of this build, taken off.
+    const derived = count - taken.size;
+    this.#logger.debug({ event: 'catalog.rows', path: this.#path, taken: taken.size, derived, gone: gone.length });
     return count;
   }
 
@@ -1636,7 +1660,10 @@ class Database extends Emitter {
           await this.#entries.index(folded[i]);
           count++;
         }
-        if (orphans.length > 0 && !this.#isReadOnly) await this.#entries.dropMany(orphans, { keepRows: true });
+        if (orphans.length > 0 && !this.#isReadOnly) {
+          await this.#entries.dropMany(orphans, { keepRows: true });
+          this.#logger.debug({ event: 'tombstones.orphans', path: this.#path, count: orphans.length });
+        }
         if (!this.#isReadOnly && !this.#isMany) await this.#catalog.save(this.#log.appliedEventId);
         return count;
       };
@@ -1866,7 +1893,10 @@ class Database extends Emitter {
         orphans.push([claim[0], claim[1], claim[2], claim[3]]);
       }
     }
-    if (orphans.length > 0) await this.#db.write({ uniques: { remove: orphans } });
+    if (orphans.length > 0) {
+      await this.#db.write({ uniques: { remove: orphans } });
+      this.#logger.debug({ event: 'uniques.orphans', path: this.#path, count: orphans.length });
+    }
   }
 
   // The records `sids` names read again in one call that fails where the medium fails (no record by record after it):
@@ -2120,6 +2150,8 @@ class Database extends Emitter {
       return { isWhole: false, records };
     }
     this.#followStats.caughtUp++;
+    // A whole reading counts as the pages heard do: what another instance wrote, read again here.
+    if (this.#otel.enabled) this.#otel.recordFollow(records);
     return { isWhole: true, records };
   }
 

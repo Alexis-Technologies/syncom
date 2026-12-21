@@ -17,7 +17,7 @@ src/mongodb/mongodb.js    @alexify/syncom/mongodb — mongoEngine({ client, db, 
 src/mongodb/lease.js      createLeases({ mutexes, waits, ensure }) → `hold(collection, key, options, errors)`: the engine's leases — the
                           database's and a named lock's made or taken in one statement on the server's clock (`take`), renewed on one
                           timer an engine (`createRenewals`), a name's waiters in line (`lineOf`); what a lease says of itself
-                          (`leaseErrors`, `mutexErrors`), `isDuplicate`, `isPeriod`, `token` — requires errors.js, random.js only
+                          (`leaseErrors`, `mutexErrors`), `isDuplicate`, `isPeriod`, `token`; who holds a lease and who it replaced (`holderOf`: `pid`, `host`, `since`, `ttl` on the document) — requires errors.js, random.js, runtime.js only
 src/mongodb/shared-log.js mongoSharedLog({ client, db, name, collection, changes, poll, gapTimeout, retention: { maxEntries, topics }, logger }):
                           a shared log (wrpc's BrokerLog shape) over two collections — a topic's entries (unique `{ topic, n }`) numbered by its head
                           document (`<collection>_heads`, unique `topic`: epoch, next, first) in one findOneAndUpdate; a read a range by `n` (the head once a
@@ -71,7 +71,7 @@ src/mongodb/shared-log.js mongoSharedLog({ client, db, name, collection, changes
   none) with `gen` one up (`COUNTED`) and laying a live one back as it is — which writes nothing, so a waiter costs
   one round trip a poll and no write. The lapse cannot be the FILTER's: the server refuses `$expr` in the predicate
   of an upsert (224; the fake does too — only a real server said so). It renews with `{ p, owner, gen }` on `$$NOW`,
-  and a release leaves the document lapsed (`expires: new Date(0)`) so the count goes on; `remove(path)` deletes it.
+  and a release leaves the document lapsed (`expires: new Date(0)`, `pid` null: let go of, no takeover) so the count goes on; the document names its holder (`pid`, `host`, `since`, `ttl`: `holderOf`, `ALX_ERR_LOCKED`'s `holder`) and the take keeps who it replaced (`prior*`, read off the document as it lapsed: every field of one `$set` stage reads the document as it came in); `remove(path)` deletes it.
   No `Date.now()` reaches a filter or a stored expiry. A handle writes with the generation of the lease it holds; one that never locked — opened
   with `lock: false`, or `copyEngine`'s target — writes with the generation the lease document held at its
   open, 0 where none ever did. Every put is

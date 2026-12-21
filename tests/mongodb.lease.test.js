@@ -27,6 +27,9 @@ describe('the MongoDB engine’s leases', () => {
     await assert.rejects(leases.hold(mutexes, key, { mode: 'fail', staleAfter: 3000, queue: false }, errors), {
       code: 'ALX_ERR_LOCKED',
       lock: '@slot.web-1',
+      // Busy, not held: no holder was read, a transaction keeps the document.
+      reason: 'busy',
+      message: /busy/,
     });
     assert.deepStrictEqual(asked, [1000]);
     // Asked to wait 1.3 s of a lease of 9: a statement is given what is left of the wait, not the lease's 3 s —

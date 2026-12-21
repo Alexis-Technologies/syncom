@@ -59,17 +59,19 @@ const namedKeys = (name) => ({
 });
 
 const namedErrors = (path, name) => {
-  const held = (why, holder) =>
+  const held = (why, holder, reason) =>
     new SyncomError(`Lock ${name} of ${path} ${why}`, {
       code: 'ALX_ERR_LOCKED',
       path,
       lock: name,
-      // Who holds it, where the medium says (the kv lease's body: `{ pid, host, since, ttl }`).
+      // Who holds it, where the medium says (a lease's body: `{ pid, host, since, ttl }`), and why where it is not a
+      // holder's (`busy`: MongoDB's take ran out of its time behind a transaction).
       holder: holder ?? undefined,
+      reason: reason ?? undefined,
     });
   return {
     held: (holder) => held('is held by another instance', holder),
-    still: (ms) => held(`is still held after ${ms} ms`),
+    still: (ms, holder, reason) => held(`is still held after ${ms} ms`, holder, reason),
     lost: (at, reason, cause) => {
       const why = reason === 'taken' ? 'taken by another instance' : 'not renewed in time';
       return new SyncomError(`Lock ${name} of ${at} was ${why}`, {
@@ -109,6 +111,8 @@ const kvGrant = (name, token, lease) => ({
   name,
   token,
   holder: Object.freeze({ name, id: lease.id }),
+  // Whose it was, where a stale lock was taken over (`{ pid, host, since, ttl }`).
+  replaced: lease.replaced ?? null,
   get expiresAt() {
     return lease.expiresAt;
   },
@@ -121,6 +125,7 @@ const mutexGrant = (name, held) => ({
   name,
   token: held.token,
   holder: held.holder ?? null,
+  replaced: held.replaced ?? null,
   get expiresAt() {
     return held.expiresAt ?? null;
   },
@@ -267,7 +272,7 @@ const acquireNamed = async ({
   const deadlineMs = Number.isFinite(timeout) ? Date.now() + timeout : Infinity;
   // A wait given up says the time its caller asked for — never what was left of it when the key was asked, a
   // millisecond or more short of that.
-  const asked = { ...errors, still: () => errors.still(timeout) };
+  const asked = { ...errors, still: (ms, holder) => errors.still(timeout, holder) };
   for (;;) {
     const left = Number.isFinite(deadlineMs) ? Math.max(0, deadlineMs - Date.now()) : Infinity;
     const lease = await acquireKey({

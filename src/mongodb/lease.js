@@ -6,10 +6,11 @@
 // engine, and the line of those who wait for a name (`waits`). The rules are src/mongodb/CLAUDE.md's: "The lease is
 // the server's clock and a generation" and "A named lock is the lease over another key". What a lease does with the
 // handle that holds it (the generation it writes with, the slot it is opened as) stays the engine's.
-// Requires errors.js and random.js only.
+// Requires errors.js, random.js and runtime.js only.
 
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { randomText } = require('../random.js');
+const { processInfo } = require('../runtime.js');
 
 const DEFAULT_LEASE = 30_000;
 const DUPLICATE = 11000;
@@ -41,15 +42,26 @@ const isPeriod = (value) => typeof value === 'number' && value >= 1 && value <= 
 
 const token = () => `${Date.now().toString(36)}${randomText(6)}`;
 
-const locked = (path, why = 'is leased by another instance') =>
-  new SyncomError(`Database at ${path} ${why}`, { code: 'ALX_ERR_LOCKED', path });
+// `holder`: who holds it, as its document says (`{ pid, host, since, ttl }`), or null where it says nothing; `reason`
+// `busy` where the last try ran out of its time on the server — a transaction keeps the document, and no holder was
+// read (a frozen holder's, or one that writes on: the take cannot tell).
+const BUSY = 'is busy: a transaction on the server kept its lease document past the take’s time';
+
+const locked = (path, why, holder, reason) =>
+  new SyncomError(`Database at ${path} ${why}`, {
+    code: 'ALX_ERR_LOCKED',
+    path,
+    holder: holder ?? undefined,
+    reason: reason ?? undefined,
+  });
 
 // What a lease says of itself: the database's (`held`/`still` ALX_ERR_LOCKED, `lost` ALX_ERR_LEASE_LOST where it was
 // taken, the failure itself where its renewals gave up), and a named lock's (ALX_ERR_LOCKED and ALX_ERR_LOCK_LOST
 // with the name as `lock`).
 const leaseErrors = (path) => ({
-  held: () => locked(path),
-  still: (ms) => locked(path, `is still leased after ${ms} ms`),
+  held: (holder = null, reason = null) =>
+    locked(path, reason === 'busy' ? BUSY : 'is leased by another instance', holder, reason),
+  still: (ms, holder = null, reason = null) => locked(path, `is still leased after ${ms} ms`, holder, reason),
   lost: (reason, cause) =>
     reason === 'taken'
       ? new SyncomError(`The lease on ${path} was taken by another instance`, {
@@ -61,10 +73,18 @@ const leaseErrors = (path) => ({
 });
 
 const mutexErrors = (path, name) => {
-  const held = (why) => new SyncomError(`Lock ${name} of ${path} ${why}`, { code: 'ALX_ERR_LOCKED', path, lock: name });
+  const held = (why, holder, reason) =>
+    new SyncomError(`Lock ${name} of ${path} ${why}`, {
+      code: 'ALX_ERR_LOCKED',
+      path,
+      lock: name,
+      holder: holder ?? undefined,
+      reason: reason ?? undefined,
+    });
   return {
-    held: () => held('is held by another instance'),
-    still: (ms) => held(`is still held after ${ms} ms`),
+    held: (holder = null, reason = null) =>
+      held(reason === 'busy' ? BUSY : 'is held by another instance', holder, reason),
+    still: (ms, holder = null, reason = null) => held(`is still held after ${ms} ms`, holder, reason),
     lost: (reason, cause) => {
       const why = reason === 'taken' ? 'taken by another instance' : 'not renewed in time';
       return new SyncomError(`Lock ${name} of ${path} was ${why}`, {
@@ -219,12 +239,43 @@ const createRenewals = () => {
 // swapped out, cut off — keeps the document locked until the server ends its transaction
 // (`transactionLifetimeLimitSeconds`, 60 s by default): a take behind it waited that long whatever its caller's
 // `timeout` said, and an opener that asked to fail at once hung for a minute (measured against a replica set).
+// Who takes a lease, laid on its document beside its owner — the pid, the host, since when (the server's clock) and
+// for how long a lease — so a refusal and an operator can name the holder, as a lock key's body does: an owner's token
+// alone said nothing of who it was. A release lays `pid` null: a lease let go of is no holder's, a lapsed one is.
+const HOST = processInfo().host;
+const PID = globalThis.process?.pid ?? null;
+
+// Who a lease's document says holds it — `{ pid, host, since, ttl }`, the fields of a lock key's holder — or null
+// where it names no process (let go of). `prefix` reads the holder a take replaced (`priorPid`…).
+const holderOf = (doc, prefix = '') => {
+  const pid = doc?.[prefix === '' ? 'pid' : `${prefix}Pid`];
+  if (pid === null || pid === undefined) return null;
+  const at = (name) => doc[prefix === '' ? name : `${prefix}${name[0].toUpperCase()}${name.slice(1)}`] ?? null;
+  const since = at('since');
+  return Object.freeze({
+    pid,
+    host: at('host'),
+    since: since instanceof Date ? since.getTime() : since,
+    ttl: at('ttl'),
+  });
+};
+
 const take = async (collection, key, mine, staleAfter, generation, within) => {
   const lapsed = { $lt: [{ $ifNull: ['$expires', EPOCH] }, '$$NOW'] };
   const taking = {
     owner: { $cond: [lapsed, { $literal: mine }, '$owner'] },
     gen: { $cond: [lapsed, generation, '$gen'] },
     expires: { $cond: [lapsed, { $add: ['$$NOW', staleAfter] }, '$expires'] },
+    pid: { $cond: [lapsed, { $literal: PID }, '$pid'] },
+    host: { $cond: [lapsed, { $literal: HOST }, '$host'] },
+    since: { $cond: [lapsed, '$$NOW', '$since'] },
+    ttl: { $cond: [lapsed, staleAfter, '$ttl'] },
+    // The holder a take replaced, read off the document as it lapsed (every field of a stage reads the document as it
+    // came in): a lease that lapsed with its pid still on it was not let go of — a takeover, said by the opener.
+    priorPid: { $cond: [lapsed, '$pid', '$priorPid'] },
+    priorHost: { $cond: [lapsed, '$host', '$priorHost'] },
+    priorSince: { $cond: [lapsed, '$since', '$priorSince'] },
+    priorTtl: { $cond: [lapsed, '$ttl', '$priorTtl'] },
   };
   try {
     const options = { upsert: true, returnDocument: 'after', includeResultMetadata: false, maxTimeMS: within };
@@ -232,11 +283,15 @@ const take = async (collection, key, mine, staleAfter, generation, within) => {
     // The document (the driver 6 or later); `{ value }` around it on an older one.
     const doc = taken?.value ?? taken;
     // A number, whatever the driver made of the server's 64-bit integer.
-    return doc !== null && doc !== undefined && doc.owner === mine ? { gen: Number(doc.gen) } : null;
+    if (doc !== null && doc !== undefined && doc.owner === mine) {
+      return { gen: Number(doc.gen), holder: null, replaced: holderOf(doc, 'prior'), isBusy: false };
+    }
+    return { gen: null, holder: holderOf(doc), replaced: null, isBusy: false };
   } catch (error) {
     // Another taker made the document first and the server did not run the upsert again: held. And so is a
-    // document a transaction kept the statement from for all of its time.
-    if (isDuplicate(error) || error?.code === TIME_EXPIRED) return null;
+    // document a transaction kept the statement from for all of its time — `busy`, no holder to name.
+    if (isDuplicate(error)) return { gen: null, holder: null, replaced: null, isBusy: false };
+    if (error?.code === TIME_EXPIRED) return { gen: null, holder: null, replaced: null, isBusy: true };
     throw error;
   }
 };
@@ -311,6 +366,9 @@ const holdLease = async (engine, collection, key, options, errors) => {
   const line = isNamed && queue ? lineOf(waits, key, mine, staleAfter) : null;
   const deadlineMs = Number.isFinite(timeout) ? Date.now() + timeout : Infinity;
   let held = null;
+  // Who held it at the last try that read one, and whether the last try ran out of its time: what a refusal names.
+  let holder = null;
+  let reason = null;
   // How far apart a long wait asks: twice as far each time, up to `maxPoll` (the maintenance's; `poll` itself
   // for a wait that is expected to end).
   let apart = poll;
@@ -322,10 +380,15 @@ const holdLease = async (engine, collection, key, options, errors) => {
       // a try (`timeout: 0` is one try, not a statement of no time).
       const third = Math.ceil(staleAfter / 3);
       const within = Math.max(Math.min(third, TAKE_FLOOR), Math.min(third, Math.ceil(deadlineMs - Date.now())));
-      if (places === 0) held = await take(collection, key, mine, staleAfter, isNamed ? TIMED : COUNTED, within);
+      if (places === 0) {
+        const taken = await take(collection, key, mine, staleAfter, isNamed ? TIMED : COUNTED, within);
+        if (taken.gen !== null) held = taken;
+        else holder = taken.holder ?? holder;
+        reason = taken.isBusy ? 'busy' : null;
+      }
       if (held !== null) break;
-      if (mode === 'fail') throw errors.held();
-      if (Date.now() >= deadlineMs) throw errors.still(timeout);
+      if (mode === 'fail') throw errors.held(holder, reason);
+      if (Date.now() >= deadlineMs) throw errors.still(timeout, holder, reason);
       if (line !== null) await line.stay();
       // Jittered, so instances waiting for one lease do not ask in step; the k-th in line every k polls, a long
       // wait further and further apart, never slower than its ticket is kept; cut short by the signal.
@@ -406,6 +469,8 @@ const holdLease = async (engine, collection, key, options, errors) => {
   return {
     owner: mine,
     gen: generation,
+    // Who held it before this take, where it lapsed unreleased: whose it was, the one thing an operator asks.
+    replaced: held.replaced,
     /** When the lease lapses unless renewed, on this clock; null once it is let go or lost. */
     get expiresAt() {
       return isHolding ? lastRenewed + staleAfter : null;
@@ -423,8 +488,8 @@ const holdLease = async (engine, collection, key, options, errors) => {
       // database's lapses at the epoch; a named lock's a millisecond ago on the server's clock (a take in this
       // very millisecond finds it lapsed) — what its TTL counts a week from (at the epoch, the monitor would
       // take it within the minute).
-      const now = [{ $set: { expires: { $add: ['$$NOW', -1] } } }];
-      const lapse = isNamed ? now : { $set: { expires: EPOCH } };
+      const now = [{ $set: { expires: { $add: ['$$NOW', -1] }, pid: null } }];
+      const lapse = isNamed ? now : { $set: { expires: EPOCH, pid: null } };
       await collection.updateOne(match, lapse);
     },
   };

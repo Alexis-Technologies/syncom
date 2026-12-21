@@ -99,6 +99,10 @@ const reservationMoves = async (state, canDrop) => {
   return { dropped, added, reserved };
 };
 
+// How many duplicates one backfill says a line of: the rest are counted (`unsaid` on its `uniques.backfill`) — a key
+// added over a collection of 1 000 values two records hold was 1 000 lines of warn.
+const DUPLICATES_SAID = 32;
+
 // One key's reservations made from the catalog, a page a write set.
 const backfill = async (state, type, name, fields) => {
   let put = [];
@@ -116,7 +120,9 @@ const backfill = async (state, type, name, fields) => {
       // Said three ways: no listener can be on the database yet at its open, where most backfills run — the
       // log record (never the value) and the count are what an operator has of a duplicate found then.
       duplicates++;
-      state.logger.warn({ event: 'uniques.duplicate', entity: type, key: name, sid: other, other: least });
+      if (duplicates <= DUPLICATES_SAID) {
+        state.logger.warn({ event: 'uniques.duplicate', entity: type, key: name, sid: other, other: least });
+      }
       state.conflict({ kind: 'unique', entity: type, fields, sid: other, other: least, op: null });
     }
     if (put.length === RESERVE_PAGE) {
@@ -125,7 +131,8 @@ const backfill = async (state, type, name, fields) => {
     }
   }
   if (put.length > 0) await state.db.write({ uniques: { put } });
-  state.logger.info({ event: 'uniques.backfill', entity: type, key: name, values: holdings.size, duplicates });
+  const unsaid = Math.max(0, duplicates - DUPLICATES_SAID);
+  state.logger.info({ event: 'uniques.backfill', entity: type, key: name, values: holdings.size, duplicates, unsaid });
 };
 
 const moveReservations = async (state, { dropped, added, reserved }) => {

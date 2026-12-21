@@ -49,6 +49,10 @@ Every span and every metric point also carries `syncom.db`, the database's [name
 an identity key like the ones marked †: off every span and every metric under `includeIdentity: false`, where a hub
 that opens a database a tenant would otherwise mint a series a tenant.
 
+`syncom.db` and `syncom.slot` are laid by the adapter (`createTelemetry`) at every call: a writer of the
+application's own (a `telemetry` object with `enabled` and `withSpan`) is handed neither, and reads them where it
+needs them from `db.name` and `db.stats().writers.slot`.
+
 A `syncom.commit` span of a transaction made again after a conflict (several writers) carries `syncom.attempts`,
 the try it is of; `syncom.commits` counts a transaction's ops once, for the try that landed.
 
@@ -96,7 +100,7 @@ appears on one.
 | `syncom.write.conflicts` | Counter | `{conflict}` | `syncom.result` (`retried` — made again / `exhausted` — given up), `syncom.path` (`write` / `transact` / `page`: a peer's page landed again), `syncom.reason` on `exhausted` (`retries` / `time` / `refused` by `writers.onConflict`) — several writers |
 | `syncom.write.attempts` | Histogram | `{try}` | `syncom.path`: the tries of a write that met a conflict, once it landed or was given up — several writers |
 | `syncom.maintenance.changes` | Counter | `{change}` | `syncom.leader` (whether this instance leads after): the `@maintenance` lock changed hands here — several writers |
-| `syncom.follow.records` | Counter | `{record}` | — (the records another instance wrote, read again here: a follower's, and an instance of several writers') |
+| `syncom.follow.records` | Counter | `{record}` | — (the records another instance wrote, read again here: a follower's, and an instance of several writers' — a page heard, and every record of a whole reading after a loss) |
 | `syncom.engine.write` | Histogram | `ms` | `syncom.engine` (the engine's name), `syncom.ok` — a write set of the engine, from the call to its return |
 | `syncom.hello.refused` | Counter | `{call}` | `syncom.code` (`400` / `403` / `404` / `409` / `413` / `428` / `503`), `syncom.reason` (the wire's words, as the code emits them: `HELLO_FIRST`, `BAD_HELLO`, `PROTOCOL`, `SELF`, `UNSIGNED`, `UNAUTHORIZED`, `SCOPES`, `UNPROVEN`, `BAD_PROOF`, `READ_ONLY`, `NOT_SERVED`, `QUERY_DISABLED`, `BAD_QUERY`, `REGEX`, `BAD_DIGEST`, `BLOB_NOT_FOUND`, `NO_LINKS`, `BAD_EXPIRES`, `NEEDS_STREAM`, `NOT_NAMED`, `BAD_BLOB`, `BLOB_MISMATCH`, `BYTES_PER_BLOB`, `BLOB_TOO_LARGE`, `SHARED_LOG` — the reasons of [the wire reference](./wire#the-procedures); never an error code's `ALX_ERR_` name) — calls a hosted unit refused before the handler, by code and by why |
 | `syncom.presence.refused` | Counter | `{entry}` | `syncom.reason` — on a host (`hello` / `rate` / `malformed` / `scope` / `forged` / `unsigned`: an update refused whole, never relayed) and on a receiver (`forged` / `unsigned` / `invalid` — malformed, past the bounds, not the sender's own, the room full: entries refused) |
@@ -177,7 +181,10 @@ listener shows up in `syncom.write.duration`, and it should.
 
 What the injected `logger` receives is structured — one object per line with
 an `event` field — and the names are a stable surface for a dashboard or an
-alert to key on:
+alert to key on. Every record of a database carries `db`, its name as `syncom.db` spells it (the stored
+`name.json` once the open read it: what the open says of its lock — `storage.slot.held`, `storage.lock.takeover` —
+is said after it), and `slot` with several writers; `path` where a record names it is where the database lives,
+and a duration is `ms`:
 
 | Level | `event` | When |
 | --- | --- | --- |
@@ -258,11 +265,11 @@ alert to key on:
 | warn | `engines.serve.close.failed` | `serveEngine(engine, port, { logger })`: a port that closed and a database, lock, lease or subscription it held could not be let go of (`err`); every other one was |
 | warn | `locks.release.failed` | a named lock of `db.locks` (`@alexify/syncom/locks`) could not be let go of once its `fn` settled, or at `close()` (`lock`: its name, `err`): the medium failed; the lock is stale once its holder's beats stop, or lapses with its lease (MongoDB), and another instance takes it then |
 | warn | `locks.sweep.failed` | the sweep of the `locks` kv namespace — the counts of the names nobody asked for in a week, taken out at an instance's first release and every 256th, and by the instance that leads the maintenance (once it comes to lead, then a day apart) — failed (`err`): the medium's failure; no lock and no release is affected, and the next sweep that is due tries again |
-| info | `storage.slot.held` | several writers: this instance holds a slot (`path`, `slot`, `waitMs` — how long it asked, `token` of the grant); `slot` is on every log record of the instance from here on |
-| info | `storage.lock.takeover` | the lock key of a database was taken over from a holder that is gone (`path`, `holder`: `{ pid, host, since, ttl }` of the stale lock) |
+| info | `storage.slot.held` | several writers: this instance holds a slot (`path`, `slot`, `ms` — how long it asked, `token` of the grant); `slot` is on every log record of the instance from here on |
+| info | `storage.lock.takeover` | a database's lock was taken over from a holder that is gone — the lock key, MongoDB's lease, or a slot (`slot` then) — never one let go of (`path`, `holder`: `{ pid, host, since, ttl }` of the stale lock as it named itself) |
 | warn | `storage.lease.fenced` | the lock key's holder could not beat within two thirds of its lease (a blocked event loop, a sleep, a clock that jumped), took its lock again and writes on (`path`) |
-| info | `uniques.backfill` | a unique key came to be reserved by the storage and its values were laid (`entity`, `key`, `values`, `duplicates`) |
-| warn | `uniques.duplicate` | the backfill of a unique key found a value two records hold: the smallest sid keeps the reservation (`entity`, `key`, `sid` — the record without it, `other` — its holder; never the value). Also a `conflict` event, which nobody can hear yet at an open, and `syncom.conflicts` (`unique`) |
+| info | `uniques.backfill` | a unique key came to be reserved by the storage and its values were laid (`entity`, `key`, `values`, `duplicates`, `unsaid` — the duplicates past the first 32, which have no `uniques.duplicate` line of their own) |
+| warn | `uniques.duplicate` | the backfill of a unique key found a value two records hold: the smallest sid keeps the reservation (`entity`, `key`, `sid` — the record without it, `other` — its holder; never the value). Also a `conflict` event, which nobody can hear yet at an open, and `syncom.conflicts` (`unique`) — the first 32 a backfill finds; a `conflict` event for every one |
 | info | `storage.temp.swept` | a writer's open took the temporary files a crash left of atomic writes out of the database's directories (`path`, `count`); said only where there were any — a close stops a sweep still on its way, before the lock goes, and the next holder sweeps the rest |
 | warn | `close.step.slow` | a step of `close()` has run for five seconds and is not done (`path`, `step` — `a block of the database`, `replication`, `the named locks`, `the maintenance`, `the landings, the catalog and the log`, `what was heard`, `the lock`, `the engine`…, `ms`): said once while it runs, so a close that hangs says where |
 | warn | `storage.temp.sweep.failed` | that sweep failed (`path`, `err`): the medium's failure; the files stay for the next open, nothing else is affected |
@@ -298,7 +305,7 @@ alert to key on:
 | warn | `connector.cancel.failed` | a connector canceled as its database closed failed to cancel (`name`, `err`); the close goes on |
 | warn | `connector.failed`, `connector.checkpoint.unreadable`, `connector.checkpoint.failed`, `connector.document.malformed`, `connector.document.refused`, `connector.conflict.unexpected`, `connector.resolve.failed`, `connector.stream.malformed`, `connector.stream.stop` | a connector's handler, or the landing of what it answered, threw (`name`, `direction`, `retryIn`, `err`; also its `error` event, `ALX_ERR_REPLICATION_FAILED`; tried again after the backoff); its checkpoint text does not read (read as none) or could not be saved; a pulled document that is no document (`index`, `sid`), left out; a document or a row refused by name (`direction`, `sid`, `reason`, `err`; also its `refused` event) — another collection's record, a sealed one, no JSON, a modifier that threw, the engine's refusal, a row the backend refuses by name — the rest of the page landing; a conflict the backend answered for a row the push did not carry (`sid`), left alone; the application's `resolve` threw (`sid`, `err`): the backend wins; a stream signal that is no page; the stream's stop threw |
 | info | `database.drop`, `collection.remove`, `collection.removed`, `pipeline.rebuild` | the destructive operations said out loud: `drop()` (`path`); `collection.remove()` done (`entity`, `purge`, `removed`); `removeCollection()` (`entity`); a pipeline handing every record of its source over (`name`, `records`) |
-| debug | `catalog.rebuild`, `durable.noop`, `log.epoch.new` (a brand-new log), `schema.lens.issues`, `cleanup.sweep` (`folded`, `dropped`, `skipped`, `ms`), `attachments.sweep.removed` (`digest`: a blob a sweep removed), `attachments.sweep.unpublished` (`digest`, `variant`: a published copy a sweep took back) | routine |
+| debug | `catalog.rebuild`, `durable.noop`, `log.epoch.new` (a brand-new log), `schema.lens.issues`, `cleanup.sweep` (`folded`, `dropped`, `skipped`, `ms`), `attachments.sweep.removed` (`digest`: a blob a sweep removed), `attachments.sweep.unpublished` (`digest`, `variant`: a published copy a sweep took back), `catalog.rows` (several writers' open: `taken` as the engine kept them, `derived` from records with none of this build, `gone`), `tombstones.orphans` (`count`: folded tombstones whose record was there, taken away), `uniques.orphans` (`count`: reservations a conflict found no holder of, let go of), `locks.swept` (`count`: the counts of names unused for a week taken out) | routine |
 
 ## Failures
 
