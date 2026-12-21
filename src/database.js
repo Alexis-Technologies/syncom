@@ -256,8 +256,16 @@ class Database extends Emitter {
   // What writes for the database as a whole runs where this says (`db.maintenance`): this instance with one writer,
   // the holder of the named lock `@maintenance` with several.
   #maintenance = null;
-  // The write sets staged for the groups on their way, by first seq (`#stageLanding`).
-  #staging = new Map();
+  // Several writers: the batches whose landing failed (a peer's page), `{ sids, fromSeq, toSeq }` in log order, held
+  // here and landed again — in the background, a pause that grows between tries (`#relandLater`), or at once where a
+  // local write meets one of their records. Held until the next open, the instance could not write such a record:
+  // its entry carries no rev, so every try of a write of it met the conflict, the medium healthy (review №12, R-6).
+  #heldBatches = [];
+  #relanding = { timer: null, tries: 0, running: null };
+  // The write sets staged for the groups on their way, by the group's own entries (`#stageLanding`): a group that
+  // failed leaves its set to nobody. Keyed by first seq, the next group handed those seqs — a peer's page, which
+  // stages nothing — took the failed one's set for its own and laid a write that never landed.
+  #staging = new WeakMap();
   #slot = null;
   #slotHandle = null;
   #retries = 0;
@@ -1620,14 +1628,23 @@ class Database extends Emitter {
 
   // Several writers, a write that met another instance's: the records it named and the holders of the values it
   // claimed read again, and a reservation whose holder holds no such value (an orphan) let go of, so the claim lands
-  // the next time — a holder that does hold it is the catalog's to refuse then (a ValidationError, `unique`).
+  // the next time — a holder that does hold it is the catalog's to refuse then (a ValidationError, `unique`). Read
+  // STRICTLY: a holder whose record was not read is judged nothing, and a read that fails is the write's failure. It
+  // once read leniently — a failed read logged and passed — and a holder this instance had not heard yet, and could
+  // not read, had no row here: its reservation went as an orphan's, and two records held one value.
   async #rereadConflict(sids, uniques) {
     const all = new Set(sids);
     for (let i = 0; i < uniques.length; i++) all.add(uniques[i][3]);
-    if (all.size > 0) await this.#rereadHeard([...all]);
+    // A record held after its batch failed to land: the batch landed first, and the write made again over it.
+    if (this.#isHeldAmong(all)) {
+      const failure = await this.#relandHeld();
+      if (failure !== null && this.#isHeldAmong(all)) throw failure;
+    }
+    const read = all.size === 0 ? new Set() : await this.#rereadStrictly([...all]);
     const orphans = [];
     for (let i = 0; i < uniques.length; i++) {
       const claim = uniques[i];
+      if (!read.has(claim[3])) continue;
       // The holder judged is named: the reservation goes only where it still names that sid — one another instance
       // claimed between this judgment and the removal is not this one's to take.
       if (this.#catalog.holdersOf(claim[0], claim[1], claim[2])?.has(claim[3]) !== true) {
@@ -1637,40 +1654,69 @@ class Database extends Emitter {
     if (orphans.length > 0) await this.#db.write({ uniques: { remove: orphans } });
   }
 
-  // The records heard, read in one call; one by one where the engine cannot (a record gone reads as null).
-  async #rereadHeard(sids) {
-    let found = null;
+  // The records `sids` names read again in one call that fails where the medium fails (no record by record after it):
+  // the sids read — laid here, held here, or landed by this instance since the read began (its own write is newer).
+  async #rereadStrictly(sids) {
+    const mark = this.#entries.readMark();
     try {
-      found = await this.#db.records.getMany(sids);
-    } catch (error) {
-      this.#logger.warn({ event: 'follow.failed', sid: null, err: error });
+      const found = await this.#db.records.getMany(sids);
+      const read = new Set();
+      for (let i = 0; i < sids.length; i++) {
+        if (this.#isClosed) break;
+        const sid = sids[i];
+        if (this.#entries.landedSince(sid, mark) || (await this.#reread(sid, found.get(sid) ?? null))) read.add(sid);
+      }
+      return read;
+    } finally {
+      this.#entries.readDone();
     }
-    for (let i = 0; i < sids.length; i++) {
-      if (this.#isClosed) return;
-      await this.#reread(sids[i], found === null ? undefined : (found.get(sids[i]) ?? null));
+  }
+
+  // The records heard, read in one call; one by one where the engine cannot (a record gone reads as null). A record
+  // this instance landed since the read began is left as it is: what the read has of it is older.
+  async #rereadHeard(sids) {
+    const mark = this.#entries.readMark();
+    try {
+      let found = null;
+      try {
+        found = await this.#db.records.getMany(sids);
+      } catch (error) {
+        this.#logger.warn({ event: 'follow.failed', sid: null, err: error });
+      }
+      for (let i = 0; i < sids.length; i++) {
+        if (this.#isClosed) return;
+        if (this.#entries.landedSince(sids[i], mark)) continue;
+        await this.#reread(sids[i], found === null ? undefined : (found.get(sids[i]) ?? null));
+      }
+    } finally {
+      this.#entries.readDone();
     }
   }
 
   // One record as the engine holds it now: the cache dropped, the row made
-  // again (a record gone loses it), a live Document refreshed.
+  // again (a record gone loses it), a live Document refreshed. Whether it is as the engine holds it here now: false
+  // where the reading failed.
   async #reread(sid, stored = undefined, isBare = false) {
     // An entry held — logged here and not landed, kept for the next open's replay — is the only copy of what its
     // batch made: never dropped for what another instance wrote since.
-    if (this.#entries.held(sid)) return;
+    if (this.#entries.held(sid)) return true;
     try {
       this.#entries.forget(sid);
       // Several writers, every record read again (a catch-up): one no Document is held of needs its row alone —
       // verified when it is read.
       if (isBare && stored !== undefined && stored !== null && this.#live(sid) === undefined) {
-        return void (await this.#entries.index(sid, stored, BARE));
+        await this.#entries.index(sid, stored, BARE);
+        return true;
       }
       await this.#entries.index(sid, stored);
       const entry = this.#entries.peek(sid) ?? null;
       const isLiveRecord = entry !== null && isAlive(entry);
       this.#emitUpdate(sid, isLiveRecord ? entry.data : null, isLiveRecord ? { ...entry.data } : {}, null, entry);
+      return true;
     } catch (error) {
       this.#followStats.failed++;
       this.#logger.warn({ event: 'follow.failed', sid, err: error });
+      return false;
     }
   }
 
@@ -1770,15 +1816,21 @@ class Database extends Emitter {
       if (this.#isClosed) return;
       let sids = null;
       let found = null;
+      const mark = this.#entries.readMark();
       try {
-        sids = await this.#db.records.sids({ after, limit: page });
-        found = await this.#db.records.getMany(sids);
-      } catch (error) {
-        return void this.#logger.warn({ event: 'follow.failed', sid: null, err: error });
-      }
-      for (let i = 0; i < sids.length; i++) {
-        seen.add(sids[i]);
-        await this.#reread(sids[i], found.get(sids[i]) ?? null, this.#isMany);
+        try {
+          sids = await this.#db.records.sids({ after, limit: page });
+          found = await this.#db.records.getMany(sids);
+        } catch (error) {
+          return void this.#logger.warn({ event: 'follow.failed', sid: null, err: error });
+        }
+        for (let i = 0; i < sids.length; i++) {
+          seen.add(sids[i]);
+          if (this.#entries.landedSince(sids[i], mark)) continue;
+          await this.#reread(sids[i], found.get(sids[i]) ?? null, this.#isMany);
+        }
+      } finally {
+        this.#entries.readDone();
       }
       if (sids.length < page) break;
       after = sids[sids.length - 1];
@@ -2889,6 +2941,7 @@ class Database extends Emitter {
       // The medium refused the set as another holder's: read-only from here on, the batch held like any other.
       if (error?.code === 'ALX_ERR_LEASE_LOST') this.#lostLease(error);
       await this.#unpersisted(touched, error);
+      if (this.#isMany) this.#holdBatch(touched, fromSeq, toSeq);
       return false;
     }
     // A record written by this batch (a peer's page, a replay, a repair) was
@@ -2899,6 +2952,88 @@ class Database extends Emitter {
     // position past the batch) is not covered and stays.
     for (const sid of touched.keys()) this.#window.settle(sid, toSeq);
     return true;
+  }
+
+  // Several writers: a batch whose landing failed, kept to be landed again.
+  #holdBatch(touched, fromSeq, toSeq) {
+    if (this.#isLeaseLost || this.#isClosed) return;
+    this.#heldBatches.push({ sids: [...touched.keys()], fromSeq, toSeq });
+    this.#relandLater();
+  }
+
+  // Whether a record of `sids` is held for a batch that failed to land.
+  #isHeldAmong(sids) {
+    if (this.#heldBatches.length === 0) return false;
+    for (const sid of sids) {
+      if (this.#entries.held(sid)) return true;
+    }
+    return false;
+  }
+
+  // The held batches landed again after a pause — FOLLOW_BACKOFF doubled at every try that failed, jittered,
+  // MAX_FOLLOW_BACKOFF at most — on a timer `close()` clears; one such timer at a time.
+  #relandLater() {
+    const relanding = this.#relanding;
+    if (relanding.timer !== null || this.#heldBatches.length === 0 || this.#isClosed || this.#isReadOnly) return;
+    const ceiling = Math.min(MAX_FOLLOW_BACKOFF, FOLLOW_BACKOFF * 2 ** Math.min(relanding.tries, 16));
+    relanding.timer = setTimeout(
+      () => {
+        relanding.timer = null;
+        void this.#relandHeld();
+      },
+      ceiling * (0.75 + Math.random() / 2),
+    );
+    relanding.timer.unref?.();
+  }
+
+  // Every held batch landed again, a step of the landing chain (in log order, behind what lands now), one landing at
+  // a time: the first failure, or null.
+  #relandHeld() {
+    const relanding = this.#relanding;
+    if (relanding.running === null) {
+      relanding.running = this.#landing(() => this.#relandOnce()).finally(() => {
+        relanding.running = null;
+      });
+    }
+    return relanding.running;
+  }
+
+  // One try of every held batch: its records as this instance holds them, read again where another instance moved
+  // them and the batch's ops laid over what they are (`#persistAgain`), and the group applied once they landed. A
+  // record no longer held was landed by a later write of it, which carried what the batch made: the group is applied.
+  async #relandOnce() {
+    const relanding = this.#relanding;
+    const batches = this.#heldBatches;
+    this.#heldBatches = [];
+    const left = [];
+    let failure = null;
+    for (let i = 0; i < batches.length; i++) {
+      const batch = batches[i];
+      if (this.#isClosed || this.#isReadOnly) {
+        left.push(batch);
+        continue;
+      }
+      const touched = new Map();
+      for (let k = 0; k < batch.sids.length; k++) {
+        const sid = batch.sids[k];
+        const entry = this.#entries.held(sid) ? this.#entries.cached(sid) : undefined;
+        if (entry !== undefined) touched.set(sid, entry);
+      }
+      try {
+        if (touched.size > 0) await this.#persistAgain(touched, batch.fromSeq, batch.toSeq);
+        this.#log.applied(batch.fromSeq, batch.toSeq);
+        for (const sid of touched.keys()) this.#window.settle(sid, batch.toSeq);
+        this.#logger.info({ event: 'storage.held.landed', records: touched.size });
+      } catch (error) {
+        failure ??= error;
+        left.push(batch);
+      }
+    }
+    this.#heldBatches = left.concat(this.#heldBatches);
+    if (failure !== null) this.#logger.warn({ event: 'storage.held.failed', batches: left.length, err: failure });
+    relanding.tries = failure === null ? 0 : relanding.tries + 1;
+    this.#relandLater();
+    return failure;
   }
 
   // The deferred window lands every slot now (tag(), close(), flush()).
@@ -3003,15 +3138,15 @@ class Database extends Emitter {
       block === null ? null : { put: block.puts },
       claiming,
     );
-    this.#staging.set(first, { staged, block });
+    this.#staging.set(entries, { staged, block });
     return staged.batch;
   }
 
   // A group and the records it staged landed: the cache and the catalog laid, the block committed, the group applied.
   async #landed(entries, answer) {
     const first = entries[0].seq;
-    const staging = this.#staging.get(first);
-    this.#staging.delete(first);
+    const staging = this.#staging.get(entries);
+    this.#staging.delete(entries);
     // A group that staged nothing carried no records — a peer's page, a joined snapshot: its records land AFTER it
     // (`#persistBatch`), and the path that lands them marks it applied once they did. Marked here, a page whose
     // landing then failed was sealed at the next roll and never replayed: the peer's write gone from the records.
@@ -4196,6 +4331,8 @@ class Database extends Emitter {
     this.#hearTimer = null;
     if (this.#lost.timer !== null) clearTimeout(this.#lost.timer);
     this.#lost.timer = null;
+    if (this.#relanding.timer !== null) clearTimeout(this.#relanding.timer);
+    this.#relanding.timer = null;
     await step(() => this.#heard);
     this.#unleash?.();
     if (sweep) {

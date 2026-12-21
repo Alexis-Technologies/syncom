@@ -361,7 +361,10 @@ const ENTRIES = [
   // measured, 49 B of it). 105.5, raised by measure.
   // 105.7 with the temporary files a crash left are swept (fsi.sweep, db.sweep, Database#tidy) (105.658 KB measured,
   // 212 B of it). 105.7, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 105.7 },
+  // 106.25 with several writers land what the medium holds: a staged set the group's own, a strict reread of a
+  // conflict, a reading held to this instance's landings, held batches landed again (code review №12, cluster 1)
+  // (106.224 KB measured, 579 B of it). 106.25, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 106.25 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -1130,7 +1133,10 @@ const ENTRIES = [
   // measured, 250 B of it). 252.45, raised by measure.
   // 253.3 with createDatabase({ mql }) narrows what a caller may hand the driver syntax (src/mql/settings.js)
   // (253.300 KB measured, 904 B of it). 253.3, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 253.3 },
+  // 253.85 with several writers land what the medium holds: a staged set the group's own, a strict reread of a
+  // conflict, a reading held to this instance's landings, held batches landed again (code review №12, cluster 1)
+  // (253.831 KB measured, 544 B of it). 253.85, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 253.85 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).

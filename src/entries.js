@@ -120,6 +120,13 @@ class EntryStore {
   #folded = new Set();
   // The sids read cold and found absent, until their record is staged: what `fresh` is said of.
   #absent = new Set();
+  // Several writers: the landings of this instance while a read of what the others wrote is on its way — a record
+  // read before one of its own writes landed is no newer than it, and laid over it the write is gone from here (the
+  // cache, the catalog, a live Document) until the record moves again (`readMark`, `landedSince`). Kept only while a
+  // read is on its way: a read that begins after a landing reads what that landing wrote.
+  #landings = 0;
+  #landedAt = new Map();
+  #reading = 0;
 
   // `pinned(sid)` says whether the application holds a live Record of `sid`
   // (its entry stays cached); `verify(sid, data, block)` checks a cold read
@@ -157,6 +164,23 @@ class EntryStore {
     this.#reserved = reserved;
     this.#isConcurrent = concurrent;
     this.#isCarryingRows = rows;
+  }
+
+  /** A read of what other instances wrote begins: the mark its records are held to (`landedSince`), let go by `readDone`. */
+  readMark() {
+    this.#reading++;
+    return this.#landings;
+  }
+
+  /** A read begun by `readMark` is done. */
+  readDone() {
+    this.#reading--;
+    if (this.#reading === 0) this.#landedAt.clear();
+  }
+
+  /** Whether a write of this instance landed `sid` since `mark`: what a read begun at the mark has of it is older. */
+  landedSince(sid, mark) {
+    return (this.#landedAt.get(sid) ?? 0) > mark;
   }
 
   /** The unique keys the storage keeps reservations of, from here on: `(type) => [{ name, fields }]`, or null. */
@@ -231,11 +255,17 @@ class EntryStore {
     for (const id of pairs.keys()) {
       const pair = pairs.get(id);
       const holders = new Set(this.#catalog.holdersOf(pair[0], pair[1], pair[2]));
+      // Several writers: the holder this instance knows of before the set — a reservation it lets go of goes only
+      // where it still names that holder. Another instance's record may have taken the value since, unheard here: a
+      // removal by the value alone took that one's reservation.
+      const judged = this.#isConcurrent ? leastOf(holders) : null;
       for (const sid of leaving.get(id) ?? []) holders.delete(sid);
       const entering = coming.get(id);
       for (const sid of entering ?? []) holders.add(sid);
       const least = leastOf(holders);
-      if (least === null) remove.push([pair[0], pair[1], pair[2]]);
+      if (least === null && this.#isConcurrent) {
+        if (judged !== null) remove.push([pair[0], pair[1], pair[2], judged]);
+      } else if (least === null) remove.push([pair[0], pair[1], pair[2]]);
       // A value a local write gives a record, with several writers: claimed — another instance's holder fails the set.
       else if (claiming !== null && claiming.has(least) && entering?.has(least) === true) {
         claim.push([pair[0], pair[1], pair[2], least]);
@@ -958,6 +988,7 @@ class EntryStore {
       const kept = landed[2];
       const gen = landed[3];
       this.#parted(sid, kept, gen);
+      if (this.#reading > 0) this.#landedAt.set(sid, ++this.#landings);
       const held = this.#held.has(sid) ? this.#cache.get(sid) : undefined;
       const isIndexed = held !== undefined && held.data === entry.data && held.meta === entry.meta;
       this.#held.delete(sid);

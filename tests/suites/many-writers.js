@@ -24,6 +24,7 @@ const { attachments } = require('../../src/attachments/attachments.js');
 const { waitUntil } = require('../utils/mesh.js');
 const { MemoryLink } = require('../utils/memory-link.js');
 const { createMemorySharedLog } = require('../utils/shared-log.js');
+const { SOURCE } = require('../../src/symbols.js');
 
 let n = 0;
 
@@ -1188,6 +1189,209 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     refuse(0);
     await db.update(sid, { n: 4 });
     assert.strictEqual((await db.get(sid)).n, 4, 'the seqs taken back: the next write goes on');
+  });
+
+  it('should lay nothing a failed group staged, whatever group comes next at its seqs: a peer page, a reopen', async (t) => {
+    // The group of a write given up after a conflict staged its records; its seqs go to the next group — here a
+    // peer's page, which stages nothing. That group once took the failed one's staged set for its own: the instance
+    // read a write that never landed, and its slot's chain named a block that never landed.
+    const { engine, refuse } = conflicting(medium());
+    const path = `staged-${process.pid}-${++n}`;
+    const db = await createDatabase({
+      engine,
+      path,
+      logger: false,
+      writers: { mode: 'many', instance: 'a', retries: 1 },
+    });
+    t.after(() => db.close().catch(() => {}));
+    const sid = await db.insert({ n: 1, title: 'landed' });
+    const peer = await createDatabase({ engine: memoryEngine(), path: `peer-${++n}`, logger: false, defer: 0 });
+    t.after(() => peer.close());
+    const ops = [];
+    peer.on('commit', (event) => ops.push(event.op));
+    await peer.insert({ from: 'peer' });
+    refuse(1);
+    await assert.rejects(db.update(sid, { n: 2, title: 'never landed' }), { code: 'ALX_ERR_WRITE_CONFLICT' });
+    assert.strictEqual((await db.applyRemote(JSON.parse(JSON.stringify(ops)))).applied, 1);
+    assert.deepStrictEqual(await db.get(sid), { n: 1, title: 'landed' }, 'what the medium holds');
+    if (db.stats().chain !== null) assert.strictEqual(await db.validate(), true, 'no block that never landed');
+    const other = await createDatabase({ engine, path, logger: false, writers: { mode: 'many', instance: 'b' } });
+    t.after(() => other.close().catch(() => {}));
+    assert.deepStrictEqual(await other.get(sid), { n: 1, title: 'landed' });
+  });
+
+  it('should judge an orphan reservation only from what its reread read: a reread that fails takes no holder’s value', async (t) => {
+    const base = medium();
+    const schema = { entities: { User: { unique: ['email'] } } };
+    const path = `orphan-read-${process.pid}-${++n}`;
+    // B's engine: deaf to A (what A writes reaches B by B's own reads alone), and the read of records right after its
+    // landing met a conflict fails — the medium away for the reread of a claim.
+    const hazard = { armed: false, failReads: 0 };
+    const away = () =>
+      Promise.reject(
+        Object.assign(new Error('the medium is away'), { code: 'ALX_ERR_ENGINE_UNREACHABLE', reason: 'busy' }),
+      );
+    const deaf = {
+      ...base,
+      open: async (at, options) => {
+        const db = await base.open(at, options);
+        if (options?.slot === undefined || db.changes === undefined) return db;
+        const changes = { subscribe: () => () => {} };
+        const reading = (read) => (hazard.failReads > 0 ? (hazard.failReads--, away()) : read());
+        const records = {
+          ...db.records,
+          get: (sid) => reading(() => db.records.get(sid)),
+          getMany: (sids) => reading(() => db.records.getMany(sids)),
+        };
+        const log = Object.create(db.log);
+        log.append = (entries, headers, appendOptions) => {
+          if (appendOptions?.onFail === undefined) return db.log.append(entries, headers, appendOptions);
+          const onFail = (error) => {
+            if (error?.code === 'ALX_ERR_WRITE_CONFLICT' && hazard.armed) {
+              hazard.armed = false;
+              hazard.failReads = 1;
+            }
+            return appendOptions.onFail(error);
+          };
+          return db.log.append(entries, headers, { ...appendOptions, onFail });
+        };
+        return { ...db, changes, records, log };
+      },
+    };
+    const open = (engine, instance) =>
+      createDatabase({ engine, path, logger: false, writers: { mode: 'many', instance }, schema, unique: 'storage' });
+    const a = await open(base, 'a');
+    t.after(() => a.close().catch(() => {}));
+    const b = await open(deaf, 'b');
+    t.after(() => b.close().catch(() => {}));
+    await a.insert({ $type: 'User', email: 'ann@x', by: 'a' });
+    hazard.armed = true;
+    // B never heard A's record: its reread of the conflict fails, and the write fails with it — no reservation of a
+    // record B could not read is judged an orphan.
+    await assert.rejects(b.insert({ $type: 'User', email: 'ann@x', by: 'b' }), { code: 'ALX_ERR_ENGINE_UNREACHABLE' });
+    // The medium answers again: the reread reads A's record, and the value is A's.
+    await assert.rejects(b.insert({ $type: 'User', email: 'ann@x', by: 'b' }), { name: 'ValidationError' });
+    const c = await open(base, 'c');
+    t.after(() => c.close().catch(() => {}));
+    let holders = 0;
+    for (const sid of await c.list()) if ((await c.get(sid))?.email === 'ann@x') holders++;
+    assert.strictEqual(holders, 1, 'one record holds the value');
+  });
+
+  it('should never lay over its own landed write a record it read before that write landed', async (t) => {
+    const base = medium();
+    const path = `late-page-${process.pid}-${++n}`;
+    // A's engine answers one read of records late: once armed, the read is made and its answer held.
+    const slow = { armed: false, release: null, reading: null };
+    const lagging = {
+      ...base,
+      open: async (at, options) => {
+        const db = await base.open(at, options);
+        if (options?.slot === undefined) return db;
+        const getMany = async (sids) => {
+          const found = await db.records.getMany(sids);
+          if (!slow.armed) return found;
+          slow.armed = false;
+          await new Promise((resolve) => {
+            slow.release = resolve;
+            slow.reading();
+          });
+          return found;
+        };
+        return { ...db, records: { ...db.records, getMany } };
+      },
+    };
+    const a = await createDatabase({ engine: lagging, path, logger: false, writers: { mode: 'many', instance: 'a' } });
+    t.after(() => a.close().catch(() => {}));
+    const b = await createDatabase({ engine: base, path, logger: false, writers: { mode: 'many', instance: 'b' } });
+    t.after(() => b.close().catch(() => {}));
+    const sid = await a.insert({ state: 'new' });
+    await waitUntil(async () => (await b.get(sid)) !== null);
+    const read = new Promise((resolve) => {
+      slow.reading = resolve;
+    });
+    slow.armed = true;
+    await b.update(sid, { touchedBy: 'b' });
+    // A heard B's write and read the record; the answer waits while A's own write lands.
+    await read;
+    await a.update(sid, { state: 'done' });
+    assert.deepStrictEqual(await a.get(sid), { state: 'done', touchedBy: 'b' });
+    slow.release();
+    await a[SOURCE].refresh([]);
+    assert.deepStrictEqual(await a.get(sid), { state: 'done', touchedBy: 'b' }, 'the newer stays');
+    await waitUntil(async () => (await b.get(sid))?.state === 'done');
+  });
+
+  it('should write a record it holds after a failed landing, and land what it holds again without a reopen', async (t) => {
+    const base = medium();
+    const path = `held-${process.pid}-${++n}`;
+    // A's engine: the medium full for a write set with records while `full` is on.
+    const disk = { full: false };
+    const full = {
+      ...base,
+      open: async (at, options) => {
+        const db = await base.open(at, options);
+        if (options?.slot === undefined) return db;
+        const write = (batch) =>
+          disk.full && batch.records !== undefined
+            ? Promise.reject(Object.assign(new Error('no space left on device'), { code: 'ENOSPC' }))
+            : db.write(batch);
+        return { ...db, write };
+      },
+    };
+    const a = await createDatabase({ engine: full, path, logger: false, writers: { mode: 'many', instance: 'a' } });
+    t.after(() => a.close().catch(() => {}));
+    const errors = [];
+    a.on('error', (error) => errors.push(error.code));
+    const mine = [];
+    a.on('commit', (event) => mine.push(event.op));
+    const first = await a.insert({ title: 'first' });
+    const second = await a.insert({ title: 'second' });
+    // A peer has both records and changes them; its page lands at A while A's medium is full: held.
+    const peer = await createDatabase({ engine: memoryEngine(), path: `peer-${++n}`, logger: false, defer: 0 });
+    t.after(() => peer.close());
+    await peer.applyRemote(JSON.parse(JSON.stringify(mine)));
+    const theirs = [];
+    peer.on('commit', (event) => theirs.push(event.op));
+    await peer.update(first, { fromPeer: 1 });
+    await peer.update(second, { fromPeer: 2 });
+    disk.full = true;
+    await a.applyRemote(JSON.parse(JSON.stringify(theirs)));
+    assert.deepStrictEqual(errors, ['ALX_ERR_UNPERSISTED']);
+    assert.strictEqual(a.stats().held, 2);
+    disk.full = false;
+    // A local write of a held record lands: what it holds is landed first, the write made over it.
+    await a.update(first, { local: true });
+    assert.deepStrictEqual(await a.get(first), { title: 'first', fromPeer: 1, local: true });
+    // The record nobody writes lands too, in the background.
+    await waitUntil(() => a.stats().held === 0, { timeout: 10_000 });
+    const b = await createDatabase({ engine: base, path, logger: false, writers: { mode: 'many', instance: 'b' } });
+    t.after(() => b.close().catch(() => {}));
+    assert.deepStrictEqual(await b.get(first), { title: 'first', fromPeer: 1, local: true });
+    assert.deepStrictEqual(await b.get(second), { title: 'second', fromPeer: 2 });
+  });
+
+  it('should let go of a reservation it leaves only where it names the holder judged: another’s stays', async (t) => {
+    const base = medium();
+    const schema = { entities: { User: { unique: ['email'] } } };
+    const path = `leave-${process.pid}-${++n}`;
+    const db = await createDatabase({ engine: base, path, logger: false, writers: 'many', schema, unique: 'storage' });
+    t.after(() => db.close().catch(() => {}));
+    const mine = await db.insert({ $type: 'User', email: 'ann@x' });
+    const raw = await base.open(path);
+    t.after(() => raw.close());
+    // The value as the key's text names it, read off the medium's own listing.
+    const [[ann]] = await raw.uniques.list('User', 'email');
+    // Another instance's record has come to hold the value on the medium, and this one has not heard it yet.
+    await raw.write({ uniques: { put: [['User', 'email', ann, 'another-sid']] } });
+    await db.update(mine, { email: 'bob@x' });
+    assert.strictEqual(await raw.uniques.get('User', 'email', ann), 'another-sid', 'another instance’s stays');
+    const held = await raw.uniques.list('User', 'email');
+    assert.deepStrictEqual(held.length, 2, JSON.stringify(held));
+    assert.ok(
+      held.some((pair) => pair[1] === mine && pair[0] !== ann),
+      'the value it took is its own',
+    );
   });
 
   it('should say every conflict a write meets: counted, recorded with its path and tries, a hook told which try it runs in, a transaction’s commits counted once', async (t) => {

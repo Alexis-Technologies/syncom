@@ -2751,6 +2751,22 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **What several writers land is what the medium holds (code review №12, cluster 1).** Five ways an instance of
+  `writers: 'many'` came to read, or to leave on the medium, something no write made. A group given up after a
+  conflict left its staged set to the next group handed its seqs — a peer's page, which stages nothing — and that
+  group laid it: the instance read a write that never landed and its slot's chain named a block that never landed
+  (`validate()` false, after a reopen too); a staged set is now the group's own. A conflict's reread that failed was
+  logged and passed, and a holder this instance had not heard yet had no row here: its reservation went as an
+  orphan's, and two records held one unique value; the reread is strict now — a holder is judged only from its
+  record as read, and a read that fails is the write's failure. A record read before a write of this instance landed
+  was laid over that write when the read answered late: the instance read its own acknowledged write undone until
+  the record moved again; a reading now leaves alone what landed here since it began. A record held after a peer's
+  page failed to land could not be written by its instance until the next open — its entry kept no rev, and every
+  try met the conflict with the medium healthy; the instance now lands the held batch again itself, in the
+  background (`storage.held.landed`, `storage.held.failed`), or at once where a local write meets one of its
+  records. And a reservation a record let go of was removed by its value alone, another instance's holder's too: it
+  goes now only where it names the holder judged. MANY-2, MANY-15, MANY-17, MANY-21.
+  Budgets raised by measure: the main entry 106.25 (106.224 KB, 579 B of it), `/all` 253.85 (253.831 KB, 544 B).
 - **A temporary file a crash left is removed.** The files engine writes what the log does not replay — its index,
   `node.json`, the catalog, a blob, a reservation — to a temporary file and renames it into place; a process killed
   between the two left that file behind for good: nothing listed it, nothing removed it, and every crash in that
