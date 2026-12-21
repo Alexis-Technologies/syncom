@@ -553,7 +553,10 @@ const ENTRIES = [
   // 7.1 with one writer and several kept apart over one database (the `writers.json` mark, `peekLock`, `heldNames`,
   // a lock read and never taken; review №11, M-1; 2026-12-20) (7.063 KB measured, 15 B of it). 7.1, raised by
   // measure.
-  { label: 'blobs — browser (@alexify/syncom/blobs)', entry: 'src/blobs/blobs.js', platform: 'browser', budget: 7.1 },
+  // 7.15 with a pattern refused wherever it is, a cursor builder's spec held, nothing of a stored value a prototype,
+  // a filter's levels and a path's segments counted (code review №12, cluster 4) (7.104 KB measured, 12 B of it).
+  // 7.15, raised by measure.
+  { label: 'blobs — browser (@alexify/syncom/blobs)', entry: 'src/blobs/blobs.js', platform: 'browser', budget: 7.15 },
   // The blobs store over S3, through an AWS SDK v3 client handed in: the keys, the five commands, a body read within
   // a bound, the store's failure — with errors.js for its code (3.246 KB measured, 2026-12-12). No signer and no
   // HTTP of its own: the client's.
@@ -1163,7 +1166,10 @@ const ENTRIES = [
   // 255.9 with what a pipeline makes is bounded: the letters of a value, the stages, the rows handed out, one budget
   // of nulls an update, a heap for a sort before a limit (code review №12, cluster 4) (255.888 KB measured, 1034 B
   // of it). 255.9, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 255.9 },
+  // 256.15 with a pattern refused wherever it is, a cursor builder's spec held, nothing of a stored value a
+  // prototype, a filter's levels and a path's segments counted (code review №12, cluster 4) (256.149 KB measured,
+  // 268 B of it). 256.15, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 256.15 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1670,7 +1676,10 @@ const ENTRIES = [
     // measure.
     // 9.25 with mql: one rule of a name from outside (names.js), own-key walks, the bounds of an array's backfill
     // and of a value's and an expression's depth (9.206 KB measured, 7 B of it). 9.25, raised by measure.
-    budget: 9.25,
+    // 9.3 with a pattern refused wherever it is, a cursor builder's spec held, nothing of a stored value a
+    // prototype, a filter's levels and a path's segments counted (code review №12, cluster 4) (9.259 KB measured, 11
+    // B of it). 9.3, raised by measure.
+    budget: 9.3,
   },
   // The OpenTelemetry adapter: the tracer and meter resolved, the instruments, the gauges.
   // 4.1 with nine instruments more — the query cache, live changes, plans, bulk rows, pipeline turns and lag, cleanup, dumps, named inserts (review №6, E7; 2026-11-02). 4.5, raised by name.
@@ -1885,7 +1894,10 @@ const ENTRIES = [
   // 8.95, raised by measure.
   // 9 with /mql holds an update to the fields it touched ([VIEW], tx[CHANGED]) (8.978 KB measured, 33 B of it). 9,
   // raised by measure.
-  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 9 },
+  // 9.05 with a pattern refused wherever it is, a cursor builder's spec held, nothing of a stored value a prototype,
+  // a filter's levels and a path's segments counted (code review №12, cluster 4) (9.003 KB measured, 10 B of it).
+  // 9.05, raised by measure.
+  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 9.05 },
   // MongoDB's driver syntax over the collections: the filter, update and pipeline translated, the cursors, the
   // expressions — measured with the shapes, the order of values and the errors it shares with the core (2026-12-19).
   // 18.332 measured; 18.35.
@@ -1908,7 +1920,10 @@ const ENTRIES = [
   // 24.15 with what a pipeline makes is bounded: the letters of a value, the stages, the rows handed out, one budget
   // of nulls an update, a heap for a sort before a limit (code review №12, cluster 4) (24.147 KB measured, 917 B of
   // it). 24.15, raised by measure.
-  { label: 'mql — browser (@alexify/syncom/mql)', entry: 'src/mql/mql.js', platform: 'browser', budget: 24.15 },
+  // 24.5 with a pattern refused wherever it is, a cursor builder's spec held, nothing of a stored value a prototype,
+  // a filter's levels and a path's segments counted (code review №12, cluster 4) (24.453 KB measured, 313 B of it).
+  // 24.5, raised by measure.
+  { label: 'mql — browser (@alexify/syncom/mql)', entry: 'src/mql/mql.js', platform: 'browser', budget: 24.5 },
   // Persistent app state by name and path, over a record or a local document — measured with the paths and the
   // shapes it shares with the core (collections plan, C4.2). 2.9 measured; 3.
   // 3.1 (over by bytes) with isQuotaError's walk of the cause in errors.js, which it bundles (review №7, E7.3; 2026-11-07).
@@ -2069,7 +2084,10 @@ const ENTRIES = [
   // 2.7 with the connectors' fixes: a record's data never over the MongoDB adapter's fields, a conflict whose record
   // cannot be read parked, CouchDB's long poll backed off and ended at a final status (the alexiskills review, E4;
   // 2026-11-28) (2.689 KB measured). 2.7, raised by measure.
-  { label: 'connector/gdrive — browser', entry: 'src/connector/gdrive.js', platform: 'browser', budget: 2.7 },
+  // 2.75 with a pattern refused wherever it is, a cursor builder's spec held, nothing of a stored value a prototype,
+  // a filter's levels and a path's segments counted (code review №12, cluster 4) (2.701 KB measured, 8 B of it).
+  // 2.75, raised by measure.
+  { label: 'connector/gdrive — browser', entry: 'src/connector/gdrive.js', platform: 'browser', budget: 2.75 },
   // OneDrive's first upload asks Graph to fail where the file is there (conflictBehavior=fail), and a 409 is tried
   // like a 412: 2.0 measured, at the line (review №7, E5.3; 2026-11-07). 2.25, raised by name.
   // 2.3 with the connectors' fixes: a record's data never over the MongoDB adapter's fields, a conflict whose record
@@ -2237,7 +2255,10 @@ const ENTRIES = [
   // raised by measure.
   // 11.05 with the engines count their reservations (uniques.count), stats().uniques (11.003 KB measured, 18 B of
   // it). 11.05, raised by measure.
-  { label: 'testing — browser', entry: 'src/testing/testing.js', platform: 'browser', budget: 11.05 },
+  // 11.1 with a pattern refused wherever it is, a cursor builder's spec held, nothing of a stored value a prototype,
+  // a filter's levels and a path's segments counted (code review №12, cluster 4) (11.054 KB measured, 11 B of it).
+  // 11.1, raised by measure.
+  { label: 'testing — browser', entry: 'src/testing/testing.js', platform: 'browser', budget: 11.1 },
   // Agent tools: the definitions per collection and the argument check — the plan said 2 KB (sync-parity plan, S6).
   // 2.7 with `$regex` refused at the door, the `tools` allowlist, `annotations` on every tool and `changes` paged by
   // `limit` through `log.read` (review №7, E5.4; 2026-11-07). 2.75, raised by name — the plan's cap.

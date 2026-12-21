@@ -12,7 +12,7 @@
 // here, in memory, too — `$push` with its modifiers, `$min` and `$max` by the core's own functions (src/operators.js):
 // an operator gives one verdict, on a field and on a path into one. Requires base.js, operators.js and shape.js only.
 
-const { refuse, isPlainObject, isName, isDotted, valueOf } = require('./base.js');
+const { MAX_VALUE_DEPTH, refuse, isPlainObject, isName, isDotted, valueOf } = require('./base.js');
 const { better, pushOf, pushedInto } = require('../operators.js');
 const { deepEqual } = require('../shape.js');
 
@@ -42,6 +42,8 @@ const slashed = (path) => path.replaceAll('.', '/');
 const checkPath = (path, op) => {
   if (typeof path !== 'string' || path.length === 0) throw refuse(`${op} names a field path`);
   const parts = path.split('.');
+  const top = parts[0];
+  if (parts.length > MAX_VALUE_DEPTH) throw refuse(`${op} ${top}…: a path has ${MAX_VALUE_DEPTH} segments at most`);
   for (let i = 0; i < parts.length; i++) {
     if (parts[i] === '$' || parts[i].startsWith('$[')) {
       throw refuse(`${op} ${path}: positional updates are not supported`);

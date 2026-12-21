@@ -1052,9 +1052,11 @@ export type ErrorCode = SyncomErrorCode | DataErrorCode | 'ALX_ERR_INVALID_ARGUM
  * holds; its code is always `ALX_ERR_INVALID_ARGUMENT`.
  */
 export class ArgumentError extends TypeError {
-  constructor(message: string, options?: { cause?: unknown });
+  constructor(message: string, options?: { cause?: unknown; details?: Readonly<Record<string, unknown>> | null });
   readonly name: 'ArgumentError';
   readonly code: 'ALX_ERR_INVALID_ARGUMENT';
+  /** Null, but where the refusal says more than its message: `{ setting }`, the database's `mql` setting that refused the call. */
+  readonly details: Readonly<Record<string, unknown>> | null;
 }
 
 /**

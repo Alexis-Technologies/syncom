@@ -4,8 +4,9 @@
 // `AggregationCursor` (what `aggregate()` answers), one iteration each over documents an async iterable hands out —
 // `next()`, `tryNext()`, `hasNext()`, `toArray()`, `forEach(fn)` (`false` back stops it), `map(fn)`, `rewind()`,
 // `close()`, `for await`. A FindCursor's `sort()`, `skip()`, `limit()` and `project()` shape it until its first read
-// and refuse after (an ArgumentError, as the driver's cursor in use); `clone()` is a new one, unread. What a cursor
-// reads, and how, is mql.js's. Requires argument-errors.js only.
+// and refuse after (an ArgumentError, as the driver's cursor in use), each spec handed to the check its database
+// holds a call to (`check`, a pattern in a projection: the method's door was passed before it); `clone()` is a new
+// one, unread. What a cursor reads, and how, is mql.js's. Requires argument-errors.js only.
 
 const { ArgumentError } = require('../argument-errors.js');
 
@@ -134,20 +135,23 @@ class MqlCursor {
 class FindCursor extends MqlCursor {
   #state;
   #read;
+  #check;
 
   // `read(state)` answers `{ open, all }` for the cursor as `state` shapes it: `{ where, sort, skip, limit,
-  // projection }`.
-  constructor(read, state) {
+  // projection }`; `check(spec)` refuses what the database refuses of a spec a builder is handed, or null.
+  constructor(read, state, check = null) {
     super(
       () => read(this.#state).open(),
       () => read(this.#state).all(),
     );
     this.#read = read;
     this.#state = state;
+    this.#check = check;
   }
 
   #shaping(method, key, value) {
     if (this[IS_READ]) throw new ArgumentError(`${method}(): the cursor was read already — rewind() it first`);
+    this.#check?.(value);
     this.#state = { ...this.#state, [key]: value };
     return this;
   }
@@ -174,7 +178,7 @@ class FindCursor extends MqlCursor {
 
   /** A new cursor of the same shape, not read yet. */
   clone() {
-    return new FindCursor(this.#read, this.#state);
+    return new FindCursor(this.#read, this.#state, this.#check);
   }
 }
 

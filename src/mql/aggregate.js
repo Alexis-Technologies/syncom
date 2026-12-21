@@ -85,7 +85,9 @@ const countOf = (name, value) => {
 const planOf = (pipeline, most = MAX_STAGES) => {
   if (!Array.isArray(pipeline)) throw refuse('aggregate() takes an array of stages');
   if (pipeline.length > most) {
-    throw refuse(`aggregate() takes ${most} stages at most (mql.limits.stages): ${pipeline.length} given`);
+    throw refuse(`aggregate() takes ${most} stages at most (mql.limits.stages): ${pipeline.length} given`, {
+      setting: 'stages',
+    });
   }
   const stages = [];
   for (let i = 0; i < pipeline.length; i++) stages.push(stageOf(pipeline[i]));

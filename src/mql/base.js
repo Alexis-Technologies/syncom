@@ -8,7 +8,9 @@
 // (src/paths.js: non-empty, no control character, never `__proto__`, whose assignment is the prototype's and whose
 // reading is `Object.prototype`) and no `$` first, which is an operator's. A filter, an update, a projection and a
 // pipeline come from the caller of a request as often as from code: a name that reached `out[name]` unchecked wrote
-// `Object.prototype`, for every object of the process. Requires ../paths.js and ../argument-errors.js only.
+// `Object.prototype`, for every object of the process. A dotted path has MAX_VALUE_DEPTH segments at most: it reaches
+// no deeper than a value nests, and one of 20 001 ended the walks of an upsert and a projection as a RangeError of
+// the stack. Requires ../paths.js and ../argument-errors.js only.
 
 const { isSegment } = require('../paths.js');
 const { ArgumentError } = require('../argument-errors.js');
@@ -17,7 +19,8 @@ const { ArgumentError } = require('../argument-errors.js');
 // write path refuses a deeper one, and one nested by the thousand ended the copy below as a RangeError with no code.
 const MAX_VALUE_DEPTH = 64;
 
-const refuse = (what) => new ArgumentError(`mql: ${what}`);
+// `details` says which setting of the database refused the call, where one did (`{ setting }`).
+const refuse = (what, details = null) => new ArgumentError(`mql: ${what}`, { details });
 
 const isDate = (value) => value instanceof Date;
 
@@ -27,10 +30,11 @@ const isPlainObject = (value) =>
 /** Whether `value` is a field's name: a path's segment, and no operator. */
 const isName = (value) => typeof value === 'string' && isSegment(value) && !value.startsWith('$');
 
-/** Whether every segment of the dotted `path` is a field's name. */
+/** Whether every segment of the dotted `path` is a field's name, MAX_VALUE_DEPTH of them at most. */
 const isDotted = (path) => {
   if (typeof path !== 'string' || path.length === 0) return false;
   const parts = path.split('.');
+  if (parts.length > MAX_VALUE_DEPTH) return false;
   for (let i = 0; i < parts.length; i++) {
     if (!isName(parts[i])) return false;
   }
@@ -62,4 +66,4 @@ const valueOf = (value, depth = 0) => {
   return out;
 };
 
-module.exports = { refuse, isDate, isPlainObject, isName, isDotted, isOwnKey, valueOf };
+module.exports = { MAX_VALUE_DEPTH, refuse, isDate, isPlainObject, isName, isDotted, isOwnKey, valueOf };

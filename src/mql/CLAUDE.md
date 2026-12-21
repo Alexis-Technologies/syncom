@@ -11,18 +11,20 @@ src/mql/mql.js            @alexify/syncom/mql — the `mql` plugin (requires `qu
                           writers }`, the readers and the writers below, WRITERS the ones a follower forwards — requires reads.js,
                           writes.js and settings.js only
 src/mql/settings.js       settingsOf (`createDatabase({ mql: { regex, limits } })` checked), narrowed (the methods behind a check
-                          of what they were handed, where a setting narrows), checkPatterns, MAX_PATTERN — requires base.js,
-                          expressions.js and aggregate.js only
+                          of what they were handed, where a setting narrows), checkPatterns (every level a translation takes,
+                          a cursor builder's spec too), MAX_PATTERN — requires base.js, filter.js, expressions.js and
+                          aggregate.js only
 src/mql/reads.js          findOf, countOf, aggregateOf; a record as a document (`documentFrom`: `{ _id, sid, ...data }`, `$type`
                           left out), `landed` (an `_id` once the record landed), `matcherOf`, `selectOf`, `optionsOf` — requires
-                          filter.js, base.js, expressions.js, aggregate.js and cursor.js only
+                          filter.js, base.js, expressions.js, aggregate.js, settings.js and cursor.js only
 src/mql/writes.js         writersOf: insertOne/Many, updateOne/Many, replaceOne, deleteOne/Many, findOneAnd…, bulkWrite as
                           transactions of the database's; ROW_CODES — requires filter.js, base.js, update.js, expressions.js,
                           reads.js, shape.js, errors.js and symbols.js only
-src/mql/base.js           what the zone says once: refuse (its ArgumentError), isPlainObject (never an array, a Date or a
-                          RegExp), valueOf (a value as stored: a Date its ISO text, its depth bounded), and the rule of a name
-                          from outside — isName, isDotted, isOwnKey: a path's segment of the core's (never `__proto__`), and no
-                          operator — requires paths.js and argument-errors.js only
+src/mql/base.js           what the zone says once: refuse (its ArgumentError, `details: { setting }` where a setting refused),
+                          isPlainObject (never an array, a Date or a RegExp), valueOf (a value as stored: a Date its ISO text,
+                          its depth bounded, MAX_VALUE_DEPTH), and the rule of a name from outside — isName, isDotted (64
+                          segments at most), isOwnKey: a path's segment of the core's (never `__proto__`), and no operator —
+                          requires paths.js and argument-errors.js only
 src/mql/filter.js         toQuery (a filter of MongoDB's as syncom's query), toSort, seedOf (an upsert's equalities) — requires
                           base.js only
 src/mql/update.js         updateOf (checked), deltaOf (syncom's operators over a field, a path into one in memory), upsertOf,
@@ -34,7 +36,8 @@ src/mql/expressions.js    evaluate (an aggregation expression, a text it makes h
 src/mql/aggregate.js      planOf (what the cursor answers of a pipeline, MAX_STAGES at most), runStages (the rest in memory, a
                           `$sort` before a `$limit` a heap), MAX_STAGE_ROWS, MAX_ROWS_OUT — requires filter.js, base.js,
                           expressions.js, sorted.js and errors.js only
-src/mql/cursor.js         MqlCursor, FindCursor, AggregationCursor — the driver's cursor shapes — requires argument-errors.js only
+src/mql/cursor.js         MqlCursor, FindCursor, AggregationCursor — the driver's cursor shapes, a builder's spec handed to the
+                          database's check — requires argument-errors.js only
 ```
 
 ## Rules
@@ -46,7 +49,11 @@ src/mql/cursor.js         MqlCursor, FindCursor, AggregationCursor — the drive
   key copied) where it is PARSED, and every walk that makes or reads a property on the way reads own keys alone
   (`Object.hasOwn` in `layAt`, `compute`, `withValue`, the update's `holderOf`): `out['__proto__']` read is
   `Object.prototype`, and a write under it was every object's of the process. A new place that takes a name checks it
-  there; a new walker reads own keys. An update lays `MAX_BACKFILL` (1 000) nulls at most in a record's arrays, ONE
+  there; a new walker reads own keys — and a copy of a STORED value leaves its own `__proto__` key out (`isOwnKey` in
+  `include`/`exclude`: a peer's record kept one, and a projection made it the copy's prototype). A dotted path has
+  MAX_VALUE_DEPTH (64) segments at most, held by every check of a path (`isDotted`, the filter's and the update's
+  `checkPath`), and every level of a filter is counted where it nests (`toQuery`, `fieldQuery`, `elemMatchOf`: a
+  `$not` in a `$not` once went round the count). An update lays `MAX_BACKFILL` (1 000) nulls at most in a record's arrays, ONE
   budget of its paths together (`layIn` spends `room`, made once by `deltaOf`/`upsertOf` and handed on: the nulls
   between are stored and replicated — `tags.16000000` ended the process, and a ladder of paths each a bound a path
   past the one before made a million elements of 16 KB), a value nests
@@ -94,9 +101,12 @@ $options }`, which the filter takes). A reader reads through `this.select` alone
   open: a limit is a positive integer at most the zone's bound — lowered, never raised; `batch` has no bound of the
   zone's). `narrowed` wraps the methods ONCE a database, and only where
   a setting narrows (`isOpen`: none wrapped by default, nothing walked): every pattern in a method's filter, update,
-  projection or pipeline (`checkPatterns`: a RegExp, a `$regex`, own keys, arrays, MAX_WALK deep — /mcp's
-  `forbidRegex` in this zone's words) is refused with `regex: false` or past `pattern`, a batch past `batch` — an
-  ArgumentError thrown by the methods that answer a cursor (`find`, `aggregate`), a rejection of the others.
+  projection or pipeline (`checkPatterns`: a RegExp, a `$regex`, own keys, arrays, MAX_WALK deep — every level the
+  translation takes, a call deeper refused, never left unwalked: walked to 64 alone, 32 `$and`s ran their pattern;
+  /mcp's `forbidRegex` in this zone's words) is refused with `regex: false` or past `pattern`, a batch past `batch` — an
+  ArgumentError thrown by the methods that answer a cursor (`find`, `aggregate`), a rejection of the others, its
+  `details` the setting (`{ setting }`). A spec a cursor's builder takes comes after the door: FindCursor hands it to
+  the database's check (`project()`; a new builder that takes a spec is held there too).
   The bounds of a pipeline are handed to it (`planOf`, `runStages`, `projectionOf`) — a lowered `stageRows` holds the
   cursor's leading `$sort` too. A new method that takes a filter gets its line in `WALKED`.
 - **A pipeline is bounded in every database: what it holds, what it makes, what it hands out.** The cursor answers a

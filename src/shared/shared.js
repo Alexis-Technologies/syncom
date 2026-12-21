@@ -185,7 +185,18 @@ const portable = (value) => {
   }
   if (value === null || typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype) return value;
   const out = {};
-  for (const key of Object.keys(value)) out[key] = portable(value[key]);
+  for (const key of Object.keys(value)) {
+    // An own `__proto__` key (a JSON body's) stays one: assigned, it was the copy's prototype and never crossed, so
+    // the leader ran a filter less the condition the follower's own instance refuses.
+    if (key === '__proto__') {
+      Object.defineProperty(out, key, {
+        value: portable(value[key]),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    } else out[key] = portable(value[key]);
+  }
   return out;
 };
 // Whether `method` is a writer a plugin put on every collection of `db` (`[COLLECTION_METHODS].writers`).

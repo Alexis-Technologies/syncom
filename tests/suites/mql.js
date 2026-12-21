@@ -1152,6 +1152,12 @@ const runMqlTests = () => {
       const served = leader.serve();
       const refused = await served.collection.handler({}, { id: 'p:1', args: ['User', 'find', [{}]] });
       assert.strictEqual(refused.error.name, 'ArgumentError', 'a reader is no writer the leader runs');
+      // A filter's own `__proto__` key (a JSON body's) crosses as one: the leader refuses it as the follower's own
+      // instance would, never runs the filter less it.
+      const polluted = JSON.parse('{"__proto__": {"x": 1}, "name": "Ada"}');
+      await assert.rejects(users.updateMany(polluted, { $set: { seen: true } }), { name: 'ArgumentError' });
+      await assert.rejects(leader.db.User.updateMany(polluted, { $set: { seen: true } }), { name: 'ArgumentError' });
+      assert.strictEqual((await leader.db.User.findOne({ sid: 'ada' })).seen, undefined, 'nothing written');
     });
   });
 
@@ -1543,6 +1549,43 @@ const runMqlTests = () => {
       }
     });
 
+    it('should walk every level a translation takes for a pattern, a cursor builder’s spec too, and say which setting refused', async (t) => {
+      const db = await people(t, { mql: { regex: false } });
+      const { User } = db;
+      const nestedAnd = (depth, leaf) => {
+        let filter = leaf;
+        for (let i = 0; i < depth; i++) filter = { $and: [filter] };
+        return filter;
+      };
+      const byRegex = { ...INVALID_ARGUMENT, details: { setting: 'regex' } };
+      // A filter of 32 `$and`s is one the translation takes: walked to 64 levels alone, its pattern ran.
+      assert.throws(() => User.find(nestedAnd(32, { name: /^A/ })), byRegex);
+      await assert.rejects(User.countDocuments(nestedAnd(32, { name: { $regex: '^A' } })), byRegex);
+      await assert.rejects(User.deleteMany(nestedAnd(32, { name: /^A/ })), byRegex);
+      assert.strictEqual(await User.countDocuments({}), 5, 'nothing deleted');
+      // What holds no pattern runs as ever, however deep the translation takes it.
+      assert.deepStrictEqual(names(await User.find(nestedAnd(32, { name: 'Ada' })).toArray()), ['Ada']);
+      // Deeper than every level is walked, a call is refused rather than left unwalked.
+      const deep = { tags: { $elemMatch: { $eq: nestedAnd(80, 1) } } };
+      assert.throws(() => User.find(deep), { ...byRegex, message: /levels walked for a pattern/ });
+      // A builder's spec comes after the door: held there.
+      assert.throws(() => User.find({}).project({ tags: { $elemMatch: { $regex: 'm' } } }), byRegex);
+      assert.throws(() => User.find({}).project({ tags: { $elemMatch: { $in: [/m/] } } }), byRegex);
+      assert.deepStrictEqual(names(await User.find({ sid: 'ada' }).project({ name: 1 }).sort({ name: 1 }).toArray()), [
+        'Ada',
+      ]);
+      // Each refusal by a setting names it; an argument refused on its own names none.
+      const narrow = await people(t, { mql: { limits: { pattern: 2, batch: 5, stages: 1 } } });
+      assert.throws(() => narrow.User.find({ name: /^Ada/ }), { ...INVALID_ARGUMENT, details: { setting: 'pattern' } });
+      const six = [{}, {}, {}, {}, {}, {}];
+      await assert.rejects(narrow.User.insertMany(six), { ...INVALID_ARGUMENT, details: { setting: 'batch' } });
+      assert.throws(() => narrow.User.aggregate([{ $match: {} }, { $set: { a: 1 } }]), {
+        ...INVALID_ARGUMENT,
+        details: { setting: 'stages' },
+      });
+      assert.throws(() => narrow.User.find({ $where: 'x' }), { ...INVALID_ARGUMENT, details: null });
+    });
+
     it('should hold the cursor’s own $sort to the rows a stage holds where the database lowers them', async (t) => {
       const db = await people(t, { mql: { limits: { stageRows: 3 } } });
       const { User } = db;
@@ -1872,6 +1915,50 @@ const runMqlTests = () => {
       ]) {
         await assert.rejects(open(t, { mql: { limits } }), { name: 'ArgumentError', message });
       }
+    });
+
+    it('should keep a stored value’s own __proto__ key out of what a projection or a stage hands out', async (t) => {
+      const db = await people(t);
+      const { User } = db;
+      // A body as a request brings it — or a peer's record: the core keeps the key as data.
+      await User.insert(body('{"sid":"p","profile":{"city":"Kyiv","__proto__":{"admin":true}}}'));
+      const plain = (value) => Object.getPrototypeOf(value) === Object.prototype && value.admin === undefined;
+      const excluded = await User.findOne({ sid: 'p' }, { projection: { 'profile.city': 0 } });
+      assert.ok(plain(excluded.profile), 'an exclusion');
+      const included = await User.findOne({ sid: 'p' }, { projection: { 'profile.city': 1 } });
+      assert.deepStrictEqual(included.profile, { city: 'Kyiv' });
+      const [unset] = await User.aggregate([{ $match: { sid: 'p' } }, { $unset: 'profile.city' }]).toArray();
+      assert.ok(plain(unset.profile), 'an $unset stage');
+      const [kept] = await User.aggregate([{ $match: { sid: 'p' } }, { $project: { 'profile.city': 1 } }]).toArray();
+      assert.ok(plain(kept.profile), 'a $project stage');
+      assert.strictEqual({}.admin, undefined);
+    });
+
+    it('should refuse a filter nested past its levels through $not and $elemMatch, and a path past its segments, as arguments', async (t) => {
+      const db = await people(t);
+      const { User } = db;
+      const wrapped = (depth, leaf, wrap) => {
+        let value = leaf;
+        for (let i = 0; i < depth; i++) value = wrap(value);
+        return value;
+      };
+      // Neither went through the filter's own count of levels: nested by the thousand, each ended the stack.
+      const nots = { age: wrapped(20_000, { $gt: 1 }, (inner) => ({ $not: inner })) };
+      const matches = { tags: wrapped(20_000, { $gt: 1 }, (inner) => ({ $elemMatch: inner })) };
+      for (const filter of [nots, matches]) {
+        assert.throws(() => User.find(filter), { ...INVALID_ARGUMENT, message: /nests deeper than 32 levels/ });
+      }
+      assert.deepStrictEqual(names(await User.find({ age: { $not: { $not: { $gt: 40 } } } }).toArray()), ['Cy']);
+      // A path reaches no deeper than a value nests: one of 20 001 segments ended an upsert's and a projection's walks.
+      const long = wrapped(20_000, 'a', (inner) => `${inner}.a`);
+      const segments = { ...INVALID_ARGUMENT, message: /a path has 64 segments at most|is no field path/ };
+      await assert.rejects(User.updateOne({ [long]: 1 }, { $set: { n: 1 } }, { upsert: true }), segments);
+      await assert.rejects(User.updateOne({ sid: 'ada' }, { $set: { [long]: 1 } }), segments);
+      await assert.rejects(async () => User.find({}, { projection: { [long]: 1 } }).toArray(), segments);
+      await assert.rejects(async () => User.aggregate([{ $set: { [long]: 1 } }]).toArray(), segments);
+      const sixtyFour = wrapped(63, 'a', (inner) => `${inner}.a`);
+      await User.updateOne({ sid: 'ed' }, { $set: { [sixtyFour]: 1 } });
+      assert.strictEqual((await User.findOne({ [sixtyFour]: 1 })).sid, 'ed', '64 segments, as a value nests');
     });
 
     it('should refuse an array index far past the end, and a value or an expression nested past its bound, as arguments', async (t) => {

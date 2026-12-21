@@ -10,12 +10,13 @@
 // database's bounds (src/mql/settings.js) — the cursor's own `$sort` too where the database lowers the rows a stage
 // holds. A call's options are checked here (`optionsOf`): the ones that change nothing are left (`maxTimeMS` among
 // them: taken, not applied), the ones that mean what syncom has not refused. Requires filter.js, base.js,
-// expressions.js, aggregate.js and cursor.js only.
+// expressions.js, aggregate.js, settings.js and cursor.js only.
 
 const { toQuery, toSort } = require('./filter.js');
 const { refuse, isPlainObject } = require('./base.js');
 const { projectionOf } = require('./expressions.js');
 const { MAX_STAGE_ROWS, limited, planOf, runStages } = require('./aggregate.js');
+const { checkPatterns } = require('./settings.js');
 const { FindCursor, AggregationCursor } = require('./cursor.js');
 
 // How many rows a cursor reads at once from the collection's.
@@ -169,7 +170,9 @@ const findOf = (collection, storage, filter, given, settings) => {
   // Checked now, as a malformed query is at select(): the read itself is made at the first one.
   readOf(collection, state, settings);
   const read = (shaped) => documentsOf(collection, storage, readOf(collection, shaped, settings));
-  return new FindCursor(read, state);
+  // A builder's spec comes after the door: a pattern in it is held to the database's settings there.
+  const check = settings.isOpen ? null : (spec) => checkPatterns(settings, spec);
+  return new FindCursor(read, state, check);
 };
 
 /** How many documents `filter` matches, `skip` and `limit` applied. */

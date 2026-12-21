@@ -10,7 +10,7 @@
 // naming it. A dotted path reads into objects (and an array by an index), as a query of syncom's does. `seedOf` is
 // the document an upsert starts from: the filter's equalities, nested by their paths. Requires base.js only.
 
-const { refuse, isPlainObject, isName, isDotted, valueOf } = require('./base.js');
+const { MAX_VALUE_DEPTH, refuse, isPlainObject, isName, isDotted, valueOf } = require('./base.js');
 
 const REFUSED = Object.freeze({
   $where: 'a JavaScript predicate',
@@ -245,6 +245,7 @@ const allOps = (path, given, ops, extra, depth) => {
 
 // `$elemMatch`: over values (operators) or over an element's fields (a filter of its own).
 const elemMatchOf = (given, depth) => {
+  if (depth > MAX_DEPTH) throw refuse(`a filter nests deeper than ${MAX_DEPTH} levels`);
   if (!isPlainObject(given)) throw refuse('$elemMatch takes a filter or operators');
   let isOperators = false;
   for (const key of Object.keys(given)) {
@@ -271,8 +272,10 @@ const hasOperators = (condition) => {
   return operators > 0;
 };
 
-// One field of a filter as a query of its own: `{ path: ops }`, with the clauses it needs ANDed.
+// One field of a filter as a query of its own: `{ path: ops }`, with the clauses it needs ANDed — a level of the
+// filter's (a `$not` nested in a `$not` was walked by the thousand and ended the stack).
 const fieldQuery = (path, condition, depth) => {
+  if (depth > MAX_DEPTH) throw refuse(`a filter nests deeper than ${MAX_DEPTH} levels`);
   const out = {};
   const extra = [];
   fieldInto(path, condition, out, extra, depth);
@@ -282,7 +285,10 @@ const fieldQuery = (path, condition, depth) => {
 
 const checkPath = (path) => {
   if (path.length === 0) throw refuse('a field path is not empty');
-  for (const segment of path.split('.')) {
+  const parts = path.split('.');
+  // A path reaches no deeper than a value nests: an upsert lays its equalities as nested objects.
+  if (parts.length > MAX_VALUE_DEPTH) throw refuse(`${parts[0]}…: a path has ${MAX_VALUE_DEPTH} segments at most`);
+  for (const segment of parts) {
     if (segment.length === 0 || segment.startsWith('$')) throw refuse(`${path} is no field path (positional: refused)`);
     // The zone's one rule of a name (./base.js): never `__proto__`.
     if (!isName(segment)) throw refuse(`${path} is no field path`);
@@ -410,4 +416,4 @@ const seedOf = (filter) => {
   return doc;
 };
 
-module.exports = { toQuery, toSort, seedOf };
+module.exports = { MAX_DEPTH, toQuery, toSort, seedOf };

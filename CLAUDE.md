@@ -98,9 +98,9 @@ included; `pnpm docs:build` is the one gate it leaves to CI and the release.
     `new SyncomError(message, { code, cause, ...fields })`, its code in the `SyncomErrorCode` union of `index.d.ts`,
     a field laid on the error by its name (`err.sid`); `HookError` and `ValidationError` (its message syncom's
     `describeIssues`) extend it and set their code themselves;
-  - a wrong argument, option, definition or hook result is an `ArgumentError` (it extends `TypeError`; one code,
-    `ALX_ERR_INVALID_ARGUMENT`), or an `ArgumentRangeError` (a `RangeError`, the same code) where the API always threw
-    a `RangeError` (`src/order/order.js`). Never a bare `TypeError`, `RangeError` or `Error` for it;
+  - a wrong argument, option, definition or hook result is an `ArgumentError` (a `TypeError`; one code, `ALX_ERR_INVALID_ARGUMENT`;
+    `details` null or the `{ setting }` that refused it), or an `ArgumentRangeError` (a `RangeError`, the same code) where
+    the API always threw a `RangeError` (`src/order/order.js`). Never a bare `TypeError`, `RangeError` or `Error` for it;
   - a value that is data (`ALX_ERR_INVALID_SID`, `ALX_ERR_TYPE_IMMUTABLE`, `ALX_ERR_INVALID_VERSION`,
     `ALX_ERR_PRESENCE_SIZE`…) or configuration (`ALX_ERR_NO_CHAIN`, `ALX_ERR_PLUGIN_MISSING`) is
     `new DataError(message, { code, details })` (a `TypeError`, one shape: `details` null where the code documents

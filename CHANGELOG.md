@@ -2751,6 +2751,24 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A pattern the database refuses is refused wherever it is, and nothing of a stored value is a prototype (code
+  review №12, cluster 4).** `regex: false` and `limits.pattern` went round two ways: the walk for a pattern stopped,
+  silent, past 64 levels, and a filter of 32 `$and`s — one the translation takes, two levels each — ran `^(a+)+$` at
+  its bottom for two seconds; and `find().project({ tags: { $elemMatch: { $regex } } })` came after the method's door.
+  The walk goes as deep as every level a translation takes (a filter's 32, two a level, around a value's 64) and
+  refuses a call deeper than that rather than leaving it unwalked; a FindCursor hands a builder's spec to the
+  database's check. A refusal by a setting says which: an `ArgumentError` gains `details` (null by default, and
+  `{ setting: 'regex' | 'pattern' | 'batch' | 'stages' }` for /mql's). An exclusion projection and an `$unset` stage
+  laid a stored value's own `__proto__` key — a peer's record, a JSON body's — on the copy they handed out, which made
+  it the copy's prototype (`profile.admin === true`): a projection leaves it out; /shared's `portable` kept it from
+  crossing at all, so the leader ran a follower's filter less the condition the follower's own instance refuses — it
+  crosses as an own key now. Four bare RangeErrors of the stack are `ArgumentError`s: a `$not` in a `$not` and an
+  `$elemMatch` in an `$elemMatch`, nested by the thousand, went round the filter's count of levels, and a path of
+  20 001 segments ended an upsert's and a projection's walks — a dotted path has 64 segments at most, as deep as a
+  value nests. MQL-8, MQL-9, MQL-10.
+  Budgets raised by measure: `/mql` 24.5 (24.453 KB, 313 B of it), `/all` 256.15 (256.149 KB, 268 B), `/blobs` 7.15
+  (7.104 KB, 12 B), `/schema` 9.3 (9.259 KB, 11 B), `/testing` 11.1 (11.054 KB, 11 B), `/locks` 9.05 (9.003 KB, 10 B),
+  `/connector/gdrive` 2.75 (2.701 KB, 8 B).
 - **What a pipeline makes is bounded in every database (code review №12, cluster 4).** `aggregate()` bounded the
   rows a stage holds and nothing it made or handed out, and `limits.stageRows` changed neither: 23 stages of
   `$set … $concat ['$name', '$name']` (1.1 KB) made a field of ten letters 83 886 080 long and the process died of

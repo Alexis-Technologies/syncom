@@ -14,7 +14,7 @@
 // `$concat` made 80 million letters of ten, and a stage that named the field the one before it made grew it twice a
 // stage while it held one copy. Requires base.js, shape.js, sorted.js and errors.js only.
 
-const { refuse, isDate, isPlainObject, isName, isDotted, valueOf } = require('./base.js');
+const { refuse, isDate, isPlainObject, isName, isDotted, isOwnKey, valueOf } = require('./base.js');
 const { canonical, deepEqual, nestsWithin } = require('../shape.js');
 const { compare } = require('../sorted.js');
 const { SyncomError } = require('../errors.js');
@@ -373,7 +373,8 @@ const include = (value, tree) => {
   const out = {};
   for (const key of Object.keys(value)) {
     const node = tree[key];
-    if (node === undefined || node === false) continue;
+    // A stored value's own `__proto__` key (a peer's, a JSON body's) laid on `out` would be its prototype.
+    if (node === undefined || node === false || !isOwnKey(key)) continue;
     if (node === true) out[key] = value[key];
     else if (isTree(node)) {
       const inner = include(value[key], node);
@@ -397,7 +398,8 @@ const exclude = (value, tree) => {
   const out = {};
   for (const key of Object.keys(value)) {
     const node = tree[key];
-    if (node === false) continue;
+    // A stored value's own `__proto__` key (a peer's, a JSON body's) laid on `out` would be its prototype.
+    if (node === false || !isOwnKey(key)) continue;
     if (node === undefined || node === true) out[key] = value[key];
     else if (isTree(node)) out[key] = exclude(value[key], node);
     else {
