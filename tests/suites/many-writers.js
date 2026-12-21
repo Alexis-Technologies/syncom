@@ -54,6 +54,19 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     return { engine, path, open };
   };
 
+  it('should count nothing of the catalog several writers keep: each instance’s reading, never saved', async (t) => {
+    const { open } = cluster(t);
+    const a = await open();
+    const b = await open();
+    let last = null;
+    for (let i = 0; i < 20; i++) last = await a.insert({ n: i });
+    await a.flush();
+    await waitUntil(async () => (await b.get(last))?.n === 19);
+    // Counted, the sids were kept for a save that never comes: 101 bytes a record, for good.
+    assert.deepStrictEqual([a.stats().catalog.dirty, b.stats().catalog.dirty], [0, 0]);
+    assert.strictEqual(a.stats().catalog.entries, 20);
+  });
+
   it('should run what writes for the whole database on one instance: the maintenance lock, handed on at a close', async (t) => {
     const { open } = cluster(t, { lock: { poll: 20 } });
     const a = await open();

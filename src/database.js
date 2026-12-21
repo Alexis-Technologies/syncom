@@ -793,7 +793,9 @@ class Database extends Emitter {
     // engine keeps the rows as they are), else as catalog.json in the `index` namespace.
     const where = this.#db.catalog ? { rows: this.#db.catalog } : { store: kvNamespace(this.#db.kv, 'index') };
     const version = schema === null ? null : normalized.version;
-    this.#catalog = new Catalog({ ...where, entities: normalized.entities, text, logger, version });
+    // A follower's catalog and several writers' are this instance's reading, never saved: kept, not counted.
+    const saved = !this.#isReadOnly && !this.#isMany;
+    this.#catalog = new Catalog({ ...where, entities: normalized.entities, text, logger, version, saved });
     // A node with a schema stamps its version on every op it makes; one
     // without stamps nothing, and nothing in hello says what it runs.
     if (schema === null) return;
@@ -1519,7 +1521,7 @@ class Database extends Emitter {
           count++;
         }
         if (orphans.length > 0 && !this.#isReadOnly) await this.#entries.dropMany(orphans, { keepRows: true });
-        if (!this.#isReadOnly && !this.#isMany) await this.#catalog.save(this.#log.lastEventId);
+        if (!this.#isReadOnly && !this.#isMany) await this.#catalog.save(this.#log.appliedEventId);
         return count;
       };
       const otel = this.#otel;
@@ -1532,7 +1534,7 @@ class Database extends Emitter {
       if (typeof op.sid === 'string') touched.add(op.sid);
     }
     for (const sid of touched) await this.#entries.index(sid);
-    if (touched.size > 0 && !this.#isReadOnly) await this.#catalog.save(this.#log.lastEventId);
+    if (touched.size > 0 && !this.#isReadOnly) await this.#catalog.save(this.#log.appliedEventId);
   }
 
   // The persisted catalog is written at close and, in between, off the
@@ -1554,7 +1556,7 @@ class Database extends Emitter {
     if (this.#isReadOnly || this.#isMany || this.#catalogSave !== null) return;
     if (this.#catalog.dirty < this.#flushThreshold()) return;
     this.#catalogSave = this.#catalog
-      .save(this.#log.lastEventId)
+      .save(this.#log.appliedEventId)
       .catch((error) => this.#logger.warn({ event: 'catalog.save', err: error }))
       .finally(() => {
         this.#catalogSave = null;
@@ -4387,7 +4389,7 @@ class Database extends Emitter {
       await this.#drained();
       await this.#flushDeferred();
       await this.#catalogSave;
-      if (!this.#isReadOnly && !this.#isMany) await this.#catalog.save(this.#log.lastEventId);
+      if (!this.#isReadOnly && !this.#isMany) await this.#catalog.save(this.#log.appliedEventId);
       await this.#log.close();
     };
     const done = this.#queue.then(seal, seal);

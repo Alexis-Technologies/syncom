@@ -501,7 +501,12 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   and the raw data indexed). `#flushCatalog` (`core.saveCatalog`) saves it OFF the
   mutation queue — `Catalog.save` takes the rows and the stamp before its
   first await, one save in flight at a time, `close()` awaits it — so a write
-  never waits for the catalog file. Do not `await` a save inside a write path.
+  never waits for the catalog file. Do not `await` a save inside a write path. A row is counted for a save ONCE a
+  change: a held record's (`hold`, `put(sid, view, true)`) at its landing, never at the hold too (it was, and a rows
+  store wrote it twice, once without its `_id`); a catalog nobody saves (`saved: false`: a follower's, several
+  writers') counts and keeps nothing; a text store keeps nothing of what changed (it writes every row; it kept
+  every sid put, for good). The stamp a save is made as of is `log.appliedEventId` — the newest position every entry
+  up to which is applied — so what a save holds of a record not landed yet is read again at the next open.
   `list()`/`hasRecord()` read it, and so does `snapshot()`: a tombstone is a
   row flagged `gone` (there, not listed; it keeps the record's `type` and its `deleted` stamp), so a page is a slice of
   `catalog.all()` and never a directory listing. The catalog is derived from the records AND the `tombstones` kv

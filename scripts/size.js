@@ -374,7 +374,9 @@ const ENTRIES = [
   // №12, cluster 3) (107.150 KB measured, 376 B of it). 107.2, raised by measure.
   // 107.25 with an insertMany's unnamed documents minted ahead and read in one read, one bound and one list (code
   // review №12, cluster 4) (107.233 KB measured, 79 B of it). 107.25, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 107.25 },
+  // 107.4 with a catalog row counted once, nothing kept where nobody saves, the catalog saved as of the applied
+  // position (code review №12, cluster 5) (107.377 KB measured, 147 B of it). 107.4, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 107.4 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -1175,7 +1177,9 @@ const ENTRIES = [
   // 268 B of it). 256.15, raised by measure.
   // 256.35 with an insertMany's unnamed documents minted ahead and read in one read, one bound and one list (code
   // review №12, cluster 4) (256.305 KB measured, 159 B of it). 256.35, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 256.35 },
+  // 256.45 with a catalog row counted once, nothing kept where nobody saves, the catalog saved as of the applied
+  // position (code review №12, cluster 5) (256.442 KB measured, 141 B of it). 256.45, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 256.45 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1759,7 +1763,9 @@ const ENTRIES = [
   // KB measured, 86 B of it). 19.2, raised by measure.
   // 19.25 with an insertMany's unnamed documents minted ahead and read in one read, one bound and one list (code
   // review №12, cluster 4) (19.201 KB measured, 16 B of it). 19.25, raised by measure.
-  { label: 'query — browser (@alexify/syncom/query)', entry: 'src/query/query.js', platform: 'browser', budget: 19.25 },
+  // 19.35 with a catalog row counted once, nothing kept where nobody saves, the catalog saved as of the applied
+  // position (code review №12, cluster 5) (19.305 KB measured, 106 B of it). 19.35, raised by measure.
+  { label: 'query — browser (@alexify/syncom/query)', entry: 'src/query/query.js', platform: 'browser', budget: 19.35 },
   // Versions: the fold of the log, the tags, the view at a tag — measured
   // ALONE with the write path, the snapshot pages and the patches it shares
   // with the core.
@@ -1849,7 +1855,9 @@ const ENTRIES = [
     // drop's lock, a copy refused, an open's own mark taken off, an encrypted record refused and said with its sid,
     // a node's state told the slot's (code review №12, cluster 2) (47.223 KB measured, 348 B of it). 47.25, raised
     // by measure.
-    budget: 47.25,
+    // 47.3 with a catalog row counted once, nothing kept where nobody saves, the catalog saved as of the applied
+    // position (code review №12, cluster 5) (47.265 KB measured, 23 B of it). 47.3, raised by measure.
+    budget: 47.3,
   },
   // Local documents: a store over the `local` kv namespace, the plugin — measured with the kv namespace and the
   // contained event it shares with the core (collections plan, C4.1). 2.3 measured; 2.5.

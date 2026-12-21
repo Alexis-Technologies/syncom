@@ -20,6 +20,50 @@ describe('Catalog', () => {
     },
   };
 
+  it('should count a row put for a held record at its landing, once, and nothing in a catalog nobody saves', () => {
+    const view = (n) => ({ type: 'Tag', v: null, data: { name: `t${n}` } });
+    const catalog = catalogOf(schema);
+    catalog.put('a', view(1), true);
+    assert.strictEqual(catalog.dirty, 0, 'held: not counted');
+    assert.deepStrictEqual(catalog.sids('Tag'), ['a'], 'but kept, and read');
+    // Its landing: the same row put again, or the `_id` the landing gave it — counted there, once.
+    catalog.put('a', view(1));
+    catalog.adoptLocalId('a', undefined);
+    assert.strictEqual(catalog.dirty, 1);
+    catalog.put('b', view(2), true);
+    catalog.adoptLocalId('b', 7);
+    assert.strictEqual(catalog.dirty, 2, 'an `_id` given at the landing: counted once');
+    catalog.adoptLocalId('b', 7);
+    assert.strictEqual(catalog.dirty, 2, 'no landing twice');
+    // A follower's catalog and several writers' are never saved: they count nothing.
+    const unsaved = new Catalog({ fsi: memory(), path: 'store', entities: entitiesOf(schema), saved: false });
+    for (let i = 0; i < 10; i++) unsaved.put(`s${i}`, view(i));
+    unsaved.put('s0', null);
+    unsaved.put('h', view(9), true);
+    unsaved.adoptLocalId('h', 3);
+    assert.strictEqual(unsaved.dirty, 0);
+    assert.strictEqual(unsaved.size, 10);
+  });
+
+  it('should keep nothing of what changed for a text store, which writes every row: a row put and taken away costs nothing', async () => {
+    // gc through the flag set at run time, as tests/storage.test.js does.
+    require('node:v8').setFlagsFromString('--expose-gc');
+    const gc = require('node:vm').runInNewContext('gc');
+    const catalog = catalogOf(schema);
+    gc();
+    const before = process.memoryUsage().heapUsed;
+    for (let i = 0; i < 100_000; i++) {
+      catalog.put(`s${i}`, { type: 'Tag', v: null, data: { name: `t${i}` } });
+      catalog.put(`s${i}`, null);
+    }
+    await catalog.save('e.1');
+    gc();
+    const grown = process.memoryUsage().heapUsed - before;
+    // Kept for good it was 6 MB of 100 000 sids, every one of them a record no more.
+    assert.ok(grown < 2_000_000, `${grown} bytes kept`);
+    assert.strictEqual(catalog.size, 0);
+  });
+
   it('should keep rows by id and by type, a put replacing and null removing', () => {
     const catalog = catalogOf(schema);
     catalog.put('p1', { type: 'Post', v: 1, data: { orgId: 'o1', slug: 'a', name: 'A', meta: { kind: 'k' } } });

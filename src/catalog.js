@@ -306,6 +306,11 @@ class Catalog {
   // The rows put since the last save, by sid (null: removed), and whether the
   // rows store holds this catalog's rows already — what a row store writes.
   #changed = new Map();
+  // Whether anybody saves this catalog: a follower's and several writers' are their own readings, never saved — they
+  // count nothing and keep nothing of what changed (they kept every sid put, 101 bytes a record for good).
+  #isSaved = true;
+  // The sids whose row was put for a record held, not landed (src/entries.js `hold`): counted by the landing, once.
+  #held = new Set();
   #isLoaded = false;
   #sorted = null;
   #sortedSids = new Map();
@@ -335,6 +340,7 @@ class Catalog {
     text = new Map(),
     logger = null,
     version = null,
+    saved = true,
   }) {
     // A text store given (a kv namespace), a rows store (a native engine's:
     // `load()` → `{ indexes, stamp, rows }` | null, `save(indexes, stamp, { all,
@@ -345,6 +351,7 @@ class Catalog {
     this.#store = store ?? (rows === null ? fsiNamespace(fsi, `${path}/index`) : null);
     this.#text = text;
     this.#logger = logger;
+    this.#isSaved = saved;
     // The schema version the rows are derived under (a row is a reading through the lens): part of what a row
     // several writers share was made with (`#sharedKey`).
     this.#version = version;
@@ -608,8 +615,7 @@ class Catalog {
     this.#beginBulk();
     for (let i = 0; i < sids.length; i++) {
       this.#insert(sids[i], rows[i]);
-      this.#dirty++;
-      this.#changed.set(sids[i], rows[i]);
+      this.#mark(sids[i], rows[i]);
     }
     this.#endBulk();
     this.#rekey();
@@ -798,13 +804,26 @@ class Catalog {
     this.#key(row.type, sid, row.fields, def, true);
   }
 
+  // A row changed since the last save: counted, and kept by sid for a rows store, which writes the rows that changed
+  // — never for a text store, which writes them all (a sid put was kept for good there), nor by a catalog nobody
+  // saves. A row put for a record HELD is counted by its landing instead: counted at both, a record was saved twice
+  // as often, and a rows store wrote it twice, once without its `_id`.
+  #mark(sid, row, isHeld = false) {
+    if (!this.#isSaved) return;
+    if (isHeld) return void this.#held.add(sid);
+    this.#held.delete(sid);
+    this.#dirty++;
+    if (this.#rowStore !== null) this.#changed.set(sid, row);
+  }
+
   /**
    * Records what `sid` is now: `null` for a record with no file any more,
    * `{ type, v, gone: true }` for a tombstone (deleted or purged, the file
    * stays), `{ type, v, encrypted: true }` for a sealed record, `{ type, v,
-   * data }` for a live one — `data` as it reads (the lens applied).
+   * data }` for a live one — `data` as it reads (the lens applied). `isHeld`: the
+   * record is held, not landed — the row counted, and saved, once it lands.
    */
-  put(sid, view) {
+  put(sid, view, isHeld = false) {
     const was = this.#rows.get(sid);
     const before = was && !was.gone ? was.type : null;
     const isGone = view !== null && view.gone === true;
@@ -822,6 +841,8 @@ class Catalog {
     // sort or save — but a watcher reads more than the row, so it hears of
     // the change (`false`: the row stayed; a covered cursor need not run).
     if (was !== undefined && row !== null && sameRow(was, row)) {
+      // The landing of a row put held: counted now.
+      if (!isHeld && this.#held.has(sid)) this.#mark(sid, row);
       if (before !== null) this.#wake(before, false, sid, 'update');
       return;
     }
@@ -831,13 +852,11 @@ class Catalog {
     const same = isLiveRow && type !== null && type === was.type ? this.#defs.get(type) : undefined;
     if (same !== undefined) {
       this.#update(sid, was, row, same);
-      this.#dirty++;
-      this.#changed.set(sid, row);
+      this.#mark(sid, row, isHeld);
       return void this.#wake(type, true, sid, 'update');
     }
     this.#remove(sid);
-    this.#dirty++;
-    this.#changed.set(sid, row);
+    this.#mark(sid, row, isHeld);
     // The collection the record was of hears an update, or its leaving (gone,
     // or of another collection now); the one it joins hears an insert.
     if (before !== null) this.#wake(before, true, sid, !isGone && type === before ? 'update' : 'remove');
@@ -1046,7 +1065,12 @@ class Catalog {
    */
   adoptLocalId(sid, localId) {
     const row = this.#rows.get(sid);
-    if (row === undefined || localId === undefined || row._id === localId) return;
+    if (row === undefined) return;
+    if (localId === undefined || row._id === localId) {
+      // The landing of a row put held, with no `_id` to give: counted now.
+      if (this.#held.has(sid)) this.#mark(sid, row);
+      return;
+    }
     const def = row.type === null || row.gone || row.encrypted ? undefined : this.#defs.get(row.type);
     let isIndexedById = false;
     for (const field of def?.fields ?? []) {
@@ -1060,8 +1084,7 @@ class Catalog {
       row._id = localId;
       this.#keepLocalId(sid, row);
     }
-    this.#dirty++;
-    this.#changed.set(sid, row);
+    this.#mark(sid, row);
   }
 
   /** The sid of the record whose storage `_id` is `localId`, or null. */
@@ -1266,8 +1289,7 @@ class Catalog {
       const row = entry[1];
       this.#remove(sid);
       this.#insert(sid, row);
-      this.#dirty++;
-      this.#changed.set(sid, row);
+      this.#mark(sid, row);
     }
     this.#endBulk();
   }

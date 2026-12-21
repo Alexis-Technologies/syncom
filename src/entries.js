@@ -1087,7 +1087,7 @@ class EntryStore {
   // write set carries their reservations.
   #putHeld(sid, row) {
     if (this.#reserved !== null) this.#note(sid, row);
-    this.#catalog.put(sid, row);
+    this.#catalog.put(sid, row, true);
   }
 
   // An entry sealed for this node's key: `record` is the ciphertext the

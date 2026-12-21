@@ -510,6 +510,16 @@ class OpLog {
     return formatEventId(this.#epoch, this.#next - 1);
   }
 
+  /**
+   * The id of the newest entry up to which every entry is reflected in the records (`applied`): what the catalog is
+   * saved as of, so a record held, or in the deferred window, is read again at the next open rather than taken from a
+   * row the catalog saved before it landed. `lastEventId` without `sealApplied`.
+   */
+  get appliedEventId() {
+    const unapplied = this.#unappliedFrom;
+    return formatEventId(this.#epoch, unapplied === Infinity ? this.#next - 1 : unapplied - 1);
+  }
+
   formatId(seq) {
     return formatEventId(this.#epoch, seq);
   }

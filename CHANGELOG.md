@@ -2751,6 +2751,20 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A catalog row is counted once, and nothing is kept where nobody saves (code review №12, cluster 5).** The
+  catalog kept every sid put since its last save for a rows store to write, and nothing let them go where no rows
+  store was there to: a text catalog (`catalog.json`, the files engine and any fsi), and every catalog of several
+  writers and of a follower, which is never saved at all — 101 bytes a record put and taken away, for good (400 000
+  of them, 40 MB of nothing). A text store keeps nothing of what changed now (it writes every row), and a catalog
+  nobody saves counts and keeps nothing: `stats().catalog.dirty` is 0 under several writers and on a follower. Under
+  the deferred window — the default — a record's row was counted at its hold and again as its landing gave it its
+  `_id`: a catalog saved one and a half times as often, and a rows store (SQLite, MongoDB, IndexedDB, memory) wrote
+  1.65 rows an insert, once without the `_id`. A held row is counted at its landing alone (`put(sid, view, true)`),
+  and a rows store writes each row once. The catalog is saved as of the newest position every entry up to which is
+  applied (`log.appliedEventId`), so what it holds of a record not landed yet is read again at the next open.
+  QUERY-2.
+  Budgets raised by measure: the main entry 107.4 (107.377 KB, 147 B of it), `/all` 256.45 (256.442 KB, 141 B),
+  `/query` 19.35 (19.305 KB, 106 B), `/versions` 47.3 (47.265 KB, 23 B).
 - **An `insertMany` of documents that name no sid reads them in one read; one bound, one list (code review №12,
   cluster 4).** Each document an `insertMany()` or a `bulkWrite()` inserted without a `sid` was a point read of its
   own — the sid minted at its insert, read to see it absent: 500 of 2 012 statements of one call. The sids of a page's

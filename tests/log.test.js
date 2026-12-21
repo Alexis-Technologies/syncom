@@ -463,6 +463,29 @@ describe('OpLog', () => {
     }
   });
 
+  it('should say the newest position up to which every entry is applied: what a catalog is saved as of', async () => {
+    const dir = await createTemp();
+    try {
+      const log = await openLog(dir, { rollAfter: 100, sealApplied: true });
+      const at = (seq) => log.formatId(seq);
+      await log.append([op('A', 1)]);
+      await log.append([op('A', 2), op('A', 3)]);
+      assert.strictEqual(log.appliedEventId, at(0), 'nothing applied: before the first');
+      log.applied(1);
+      assert.strictEqual(log.appliedEventId, at(1));
+      // A later group applied before the one ahead of it moves nothing: the one ahead holds the line.
+      await log.append([op('A', 4)]);
+      log.applied(4);
+      assert.strictEqual(log.appliedEventId, at(1));
+      log.applied(2, 3);
+      assert.strictEqual(log.appliedEventId, at(4));
+      assert.strictEqual(log.appliedEventId, log.lastEventId, 'all applied: the newest');
+      await log.close();
+    } finally {
+      await cleanupTemp(dir);
+    }
+  });
+
   it('should never seal past the oldest batch not yet applied on a roll under sealApplied, and seal the rest on close', async () => {
     const dir = await createTemp();
     try {
