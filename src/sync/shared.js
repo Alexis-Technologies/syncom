@@ -344,6 +344,14 @@ class SharedHub {
     return this.#inbox;
   }
 
+  /**
+   * Whether a push this hub cannot land goes to a writer through the inbox: never under several writers, where no
+   * instance reads it (each lands its own) — a follower of them refuses a push, as a hub without an inbox does.
+   */
+  get forwards() {
+    return this.#inbox !== false && !this.#isMany;
+  }
+
   /** What a hub over this log answers at hello as its epoch: the same on every hub, so a client keeps its cursor. */
   get epoch() {
     return `shared:${this.#topic}`;
@@ -1177,7 +1185,7 @@ class SharedHub {
    * waits — its next hello to the host that waits for them.
    */
   landed(digest) {
-    if (!this.#storage.readOnly || this.#inbox === false) return;
+    if (!this.#storage.readOnly || !this.forwards) return;
     void this.#tellLanded(digest);
   }
 

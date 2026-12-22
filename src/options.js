@@ -230,17 +230,17 @@ const normalizeStorageOptions = (options) => {
   if (isMany && options.defer !== undefined && options.defer !== 0) {
     throw new ArgumentError("createDatabase({ defer }): writers: 'many' lands every write at once (defer: 0)");
   }
-  if (isMany && options.readOnly === true) {
-    throw new ArgumentError("createDatabase({ readOnly }): a follower reads; writers: 'many' writes");
-  }
+  // A follower of several writers (`readOnly` beside `writers: 'many'`, or over a database marked so) holds no slot:
+  // it takes nothing a lock would hold, and what only a writer of several refuses is no refusal of its.
+  const isWriting = isMany && options.readOnly !== true;
   // A slot is held by a lock whatever is asked, and a second instance of the process over the path is another
   // slot's, never a duplicate to close: what several writers would not act on is refused.
-  if (isMany && options.lock === false) {
+  if (isWriting && options.lock === false) {
     throw new ArgumentError(
       "createDatabase({ lock }): writers: 'many' holds its slot by a lock — lock: false has none",
     );
   }
-  if (isMany && options.closeDuplicates === true) {
+  if (isWriting && options.closeDuplicates === true) {
     throw new ArgumentError("createDatabase({ closeDuplicates }): writers: 'many' opens beside its other instances");
   }
   const { integrity = 'verify' } = options;

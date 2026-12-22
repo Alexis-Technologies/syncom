@@ -396,7 +396,9 @@ const ENTRIES = [
   // 110.7 with several writers under load: a hot record holds up nothing else, SQLite lets the timers run, two
   // builds share their rows (code review №12, cluster 11) (110.679 KB measured, 851 B of it). 110.7, raised by
   // measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 110.7 },
+  // 111.1 with a follower of a database several instances write (code review №12, cluster 12) (111.074 KB measured,
+  // 405 B of it). 111.1, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 111.1 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -1241,7 +1243,9 @@ const ENTRIES = [
   // 260.3 with several writers under load: a hot record holds up nothing else, SQLite lets the timers run, two
   // builds share their rows (code review №12, cluster 11) (260.299 KB measured, 893 B of it). 260.3, raised by
   // measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 260.3 },
+  // 260.7 with a follower of a database several instances write (code review №12, cluster 12) (260.696 KB measured,
+  // 407 B of it). 260.7, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 260.7 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).

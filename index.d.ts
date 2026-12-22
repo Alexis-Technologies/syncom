@@ -2149,7 +2149,8 @@ export interface StorageStats {
   name: string;
   closed: boolean;
   /** Who writes: one instance, or several — this one through its slot, as its node (`origin`). */
-  writers: { mode: 'one' } | { mode: 'many'; slot: string; origin: string };
+  /** One writer, or several — this instance's slot and its node; a follower of several holds none (`null`). */
+  writers: { mode: 'one' } | { mode: 'many'; slot: string | null; origin: string | null };
   /** Opened with `readOnly: true`, or a writer whose lease was lost. */
   readOnly: boolean;
   /**

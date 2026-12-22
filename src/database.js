@@ -277,6 +277,10 @@ class Database extends Emitter {
   // Several writers (`writers: 'many'`): this instance's slot — its name, and the handle of the engine its lock is
   // held through (the database's own, apart from the slot's) — and how many times a write is tried again.
   #isMany = false;
+  // A follower of several writers (`readOnly` beside `writers: 'many'`, or over a database marked several instances'):
+  // no slot, no place in the pool, nothing written — the rows read from the engine, the records others land heard
+  // through its change stream and read without their chain block (a slot's chain is indexed under the slot).
+  #isManyFollower = false;
   // Several writers: the origins of the database's slots, and the origins known to be no slot's (`#learnOrigins`).
   #siblings = null;
   #strangers = null;
@@ -477,7 +481,8 @@ class Database extends Emitter {
     this.#logFields = { db: settings.name };
     this.#lockOptions = settings.lock;
     this.#isReadOnly = settings.readOnly;
-    this.#isMany = settings.writers.mode === 'many';
+    this.#isMany = settings.writers.mode === 'many' && !settings.readOnly;
+    this.#isManyFollower = settings.writers.mode === 'many' && settings.readOnly;
     this.#retries = this.#isMany ? settings.writers.retries : 0;
     this.#cacheMax = settings.cacheMax;
     this.#verify = settings.verify;
@@ -881,20 +886,28 @@ class Database extends Emitter {
     // MongoDB) serves one. The files engine's journal and SQLite's connection
     // are one instance's: a second reader there would load a group the
     // writer is still writing.
-    if (this.#isReadOnly && this.#engine.capabilities.shared !== true) {
-      throw new ArgumentError(
-        `createDatabase({ readOnly }): the ${this.#engine.name} engine is not shared — one instance per database`,
-      );
-    }
+    // A follower of several writers opens over an engine they share (`concurrent`): SQLite's file too.
+    const { shared, concurrent } = this.#engine.capabilities;
+    if (this.#isReadOnly && shared !== true && concurrent !== true) throw this.#notShared();
     if (this.#isMany) return this.#initMany();
     await this.#checkDuplicate();
     // The engine's database: every store the open reads and writes through.
     const opened = await this.#engine.open(this.#path, { logger: this.#logger, durable: this.#settings.durable });
     const db = checkEngineDb(opened, 'createDatabase({ engine })');
+    // A follower of a database several instances write, by its mark: what it opens over is the slots' — the root's
+    // log and catalog are none of theirs (decision 14 of review №12: it fell as a write refused).
+    if (this.#isReadOnly && !this.#isManyFollower && concurrent === true) {
+      this.#isManyFollower = await isMarkedMany(db);
+    }
+    if (this.#isReadOnly && !this.#isManyFollower && shared !== true) {
+      await db.close().catch(NOOP);
+      throw this.#notShared();
+    }
     this.#rawBlobs = db.blobs;
     // A follower reads through the engine and writes nothing — not even the
     // log's index — so it holds no lock: the writer does.
-    this.#db = this.#isReadOnly ? readOnlyDb(db, (what) => this.#refused(what)) : db;
+    const refused = (what) => this.#refused(what);
+    this.#db = this.#isReadOnly ? readOnlyDb(db, refused, { keepKeys: this.#isManyFollower }) : db;
     // One instance per directory, first: a second one would mint the seqs
     // this one is about to. `lock: false` is for a caller that coordinates.
     const lock = this.#isReadOnly ? null : this.#lockOptions;
@@ -1211,7 +1224,9 @@ class Database extends Emitter {
       path: this.#path,
       logger: this.#logger,
       options: this.#options,
-      settings: this.#settings,
+      // A follower of several writers keeps no chain: each slot's is indexed under the slot, and it checks no record
+      // against a block (validate() is ALX_ERR_NO_CHAIN there) — a chain of its own was a genesis block refused.
+      settings: this.#isManyFollower ? { ...this.#settings, chained: false } : this.#settings,
       storage: this,
       // The slot this instance writes through, with several writers (a span's `syncom.slot`); null with one.
       slot: this.#slot,
@@ -1562,7 +1577,7 @@ class Database extends Emitter {
   // a catalog store that lists them): every set that moves a record carries its row, and an instance opens from
   // the rows. Elsewhere each instance builds its catalog from the records.
   #isCarryingRows() {
-    if (!this.#isMany || this.#isReadOnly) return false;
+    if (!this.#readsShared) return false;
     return this.#engine.capabilities.catalogRows === true && typeof this.#db.catalog?.rows === 'function';
   }
 
@@ -1590,7 +1605,7 @@ class Database extends Emitter {
     } finally {
       this.#catalog.endShared();
     }
-    if (indexes !== SHARED_ROWS) {
+    if (indexes !== SHARED_ROWS && !this.#isReadOnly) {
       await store.save(SHARED_ROWS, '', { all: () => [], changed: new Map(), whole: false });
     }
     const folded = new Set(this.#entries.foldedSids());
@@ -1643,7 +1658,7 @@ class Database extends Emitter {
   // The rows derived at the open, laid once this instance leads the maintenance — at once with one writer; the live
   // thing let go of once they are.
   #saveDerivedRows() {
-    if (this.#unsavedRows === null) return;
+    if (this.#unsavedRows === null || this.#isReadOnly) return;
     const maintenance = this.#maintenance;
     let stop = null;
     stop = maintenance.live(() => {
@@ -1688,7 +1703,7 @@ class Database extends Emitter {
     }
     // Several writers: every instance's catalog is its own reading of the shared records, built at its open — a row
     // saved by one instance may be stale for another, so none is saved and none read.
-    const saved = this.#isMany ? null : await this.#catalog.load();
+    const saved = this.#readsShared ? null : await this.#catalog.load();
     const tail = saved === null ? null : this.#log.since(saved.stamp);
     if (tail === null) {
       const reason = saved === null ? 'no catalog' : 'stamp not resumable';
@@ -1704,7 +1719,7 @@ class Database extends Emitter {
           const found = await this.#db.records.getMany(sids);
           // Several writers build this at EVERY open: the rows alone, a record checked against its chain block
           // when it is read, not here — a block a record there, a kv read and two hashes each, was most of an open.
-          const how = this.#isMany ? BARE : undefined;
+          const how = this.#readsShared ? BARE : undefined;
           for (let i = 0; i < sids.length; i++) {
             await this.#entries.index(sids[i], found.get(sids[i]) ?? null, how);
             count++;
@@ -2000,7 +2015,7 @@ class Database extends Emitter {
       } catch (error) {
         cause = error;
       }
-      const how = { isUnchecked: this.#isMany, isQuiet: true };
+      const how = { isUnchecked: this.#readsShared, isQuiet: true };
       for (let i = 0; i < sids.length; i++) {
         if (this.#isClosed) return unread;
         if (this.#entries.landedSince(sids[i], mark)) continue;
@@ -2172,7 +2187,7 @@ class Database extends Emitter {
   async #catchUp() {
     const page = 500;
     const seen = new Set();
-    const how = { isBare: this.#isMany, isQuiet: true };
+    const how = { isBare: this.#readsShared, isQuiet: true };
     let after = null;
     let unread = 0;
     let records = 0;
@@ -2305,7 +2320,8 @@ class Database extends Emitter {
     return this.#api('migrate')(this.#core, options);
   }
 
-  // Which node this directory is (src/identity.js: the signing key, node.json, or getSid).
+  // Which node this directory is (src/identity.js: the signing key, node.json, or getSid) — a follower's read, never
+  // written (one of several writers' may find none in the root: an id of its own for the while).
   async #loadIdentity() {
     this.#nodeId = await loadIdentity({
       store: kvNamespace(this.#db.kv, ''),
@@ -2313,7 +2329,29 @@ class Database extends Emitter {
       kinds: this.kinds,
       getSid: this.#getSid,
       logger: this.#logger,
+      readOnly: this.#isReadOnly,
     });
+  }
+
+  // Whether the records are several instances' — a writer of several, or a follower of them: read without their
+  // chain block, the catalog derived from them (or the rows they carry), never one writer's saved one.
+  get #readsShared() {
+    return this.#isMany || this.#isManyFollower;
+  }
+
+  // `stats().writers`: one instance writes, or several — this one through its slot, as its node; a follower of
+  // several holds none (decision 17 of review №12).
+  #writersStats() {
+    if (this.#isMany) return { mode: 'many', slot: this.#slot, origin: this.#nodeId };
+    if (this.#isManyFollower) return { mode: 'many', slot: null, origin: null };
+    return { mode: 'one' };
+  }
+
+  // A follower over an engine whose databases one instance opens.
+  #notShared() {
+    return new ArgumentError(
+      `createDatabase({ readOnly }): the ${this.#engine.name} engine is not shared — one instance per database`,
+    );
   }
 
   // A sealed record's data, through the encryption plugin's key — or none.
@@ -2957,7 +2995,7 @@ class Database extends Emitter {
       name: this.#name,
       closed: this.#isClosed,
       // Who writes: one instance (the lock, the engine's lease), or several — this one through its slot, as its node.
-      writers: this.#isMany ? { mode: 'many', slot: this.#slot, origin: this.#nodeId } : { mode: 'one' },
+      writers: this.#writersStats(),
       plugins: this.plugins,
       queue: this.#queued,
       cache: { size: this.#entries.size, max: this.#cacheMax, pinned },
@@ -3703,9 +3741,10 @@ class Database extends Emitter {
     // sid is always a string, so that is the discriminator.
     const isChainValidation = typeof sidOrOptions !== 'string' && !data && !blockHash;
     if (this.#chain === null) {
-      const why = this.#plugins.names.includes('chain')
-        ? 'createDatabase({ chain: false })'
-        : "the chain plugin is not registered (createDatabase({ plugins: [chain] }) from '@alexify/syncom/chain')";
+      let why =
+        "the chain plugin is not registered (createDatabase({ plugins: [chain] }) from '@alexify/syncom/chain')";
+      if (this.#isManyFollower) why = 'a follower of several writers (each slot keeps its own chain)';
+      else if (this.#plugins.names.includes('chain')) why = 'createDatabase({ chain: false })';
       throw new DataError(`${why}: this storage keeps no chain to validate against`, { code: 'ALX_ERR_NO_CHAIN' });
     }
     if (isChainValidation) {

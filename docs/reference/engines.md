@@ -632,8 +632,8 @@ from the path's last), and its `db.changes` reads the rows past its cursor where
 is none, up to ten polls — or at once after a set of another handle of this engine; another
 token's rows are heard as one `{ p, records }`. A row missing past the cursor — trimmed: a handle keeps a minute of
 rows, the path's last always — ends the subscription with `ALX_ERR_FOLLOW_LOST` (`reason: 'trimmed'`), and the
-instance reads every record again. A handle without a slot notes nothing and has no `changes`: one writer pays no
-row. `engine.close()` ends every subscription.
+instance reads every record again. A handle without a slot notes nothing — one writer pays no row — and hears
+every slot's rows (a follower of several writers: no token of its own to leave out). `engine.close()` ends every subscription.
 
 ### MongoDB engine
 

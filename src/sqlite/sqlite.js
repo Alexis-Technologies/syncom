@@ -1045,8 +1045,9 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
       return { usage, quota };
     };
 
-    // What the others' slots land — `{ p, records }` a poll, this handle's own sets left out by its token — where
-    // this handle is a slot's; `{ error }` once where the reader fell behind a trim or a poll failed.
+    // What the slots land — `{ p, records }` a poll, this handle's own sets left out by its token (a handle of no slot,
+    // a follower's, writes none and hears every slot's); `{ error }` once where the reader fell behind a trim or a
+    // poll failed.
     const changes = {
       subscribe(listener) {
         const subscription = hub.follow(path, writer, listener);
@@ -1071,13 +1072,13 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
       blobs,
       write,
       estimate,
+      changes,
       // The handle's subscriptions end with it.
       close: async () => {
         for (const subscription of following) hub.stop(subscription);
         following.clear();
       },
     };
-    if (writer !== null) engineDb.changes = changes;
     return Object.freeze(engineDb);
   };
 

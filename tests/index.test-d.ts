@@ -1355,12 +1355,14 @@ storage.document<Post>('id').then((record) => {
   expectType<Promise<void>>(many.update('a', { n: 1 }, { retries: 1 }));
   expectType<Promise<void>>(many.inc('a', 'hits', 1, { retries: 2, retryFor: 100 }));
   expectType<Promise<number>>(many.transact(() => 1, { retries: 1 }));
-  // Which slot of the database this instance holds, and the node its ops are stamped as; none of either with one writer.
+  // Which slot of the database this instance holds, and the node its ops are stamped as; none of either with one writer,
+  // null for a follower of several writers.
   const written = many.stats().writers;
   if (written.mode === 'many') {
-    expectType<string>(written.slot);
-    expectType<string>(written.origin);
+    expectType<string | null>(written.slot);
+    expectType<string | null>(written.origin);
   }
+  expectType<Promise<syncom.Database>>(syncom.createDatabase({ writers: 'many', readOnly: true }));
   expectType<boolean>(many.maintenance.isLeader());
   expectType<() => void>(many.maintenance.live((db) => expectType<syncom.Database>(db)));
   // The unique keys' reservations: a write set's member, a store where the engine keeps them.

@@ -24,6 +24,7 @@ const { attachments } = require('../../src/attachments/attachments.js');
 const { waitUntil } = require('../utils/mesh.js');
 const { turn } = require('../utils/clock.js');
 const { MemoryLink } = require('../utils/memory-link.js');
+const { packOps } = require('../../src/sync/wire.js');
 const { createMemorySharedLog } = require('../utils/shared-log.js');
 const { SOURCE } = require('../../src/symbols.js');
 const { copyEngine } = require('../../src/engines/copy.js');
@@ -55,6 +56,51 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     };
     return { engine, path, open };
   };
+
+  it('should follow a database several instances write without a slot: the rows read, the writes heard, nothing written', async (t) => {
+    const { engine, path, open } = cluster(t, { defer: 0, lock: { poll: 20 } });
+    const a = await open({ writers: { mode: 'many', slots: 1 } });
+    const first = await a.insert({ by: 'a', n: 1 });
+    const raw = await engine.open(path);
+    const before = (await raw.kv.list('')).toSorted();
+    // A follower by the mark alone (no `writers` given) and one that says it: neither takes the pool's one slot.
+    const follower = await open({ readOnly: true, writers: undefined });
+    const named = await open({ readOnly: true });
+    for (const db of [follower, named]) {
+      assert.deepStrictEqual(db.stats().writers, { mode: 'many', slot: null, origin: null });
+      assert.strictEqual(db.stats().readOnly, true);
+      assert.deepStrictEqual(await db.get(first), { by: 'a', n: 1 });
+    }
+    // What another instance writes from here on is heard and read.
+    const second = await a.insert({ by: 'a', n: 2 });
+    await a.update(first, { n: 3 });
+    await waitUntil(async () => (await follower.get(second)) !== null && (await follower.get(first))?.n === 3);
+    assert.strictEqual((await named.list()).length, 2);
+    // It writes nothing: no slot, no node, no name, no mark of its own — and a write is refused.
+    await assert.rejects(follower.insert({ by: 'follower' }), { code: 'ALX_ERR_READ_ONLY' });
+    assert.deepStrictEqual((await raw.kv.list('')).toSorted(), before);
+    await raw.close();
+    // The pool is the writers': the one slot is still the writer's, and nobody waits for it.
+    await assert.rejects(open({ writers: { mode: 'many', slots: 1 } }), { code: 'ALX_ERR_LOCKED' });
+  });
+
+  it('should refuse a push on a hub that follows several writers: no instance of them reads the inbox', async (t) => {
+    const log = createMemorySharedLog();
+    const { open } = cluster(t, { defer: 0, lock: { poll: 20 }, sync: { sharedLog: log } });
+    const writer = await open();
+    writer.on('error', () => {});
+    const follower = await open({ readOnly: true });
+    follower.on('error', () => {});
+    const link = new MemoryLink(follower.sync.unit({ access: 'public' }));
+    await link.call('syncom/hello', { node: 'probe', version: 1 });
+    await assert.rejects(
+      () =>
+        link.call('syncom/push', {
+          ops: packOps([{ origin: 'probe', seq: 1, ts: Date.now(), type: 'write', sid: 'x', data: {} }]),
+        }),
+      (error) => error.code === 503 && error.reason === 'READ_ONLY',
+    );
+  });
 
   it('should take the rows of what two builds both define and of what one does not, and lay a row only where it leads', async (t) => {
     // The records each open reads to make a row: the sids asked of `records.getMany`.
@@ -1394,7 +1440,6 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     await tagged.close();
     await assert.rejects(open({ defer: 16 }), { name: 'ArgumentError', message: /defer: 0/ });
     await assert.rejects(open({ unique: 'catalog' }), { name: 'ArgumentError' });
-    await assert.rejects(open({ readOnly: true }), { name: 'ArgumentError' });
     // What several writers would not act on is refused, not ignored: no lock (a slot is held by one), a duplicate
     // to close (another instance of the process is another slot's), a slot's options with one writer.
     await assert.rejects(open({ lock: false }), { name: 'ArgumentError', message: /lock: false/ });

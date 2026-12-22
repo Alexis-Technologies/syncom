@@ -19,6 +19,11 @@ const NOTHING = async () => {};
 const LOCKS_NAMESPACE = 'locks';
 const WAITS_NAMESPACE = 'waits';
 const isMediums = (ns) => ns === LOCKS_NAMESPACE || ns === WAITS_NAMESPACE;
+// A follower of SEVERAL writers keeps the key pairs it makes — the database's root holds none: a node of theirs is a
+// slot's (`~<slot>/keys`) — here, in memory, written nowhere (a pair the plugins made fell as a write refused, and it
+// did not open). Never a follower of one writer: the writer's pair is the one it reads, and one not there yet is a
+// write refused, which /shared waits out (one made here met the writer's node.json as ALX_ERR_IDENTITY_MISMATCH).
+const KEYS_NAMESPACE = 'keys';
 
 // A log group refused: told through `onFail`, as a medium that cannot write tells it.
 const appendFailed = (options, error) => {
@@ -26,7 +31,33 @@ const appendFailed = (options, error) => {
   return Promise.resolve(false);
 };
 
-const gatedDb = (db, refuse, check) => {
+// The `keys` namespace of a follower's kv over the medium's: what it made kept in `kept`, read before the medium's.
+const keepKeys = (kv, medium) => {
+  const kept = new Map();
+  const isKept = (ns, key) => ns === KEYS_NAMESPACE && kept.has(key);
+  const { put, remove } = kv;
+  kv.get = (ns, key) => (isKept(ns, key) ? Promise.resolve(kept.get(key)) : medium.get(ns, key));
+  kv.has = (ns, key) => (isKept(ns, key) ? Promise.resolve(true) : medium.has(ns, key));
+  kv.list = async (ns, options) => {
+    const keys = await medium.list(ns, options);
+    if (ns !== KEYS_NAMESPACE || kept.size === 0) return keys;
+    const all = new Set(keys);
+    for (const key of kept.keys()) all.add(key);
+    return [...all].toSorted();
+  };
+  kv.put = (ns, key, value, options) => {
+    if (ns !== KEYS_NAMESPACE) return put(ns, key, value, options);
+    kept.set(key, `${value}`);
+    return Promise.resolve();
+  };
+  kv.remove = (ns, key) => {
+    if (ns !== KEYS_NAMESPACE) return remove(ns, key);
+    kept.delete(key);
+    return Promise.resolve();
+  };
+};
+
+const gatedDb = (db, refuse, check, isKeeping = false) => {
   const isReadOnly = refuse !== null;
   // A write of `target`: refused (read-only), or asked of the lease first.
   const write = (target, name, what) => {
@@ -64,6 +95,7 @@ const gatedDb = (db, refuse, check) => {
     remove: kvWrite('remove'),
   };
   if (typeof db.kv.create === 'function') kv.create = kvWrite('create');
+  if (isReadOnly && isKeeping) keepKeys(kv, db.kv);
   const log = {
     // Told it is a follower's load: a medium that tidies as it loads (the files journal) leaves the writer's files alone.
     load: isReadOnly ? () => db.log.load({ readOnly: true }) : (options) => db.log.load(options),
@@ -182,7 +214,8 @@ const gatedBlobs = (store, write, isReadOnly) => {
 };
 
 /** An engine's database that refuses every write, `refuse(what)` the error. */
-const readOnlyDb = (db, refuse) => gatedDb(db, refuse, null);
+// `keepKeys`: a follower of several writers', whose key pairs are made in memory.
+const readOnlyDb = (db, refuse, { keepKeys: isKeeping = false } = {}) => gatedDb(db, refuse, null, isKeeping);
 
 /** An engine's database whose every write asks `check(what)` first: nothing, a promise to wait for, or a throw. */
 const leasedDb = (db, check) => gatedDb(db, null, check);

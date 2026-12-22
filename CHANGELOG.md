@@ -294,6 +294,16 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **A follower of a database several instances write (code review №12, cluster 12; the owner's decisions 14 and
+  17).** `createDatabase({ readOnly: true })` over a database marked several instances' — or beside `writers: 'many'` —
+  follows them: no slot and no place in their pool, over any engine they share (SQLite's file too), the catalog's rows
+  read (or every record), what each slot lands heard through the engine's change stream and read without its chain
+  block, and nothing written — no node, no name, no keys (a pair a plugin needs is made in memory), no chain
+  (`validate()` is `ALX_ERR_NO_CHAIN`). It fell as `ALX_ERR_READ_ONLY … kv.put refused` at its open, and `readOnly`
+  beside `writers: 'many'` was a `TypeError`. `stats().writers` is `{ mode: 'many', slot: null, origin: null }`; as a
+  host it refuses a push (`READ_ONLY`): no instance of several reads the inbox. Every SQLite handle has `changes` (one
+  of no slot hears every slot's rows), and the key pairs of a follower of several writers live in the read-only wrapper's memory (a follower of one writer reads the writer's). MANY-28.
+  Budgets raised by measure: the main entry 111.1 (111.074 KB, 405 B of it), `/all` 260.7 (260.696 KB, 407 B).
 - **A database narrows what a caller may hand the driver syntax.** `/mql` is an API for the application's own
   code: a `$regex` runs as it is given and a stage holds 100 000 rows. An application that lets a request's caller
   build a filter can now say so: `createDatabase({ mql: { regex: false, limits: { stageRows, pattern, batch } } })`.

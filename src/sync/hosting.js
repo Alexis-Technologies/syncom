@@ -300,7 +300,7 @@ const push = (host) => async (context, args) => {
   // writer to land (held to the vector as the log moved it), else the client
   // is told to push elsewhere.
   if (storage.readOnly) {
-    if (host.shared === null || host.shared.inbox === false) {
+    if (host.shared === null || !host.shared.forwards) {
       const message = 'This hub is read-only and forwards nothing: push to another';
       throw refuseCall(host, 'push', message, 503, 'READ_ONLY', node);
     }

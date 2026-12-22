@@ -51,9 +51,11 @@ const corruptFile = (file, cause) =>
 /**
  * The node id of the storage at `path`: `keyId` the signing plugin's key
  * (null without it), `kinds` the kind plugins it runs, `getSid()` what mints
- * a fresh id. Writes node.json when it changed.
+ * a fresh id. Writes node.json when it changed — never where `readOnly` (a
+ * follower: of several writers, whose root may name no node, an id of its own
+ * minted for the while, written nowhere).
  */
-const loadIdentity = async ({ store, keyId, kinds, getSid, logger }) => {
+const loadIdentity = async ({ store, keyId, kinds, getSid, logger, readOnly = false }) => {
   await moved(store);
   let nodeId = null;
   const text = await store.get(NODE_FILE);
@@ -102,7 +104,7 @@ const loadIdentity = async ({ store, keyId, kinds, getSid, logger }) => {
     }
     nodeId = minted;
   }
-  await store.put(NODE_FILE, JSON.stringify({ id: nodeId, plugins: kinds }), { atomic: true });
+  if (!readOnly) await store.put(NODE_FILE, JSON.stringify({ id: nodeId, plugins: kinds }), { atomic: true });
   return nodeId;
 };
 

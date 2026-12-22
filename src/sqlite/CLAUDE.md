@@ -114,7 +114,8 @@ synchronous = FULL` for the connection; a connection the engine opened gets `jou
   (`randomText`) and notes every set that writes or removes a record as a row of `changes` in the set's transaction:
   `n` one up from the path's last (`MAX(n) + 1` under the write lock, so a path's rows are consecutive — never
   AUTOINCREMENT, whose numbers count across paths), the token, the sids, `Date.now()`. A handle without a slot (one
-  writer, the core's lock handle) notes nothing and has no `changes`, so one writer pays no row. `db.changes.subscribe`
+  writer, the core's lock handle, a follower) notes nothing, so one writer pays no row, and its `changes` hears every
+  slot's rows (no token of its own to leave out: a follower of several writers subscribes there). `db.changes.subscribe`
   takes its cursor as the path's last `n` in a step of the lane queued at once (ahead of anything the subscriber reads
   after it); ONE timer an engine (unref'd, while anything listens — and RESTING, `restingTimer`: `poll` ms apart, 50, while there is news, twice as far after every poll that found none, up to `IDLE_POLLS` polls) reads `PRAGMA data_version` — it
   moves where ANOTHER connection committed — and a set of this connection's own kicks a poll at once where another handle of the engine listens (`kick(writer)`: the

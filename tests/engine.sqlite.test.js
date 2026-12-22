@@ -686,9 +686,15 @@ describe('SQLite engine: several writers, each through a slot', () => {
     for (const slot of ['', 'a/b', '.hidden', 7, {}]) {
       await assert.rejects(() => engine.open('/p', { slot }), { name: 'ArgumentError', message: /slot/ }, `${slot}`);
     }
-    // A handle without a slot notes nothing and hears nothing: no `changes`.
-    assert.strictEqual((await engine.open('/p')).changes, undefined);
-    assert.strictEqual(typeof (await engine.open('/p', { slot: 'a' })).changes.subscribe, 'function');
+    // A handle without a slot notes nothing and hears every slot's sets: a follower of several writers subscribes there.
+    const slot = await engine.open('/p', { slot: 'a' });
+    const plain = await engine.open('/p');
+    const heard = [];
+    const stop = plain.changes.subscribe((message) => heard.push(message));
+    await slot.write({ records: [{ sid: 'r1', stored: { data: {}, meta: {}, timestamp: 1 } }] });
+    await waitUntil(() => heard.length > 0, { timeout: 3000 });
+    assert.deepStrictEqual(heard[0].records, ['r1']);
+    stop();
     await engine.close();
   });
 

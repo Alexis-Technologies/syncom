@@ -103,6 +103,17 @@ One instance holds the maintenance at a time. When it closes, another takes over
 when it crashes, within its lease. For work of your own that one instance at a time should do, use a
 [named lock](./locks).
 
+## Read from a process that does not write
+
+A process that only reads — a reporting job, a read replica behind a load balancer — opens the database with
+`readOnly: true`. It sees the database is several instances' and follows them: it takes no slot, so it costs the pool
+nothing, reads what they wrote, and hears what they land as an instance does.
+
+<<< @/examples/several-writers.mjs#reader
+
+It writes nothing at all, not even a name or a node of its own, and a write rejects with `ALX_ERR_READ_ONLY`. As a
+host it serves reads and refuses a push (`READ_ONLY`): with several writers nobody would land what it forwarded.
+
 ## See how it is going
 
 <<< @/examples/several-writers.mjs#follow

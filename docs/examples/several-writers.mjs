@@ -70,6 +70,18 @@ console.log(worker.stats().follow.waiting); // 0: nothing the others wrote is le
 // #endregion follow
 assert.deepEqual(log, ['0']);
 
+// #region reader
+// A process that only reads: no slot of the pool, nothing written.
+const reader = await createDatabase({ engine, path: 'board', readOnly: true });
+console.log(reader.stats().writers); // { mode: 'many', slot: null, origin: null }
+// #endregion reader
+await until(async () => (await reader.get(card))?.votes === 2);
+assert.equal((await reader.get(card)).votes, 2);
+await worker.update(card, { title: 'Shipped' });
+await until(async () => (await reader.get(card))?.title === 'Shipped');
+assert.equal((await reader.get(card)).title, 'Shipped');
+await reader.close();
+
 await cautious.close();
 await worker.close();
 await api.close();
