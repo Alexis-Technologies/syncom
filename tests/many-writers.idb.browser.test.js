@@ -1,7 +1,7 @@
 'use strict';
 
 // Several writers over IndexedDB in the browser halves: a slot and the maintenance lock are Web Locks
-// (`syncom:lock:` and `[path, '@slot.<n>']` as JSON — held by the tab, let go of with it, never lost), the grants
+// (`syncom:lock:` and `[path, '@slot.<n>']` as JSON — held by the tab, let go of with it, never lapsing), the grants
 // counted in the `locks` kv namespace, and the many-writers suite over the engine with fake-indexeddb.
 
 const { describe, it, before, after } = require('node:test');

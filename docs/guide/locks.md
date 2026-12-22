@@ -49,9 +49,10 @@ instances count as "over the same database" depends on where the lock is kept:
 
 The lease's length and how often a waiter looks again are the database's own `lock.staleAfter` (30 seconds) and
 `lock.poll` (100 ms), the [lock option](../reference/api#createdatabase-options) of `createDatabase()`. Over the
-filesystem and SQLite a database has one writer at a time, so there a named lock mostly orders the work of that
-one instance; the engines several instances open at once ([memory](./storage-memory),
-[IndexedDB](./storage-indexeddb), [MongoDB](./storage-mongodb)) are where it coordinates them. An engine whose
+filesystem a database has one instance at a time, so there a named lock orders the work of that instance alone;
+it coordinates instances where several open one database — a writer and its followers over
+[memory](./storage-memory), [IndexedDB](./storage-indexeddb) and [MongoDB](./storage-mongodb), and
+[several writers](./several-writers) over [SQLite](./storage-sqlite), IndexedDB and MongoDB. An engine whose
 store cannot create a key exclusively cannot hold one, and `request()` rejects with `ALX_ERR_LOCK_UNSUPPORTED`.
 
 ## Guard what the lock protects with its token
@@ -82,7 +83,7 @@ servers that share a database run a time service anyway.
 Within one instance, the requests of a name queue: the second runs once the first has let go, in the order they
 were made, as Web Locks queue in a tab. `db.locks.query()` says what this instance holds, in the order the locks
 were granted, and what it waits for, in the order it asked. A held lock says when it was granted (`since`) and
-when its lease lapses unless it is renewed (`expiresAt`, `null` in a browser, where a lock is never lost); a waiting
+when its lease lapses unless it is renewed (`expiresAt`, `null` in a browser, where a lock has no lease to lapse); a waiting
 request says when it was made. It knows nothing of the other instances. `db.stats().locks` is the two counts alone,
 `{ held, pending }`: what `stats()` says is often logged, and a lock's name may carry an identifier. With
 [telemetry](./telemetry), a lock held is a span, `syncom.lock`, from its grant to its release, and what `fn` writes
@@ -124,7 +125,8 @@ the wait; once the lock is held, it is held until `fn` settles.
 `reason: 'taken'` when another instance holds the name now, or `'late'` when the lease could not be renewed in
 time because the medium failed. Check the signal between steps of long work, or hand it to what you call (`fetch()` takes
 one). Whatever `fn` returns after that, `request()` rejects with the loss: what `fn` did after it, it did without
-the lock. A Web Lock is never lost.
+the lock. A Web Lock has no lease to lapse; it is lost only when code in another tab or worker of the origin takes
+its name with `steal: true`, and then the signal aborts with `reason: 'taken'`.
 
 A lock is called lost before another instance may take the name, on purpose. Its holder renews the lease every
 third of it; once two thirds have gone by without a renewal that got through — the medium is down, or the process

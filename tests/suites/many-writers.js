@@ -35,7 +35,8 @@ let n = 0;
 const runManyWriterTests = (medium, { lapse = null } = {}) => {
   // The slot's lease lapsed on the medium, as its holder away past it would leave it — a process stopped, a loop
   // blocked — and before its next renewal: the engine's own lease by `lapse`, a kv lease by its holder's beat, two
-  // minutes old. False where the medium has neither (Web Locks: a lock there is never lost).
+  // minutes old. False where the medium has neither (Web Locks: a lock there never lapses, it is lost to another
+  // context's `steal` alone — tests/suites/locks.js and tests/lock.browser.test.js hold that).
   const lapsed = async (engine, path, slot) => {
     if (lapse !== null) return lapse(engine, path, slot);
     const raw = await engine.open(path);
@@ -503,7 +504,7 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     });
     await waitUntil(() => a.maintenance.isLeader());
     const { slot } = a.stats().writers;
-    if (!(await lapsed(engine, path, slot))) return void t.skip('a lock of this medium is never lost');
+    if (!(await lapsed(engine, path, slot))) return void t.skip('a lock of this medium never lapses');
     const b = await open();
     b.on('error', () => {});
     b.maintenance.live((db) => {
@@ -523,7 +524,7 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     await a.set('r1', { by: 'a' });
     const { slot, origin } = a.stats().writers;
     // A is away past its lease, and the next instance takes its slot: the same node.
-    if (!(await lapsed(engine, path, slot))) return void t.skip('a lock of this medium is never lost');
+    if (!(await lapsed(engine, path, slot))) return void t.skip('a lock of this medium never lapses');
     const told = [];
     a.on('error', (error) => told.push(error.code));
     const b = await open();
@@ -846,12 +847,22 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     const lead = dbs[0].maintenance.isLeader() ? 0 : 1;
     const other = 1 - lead;
     const made = new Map();
+    // The order the writes landed in, one after another: the order the topic holds them, and the pipeline hands them.
+    const order = [];
     for (let i = 0; i < 10; i++) {
-      made.set(await dbs[lead].insert({ $type: 'Task', by: 'leader', i }), 'leader');
-      made.set(await dbs[other].insert({ $type: 'Task', by: 'other', i }), 'other');
+      const mine = await dbs[lead].insert({ $type: 'Task', by: 'leader', i });
+      made.set(mine, 'leader');
+      order.push(mine);
+      const theirs = await dbs[other].insert({ $type: 'Task', by: 'other', i });
+      made.set(theirs, 'other');
+      order.push(theirs);
     }
     const sidsOf = (list) => new Set(list.map((entry) => entry.sid));
     await waitUntil(() => sidsOf(handled[lead]).size === 20, { timeout: 5000 });
+    // In one order: each record once, as the writes landed — the shared log's, whichever instance wrote it.
+    const firsts = [];
+    for (const entry of handled[lead]) if (!firsts.includes(entry.sid)) firsts.push(entry.sid);
+    assert.deepStrictEqual(firsts, order, 'the order the writes landed in');
     for (const entry of handled[lead]) {
       assert.strictEqual(entry.by, made.get(entry.sid), `${entry.sid} read whole`);
       assert.deepStrictEqual(
@@ -1341,9 +1352,21 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
   });
 
   it('should let one of two instances win a swap and an insert-if-absent made at once, and the other see it lost', async (t) => {
-    const { open } = cluster(t);
+    const schema = { entities: { Seat: { sid: { fields: ['code'] } } } };
+    const { open } = cluster(t, { schema });
     const a = await open();
     const b = await open();
+    for (let round = 0; round < 4; round++) {
+      // An insert of one named record from both at once: one lands, the other is told the record is there.
+      const code = `seat-${round}`;
+      const made = await Promise.allSettled([a.Seat.insert({ code, by: 'a' }), b.Seat.insert({ code, by: 'b' })]);
+      const landed = made.filter((outcome) => outcome.status === 'fulfilled');
+      assert.strictEqual(landed.length, 1, `round ${round}: ${made.map((outcome) => outcome.status)}`);
+      const lost = made.find((outcome) => outcome.status === 'rejected');
+      assert.strictEqual(lost.reason.code, 'ALX_ERR_EXISTS');
+      const by = made[0].status === 'fulfilled' ? 'a' : 'b';
+      await waitUntil(async () => (await a.Seat.get(code))?.by === by && (await b.Seat.get(code))?.by === by);
+    }
     for (let round = 0; round < 8; round++) {
       const sid = await a.insert({ state: 'free', by: null });
       await waitUntil(() => b.hasRecord(sid));
@@ -1393,6 +1416,15 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     const [state] = await readings();
     assert.strictEqual(new Set(await readings()).size, 1, state);
     for (const db of dbs) assert.strictEqual(db.stats().lock.lost, false);
+    // And deletes are written, and agreed on: one more of each record, from one instance, read gone by all.
+    await dbs[1].delete('r0');
+    await waitUntil(async () => (await Promise.all(dbs.map((db) => db.get('r0')))).every((data) => data === null));
+    // A counter no whole write reset after its last inc holds every inc of it: incs of r1 alone from here on.
+    const before = (await dbs[0].get('r1'))?.hits ?? 0;
+    await Promise.all(dbs.map((db) => db.inc('r1', 'hits', 1)));
+    await waitUntil(async () =>
+      (await Promise.all(dbs.map((db) => db.get('r1')))).every((data) => data?.hits === before + 3),
+    );
   });
 
   it('should keep a chain a slot over blocks they share: each instance’s walk holds, and a record another wrote is checked where it is read', async (t) => {

@@ -97,6 +97,8 @@ The wrappers (`atRest()`, `blobsEngine()`, an engine over a port) answer the cap
 | `uniques` | where `capabilities.uniques` | A unique key's reservations (see [uniques](#uniques)) |
 | `estimate()` | no | `{ usage, quota }` in bytes, what the medium can say of the room |
 | `fsi` | no | The files engine's backend |
+| `held(prefix)` | where `capabilities.lock` is `'native'` and `concurrent` (refused at the open without it) | What is leased now, read on the medium's clock and never taken: `{ lock, names }` — whether the database's lease is a live holder's, and the live named locks whose name begins with `prefix` |
+| `sweep(options)` | no | Takes out the temporary files a crash left of the medium's own writes (`options.signal` cuts it short), how many: asked once by a writer's open under its lock, never by a reader — the files engine over a backend that stages its writes |
 
 ### kv
 
@@ -401,7 +403,7 @@ instances write one database at once (`createDatabase({ writers: 'many' })`), ea
 - **`engine.open(path, { slot, holder })`.** A slot is held by a named lock (`@slot.<name>`), and its handle is
   opened as that lock's holder: `holder` is what the lock answered — `EngineMutex.holder` where the engine holds
   named locks itself (MongoDB: `{ name, owner, gen }`), `{ name, id }` where the lock is a key of the `locks` kv
-  namespace (SQLite, IndexedDB without Web Locks), none under Web Locks, which are never lost. Every writing
+  namespace (SQLite, IndexedDB without Web Locks), none under Web Locks, which never lapse. Every writing
   transaction of the handle — a log group, a write set, a seal, the index, a kv put outside the `locks` namespace —
   asks the medium first whether the lock is still that holder's (MongoDB: a write to the lock's document inside the
   transaction, so a takeover and the transaction conflict; SQLite and IndexedDB: the lock's row read under the
@@ -482,7 +484,7 @@ and a landing that fails is `ALX_ERR_UNPERSISTED`. `remove(path)` empties every 
 
 ## The fsi
 
-An fsi is five functions over "a directory and a file name", plus three optional ones.
+An fsi is five functions over "a directory and a file name", plus five optional ones.
 
 | Function | Meaning |
 | --- | --- |
@@ -771,7 +773,7 @@ it reads anything, with one of two mechanisms:
   the lease is checked inside the transaction first). The database then hears `ALX_ERR_LEASE_LOST` once on its `error`
   event, becomes read-only (`ALX_ERR_READ_ONLY` for every write after) and holds what it logged but did not land
   (`ALX_ERR_UNPERSISTED`) for the next holder's replay. The `lease` event says `{ state: 'renewed' | 'late' | 'lost',
-  path }`.
+  path, name }` — a slot's lease (several writers) the same.
 
 | `createDatabase({ lock })` | Meaning |
 | --- | --- |
@@ -796,7 +798,8 @@ engine has one; it hosts only over a shared log.
 instance over the medium, and hands a fencing token out at every grant. Its medium, the first that applies:
 
 - **Web Locks**, in a browser context (`window` or `self` defined) with `navigator.locks`: a Web Lock named
-  `syncom:lock:` followed by `[path, name]` as JSON, released by the browser when its tab or worker goes, never lost.
+  `syncom:lock:` followed by `[path, name]` as JSON, released by the browser when its tab or worker goes, lost only
+  to a `steal` of another context (the holder's request rejects after its grant: `ALX_ERR_LOCK_LOST`, `taken`).
   The token is the count `<name>~gen` of the `locks` kv namespace, `{ gen, at }`, which the holder moves once it
   holds the lock: one up, or the clock in ms where that is more.
 - **The engine's own** (`db.mutex`, MongoDB). A document of `mutexes` per name, `{ p, name, owner, gen, expires }`

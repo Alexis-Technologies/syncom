@@ -282,7 +282,7 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 - `delete()` leaves a tombstone on disk; `list()`, `get()` and `has()` hide it.
 - The browser bundle budget was raised from 5 KB to 14 KB min+gzip for the
   replication engine.
-- **Node.js ≥ 22 is required** (was `>=18`).
+- **Node.js ≥ 24 is required** (was `>=18`).
 - Browser modules follow the `*.browser.js` pattern:
   `src/{crypto,fsi,sync}-browser.js` → `src/{crypto,fsi,sync}.browser.js`.
 - The default storage directory is `syncom` (was `gs`).
@@ -2776,6 +2776,17 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A Web Lock another context takes is a lost lock (code review №12, cluster 15).** In a browser a named lock, and
+  the lock of an open database, is a Web Lock, and code in another tab or worker of the origin may take its name with
+  `steal: true`: the holder's request rejected after its grant, and that rejection said nothing to anyone — `fn` ran
+  on under a `lock.signal` that never aborted, and the database wrote on with its lock gone. The holder hears it now:
+  a named lock's signal aborts with `ALX_ERR_LOCK_LOST { reason: 'taken' }` and its request rejects with it, the
+  database's lock is `ALX_ERR_LEASE_LOST { reason: 'taken' }` and the database read-only from there (`webLock`'s
+  `onLost`, src/lock.js). The browser twin of the locks suite held LOCK-3 with `if (browser) return;`; it steals the
+  name through Web Locks now (the mock Web Locks of tests/utils/browser-env.js have `steal`), and BACK-4 names the
+  database's case. Budgets raised by measure: the main entry 111.45 (111.421 KB, 35 B of it), `/all` 261.25 (261.208
+  KB, 70 B), `/locks` 10.1 (10.076 KB, 57 B), `/encryption` 19.2 (19.182 KB, 40 B).
+
 - **The engine contract, its wrappers and the port (code review №12, cluster 13; the owner's decision 12).** A member
   added to the contract and passed by one wrapper alone was lost under the others in silence: `sweep` under the
   blobs wrapper, the at-rest wrapper and the port (FS-8 undone for `blobsEngine(filesEngine(fsi), store)`), `held`
@@ -4893,6 +4904,30 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Documentation
 
+- **The README runs as written, and the references say what the code keeps (code review №12, cluster 15; the owner's
+  decision 12).** The README's first two examples threw as written — `@alexify/syncom` alone has no chain and no
+  schema plugin: `ALX_ERR_NO_CHAIN`, `ALX_ERR_PLUGIN_MISSING`. Every block of the README is a region of a file of
+  `docs/examples/` now (`readme.js`, `readme-quickstart.mjs`, `readme-sync.mjs`, `readme-browser.mjs`), run by the
+  suite, and `tests/package/readme.test.js` holds each block to its region. The table of wire.md of what each native
+  engine keeps showed MongoDB with a JSON `_id`, a log keyed without its slot and nine of eleven SQLite tables: it is
+  rewritten, and `tests/package/layouts.test.js` holds it to IndexedDB's `STORES`, SQLite's `CREATE TABLE`s and
+  MongoDB's collections. `stats()` answered `commits` and `handles` its type did not name, and api.md left out
+  `writers`, `late` and a slot's lock: `tests/package/stats.test.js` holds the keys of the three equal, and api.md
+  says what `stats()` tells of the instance and what of the database. The engines' reference names five optional
+  members, `held(prefix)`, `sweep(options)` and the `lease` event's `name`; api.md mongoEngine's ten collections and
+  `transactionTimeout`, the lock's object form with `signal` and fsi's optional members; the guides which engines
+  take several writers (SQLite does, memory does not) and the backoff's first pause (under 8 ms before the second try, not
+  4: the MongoDB guide said 4). JSDoc blocks of `index.d.ts`,
+  `src/inspect/inspect.d.ts` and `src/sync/sync.d.ts` that sat away from their declarations are back beside them,
+  and tsd holds the telemetry writer's four methods of several writers, `EngineWriteRecord.fresh`,
+  `WriteConflictInfo.uniques` and `transactionTimeout`. This file said Node.js ≥ 22 where `engines` says `>=24`.
+  The matrices have three rows more, each cell of another project decided from its source and its docs (several by
+  running two processes): named locks for application code, several processes writing one database and MongoDB's
+  driver syntax, in `docs/comparison.json` and `docs/comparison-rxdb.json` (304 rows). RxDB's MongoDB storage drops a
+  write another process overtook between its read and its replace while the call resolves — the driver's `ok: 1`
+  read as success — and its footnote says so; the `scaleOut` note says FoundationDB has no change stream, and
+  syncom's `scaleOut` names hubs that all write. The scaling guide points at several writers.
+
 - **In a browser a path is held once in the origin, and the guide says so.** The lock of an open database is a Web
   Lock named after its `path`, and a Web Lock is the origin's: two IndexedDB engines of different `name`s, or an
   IndexedDB engine and OPFS, cannot hold one `path` at a time — the second open is `ALX_ERR_LOCKED`, where two
@@ -4953,6 +4988,17 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   `pnpm publish`.
 
 ### Tooling
+
+- **Tests that hold what their rows say (code review №12, cluster 15).** ENG-16's test asserted nothing of a
+  tombstone: it holds now that a delete's data keeps no `_id`. MANY-26 said "swap and insert-if-absent" and only
+  swapped, "… and deletes" and deleted nothing: two instances race an insert of one named record (one lands, the other
+  is `ALX_ERR_EXISTS`), a delete is read gone by every instance, and incs of a record no whole write reset since hold
+  every inc. LOCK-3's browser twin returned at once and steals through Web Locks now (Fixed above); LOCK-4's "never a
+  poll late" was `< 1000` ms for a timeout of 40 and is held to a poll of 600 ms; MANY-20's "in one order" compared a
+  Set and compares the order the writes landed in. UNIQ-1 names the test of `stats().uniques` counted a minute apart.
+  The smoke of Deno and Bun (`tests/smoke/smoke.js`) holds a named lock, writes through MongoDB's driver methods and
+  writes one database from two instances, over the driver in memory of the repository's tests. `package.json` and
+  the docs carry the keywords `locks`, `mongodb-syntax` and `multi-writer`.
 
 - **The largest modules give up what stands alone (code review №11, M-12).** Moves, no behaviour changed: the
   MongoDB engine's leases — the statement that makes or takes one, the engine's one renewal timer, the line of a

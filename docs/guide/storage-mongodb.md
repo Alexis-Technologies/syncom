@@ -107,7 +107,8 @@ leader. Without it either one is refused. A pipeline reads its turns from the sh
 ### Decide how a write is made again after a conflict
 
 A write that loses to another instance is made again by default: up to 8 tries, with a random pause before each
-that starts under 4 ms and doubles up to 250 ms. That suits records several instances seldom write at once. When
+try after the first, under 8 ms before the second and doubled at each try up to 250 ms. That suits records several
+instances seldom write at once. When
 many instances write one record, or when a transaction's function must not run twice, say otherwise:
 
 <<< @/examples/storage-mongodb.mjs#retries

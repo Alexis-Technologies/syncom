@@ -326,7 +326,10 @@
     "opentelemetry",
     "observability",
     "connector",
-    "mcp"
+    "mcp",
+    "locks",
+    "mongodb-syntax",
+    "multi-writer"
   ],
   "author": "Alex Dolid <dolid.sasha@gmail.com>",
   "license": "MIT",

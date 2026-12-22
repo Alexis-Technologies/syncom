@@ -129,7 +129,7 @@ trace or a line says which instance made it; the metrics do not — a slot a lab
 | Setting | Default | What it decides |
 | --- | --- | --- |
 | `writers.slots` | 64 | How many instances can hold the database at once when they do not name themselves |
-| `writers.retries`, `retryFor`, `backoff`, `onConflict` | 8 tries, no time limit, 4 ms doubling up to 250 ms | How a write that met another instance's write is made again |
+| `writers.retries`, `retryFor`, `backoff`, `onConflict` | 8 tries, no time limit, a random pause up to 8 ms before the second try, doubled at each try up to 250 ms | How a write that met another instance's write is made again |
 | `lock.staleAfter` | 30 s | How long a crashed instance keeps its slot, how long a crashed maintenance leader keeps the maintenance, and the lease of every [named lock](./locks). One number for all three |
 | `lock.poll` | 100 ms | How often an instance waiting for a slot or for the maintenance looks again. A long wait backs off from it by itself |
 | `sqliteEngine({ poll })` | 50 ms | How soon an instance hears what another process wrote to the file. An idle instance backs off to ten times that |

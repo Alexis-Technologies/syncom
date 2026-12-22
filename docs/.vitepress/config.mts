@@ -74,6 +74,9 @@ const keywords = [
   'observability',
   'connector',
   'mcp',
+  'locks',
+  'mongodb-syntax',
+  'multi-writer',
 ].join(', ');
 
 // schema.org structured data — helps search and AI engines understand the

@@ -2,7 +2,7 @@
 
 // A named lock of a database (src/locks/locks.js, and the core's own once it needs one): one holder of a name at a
 // time among every instance over the medium — Web Locks in a browser (`syncom:lock:` and `[path, name]` as JSON,
-// never lost), the engine's own where it has one (`db.mutex`, MongoDB's lease over `{ p, name }`), else the `locks`
+// lost only to another context's `steal`: webLock's `onLost`), the engine's own where it has one (`db.mutex`, MongoDB's lease over `{ p, name }`), else the `locks`
 // kv namespace held as the database's lock is (src/lock.js `acquireKey`: the lock `<name>`, a claim on one
 // incarnation of it `<name>~takeover~<id>`, a holder's beat `<name>~<id>~beat` — a lease beaten every third of
 // `staleAfter`, stale by its process or by its beat, taken again under the claim on its own incarnation past two
@@ -13,7 +13,7 @@
 // nothing. A name is a sid's class (`isLockName`: letters, digits,
 // `_ @ - .`, 128 at most, no leading `.` — a kv key and a file name on every platform, as a sid is): `~` is in none,
 // so the derived keys never meet a name. A grant also names its HOLDER as the medium knows it (`holder`: the engine's
-// own word from `db.mutex`, `{ name, id }` of the kv lease, null under Web Locks, which are never lost): what a slot's
+// own word from `db.mutex`, `{ name, id }` of the kv lease, null under Web Locks, which never lapse): what a slot's
 // handle is opened with (src/slot.js), so the medium refuses a write of a holder it no longer knows. Requires lock.js, engine.js, errors.js, sleep.js and sid.js only.
 
 const { SyncomError } = require('./errors.js');
@@ -250,7 +250,8 @@ const acquireNamed = async ({
   const locks = webLocks();
   if (locks !== null) {
     const id = `${WEB_PREFIX}${JSON.stringify([path, name])}`;
-    const lock = await webLock(locks, id, mode, timeout, signal, () => errors.still(timeout));
+    const taken = (cause) => onLost?.(errors.lost(path, 'taken', cause));
+    const lock = await webLock(locks, id, mode, timeout, signal, () => errors.still(timeout), taken);
     if (lock === null) throw errors.held();
     try {
       const token = await countGrant(store, keys.gen, 0, signal);

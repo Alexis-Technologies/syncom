@@ -1,7 +1,7 @@
 'use strict';
 
-// Named locks in the browser halves: Web Locks hold a name (`syncom:lock:` and `[path, name]` as JSON) — never lost,
-// let go of with the tab — the token counted in the `locks` kv namespace, and the suite over the memory engine.
+// Named locks in the browser halves: Web Locks hold a name (`syncom:lock:` and `[path, name]` as JSON) — no lease to
+// lapse, let go of with the tab, lost to another context's `steal` alone — the token counted in the `locks` kv namespace, and the suite over the memory engine.
 
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
@@ -48,6 +48,14 @@ describe('Named locks (browser halves)', () => {
   });
 
   describe('the suite over the memory engine', () => {
-    runLockTests(() => ({ engine: deps.memoryEngine(), path: `b-${++n}`, browser: true, steal: null }), deps);
+    // Another context's Web Lock of the name, taken with `steal`: the holder's request rejects after its grant.
+    const stealWeb = (path) => async (raw, name) => {
+      const id = `syncom:lock:${JSON.stringify([path, name])}`;
+      void globalThis.navigator.locks.request(id, { steal: true }, () => new Promise(() => {})).catch(() => {});
+    };
+    runLockTests(() => {
+      const path = `b-${++n}`;
+      return { engine: deps.memoryEngine(), path, browser: true, steal: stealWeb(path) };
+    }, deps);
   });
 });

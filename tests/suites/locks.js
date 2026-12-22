@@ -153,7 +153,9 @@ const runLockTests = (make, deps) => {
   });
 
   it('should give up a wait past its timeout with LOCKED naming the lock, and cut one short on its signal', async (t) => {
-    const { mine, other, db } = await open(t);
+    // A poll far longer than the wait: a wait that slept a poll past its deadline is told apart from one that did not.
+    const poll = 600;
+    const { mine, other, db } = await open(t, { poll });
     const held = Promise.withResolvers();
     const holding = mine.request('slow', () => held.promise);
     await until(() => mine.query().held.length === 1, 'the lock held');
@@ -168,7 +170,7 @@ const runLockTests = (make, deps) => {
         return true;
       },
     );
-    assert.ok(Date.now() - started < 1000, 'not a poll late');
+    assert.ok(Date.now() - started < poll, `not a poll late: ${Date.now() - started} ms of a ${poll} ms poll`);
     // A wait in this instance's own queue times out the same.
     await assert.rejects(
       mine.request('slow', { timeout: 20 }, () => 1),
@@ -255,8 +257,7 @@ const runLockTests = (make, deps) => {
   });
 
   it('should abort a held lock and reject LOCK_LOST once another instance took it, whatever fn answered', async (t) => {
-    const { mine, other, raw, steal, db, browser } = await open(t, { staleAfter: 150 });
-    if (browser) return;
+    const { mine, other, raw, steal, db } = await open(t, { staleAfter: 150 });
     const taken = Promise.withResolvers();
     const holding = mine.request('migration', async (lock) => {
       await steal(raw, 'migration', other);
@@ -319,7 +320,7 @@ const runLockTests = (make, deps) => {
     const now = Date.now();
     for (const lock of snapshot.held) {
       assert.ok(lock.since >= asked && lock.since <= now, 'since: when the lock was granted');
-      // A lease lapses later unless renewed; a lock that is never lost (Web Locks) says null.
+      // A lease lapses later unless renewed; a lock that never lapses (Web Locks) says null.
       assert.ok(lock.expiresAt === null || lock.expiresAt > lock.since, `expiresAt: ${lock.expiresAt}`);
     }
     assert.strictEqual(snapshot.pending.length, 1);
@@ -334,7 +335,7 @@ const runLockTests = (make, deps) => {
     assert.deepStrictEqual(db.stats().locks, { held: 0, pending: 0 });
   });
 
-  it('should say when a lease lapses where a lock is one, and null where a lock is never lost', async (t) => {
+  it('should say when a lease lapses where a lock is one, and null where a lock never lapses', async (t) => {
     const { mine, browser } = await open(t);
     const expiresAt = await mine.request('leased', () => mine.query().held[0].expiresAt);
     if (browser) return void assert.strictEqual(expiresAt, null, 'Web Locks: held until let go of');

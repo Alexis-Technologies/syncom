@@ -777,6 +777,29 @@ expectError(engineDb.kv.list('waits', { prefix: 1 }));
 declare const lease: syncom.EngineLease;
 expectType<number | undefined>(lease.gen);
 expectType<syncom.LockHolder | null | undefined>(lease.replaced);
+// A telemetry writer of the application's own: what several writers, the named locks and a follower record.
+const writer: syncom.SyncomTelemetryWriter = {
+  enabled: true,
+  withSpan: (name, attributes, fn) => fn(null),
+  recordWriteConflict: (result, path, attempts, reason) => {
+    expectType<'retried' | 'exhausted' | 'landed'>(result);
+    expectType<'write' | 'transact' | 'page'>(path);
+    expectType<number>(attempts);
+    expectType<'retries' | 'time' | 'refused' | null | undefined>(reason);
+  },
+  recordLock: (phase, elapsed, result) => expectType<['wait' | 'held', number, string]>([phase, elapsed, result]),
+  recordMaintenance: (isLeader) => expectType<boolean>(isLeader),
+  recordFollow: (count) => expectType<number>(count),
+};
+expectType<boolean>(writer.enabled);
+// A write set's row of a record the core read and found none of: `fresh`, never beside an `_id`.
+expectAssignable<syncom.EngineWriteRecord>({ sid: 'a', fresh: true, stored: {} as syncom.StoredRecord });
+expectError<syncom.EngineWriteRecord>({ sid: 'a', fresh: false });
+declare const conflicted: syncom.WriteConflictInfo;
+expectType<readonly (readonly [string, string, string, string])[]>(conflicted.uniques);
+declare const counted: syncom.StorageStats;
+expectType<{ fast: number; queued: number; coalesced: number }>(counted.commits);
+expectType<{ open: number; pending: number; extents: number }>(counted.handles);
 expectType<number | null | undefined>(lease.expiresAt);
 expectType<(() => void) | undefined>(lease.subscribe?.((event) => expectType<'renewed' | 'late'>(event.state)));
 expectType<Promise<void>>(lease.release());

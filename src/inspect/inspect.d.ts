@@ -83,10 +83,6 @@ export interface Inspection {
 /** What record `sid` is made of, raw: nothing read through the lens or the hooks, nothing written. */
 export function inspect(storage: Database, sid: string): Promise<Inspection>;
 /**
- * A copy of `value` with every string replaced by a stable hash of it under `salt` — the keys too when `keys` is true —
- * and numbers, booleans and nulls as they are: the shape for a bug report, none of the words.
- */
-/**
  * A copy of any JSON value with every string — and every key, unless `keys` is false — replaced by a stable
  * 64-bit hash under `salt` (a fresh random one when none is given). Pseudonymous: numbers, lengths and the
  * shape stay, and a guessable string is found again by whoever holds the salt.

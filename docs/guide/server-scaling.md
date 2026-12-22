@@ -104,7 +104,9 @@ balancer's rule here: a client with no cursor goes to the writer, and follows on
 Without an inbox (`sharedLog: { log, inbox: false }`) a follower refuses pushes with 503. A writer
 whose lease is lost becomes read-only and hosts the same way, except that it takes no attachment
 bytes: it is fenced from the database, so it refuses them for good. `docs/examples/server-scaling.mjs`
-runs this arrangement over the memory engine, which is shared within one process.
+runs this arrangement over the memory engine, which is shared within one process. Where every hub should write, open
+them all with `writers: 'many'` over SQLite, MongoDB or IndexedDB instead: [several writers](./several-writers) host
+over a shared log the same way, and any of them takes a fresh client.
 
 ## Split the data into buckets
 

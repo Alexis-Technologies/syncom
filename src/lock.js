@@ -226,8 +226,11 @@ const isStill = (future, seen, ttl) => {
 // is pending; `ifAvailable` answers with `null` instead of waiting, and a
 // wait ends with `timeout` (the request's signal aborts: ALX_ERR_LOCKED, as
 // the poll's deadline says it) — it once waited forever, whatever was asked.
-const webLock = (locks, name, mode, timeout, given, stillLocked) => {
+// `onLost(error)` hears once that the lock, granted, was taken from it — a `steal` of another context: the request
+// rejects after the grant, and that rejection said nothing to anyone.
+const webLock = (locks, name, mode, timeout, given, stillLocked, onLost = null) => {
   const held = Promise.withResolvers();
+  let isGranted = false;
   const isTimed = mode === 'wait' && Number.isFinite(timeout);
   const timer = isTimed ? AbortSignal.timeout(timeout) : null;
   const waits = [];
@@ -239,10 +242,12 @@ const webLock = (locks, name, mode, timeout, given, stillLocked) => {
     locks
       .request(name, options, (lock) => {
         if (lock === null) return void resolve(null);
+        isGranted = true;
         resolve({ release: async () => held.resolve() });
         return held.promise;
       })
       .catch((error) => {
+        if (isGranted) return void onLost?.(error);
         if (given?.aborted) return void reject(given.reason);
         reject(timer?.aborted ? stillLocked() : error);
       });
@@ -854,7 +859,8 @@ const acquireLock = async ({
   };
   const locks = webLocks();
   if (locks !== null) {
-    const lock = await webLock(locks, `syncom:${path}`, mode, timeout, signal, () => errors.still(timeout));
+    const taken = (cause) => onLost?.(leaseLost(path, 'taken', cause));
+    const lock = await webLock(locks, `syncom:${path}`, mode, timeout, signal, () => errors.still(timeout), taken);
     if (lock === null) throw errors.held();
     return lock;
   }

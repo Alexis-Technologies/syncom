@@ -23,6 +23,9 @@ expectType<Promise<void>>(engine.destroy());
 await createDatabase({ engine });
 
 mongoEngine({ db, changes: false });
+// The engine's own bound of a transaction the driver runs again: ms.
+mongoEngine({ client, transactions: true, transactionTimeout: 30_000 });
+expectError(mongoEngine({ client, transactionTimeout: '30s' }));
 // A duck-typed client: a database by name and a session.
 const duck: MongoLikeClient = {
   db: () => db,

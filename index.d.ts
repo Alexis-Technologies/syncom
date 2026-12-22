@@ -213,11 +213,6 @@ export interface EngineUniques {
   count(): Promise<number>;
 }
 
-/**
- * A lease held on a database: `release()` lets it go; `gen` its generation where the engine counts them
- * (MongoDB: one up at every takeover — every document the holder writes carries it, and none of an older lease
- * is ever written over a newer one's).
- */
 /** Who held a lock, as it named itself: its process, host, since when (ms) and its lease's length (ms). */
 export interface LockHolder {
   readonly pid: number;
@@ -226,6 +221,11 @@ export interface LockHolder {
   readonly ttl: number | null;
 }
 
+/**
+ * A lease held on a database: `release()` lets it go; `gen` its generation where the engine counts them
+ * (MongoDB: one up at every takeover — every document the holder writes carries it, and none of an older lease
+ * is ever written over a newer one's).
+ */
 export interface EngineLease {
   release(): Promise<void>;
   readonly gen?: number;
@@ -1367,11 +1367,12 @@ export interface SyncomTelemetryOptions {
  * from `SyncomTelemetryOptions`, and what `createDatabase({ telemetry })` takes as it
  * is without the plugin. `enabled` false is the frozen disabled writer, whose
  * `withSpan` still runs its callback.
- */
-/**
+
+ *
  * A telemetry writer handed in as it is. `enabled` and `withSpan` make one;
  * every recording method is optional — one that is missing records nothing,
  * and one that throws is swallowed: a writer never breaks or holds up a write.
+
  */
 export interface SyncomTelemetryWriter {
   readonly enabled: boolean;
@@ -1408,7 +1409,10 @@ export interface SyncomTelemetryWriter {
     attempts: number,
     reason?: 'retries' | 'time' | 'refused' | null,
   ): void;
-  /** A named lock: how long its request waited (`wait`: `granted`, `unavailable`, `timeout`, `error`) or it was held (`held`: `released`, `lost`). */
+  /**
+   * A named lock: how long its request waited (`wait`: `granted`, `unavailable`, `timeout`, `aborted`, `closed`,
+   * `error`) or it was held (`held`: `released`, `lost`, `closed`).
+   */
   recordLock?(phase: 'wait' | 'held', elapsed: number, result: string): void;
   /** The maintenance lock changed hands at this instance: whether it leads after. */
   recordMaintenance?(isLeader: boolean): void;
@@ -2043,11 +2047,6 @@ export interface TagCollection<R = RecordData> {
   count(query?: MangoQuery<R>): Promise<number>;
 }
 
-/**
- * The storage as it was at a tag. The tag's catalog is read at the view's
- * first read (an open reads the newest tag's alone); a reader of a tag whose
- * catalog is gone is told `ALX_ERR_TAG_NOT_FOUND` then.
- */
 /** Who wrote a field or an element: the node, and the stamp of its write. */
 export interface Editor {
   origin: string;
@@ -2079,6 +2078,11 @@ export interface VersionView {
   }): Promise<SnapshotPage>;
 }
 
+/**
+ * The storage as it was at a tag. The tag's catalog is read at the view's
+ * first read (an open reads the newest tag's alone); a reader of a tag whose
+ * catalog is gone is told `ALX_ERR_TAG_NOT_FOUND` then.
+ */
 export interface TagView extends Tag {
   /** The record as it was at the tag, through the lens and the read hooks (`at: { tag }`); `null` when it was not there. */
   get<R = RecordData>(sid: string): Promise<R | null>;
@@ -2148,16 +2152,10 @@ export interface StorageStats {
   /** What the database is called (`storage.name`). */
   name: string;
   closed: boolean;
-  /** Who writes: one instance, or several — this one through its slot, as its node (`origin`). */
-  /** One writer, or several — this instance's slot and its node; a follower of several holds none (`null`). */
+  /** One writer, or several — this instance's slot and its node (`origin`); a follower of several holds none (`null`). */
   writers: { mode: 'one' } | { mode: 'many'; slot: string | null; origin: string | null };
   /** Opened with `readOnly: true`, or a writer whose lease was lost. */
   readOnly: boolean;
-  /**
-   * A follower's count of what it heard through the engine's change stream: records heard, re-reads that failed,
-   * catch-ups run (every record read again), how often the stream ended (`lost`) and how many losses were made good
-   * (`recovered`); `null` on a writer.
-   */
   /**
    * What it heard of the others through the engine's change stream — a follower's, and an instance of several
    * writers': `waiting` the records heard and not read again yet (how far behind the others it is). Null on one writer.
@@ -2242,6 +2240,10 @@ export interface StorageStats {
   deferred: number;
   /** Local writes appended but not yet on disk — the queue is free from the append, the caller waits for the landing. */
   inflight: number;
+  /** The local writes so far: made at once (the fast path), through the queue, folded into the write before them. */
+  commits: { fast: number; queued: number; coalesced: number };
+  /** The text handles open (`openText()`), how many hold edits not logged yet, the run offsets reserved for them. */
+  handles: { open: number; pending: number; extents: number };
   /**
    * The deferred window: `window` as `createDatabase({ defer })` gave it (ms), what
    * the last deferred landing took (`flushCost`: the next window is at least
@@ -2254,9 +2256,8 @@ export interface StorageStats {
   /**
    * How the database is held — through a lock key (`'kv'`), the engine's own lease (`'native'`) or, with several
    * writers, a slot (`'slot'`) — when the lease lapses unless renewed (`null` under Web Locks, or once lost) and
-   * whether it was lost; `null` for a follower or `lock: false`.
+   * whether it was lost, `late` while its renewals fail (until one lands); `null` for a follower or `lock: false`.
    */
-  /** How the database is held; `late` while its renewals fail, until one lands. */
   lock: {
     kind: 'kv' | 'native' | 'slot';
     mode: 'fail' | 'wait';
@@ -2504,7 +2505,6 @@ export interface WriteConflictInfo {
   readonly elapsed: number;
 }
 
-/** `createDatabase({ writers })` in full: who writes the database and, with several writers, how a write is made again after a conflict. */
 /**
  * `createDatabase({ mql })`: what the driver syntax (`@alexify/syncom/mql`) lets a caller hand its methods. Nothing
  * is narrowed by default — it is an API for the application's own code; an application that lets a request's caller
@@ -2536,6 +2536,7 @@ export interface MqlOptions {
   };
 }
 
+/** `createDatabase({ writers })` in full: who writes the database and, with several writers, how a write is made again after a conflict. */
 export interface WritersOptions {
   /** `'many'` where left out: an object given is several writers' (`{ mode: 'one' }` alone is one writer by name, and takes nothing else). */
   mode?: 'one' | 'many';
@@ -3383,7 +3384,6 @@ export interface Database {
   compact(sid: string, options?: TransactOptions): Promise<number>;
   set(sid: string, data: object, options?: StorageDataOptions): Promise<void>;
   delete(sid: string, options?: DeleteOptions): Promise<void>;
-  /** Forgets the record for good: a `purge` op no later write revives, and a scrub of its entries from the log — here and on every peer it reaches. */
   /**
    * Forgets a record HERE, with no op: its file, pieces and catalog row removed, every entry of it in this node's
    * log scrubbed and flagged skipped (a replay applies none again; the stream keeps its headers, so no peer sees a
@@ -3391,6 +3391,7 @@ export interface Database {
    * record from a peer makes it again.
    */
   forget(sid: string): Promise<void>;
+  /** Forgets the record for good: a `purge` op no later write revives, and a scrub of its entries from the log — here and on every peer it reaches. */
   purge(sid: string, options?: WriteOptions): Promise<void>;
   /**
    * Sets the listed fields (a `set` op) — or runs the operators (`UpdateOperators`), each by the kind of
@@ -3881,11 +3882,6 @@ export type SyncomDocument<R = RecordData> = SyncomDocumentApi<R> & { -readonly 
 export type Document<R = RecordData> = SyncomDocument<R>;
 
 /**
- * A collection, `storage.<Entity>`. `R` is the record as it reads, `I` what
- * a write takes — a Standard Schema's input, defaults and aliases not yet
- * applied; both `RecordData` unless the schema says more (see `Collections`).
- */
-/**
  * What `modify(sid, fn)` runs over a copy of the record as it reads, inside the queue: what it returns —
  * or the copy, when it returns nothing — is the record after; `null` deletes it.
  */
@@ -3899,11 +3895,6 @@ export interface BulkResult<I = RecordData> {
   error: { index: number; sid: string | null; data: I; error: Error }[];
 }
 
-/**
- * Local documents (`db.local`, `collection.local`; the `local` plugin of `@alexify/syncom/local`): JSON
- * values kept beside the records that never become an op — not logged, not in the catalog or a
- * snapshot, never at a peer. A key is a kv key (no `/`); a collection's store prefixes `<name>.`.
- */
 /** What a record says of one attachment: the register `_attachments/<name>`. */
 export interface AttachmentEntry {
   /** SHA-256 of the stored bytes, hex. */
@@ -4098,6 +4089,11 @@ export interface AttachmentSweep {
   unpublished?: number;
 }
 
+/**
+ * Local documents (`db.local`, `collection.local`; the `local` plugin of `@alexify/syncom/local`): JSON
+ * values kept beside the records that never become an op — not logged, not in the catalog or a
+ * snapshot, never at a peer. A key is a kv key (no `/`); a collection's store prefixes `<name>.`.
+ */
 export interface LocalStore {
   readonly local: true;
   /** The value under `key`, or null. */
@@ -4194,6 +4190,11 @@ export interface CollectionEvents {
   remove: (event: { sid: string }) => void;
 }
 
+/**
+ * A collection, `storage.<Entity>`. `R` is the record as it reads, `I` what
+ * a write takes — a Standard Schema's input, defaults and aliases not yet
+ * applied; both `RecordData` unless the schema says more (see `Collections`).
+ */
 export interface SyncomCollection<R = RecordData, I = R> {
   readonly name: string;
   /** The local documents under this collection's prefix — the `local` plugin's. */

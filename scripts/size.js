@@ -402,7 +402,9 @@ const ENTRIES = [
   // 241 B of it). 111.35, raised by measure.
   // 111.4 with one rule in one place (code review №12, cluster 14) (111.387 KB measured, 79 B of it). 111.4, raised
   // by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 111.4 },
+  // 111.45 with a Web Lock taken by another context told as lost (code review №12, cluster 15) (111.421 KB measured,
+  // 35 B of it). 111.45, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 111.45 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -1269,7 +1271,9 @@ const ENTRIES = [
   // 410 B of it). 261.1, raised by measure.
   // 261.15 with one rule in one place (code review №12, cluster 14) (261.140 KB measured, 44 B of it). 261.15,
   // raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 261.15 },
+  // 261.25 with a Web Lock taken by another context told as lost (code review №12, cluster 15) (261.208 KB measured,
+  // 70 B of it). 261.25, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 261.25 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1505,7 +1509,9 @@ const ENTRIES = [
     // 109 B of it). 18.95, raised by measure.
     // 19.15 with one rule in one place (code review №12, cluster 14) (19.143 KB measured, 246 B of it). 19.15,
     // raised by measure.
-    budget: 19.15,
+    // 19.2 with a Web Lock taken by another context told as lost (code review №12, cluster 15) (19.182 KB measured,
+    // 40 B of it). 19.2, raised by measure.
+    budget: 19.2,
   },
   // The backends as blocks: the Map in memory; the multi-level cache over
   // several (with the contract check it shares with the core).
@@ -2076,7 +2082,9 @@ const ENTRIES = [
   // share their rows (code review №12, cluster 11) (9.813 KB measured, 28 B of it). 9.85, raised by measure.
   // 10.05 with one rule in one place (code review №12, cluster 14) (10.021 KB measured, 175 B of it). 10.05, raised
   // by measure.
-  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 10.05 },
+  // 10.1 with a Web Lock taken by another context told as lost (code review №12, cluster 15) (10.076 KB measured, 57
+  // B of it). 10.1, raised by measure.
+  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 10.1 },
   // MongoDB's driver syntax over the collections: the filter, update and pipeline translated, the cursors, the
   // expressions — measured with the shapes, the order of values and the errors it shares with the core (2026-12-19).
   // 18.332 measured; 18.35.

@@ -407,17 +407,27 @@ whole or nothing.
 
 | Store | IndexedDB (`idbEngine`) | SQLite (`sqliteEngine`) | MongoDB (`mongoEngine`) |
 | --- | --- | --- | --- |
-| `kv` | `[p, ns, key]` → `{ value }` | `kv (p, ns, key, value)` | `kv { _id: JSON [p, ns, key], p, ns, key, v }` |
-| `records` | `[p, sid]` → `{ id, stored }` (or `{ id, text }`), `id` its `_id` | `records (id, p, sid, text)`, `id` the rowid (`AUTOINCREMENT`), `(p, sid)` unique | `records { _id: JSON [p, sid], p, sid, t, w }` |
-| `pieces` | `[p, sid, name]` → `{ text }` | `pieces (p, sid, name, text)` | `pieces { _id: JSON [p, sid, name], p, sid, name, t }` |
-| `copies` | `[p, tag, sid]` → `{ text }` | `copies (p, tag, sid, text)` | `copies { _id: JSON [p, tag, sid], p, tag, sid, t }` |
-| `log` | `[p, seq]` → `{ entry, first }` | `log (p, seq, first, entry)` | `log { _id: JSON [p, seq], p, seq, first, last, e, w }` |
-| `meta` | `[p, key]` → `{ value }` (`index`, `segments`, `catalog`, `ids`) | `meta (p, key, value)` (`index`, `segments`) | `meta { _id: JSON [p, key], p, key, v }` (`index`, `segments`); `locks { _id: p, owner, expires }` |
+| `kv` | `[p, ns, key]` → `{ value }` | `kv (p, ns, key, value)` | `kv { p, ns, key, v, gen }` |
+| `records` | `[p, sid]` → `{ id, rev, stored }` (or `{ id, rev, text }`), `id` its `_id`, `rev` its count of writes | `records (id, p, sid, text, rev)`, `id` the rowid (`AUTOINCREMENT`), `(p, sid)` unique | `records { p, sid, t, w, rev, gen }` |
+| `pieces` | `[p, sid, name]` → `{ text }` | `pieces (p, sid, name, text)` | `pieces { p, sid, name, t, gen }` |
+| `copies` | `[p, tag, sid]` → `{ text }` | `copies (p, tag, sid, text)` | `copies { p, tag, sid, t, gen }` |
+| `log` | `[p, s, seq]` → `{ entry, first }` | `log (p, s, seq, first, entry)` | `log { p, s, seq, first, last, e, w, gen }` |
+| `meta` | `[p, key]` → `{ value }` (`index`, `segments` — `index:<slot>`, `segments:<slot>` with a slot — `catalog`, `ids`) | `meta (p, key, value)` (the same keys but `ids`) | `meta { p, key, v, gen }` (the same keys but `ids`) |
+| `catalog` | `[p, sid]` → `{ row }` (several writers' rows) | `catalog (p, sid, row)` | `catalog { p, sid, row, gen }` |
+| `blobs` | `[p, digest]` → `{ id, size, count }` | `blobs (p, digest, id, size, count)` | `blobs { p, digest, id, size, count, gen }` |
+| blob parts | `blobParts` `[p, id, n]` → the bytes | `blob_parts (p, id, n, bytes)` (with rowids) | `blobParts { p, id, n, b, gen }` |
+| `uniques` | `[p, entity, key, value]` → `{ sid }` | `uniques (p, entity, key, value, sid)` | `uniques { p, entity, key, value, sid, gen }` |
+| the slots' sets | — (a BroadcastChannel) | `changes (p, n, w, sids, at)` | — (a change stream of `records`) |
+| the leases | — (Web Locks, or the `locks` kv namespace) | — (the `locks` kv namespace) | `locks { p, owner, gen, expires, pid, host, since, ttl, prior* }`, `mutexes { p, name, … }`, `waits { p, name, id, since, seen }` |
 
+A key is the store's primary key (IndexedDB's `keyPath`, SQLite's `PRIMARY KEY`) or, in MongoDB, a unique compound
+index over those fields: a document's `_id` is MongoDB's own ObjectId, never set or named by syncom, and `gen` on every
+document is the generation of the lease that wrote it (the fence). `s` is a slot's name (`''` with one writer);
 `first` is the first seq of the entry's group — what a reopen rebuilds the open groups from; `last` (MongoDB) the
 group's last, so a reopen tells a group short of its documents (never acknowledged) from a whole one — every group's
 bulk write wipes the documents at or past its first seq first; `w` the writer's token
-(MongoDB), what tells a change stream another instance's writes from this one's. Under `atRest(engine)` every value
+(MongoDB, and SQLite's `changes`), what tells a change stream another instance's writes from this one's.
+`tests/package/layouts.test.js` holds this table to the stores the engines make. Under `atRest(engine)` every value
 above is `enc1:` ciphertext bound to its place (`data/<sid>.json`, `log/<seq>`, `log/index.json`…), a record held as
 `{ sealed }`, the keys, a record's `_id` and the index's `floor` in the clear. These layouts are unpublished and free to change until the first release.
 

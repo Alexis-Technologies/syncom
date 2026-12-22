@@ -7,6 +7,7 @@
 const { describe, it } = require('node:test');
 
 const assert = require('node:assert/strict');
+const { SOURCE } = require('../../src/symbols.js');
 const syncom = require('../../src/all/all.js');
 const { memory } = require('../../src/memory/memory.js');
 const { memoryEngine } = require('../../src/memory/engine.js');
@@ -196,6 +197,9 @@ const runLocalIdTests = () => {
       assert.strictEqual(typeof db.localIdOf(sid), 'number', 'the storage’s id is as it was');
       // What a whole record and a tombstone carry of it is left out, as a row read back and written whole is.
       await db.delete(sid, { data: { _id: 7, reason: 'gone' } });
+      // The tombstone keeps what it was given but the medium's id: no `_id` field rides on a delete either.
+      const tombstone = (await db[SOURCE].entry(sid)).data;
+      assert.deepStrictEqual([tombstone.reason, Object.hasOwn(tombstone, '_id')], ['gone', false]);
       const other = await db.insert({ $type: 'Task', '_id/x': 1, n: 3 });
       assert.deepStrictEqual(await db.get(other), { $type: 'Task', n: 3 });
       await db.close();

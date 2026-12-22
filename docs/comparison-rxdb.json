@@ -145,6 +145,14 @@
           "title": "Leader election"
         },
         {
+          "id": "manyWriters",
+          "title": "Several processes writing one database"
+        },
+        {
+          "id": "namedLocks",
+          "title": "Named locks for application code"
+        },
+        {
           "id": "duplicateOpen",
           "title": "A second open of one database in a process"
         }
@@ -601,6 +609,10 @@
         {
           "id": "queryLanguage",
           "title": "Query language"
+        },
+        {
+          "id": "mongoSyntax",
+          "title": "MongoDB driver syntax"
         },
         {
           "id": "queryBuilder",
@@ -1684,7 +1696,7 @@
         },
         "sqlite": {
           "mark": "✅",
-          "text": "`sqliteEngine()` over `node:sqlite` or a driver with `exec`/`prepare` (better-sqlite3 as is, expo-sqlite through a few lines of adapter): nine tables in one file, one transaction per write set and per log group, WAL; MIT, no row limit",
+          "text": "`sqliteEngine()` over `node:sqlite` or a driver with `exec`/`prepare` (better-sqlite3 as is, expo-sqlite through a few lines of adapter): eleven tables in one file, one transaction per write set and per log group, WAL; MIT, no row limit",
           "source": "src/sqlite/sqlite.js; docs/guide/storage-sqlite.md; docs/guide/storage-expo.md"
         },
         "expoFs": {
@@ -2490,8 +2502,8 @@
         },
         "scaleOut": {
           "mark": "✅",
-          "text": "hubs dial each other, or share one log on a broker (`sync.sharedLog`, read-only hubs over one writer); a client resumes on any hub of a shared log",
-          "source": "src/sync/shared.js; docs/guide/server-scaling.md",
+          "text": "hubs dial each other, or share one log on a broker (`sync.sharedLog`): read-only hubs over one writer, or hubs that all write (`writers: 'many'`); a client resumes on any hub of a shared log",
+          "source": "src/sync/shared.js; docs/guide/server-scaling.md; docs/guide/several-writers.md",
           "detail": "Without a shared log a client moved to another hub bootstraps from it."
         },
         "webrtc": {
@@ -3104,6 +3116,24 @@
           "text": "a second writer of the same path over the same engine is `ALX_ERR_LOCKED` before its engine opens; `closeDuplicates: true` closes the one before it; `lock: 'wait'` waits for it",
           "source": "src/registry.js; src/database.js (#checkDuplicate); tests/database-name.test.js",
           "detail": "A follower and `lock: false` are never counted; the lock refuses a second instance of another process the same way."
+        },
+        "namedLocks": {
+          "mark": "✅",
+          "text": "`@alexify/syncom/locks`: `db.locks.request(name, fn)` among the instances, a fencing token at every grant",
+          "source": "src/locks/locks.js; src/named-lock.js; docs/guide/locks.md",
+          "detail": "Web Locks in a browser, the engine’s own mutex over MongoDB, a lease in the database elsewhere; a lost lock aborts `lock.signal`."
+        },
+        "manyWriters": {
+          "mark": "✅",
+          "text": "`writers: 'many'` over SQLite, MongoDB or IndexedDB: a write checked by `rev`, made again on a conflict",
+          "source": "src/database.js (#initMany); src/slot.js; docs/guide/several-writers.md",
+          "detail": "Each instance holds a slot (its node and op log) and hears the others through the engine’s change stream; the files and memory engines take one writer; tags, branches, `drop()` and encrypted records are refused there."
+        },
+        "mongoSyntax": {
+          "mark": "✅",
+          "text": "`@alexify/syncom/mql`: `insertOne`, `find().toArray()`, `updateMany`, `bulkWrite`, `aggregate` on every collection",
+          "source": "src/mql/mql.js; docs/guide/mongodb-syntax.md; docs/reference/mql.md",
+          "detail": "A filter, an update and a pipeline are translated to the write API; `$where`, `$lookup`, `$out` and their kind are refused by name."
         }
       }
     },
@@ -4191,8 +4221,8 @@
           "mark": "⚠️",
           "text": "processes share one storage; branch servers replicate to a root",
           "source": "https://rxdb.info/rx-server-scaling.html; rxdb@17.6.0 src/rx-storage-multiinstance.ts:98-160",
-          "note": "On the MongoDB and FoundationDB storages a process sees only its own writes (the change-stream relay is a commented-out TODO), so a live stream misses writes made through another process until its next `RESYNC`.",
-          "detail": "Code reading: rxdb@17.6.0 src/plugins/storage-mongodb/rx-storage-instance-mongodb.ts:124-156; storage-foundationdb/rx-storage-instance-foundationdb.ts:209, 266-268. The scaling page's sample calls `startRxServer()`, which does not exist (`createRxServer` with an `adapter`)."
+          "note": "On the MongoDB and FoundationDB storages a process sees only its own writes (MongoDB's change-stream relay is a commented-out TODO; FoundationDB has no change stream), so a live stream misses writes made through another process until its next `RESYNC`.",
+          "detail": "Code reading: rxdb@17.6.0 src/plugins/storage-mongodb/rx-storage-instance-mongodb.ts:124-156; storage-foundationdb/rx-storage-instance-foundationdb.ts:209, 266-268; docs-src/docs/rx-storage-foundationdb.md:70-72. The scaling page's sample calls `startRxServer()`, which does not exist (`createRxServer` with an `adapter`)."
         },
         "webrtc": {
           "mark": "✅",
@@ -4842,6 +4872,25 @@
           "mark": "✅",
           "text": "a name already used with that storage throws `DB8`; `closeDuplicates: true` closes the earlier instances first; `ignoreDuplicate` allows a second one, in dev-mode only (`DB9` otherwise)",
           "source": "rxdb@17.6.0 src/rx-database.ts:717-718, 812-877"
+        },
+        "namedLocks": {
+          "mark": "⚠️",
+          "text": "one leader per database (`leader-election`); a named election only via `broadcast-channel`",
+          "source": "rxdb@17.6.0 src/plugins/leader-election/index.ts:43-100; src/rx-storage-multiinstance.ts:65-79; src/rx-database.ts:528-533; broadcast-channel@7.4.0 src/leader-election.js:308-322; src/leader-election-web-lock.js:29",
+          "detail": "The elector sits on the one BroadcastChannel named after the storage and database; `lockedRun()` is the database's in-process idle queue. The `broadcast-channel` package (same author, a dependency, not re-exported) elects per channel: `createLeaderElection(new BroadcastChannel(name))`, a Web Lock named after the channel where there is one. Checked by running: on Node 24.14.1 two processes held one `navigator.locks` name at once, so Node processes may each lead."
+        },
+        "manyWriters": {
+          "mark": "⚠️",
+          "text": "tabs: `_rev` 409s and events; across Node processes the free storages fail (Mongo, SQLite)",
+          "source": "rxdb@17.6.0 src/plugins/storage-dexie/rx-storage-instance-dexie.ts:143-165,361; src/plugins/storage-mongodb/rx-storage-instance-mongodb.ts:124-157,177-206,265-298; src/plugins/storage-sqlite/sqlite-helpers.ts:161-182,224-251; docs-src/docs/rx-storage-mongodb.md:22; docs-src/docs/rx-storage-filesystem-node.md:17",
+          "detail": "Dexie storage: the revision check runs inside the IndexedDB readwrite transaction and events cross tabs over BroadcastChannel. Checked by running, MongoDB storage (mongo:7, two RxDatabase instances): a write landing between the other's read and its `_rev`-filtered `findOneAndReplace` matched nothing, the driver returned `ok: 1`, so `!writeResult.ok` missed it: the patch resolved, RxDB showed n=7, MongoDB held the other's n=5; neither instance saw the other's writes. Checked by running, SQLite trial on node:sqlite, two processes: writes in turns got 409 and events both ways; overlapping writes threw `database is locked` and every later write of both processes failed. Premium `storage-filesystem-node` claims several processes (docs; closed source). Code: rxdb@17.6.0 src/plugins/storage-mongodb/rx-storage-instance-mongodb.ts:268-280 (`findOneAndReplace` with `includeResultMetadata`, then `if (!writeResult.ok)`).",
+          "note": "Over the MongoDB storage a replace whose `_rev` no longer matches finds nothing, and the driver's `ok: 1` reads as success: a write another process overtook between its read and its replace is dropped while the call resolves."
+        },
+        "mongoSyntax": {
+          "mark": "⚠️",
+          "text": "Mango selectors in `find()`; `$set`/`$inc` via the `update` plugin; no driver methods",
+          "source": "rxdb@17.6.0 src/rx-collection.ts:389-418,834-900; src/plugins/update/index.ts:1-57; src/types/rx-query.d.ts:114",
+          "detail": "The update plugin runs mingo. `insert`, `bulkInsert`, `upsert`, `find().exec()`, `count()`, `doc.update({ $inc })`, `query.update({ $set })`; no `insertOne`, `toArray()`, `updateMany` or `aggregate`. `storage-mongodb` and `replication-mongodb` store in or sync with MongoDB behind RxDB's own API."
         }
       }
     }

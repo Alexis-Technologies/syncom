@@ -132,11 +132,9 @@ export interface SyncUnitOptions {
   meta?: Record<string, unknown>;
   /**
    * Which procedures this unit serves (every one by default): a peer asking for `push` where it is off is refused
-   * with 403 `READ_ONLY`, for `snapshot` or `changes` with 403 `NOT_SERVED`.
-   */
-  /**
-   * Which procedures this unit serves. `blob` is `'named'` (`true`; the default: a digest served to a peer that names a
-   * live record in its scopes holding it), `'any'` (by digest alone — a trusted mesh's) or `false`.
+   * with 403 `READ_ONLY`, for `snapshot` or `changes` with 403 `NOT_SERVED`. `blob` is `'named'` (`true`; the
+   * default: a digest served to a peer that names a live record in its scopes holding it), `'any'` (by digest alone
+   * — a trusted mesh's) or `false`.
    */
   allow?: { push?: boolean; changes?: boolean; snapshot?: boolean; blob?: boolean | 'named' | 'any' };
   /**
@@ -296,13 +294,6 @@ export interface SyncEvents {
       error?: unknown;
     },
   ) => void;
-  /**
-   * Hosting side: ops of a peer this node would not take — outside the
-   * scopes its hello granted (`scope`), signed but not by their origin
-   * (`forged`), unsigned under `sync.signatures: 'require'` (`unsigned`), or
-   * another op than the one this node holds at their seq, or after the one
-   * before it (`equivocation`).
-   */
   /**
    * Hosting side: what a peer sent was refused. Ops — out of scope, forged,
    * unsigned under 'require', or a fork of a stream (`equivocation`: another
