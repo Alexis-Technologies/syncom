@@ -31,15 +31,13 @@ src/store/store.js        the @alexify/syncom/store subpath — toStore/fromEven
 src/inspect/inspect.js    the @alexify/syncom/inspect subpath — a record's anatomy (through the [SOURCE] seam's raw `entry`) and anonymize (64 bits of SHA-256 under the salt); requires compose, shape, symbols, crypto/sha256.js and argument-errors.js only
 src/backend.js            the fsi contract (isFsi/checkFsi; sync, create and append optional), withSync — requires argument-errors.js only
 src/engine.js             the engine contract (isEngine/checkEngine/checkEngineDb, capabilitiesOf, kvNamespace/fsiNamespace) — requires argument-errors.js only
-src/concurrent.js         isSlot, slotKeys, writeConflict — what the engines of several writers say one way: a slot's name, its log's meta keys (`index:<slot>`), ALX_ERR_WRITE_CONFLICT; WRITERS_FILE, isMarkedMany, manyWriters — the root's `writers.json` mark and the refusal of what one writer alone may do, read where the slots' module would weigh (a copy) — requires errors.js only
+src/concurrent.js         isSlot, slotKeys, writeConflict — what the engines of several writers say one way: a slot's name, its log's meta keys (`index:<slot>`), ALX_ERR_WRITE_CONFLICT; WRITERS_FILE, isMarkedMany, sidOfRemoval — the root's `writers.json` mark, read where the slots' module would weigh (a copy), and a removal's sid — requires errors.js, sid.js only
 src/local-id.js           isCountedId, isLocalId, withoutLocalId — a record's `_id` as a medium names it (a positive integer, or an ObjectId's 24 hex digits): the engines' and the write set's, apart from engine.js, which every block bundles; keepRev, the `_id` and `rev` an entry made from another keeps — no requires
 src/blobs/blobs.js        @alexify/syncom/blobs — blobsEngine(engine, store): a database's blobs in a store of their own; the door of every blobs store, door.js (its own CLAUDE.md)
 src/write-set.js          checkWriteSet — a write set as the contract shapes it: every name a key, every sid admitted, a row's `_id` a local id,
-                          a reservation's entity and key non-empty texts and its value a text, a removal a sid or `[sid, rev]`; checkHonoured, what
-                          a medium does not honour refused by its capabilities — requires engine.js, local-id.js and argument-errors.js only
+                          a reservation's entity and key non-empty texts and its value a text, a removal a sid or `[sid, rev]`; checkHonoured, what a medium does not honour refused by its capabilities — requires engine.js, local-id.js and argument-errors.js only
 src/layout.js             DIRS, tagDirs — every directory a database keeps under its path (the kv namespaces, the files engine's, a tag's two): what engine.remove sweeps, tests/package/layout.test.js holds every module to — requires engine.js only
-src/readonly.js           readOnlyDb — an engine's database that refuses every write (`keepKeys`: the key pairs a follower of several writers makes, in memory): what `createDatabase({ readOnly })` opens over;
-                          leasedDb — one whose every write asks the lock key's lease first; one shape, gatedDb — no requires
+src/readonly.js           readOnlyDb — an engine's database that refuses every write (`keepKeys`: the key pairs a follower of several writers makes, in memory): what `createDatabase({ readOnly })` opens over; leasedDb — one whose every write asks the lock key's lease first; one shape, gatedDb — no requires
 src/layered/layered.js    @alexify/syncom/layered — layered([top, …, bottom], { write, fill, queue }): one fsi over several, a multi-level
                           cache; 'back' drains its queue before any lower layer is consulted; create is exclusive across layers
 src/emitter.js            the Emitter both halves extend; LISTEN, syncom's own listeners a bare `off()` leaves — requires argument-errors.js only
@@ -53,6 +51,9 @@ src/crypto/hasher.js      createHasher — SHA-256 of bytes that come in pieces,
 src/crypto/keys.js        loadKeyPair — the on-disk key pairs (RSA for sealing, Ed25519 for signing), generator injected by each crypto half; the signing and encryption subpaths share it; KEY_FILE_MODE — requires errors.js only
 src/crypto/pem.js         base64/PEM helpers over btoa/atob (Buffer where there is one) for the browser crypto halves of signing and encryption, and
                           the one base64 of a blob's bytes (the files engine, the at-rest wrapper, the host's `blob` answer) — no requires
+src/sid.js                isRecordSid, leastOf — a record sid's class, the one expression of it (a slot's, a lock's, an instance's name too), and the least of some sids — no requires
+src/many-writers.js       manyWritersSaying, manyWriters — the one ALX_ERR_MANY_WRITERS, made by every module that refuses one — requires argument-errors.js only
+src/sleep.js              sleep, idle, MAX_TIMER, isPeriod — a pause a signal cuts short (`idle`: it keeps no process alive) and the period a timer takes, one rule — no requires
 src/scope.js              GLOBAL_SCOPE, isInScope, isOpInScope — the one definition of "in scope" — no requires
 src/runtime.js            processInfo — the host, the process's start, the thread and the pid space (`spaceFrom`: Linux's boot and pid namespace) a lock key names; taskScope — a task's async
                           context (`holds(tag)`: one scope for many names); src/runtime.browser.js answers nulls and none (a tab locks through Web Locks) — requires
@@ -75,16 +76,15 @@ src/options.js            normalizeStorageOptions — createDatabase()'s plain o
 src/registry.js           openAt, openingAt, hold, forget — the writers of this process by their medium (the engine given, else the files engine's
                           backend) and path: a duplicate met before its engine opens — judged once the open it meets is done (`openingAt`) —, `closeDuplicates` — no requires
 src/lock.js               exclusive open: Web Locks or the root namespace's lock.json, a lease beaten under lock.<id>.beat, stale by process
-                          (pid, host, start) or by its beat; acquireKey, the lease over any key, its waiters in a line of tickets (`Line`, the `waits` namespace); peekLock/peekKey, a lock read and never taken; isLockKey — requires errors.js,
-                          engine.js, random.js, runtime.js only
-src/slot.js               slotView, acquireSlot, nodeNamespace — several writers: a slot (`@slot.<name>`, a named lock) an instance's node,
-                          its kv namespaces of a node under `~<slot>` (the chain's index too, its blocks shared); heldSlots, refuseHeldSlots — the slots held now, read, and the refusal of a database several write taken as one writer's while one is (asked BEFORE any lock: an open, a drop); slotFile, readOrigins, slotNames — a slot's node said in the root (`slot.<name>.json`) — requires named-lock.js, lock.js, concurrent.js, errors.js only
+                          (pid, host, start) or by its beat; acquireKey, the lease over any key, its waiters in a line of tickets (`Line`, the `waits` namespace); peekLock/peekKey, a lock read and never taken; isLockKey — requires errors.js, engine.js, random.js, runtime.js, sleep.js only
+src/slot.js               slotView, acquireSlot — several writers: a slot (`@slot.<name>`, a named lock) an instance's node,
+                          its kv namespaces of a node under `~<slot>` (the chain's index too, its blocks shared); heldSlots, refuseHeldSlots — the slots held now, read, and the refusal of a database several write taken as one writer's while one is (asked BEFORE any lock: an open, a drop); slotFile, readOrigins, slotNames — a slot's node said in the root (`slot.<name>.json`) — requires named-lock.js, lock.js, concurrent.js, errors.js, sleep.js only
 src/maintenance.js        Maintenance — `db.maintenance`: where what writes for the whole database runs (the `@maintenance` lock with
                           several writers, the writer with one), a leader's shape (`db`, `isLeader`, `live`) — no requires
 src/named-lock.js         acquireNamed, isLockName — one named lock of a database: Web Locks, the engine's `mutex`, or acquireKey over the
-                          `locks` kv namespace, a fencing token at every grant; heldNames, the names held now, read; sweepCounts, the counts of names long unused taken out — requires lock.js, engine.js and errors.js only
-src/reservations.js       reservedKeys, syncReservations — the unique keys the storage checks and the marker of the keys reserved (`uniques/keys.json`) moved to them: a new key backfilled from the catalog, one named no longer dropped; over what Database hands in — requires engine.js, named-lock.js and errors.js only
-src/catalog.js            the record catalog: live sids, collections, indexed values, the sorted indexes; catalog.json through a kv store — requires engine.js, sorted.js only
+                          `locks` kv namespace, a fencing token at every grant; heldNames, the names held now, read; sweepCounts, the counts of names long unused taken out — requires lock.js, engine.js, errors.js, sleep.js and sid.js only
+src/reservations.js       reservedKeys, syncReservations — the unique keys the storage checks and the marker of the keys reserved (`uniques/keys.json`) moved to them: a new key backfilled from the catalog, one named no longer dropped; over what Database hands in — requires engine.js, named-lock.js, errors.js and sid.js only
+src/catalog.js            the record catalog: live sids, collections, indexed values, the sorted indexes; catalog.json through a kv store, or the rows a native engine keeps — requires sorted.js only
 src/sorted.js             SortedIndex — a sorted (keys, sid) index over chunked sorted arrays: seek, insert, remove, build, iterate (forward, or backward by group of equal keys), ordinal; compare/rankOf, the one order of values — requires argument-errors.js only
 src/database.js           Database — the facade: open sequence, the mutation queue, the public API, the `core` it lends; `createDatabase()`
 src/writes.js             the facade's write helpers: checkOrm (an entity's methods/statics against what a Document and a Collection answer to), withCollectionMethods (a plugin's `collection` hook checked into the table), tombstone (a delete's payload), operate (an operator delta as the calls over a transaction's api), modifyIn (`modify(sid, fn)` as the difference) — requires document.js, collection.js, operators.js, plugin.js, shape.js, errors.js only
@@ -535,7 +535,7 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   store a sync host keeps a peer's upload in (src/sync/blobs/host.js `blobPut`) — a follower's too, past the read-only
   wrapper, since its engine is `shared` and the store is its writer's; undefined where the engine keeps none, NULL
   once this instance lost its lease, which writes nothing more. `[CURSOR](entity, query, { source, sealed })` leaves sealed records out unless `sealed`: the facade's
-  collections ask, a host's query, an agent's tools and a connector read the seam as it is (SEC-7).
+  collections ask, a host's query, an agent's tools and a connector read the seam as it is (SEC-7). The seam is held to a list (`tests/package/core-surface.test.js`), as the core is. A transaction's `tx` carries four seams of symbols (src/symbols.js) — `tx[WARM](sids)` (a page's records in one read), `tx[MINT](count)` (sids minted ahead), an update's `{ [VIEW]: reading }` (the record as its caller just read it), `tx[CHANGED](sid)` (what the transaction changed of it) — /mql's, never on the facade's api; a cursor's row view is `ROW_VIEW`, another symbol.
 - **`createDatabase()` is exclusive by default (`lock: 'fail'`).** A test that opens the same directory twice must
   `close()` the first storage or pass `lock: false`; `bench/storage.js` does the latter. Never weaken the default to
   make a test pass — two instances minting the same seq is the bug the lock exists for. `acquireLock` takes Web Locks

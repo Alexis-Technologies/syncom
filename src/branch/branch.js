@@ -21,7 +21,8 @@ const { asJson, isPlainObject } = require('../shape.js');
 const { carrying, landBehind, carriedFrom } = require('../blobs/carry.js');
 const { registersOf } = require('../blobs/register.js');
 const { DEFAULT_PAGE_SIZE } = require('../sync/protocol.js');
-const { SyncomError, ArgumentError, DataError } = require('../errors.js');
+const { SyncomError, ArgumentError } = require('../errors.js');
+const { manyWriters } = require('../many-writers.js');
 const { PLUGINS, DB, SOURCE } = require('../symbols.js');
 
 // The longest name a database takes (src/options.js).
@@ -177,10 +178,7 @@ const branch = async (parent, given = {}) => {
   // Several writers: a fork is read off one writer's log and catalog at a point no other instance moves — the
   // database of several has a log a slot and no such point.
   if (parent.stats().writers?.mode === 'many') {
-    throw new DataError("branch() is one writer's: writers: 'many' refuses it", {
-      code: 'ALX_ERR_MANY_WRITERS',
-      details: { feature: 'branch' },
-    });
+    throw manyWriters('branch()', 'branch');
   }
   if (typeof path !== 'string' || path.length === 0) throw new ArgumentError('branch() takes a path for the branch');
   if (from !== null && (typeof from !== 'object' || (typeof from.tag !== 'string' && from.at === undefined))) {

@@ -9,7 +9,7 @@ src/pipeline/pipeline.js  @alexify/syncom/pipeline — createPipeline(db, { name
                           source's records handed to the handler inside one transaction each, the turn's eventId kept in the
                           `pipeline` kv namespace, a reopen replayed from `log.since(checkpoint)` or rebuilt; a failure stops it
                           before the turn; with several writers the turns are the shared log's topic, read through the seam —
-                          requires symbols.js, engine.js, errors.js, hooks.js only
+                          requires symbols.js, engine.js, errors.js, hooks.js, sleep.js, many-writers.js only
 ```
 
 ## Rules

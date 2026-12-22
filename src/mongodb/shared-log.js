@@ -31,6 +31,7 @@
 
 const { ArgumentError } = require('../argument-errors.js');
 const { randomText } = require('../random.js');
+const { idle } = require('../sleep.js');
 
 const DEFAULT_COLLECTION = 'shared';
 const LOG_ID = /^[A-Za-z0-9_-]{1,64}\.\d{1,16}$/;
@@ -70,19 +71,6 @@ const toHeaders = (value) => {
 };
 
 const epochOf = () => `${Date.now().toString(36)}${randomText(6)}`;
-const sleep = (ms, signal) =>
-  new Promise((resolve) => {
-    if (signal?.aborted) return void resolve();
-    const done = () => {
-      clearTimeout(timer);
-      signal?.removeEventListener?.('abort', done);
-      resolve();
-    };
-    const timer = setTimeout(done, ms);
-    timer.unref?.();
-    signal?.addEventListener?.('abort', done, { once: true });
-  });
-
 const requireTopic = (topic, where) => {
   if (typeof topic !== 'string' || topic.length === 0) {
     throw new ArgumentError(`${where}: topic must be a non-empty string`);
@@ -372,7 +360,7 @@ const mongoSharedLog = ({
           hasYielded = true;
           yield { id: `${epoch}.${doc.n}`, value: doc.v, headers: { ...doc.h } };
         }
-        if (!hasYielded) await sleep(Math.min(poll, 50), signal);
+        if (!hasYielded) await idle(Math.min(poll, 50), signal);
       }
     };
     const iterate = async function* () {

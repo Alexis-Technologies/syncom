@@ -1,6 +1,7 @@
 'use strict';
 
 const { DataError } = require('./argument-errors.js');
+const { isRecordSid } = require('./sid.js');
 // The shapes checked where something enters a storage — a caller's object, a
 // record sid, an origin or a scope, a peer's op — and the JSON copy taken at
 // that boundary. No requires beyond ./errors.js: this file ships to the browser as it is.
@@ -23,10 +24,6 @@ const asJson = (value) => (value === undefined ? undefined : JSON.parse(JSON.str
 // digits, `.`, `_`, `-`, `@`, not starting with a dot, 128 characters at most. Checked where a sid
 // enters — the local write path, a peer's op, a snapshot record — so
 // nothing below has to.
-const RECORD_SID = /^[A-Za-z0-9_@-][A-Za-z0-9._@-]{0,127}$/;
-// The length first: a regular expression flattens a string built by
-// concatenation (a text's reading) before it reads its first character.
-const isRecordSid = (sid) => typeof sid === 'string' && sid.length <= 128 && RECORD_SID.test(sid);
 const invalidSid = (sid) => {
   const shown = typeof sid === 'string' ? JSON.stringify(sid) : typeof sid;
   return new DataError(`Invalid record sid ${shown}: letters, digits, . _ - @, not starting with a dot, 128 at most`, {
@@ -255,10 +252,10 @@ const hasAny = (object) => {
 };
 
 module.exports = {
+  isRecordSid,
   isPlainObject,
   own,
   asJson,
-  isRecordSid,
   invalidSid,
   isStreamName,
   isKeyId,

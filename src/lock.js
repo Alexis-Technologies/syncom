@@ -3,6 +3,7 @@
 const { SyncomError, DataError } = require('./errors.js');
 const { fsiNamespace } = require('./engine.js');
 const { randomText } = require('./random.js');
+const { sleep } = require('./sleep.js');
 const { processInfo } = require('./runtime.js');
 // Exclusive open. Two storages over one directory would both read the log's
 // vector and both mint the next `origin:seq` — the same number for two
@@ -112,11 +113,11 @@ const holderOf = (lock) => {
 };
 
 const locked = (path, why = 'is locked by another instance', holder = null) =>
-  new SyncomError(`Storage at ${path} ${why}`, { code: 'ALX_ERR_LOCKED', path, holder: holder ?? undefined });
+  new SyncomError(`Database at ${path} ${why}`, { code: 'ALX_ERR_LOCKED', path, holder: holder ?? undefined });
 
 const leaseLost = (path, reason, cause) =>
   new SyncomError(
-    `Storage at ${path}: the lock was ${reason === 'taken' ? 'taken by another instance' : 'not renewed in time'}`,
+    `Database at ${path}: the lock was ${reason === 'taken' ? 'taken by another instance' : 'not renewed in time'}`,
     {
       code: 'ALX_ERR_LEASE_LOST',
       path,
@@ -220,19 +221,6 @@ const isStill = (future, seen, ttl) => {
   }
   return Date.now() - future.seenAt > ttl;
 };
-
-// A pause the open's signal cuts short, its timer and listener let go of either way.
-const sleep = (ms, signal) =>
-  new Promise((resolve) => {
-    if (signal?.aborted) return void resolve();
-    const done = () => {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', done);
-      resolve();
-    };
-    const timer = setTimeout(done, ms);
-    signal?.addEventListener('abort', done, { once: true });
-  });
 
 // Web Locks: `request` holds the lock for as long as the callback's promise
 // is pending; `ifAvailable` answers with `null` instead of waiting, and a
@@ -872,7 +860,7 @@ const acquireLock = async ({
   }
   const lockStore = store ?? fsiNamespace(fsi, path);
   if (typeof lockStore.create !== 'function') {
-    const message = `Storage at ${path} cannot be locked: its backend has no exclusive create (lock: false opens it)`;
+    const message = `Database at ${path} cannot be locked: its backend has no exclusive create (lock: false opens it)`;
     throw unsupported(message, { path });
   }
   return acquireKey({
@@ -899,7 +887,6 @@ module.exports = {
   claimKeyOf,
   isLockKey,
   parseLock,
-  sleep,
   webLock,
   webLocks,
   unsupported,

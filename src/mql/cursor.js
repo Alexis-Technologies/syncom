@@ -184,4 +184,4 @@ class FindCursor extends MqlCursor {
 
 class AggregationCursor extends MqlCursor {}
 
-module.exports = { MqlCursor, FindCursor, AggregationCursor };
+module.exports = { FindCursor, AggregationCursor };

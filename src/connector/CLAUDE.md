@@ -12,7 +12,7 @@ src/connector/connector.js @alexify/syncom/connector — replicate(db, { name, c
                           the backend wins, rows refused by name parked (kept with the checkpoint, listed by `parked`), a state
                           the database refused never learned, what a handler that looks back read again (`reread`) passed over
                           where it is known, the checkpoint `{ pull, pushed }` in the `connector` kv namespace —
-                          requires symbols.js, engine.js, shape.js, errors.js, hooks.js, emitter.js, same.js only
+                          requires symbols.js, engine.js, shape.js, errors.js, hooks.js, emitter.js, same.js, many-writers.js only
 src/connector/same.js     canonical, same — the zone's one "the same reading" (keys sorted, an object read through its toJSON() as JSON
                           reads it, a BigInt thrown), kept apart from shape.js's canonical so an adapter weighs nothing of the core —
                           no requires

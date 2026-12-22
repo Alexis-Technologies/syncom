@@ -26,7 +26,8 @@
 // log group carries the rest of its landing (`append(…, { with })`) in one
 // transaction. Nothing here opens or closes a connection: the client is the
 // caller's. The subpath also exports `mongoSharedLog` (./shared-log.js).
-// Requires engine.js, local-id.js, errors.js, concurrent.js, shared-log.js, blobs/chunked.js and lease.js only.
+// Requires engine.js, local-id.js, errors.js, concurrent.js, shared-log.js, blobs/chunked.js, lease.js and
+// sleep.js only.
 //
 //   collection  its key (unique)  the other fields
 //   kv          p, ns, key        v, gen — the small named texts (node.json, schema.json, the keys, the lock…)
@@ -58,17 +59,8 @@ const { chunkedBlobs } = require('../blobs/chunked.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { isSlot, slotKeys, writeConflict } = require('../concurrent.js');
 const { mongoSharedLog, closeQuietly } = require('./shared-log.js');
-const {
-  MUTEX_KEEP,
-  WAIT_KEEP,
-  MAX_TIMER,
-  isDuplicate,
-  isPeriod,
-  token,
-  leaseErrors,
-  mutexErrors,
-  createLeases,
-} = require('./lease.js');
+const { MUTEX_KEEP, WAIT_KEEP, isDuplicate, token, leaseErrors, mutexErrors, createLeases } = require('./lease.js');
+const { MAX_TIMER, isPeriod } = require('../sleep.js');
 
 const COLLECTIONS = ['kv', 'records', 'pieces', 'copies', 'log', 'meta', 'catalog', 'blobs', 'blobParts', 'uniques'];
 // A lease per database path: `{ p: path, owner, gen, expires }`, renewed by its holder, taken once it lapsed.

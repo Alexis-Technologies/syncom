@@ -49,7 +49,7 @@ const { capabilitiesOf, nextAfter, prefixRange, unreadableRecord, eexist } = req
 const { isCountedId, withoutLocalId } = require('../local-id.js');
 const { chunkedBlobs } = require('../blobs/chunked.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
-const { isSlot, slotKeys, writeConflict } = require('../concurrent.js');
+const { isSlot, slotKeys, writeConflict, sidOfRemoval } = require('../concurrent.js');
 const { randomText } = require('../random.js');
 const { isMissingRow, noteSet, changesHub } = require('./changes.js');
 
@@ -222,9 +222,6 @@ const WAITS = 'waits';
 const isMediums = (ns) => ns === LOCKS || ns === WAITS;
 const isHolder = (value) =>
   typeof value === 'object' && value !== null && typeof value.name === 'string' && typeof value.id === 'string';
-
-// A removal of a set: a sid, or `[sid, rev]` — the record removed only at the rev it was judged at.
-const sidOfRemoval = (removal) => (typeof removal === 'string' ? removal : removal[0]);
 
 // What a set is based on (sid → rev), checked before its transaction begins: the rows that carry a rev, the removals
 // that name one; null where none does.

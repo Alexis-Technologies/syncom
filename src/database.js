@@ -48,7 +48,7 @@ const { withFields } = require('./logger.js');
 const registry = require('./registry.js');
 const { filesEngine } = require('./files/files.js');
 const { acquireLock, peekLock } = require('./lock.js');
-const { manyWriters } = require('./concurrent.js');
+const { manyWriters, manyWritersSaying } = require('./many-writers.js');
 const {
   WRITERS_FILE,
   slotFile,
@@ -974,9 +974,8 @@ class Database extends Emitter {
     if (!(await isMarkedMany(db))) return false;
     if (!this.#settings.writers.isGiven) {
       const how = "open it with writers: 'many' — or once with writers: 'one', while no instance holds a slot";
-      throw new DataError(`Database ${this.#where()} is written by several instances: ${how}`, {
-        code: 'ALX_ERR_MANY_WRITERS',
-        details: { feature: 'one', path: this.#path },
+      throw manyWritersSaying(`Database ${this.#where()} is written by several instances: ${how}`, 'one', {
+        path: this.#path,
       });
     }
     await refuseHeldSlots({
@@ -3040,8 +3039,8 @@ class Database extends Emitter {
         appendFailures: health.appendFailures,
       },
       chain: this.#chain ? { tail: this.#chain.tailHash } : null,
-      // How the database is held: the lock key or the engine's lease, when the lease lapses unless renewed
-      // (`null` for a lock key, or once lost) and whether it was lost.
+      // How the database is held — the lock key, the engine's lease or a slot — when its lease lapses unless renewed
+      // (`null` under Web Locks, or once lost), whether it was lost, and whether its renewals fail now.
       lock: this.#lock
         ? {
             kind: this.#lockKind,

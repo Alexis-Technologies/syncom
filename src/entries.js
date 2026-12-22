@@ -23,6 +23,7 @@
 // `file()` hands it whole too, so a copy of it (a tag's) stands alone.
 
 const { isRecordSid, isPlainObject, MAX_BATCH } = require('./shape.js');
+const { leastOf } = require('./sid.js');
 const { kvNamespace } = require('./engine.js');
 const { isAlive } = require('./ops.js');
 const { SyncomError } = require('./errors.js');
@@ -65,15 +66,6 @@ const addTo = (map, key, sid) => {
   const sids = map.get(key);
   if (sids === undefined) map.set(key, new Set([sid]));
   else sids.add(sid);
-};
-
-// The least of the sids in `holders`, in code-unit order; null for none.
-const leastOf = (holders) => {
-  let least = null;
-  for (const sid of holders) {
-    if (least === null || sid < least) least = sid;
-  }
-  return least;
 };
 
 class EntryStore {

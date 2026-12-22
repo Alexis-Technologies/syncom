@@ -6,11 +6,12 @@
 // engine, and the line of those who wait for a name (`waits`). The rules are src/mongodb/CLAUDE.md's: "The lease is
 // the server's clock and a generation" and "A named lock is the lease over another key". What a lease does with the
 // handle that holds it (the generation it writes with, the slot it is opened as) stays the engine's.
-// Requires errors.js, random.js and runtime.js only.
+// Requires errors.js, random.js, runtime.js and sleep.js only.
 
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { randomText } = require('../random.js');
 const { processInfo } = require('../runtime.js');
+const { MAX_TIMER, isPeriod, sleep } = require('../sleep.js');
 
 const DEFAULT_LEASE = 30_000;
 const DUPLICATE = 11000;
@@ -32,13 +33,9 @@ const WAIT_KEEP = 60 * 60;
 const COUNTED = { $add: [{ $ifNull: ['$gen', 0] }, 1] };
 const TIMED = { $max: [COUNTED, { $toLong: '$$NOW' }] };
 // A lease's length and a waiter's poll are timers' periods, and the length an operand of the server's clock: a
-// number of ms a timer takes, never an object (which the server would read as an expression of its own).
-const MAX_TIMER = 2 ** 31 - 1;
 
 // A duplicate key as the driver reports it: the code on the error, or on the first write error of a bulk.
 const isDuplicate = (error) => error?.code === DUPLICATE || error?.writeErrors?.[0]?.code === DUPLICATE;
-
-const isPeriod = (value) => typeof value === 'number' && value >= 1 && value <= MAX_TIMER;
 
 const token = () => `${Date.now().toString(36)}${randomText(6)}`;
 
@@ -97,19 +94,6 @@ const mutexErrors = (path, name) => {
     },
   };
 };
-
-// A pause a signal cuts short, its timer and listener let go of either way.
-const sleep = (ms, signal = null) =>
-  new Promise((resolve) => {
-    if (signal?.aborted) return void resolve();
-    const done = () => {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', done);
-      resolve();
-    };
-    const timer = setTimeout(done, ms);
-    signal?.addEventListener('abort', done, { once: true });
-  });
 
 // One collection's leases renewed in one bulk write; a bulk that lands short or fails hands each its own renewal.
 // A call of the server's answered within `ms`, or a rejection: a renewal the server never answers is a failure at its
@@ -509,9 +493,7 @@ const createLeases = ({ mutexes, waits, ensure }) => {
 module.exports = {
   MUTEX_KEEP,
   WAIT_KEEP,
-  MAX_TIMER,
   isDuplicate,
-  isPeriod,
   token,
   leaseErrors,
   mutexErrors,

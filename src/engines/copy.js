@@ -16,7 +16,8 @@
 // medium's own name of the record, and the target names it its own way; nor is
 // a unique key's reservation (the `uniques` store and kv namespace): derived from
 // the records, made again by the target's open. Requires
-// engine.js, local-id.js, errors.js, lock.js, concurrent.js, crypto/keys.js (the keys' file mode) and crypto/hasher.js only. A
+// engine.js, local-id.js, errors.js, lock.js, concurrent.js, crypto/keys.js (the keys' file mode),
+// crypto/hasher.js and many-writers.js only. A
 // target without a blobs store while the source holds blobs is refused
 // (ALX_ERR_BLOBS_UNSUPPORTED) before anything is written.
 
@@ -25,8 +26,9 @@ const { withoutLocalId } = require('../local-id.js');
 const { KEY_FILE_MODE } = require('../crypto/keys.js');
 const { createHasher } = require('../crypto/hasher.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
-const { acquireLock, isLockKey, LOCKS_NAMESPACE, WAITS_NAMESPACE } = require('./../lock.js');
-const { isMarkedMany, manyWriters } = require('../concurrent.js');
+const { acquireLock, isLockKey, LOCKS_NAMESPACE, WAITS_NAMESPACE } = require('../lock.js');
+const { isMarkedMany } = require('../concurrent.js');
+const { manyWriters } = require('../many-writers.js');
 
 const NODE_FILE = 'node.json';
 // The mark of a copy in flight on its target (written first, taken away last): a target that carries one and no

@@ -32,7 +32,8 @@ const { createUnit } = require('./hosting.js');
 const { NodeRegistry } = require('./registry.js');
 const { BlobTransfers } = require('./blobs/transfers.js');
 const { SharedHub, normalizeShared } = require('./shared.js');
-const { SyncomError, ArgumentError, DataError } = require('../errors.js');
+const { SyncomError, ArgumentError } = require('../errors.js');
+const { manyWritersSaying } = require('../many-writers.js');
 const { isWellFormed, VERDICT, isPlainObject, isStreamName } = require('../shape.js');
 const { withholdOp } = require('../header.js');
 const { SIGNER, REWIND, DB, SOURCE, LISTEN, TOPIC } = require('../symbols.js');
@@ -2008,7 +2009,7 @@ class SyncManager extends Emitter {
     // pushes forwarded to the inbox.
     if (this.#storage.readOnly && this.#shared === null) {
       const { path } = this.#storage;
-      throw new SyncomError(`Storage at ${path} is read-only: it does not host without a shared log`, {
+      throw new SyncomError(`Database at ${path} is read-only: it does not host without a shared log`, {
         code: 'ALX_ERR_READ_ONLY',
         path,
         lease: this.#storage.stats().lock !== null,
@@ -2019,10 +2020,7 @@ class SyncManager extends Emitter {
     // client one instance's writes as the database — a record another instance made never comes, an update of it
     // comes without its `write`. Over a shared log every instance appends, and the feed is the log's.
     if (this.#shared === null && this.#storage.stats().writers?.mode === 'many') {
-      throw new DataError("sync.unit(): writers: 'many' hosts over a shared log alone — sync.sharedLog", {
-        code: 'ALX_ERR_MANY_WRITERS',
-        details: { feature: 'hosting' },
-      });
+      throw manyWritersSaying("sync.unit(): writers: 'many' hosts over a shared log alone — sync.sharedLog", 'hosting');
     }
     return createUnit(this, options, {
       storage: this.#storage,

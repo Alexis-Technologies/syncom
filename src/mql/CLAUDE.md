@@ -36,7 +36,7 @@ src/mql/expressions.js    evaluate (an aggregation expression, a text it makes h
 src/mql/aggregate.js      planOf (what the cursor answers of a pipeline, MAX_STAGES at most), runStages (the rest in memory, a
                           `$sort` before a `$limit` a heap), MAX_STAGE_ROWS, MAX_ROWS_OUT — requires filter.js, base.js,
                           expressions.js, sorted.js and errors.js only
-src/mql/cursor.js         MqlCursor, FindCursor, AggregationCursor — the driver's cursor shapes, a builder's spec handed to the
+src/mql/cursor.js         FindCursor, AggregationCursor (over a base of both) — the driver's cursor shapes, a builder's spec handed to the
                           database's check — requires argument-errors.js only
 ```
 

@@ -43,12 +43,13 @@
 // (`by`), so a hub passes its own without parsing them. The cursor, the inbox
 // cursor and the relay's watermark are one kv text (`shared/cursor.json`),
 // written coalesced; a read-only hub writes none and reads the topic whole.
-// Requires wire.js, protocol.js, shared-log.js, vector.js, shape.js, errors.js,
-// hooks.js, random.js and symbols.js only.
+// Requires wire.js, protocol.js, shared-log.js, vector.js, shape.js, errors.js, hooks.js, random.js, symbols.js and
+// sleep.js only.
 
 const { packOps, unpackOps } = require('./wire.js');
 const { DEFAULT_PAGE_SIZE, untoldOf, refusedFor } = require('./protocol.js');
 const { isSharedLog } = require('./shared-log.js');
+const { idle } = require('../sleep.js');
 const { vectorAdvance, opKey, parseEventId, vectorMerge, seqAt } = require('../vector.js');
 const { isPlainObject, isWellFormed } = require('../shape.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
@@ -101,20 +102,6 @@ const MAX_EXPECTED = 1024;
 const NOOP = () => {};
 
 const token = () => `${Date.now().toString(36)}${randomText(8)}`;
-
-/** A pause of `ms`, cut short by `signal`. */
-const sleep = (ms, signal = null) =>
-  new Promise((resolve) => {
-    if (signal?.aborted) return void resolve();
-    const done = () => {
-      clearTimeout(timer);
-      signal?.removeEventListener?.('abort', done);
-      resolve();
-    };
-    const timer = setTimeout(done, ms);
-    timer.unref?.();
-    signal?.addEventListener?.('abort', done, { once: true });
-  });
 
 /** `createDatabase({ sync: { sharedLog } })` checked: `{ log, topic, inbox, stopWait }`, or null when none was given. */
 const normalizeShared = (value) => {
@@ -425,7 +412,7 @@ class SharedHub {
     // next start appends it again — on a chain of its own, never behind the one that hung.
     // The loser's timer goes with the race: a stop that the append beat left a timer behind once.
     const waited = new AbortController();
-    await Promise.race([this.#appending, sleep(this.#stopWait, waited.signal)]);
+    await Promise.race([this.#appending, idle(this.#stopWait, waited.signal)]);
     waited.abort();
     this.#appending = Promise.resolve();
     // A save waiting for its time is made now: the next start reads on from here.
@@ -731,7 +718,7 @@ class SharedHub {
       }
       if (!this.#isRunning) return;
       backoff = backoff === 0 ? BACKOFF : Math.min(backoff * 2, MAX_BACKOFF);
-      await sleep(backoff * (0.75 + Math.random() / 2), this.#controller.signal);
+      await idle(backoff * (0.75 + Math.random() / 2), this.#controller.signal);
     }
   }
 
@@ -872,7 +859,7 @@ class SharedHub {
             );
             return false;
           }
-          await sleep(BACKOFF * attempt, this.#controller.signal);
+          await idle(BACKOFF * attempt, this.#controller.signal);
           continue;
         }
         if (!this.#retrying[name]) {
@@ -886,7 +873,7 @@ class SharedHub {
           );
         }
         backoff = backoff === 0 ? BACKOFF : Math.min(backoff * 2, MAX_BACKOFF);
-        await sleep(backoff * (0.75 + Math.random() / 2), this.#controller.signal);
+        await idle(backoff * (0.75 + Math.random() / 2), this.#controller.signal);
       }
     }
   }
@@ -976,7 +963,8 @@ class SharedHub {
     this.#wakeFeeds();
   }
 
-  // Where the entry `id` sits in the ring, -1 for none: behind it, ahead of what the consumer passed, or not of the topic.
+  // Where the entry `id` sits in the ring, -1 for none: behind it, ahead of what the consumer passed, or not of the
+  // topic.
   #ringIndex(id) {
     const ordinal = this.#ringOrdinal.get(id);
     return ordinal === undefined ? -1 : ordinal - this.#ringBase;
@@ -1194,7 +1182,7 @@ class SharedHub {
     let failure = null;
     for (let attempt = 0, backoff = LANDED_BACKOFF; attempt < LANDED_TRIES; attempt++, backoff *= 2) {
       const signal = this.#controller?.signal ?? null;
-      if (attempt > 0) await sleep(backoff * (0.75 + Math.random() / 2), signal);
+      if (attempt > 0) await idle(backoff * (0.75 + Math.random() / 2), signal);
       if (signal?.aborted) break;
       try {
         await this.#log.append(this.#inbox, text, { headers: { by: this.#token } });
@@ -1321,4 +1309,4 @@ class SharedHub {
   }
 }
 
-module.exports = { DEFAULT_TOPIC, sleep, normalizeShared, parseEntry, SharedHub };
+module.exports = { DEFAULT_TOPIC, normalizeShared, parseEntry, SharedHub };

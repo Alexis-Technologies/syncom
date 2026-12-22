@@ -1,6 +1,5 @@
 'use strict';
 
-const { fsiNamespace } = require('./engine.js');
 const { SortedIndex, rankOf, compare, isBeforePosition } = require('./sorted.js');
 
 // The record catalog: every live record's sid, collection and indexed field
@@ -10,7 +9,7 @@ const { SortedIndex, rankOf, compare, isBeforePosition } = require('./sorted.js'
 // with the log position it reflects, so a reopen catches up from the log
 // instead of scanning. Persisted through a store — one kv namespace
 // (src/engine.js): `index` for the live catalog, `tags/<name>/index` for a
-// tag's. Requires engine.js only: this file ships to the browser.
+// tag's. Requires sorted.js only: this file ships to the browser.
 //
 // Rows hold the indexed field values only (the record itself stays in the
 // cache or on disk); an encrypted record is a row with no fields, so it is
@@ -335,24 +334,14 @@ class Catalog {
   // Moved by every definition (`define`): what a cursor's plan, and a cached result's key, are made under.
   #defGeneration = 0;
 
-  constructor({
-    store = null,
-    rows = null,
-    fsi = null,
-    path = null,
-    entities,
-    text = new Map(),
-    logger = null,
-    version = null,
-    saved = true,
-  }) {
+  constructor({ store = null, rows = null, entities, text = new Map(), logger = null, version = null, saved = true }) {
     // A text store given (a kv namespace), a rows store (a native engine's:
     // `load()` → `{ indexes, stamp, rows }` | null, `save(indexes, stamp, { all,
     // changed, whole })` — the rows kept as they are, or a row at a time: `all()`
     // every row, `changed` the sids put since the last save, `whole` when the
-    // store holds none of this catalog's rows), else the `index` directory of an fsi at `path`.
+    // store holds none of this catalog's rows) — one of the two.
     this.#rowStore = rows;
-    this.#store = store ?? (rows === null ? fsiNamespace(fsi, `${path}/index`) : null);
+    this.#store = rows === null ? store : null;
     this.#text = text;
     this.#logger = logger;
     this.#isSaved = saved;

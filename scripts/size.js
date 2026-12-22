@@ -400,7 +400,9 @@ const ENTRIES = [
   // 405 B of it). 111.1, raised by measure.
   // 111.35 with the engine contract, its wrappers and the port (code review №12, cluster 13) (111.310 KB measured,
   // 241 B of it). 111.35, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 111.35 },
+  // 111.4 with one rule in one place (code review №12, cluster 14) (111.387 KB measured, 79 B of it). 111.4, raised
+  // by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 111.4 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -466,7 +468,9 @@ const ENTRIES = [
   // (10.857 KB measured, 118 B of it). 10.9, raised by measure.
   // 11 with several writers under load: a hot record holds up nothing else, SQLite lets the timers run, two builds
   // share their rows (code review №12, cluster 11) (10.952 KB measured, 98 B of it). 11, raised by measure.
-  { label: 'idb backend — browser (@alexify/syncom/idb)', entry: 'src/idb/idb.js', platform: 'browser', budget: 11 },
+  // 11.05 with one rule in one place (code review №12, cluster 14) (11.027 KB measured, 30 B of it). 11.05, raised
+  // by measure.
+  { label: 'idb backend — browser (@alexify/syncom/idb)', entry: 'src/idb/idb.js', platform: 'browser', budget: 11.05 },
   // The engine over SQLite (src/sqlite/sqlite.js): node:sqlite required inside the factory, so a node-only row with no
   // browser budget (engines plan, E4).
   { label: 'sqlite engine — node (@alexify/syncom/sqlite)', entry: 'src/sqlite/sqlite.js', platform: 'node' },
@@ -562,7 +566,9 @@ const ENTRIES = [
     // measure.
     // 19.3 with the engine contract, its wrappers and the port (code review №12, cluster 13) (19.256 KB measured,
     // 773 B of it). 19.3, raised by measure.
-    budget: 19.3,
+    // 19.5 with one rule in one place (code review №12, cluster 14) (19.453 KB measured, 202 B of it). 19.5, raised
+    // by measure.
+    budget: 19.5,
   },
   // A store of their own for the attachments' bytes: the contract's check, the engine wrapper and its door, the store
   // in memory — with the engine contract (engine.js) and the blobs' door it stands on (2.633 KB measured,
@@ -659,7 +665,9 @@ const ENTRIES = [
   // 9.5, raised by measure.
   // 9.55 with an insertMany's unnamed documents minted ahead and read in one read, one bound and one list (code
   // review №12, cluster 4) (9.503 KB measured, 14 B of it). 9.55, raised by measure.
-  { label: 'undo — browser (@alexify/syncom/undo)', entry: 'src/undo/undo.js', platform: 'browser', budget: 9.55 },
+  // 9.6 with one rule in one place (code review №12, cluster 14) (9.554 KB measured, 52 B of it). 9.6, raised by
+  // measure.
+  { label: 'undo — browser (@alexify/syncom/undo)', entry: 'src/undo/undo.js', platform: 'browser', budget: 9.6 },
   // A fork opened through the parent's constructor, merged as ops: the
   // selection a push makes, the shape helpers, the protocol constants.
   // 5.1 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -694,7 +702,9 @@ const ENTRIES = [
     // 2026-12-20) (7.817 KB measured, 84 B of it). 7.85, raised by measure.
     // 7.9 with /mql holds an update to the fields it touched ([VIEW], tx[CHANGED]) (7.876 KB measured, 31 B of it).
     // 7.9, raised by measure.
-    budget: 7.9,
+    // 8.05 with one rule in one place (code review №12, cluster 14) (8.021 KB measured, 127 B of it). 8.05, raised
+    // by measure.
+    budget: 8.05,
   },
   // Presence: the emitter, the bounds, the signed entries; the identity comes from the storage.
   // 4.5 (over by bytes) with the writer's new record methods it bundles (review №6, E7; 2026-11-02). 4.75, raised by name.
@@ -712,7 +722,9 @@ const ENTRIES = [
     // measured, 35 B of it). 4.9, raised by measure.
     // 4.95 with /mql holds an update to the fields it touched ([VIEW], tx[CHANGED]) (4.924 KB measured, 31 B of it).
     // 4.95, raised by measure.
-    budget: 4.95,
+    // 5.05 with one rule in one place (code review №12, cluster 14) (5.005 KB measured, 59 B of it). 5.05, raised by
+    // measure.
+    budget: 5.05,
   },
   // The editor binding: deltas composed and transformed, the diff between two readings (the text plugin's Myers
   // comes along, and the vector keys), the binding itself, selections and presence cursors. The plan said 4; the
@@ -772,7 +784,9 @@ const ENTRIES = [
     // 5.0 with own() from shape.js and the checksum's reused buffer (2026-10-27). 5.5, raised by name.
     // 5.6 (over by bytes) with isQuotaError's walk of the cause and SQLITE_FULL in errors.js, which it bundles (review №7,
     // E7.3; 2026-11-07). 5.75, raised by name.
-    budget: 5.75,
+    // 5.8 with one rule in one place (code review №12, cluster 14) (5.799 KB measured, 60 B of it). 5.8, raised by
+    // measure.
+    budget: 5.8,
   },
   // Everything in one import: the core with the text and tree plugins
   // registered — what the main entry was before the kinds became plugins.
@@ -1253,7 +1267,9 @@ const ENTRIES = [
   // 407 B of it). 260.7, raised by measure.
   // 261.1 with the engine contract, its wrappers and the port (code review №12, cluster 13) (261.097 KB measured,
   // 410 B of it). 261.1, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 261.1 },
+  // 261.15 with one rule in one place (code review №12, cluster 14) (261.140 KB measured, 44 B of it). 261.15,
+  // raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 261.15 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1311,7 +1327,9 @@ const ENTRIES = [
   // measured, 108 B of it). 45.55, raised by measure.
   // 45.6 with /mql holds an update to the fields it touched ([VIEW], tx[CHANGED]) (45.563 KB measured, 33 B of it).
   // 45.6, raised by measure.
-  { label: 'text — browser (@alexify/syncom/text)', entry: 'src/text/text.js', platform: 'browser', budget: 45.6 },
+  // 45.65 with one rule in one place (code review №12, cluster 14) (45.645 KB measured, 52 B of it). 45.65, raised
+  // by measure.
+  { label: 'text — browser (@alexify/syncom/text)', entry: 'src/text/text.js', platform: 'browser', budget: 45.65 },
   // The tree kind alone, with the fractional indexes a place is made of and
   // the argument checks it shares with the core (5.1 measured).
   // 5.5 with the field-name check unset shares with it (src/args.js).
@@ -1369,7 +1387,9 @@ const ENTRIES = [
     // (7.610 KB measured, 78 B of it). 7.65, raised by measure.
     // 7.7 with the engine contract, its wrappers and the port (code review №12, cluster 13) (7.691 KB measured, 45 B
     // of it). 7.7, raised by measure.
-    budget: 7.7,
+    // 7.8 with one rule in one place (code review №12, cluster 14) (7.753 KB measured, 63 B of it). 7.8, raised by
+    // measure.
+    budget: 7.8,
   },
   // The chain: the blocks, SHA-256 through Web Crypto, the plugin. 2.9 with the digest module's SHA-256 in JavaScript,
   // which the chain does not call (a browser split of its own was not worth 0.4 KB). 3, raised by name.
@@ -1483,7 +1503,9 @@ const ENTRIES = [
     // (18.771 KB measured, 95 B of it). 18.8, raised by measure.
     // 18.95 with the engine contract, its wrappers and the port (code review №12, cluster 13) (18.902 KB measured,
     // 109 B of it). 18.95, raised by measure.
-    budget: 18.95,
+    // 19.15 with one rule in one place (code review №12, cluster 14) (19.143 KB measured, 246 B of it). 19.15,
+    // raised by measure.
+    budget: 19.15,
   },
   // The backends as blocks: the Map in memory; the multi-level cache over
   // several (with the contract check it shares with the core).
@@ -1758,7 +1780,9 @@ const ENTRIES = [
   // turn read strictly (code review №12, cluster 6) (51.966 KB measured, 209 B of it). 52, raised by measure.
   // 52.1 with a pipeline's rebuild reads the topic on, a hub saves its cursor once a second, a turn carries its
   // stamp (code review №12, cluster 6) (52.067 KB measured, 104 B of it). 52.1, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 52.1 },
+  // 52.4 with one rule in one place (code review №12, cluster 14) (52.354 KB measured, 285 B of it). 52.4, raised by
+  // measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 52.4 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1795,7 +1819,9 @@ const ENTRIES = [
     // 9.3 with a pattern refused wherever it is, a cursor builder's spec held, nothing of a stored value a
     // prototype, a filter's levels and a path's segments counted (code review №12, cluster 4) (9.259 KB measured, 11
     // B of it). 9.3, raised by measure.
-    budget: 9.3,
+    // 9.35 with one rule in one place (code review №12, cluster 14) (9.316 KB measured, 59 B of it). 9.35, raised by
+    // measure.
+    budget: 9.35,
   },
   // The OpenTelemetry adapter: the tracer and meter resolved, the instruments, the gauges.
   // 4.1 with nine instruments more — the query cache, live changes, plans, bulk rows, pipeline turns and lag, cleanup, dumps, named inserts (review №6, E7; 2026-11-02). 4.5, raised by name.
@@ -2048,7 +2074,9 @@ const ENTRIES = [
   // (9.784 KB measured, 136 B of it). 9.8, raised by measure.
   // 9.85 with several writers under load: a hot record holds up nothing else, SQLite lets the timers run, two builds
   // share their rows (code review №12, cluster 11) (9.813 KB measured, 28 B of it). 9.85, raised by measure.
-  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 9.85 },
+  // 10.05 with one rule in one place (code review №12, cluster 14) (10.021 KB measured, 175 B of it). 10.05, raised
+  // by measure.
+  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 10.05 },
   // MongoDB's driver syntax over the collections: the filter, update and pipeline translated, the cursors, the
   // expressions — measured with the shapes, the order of values and the errors it shares with the core (2026-12-19).
   // 18.332 measured; 18.35.
@@ -2074,7 +2102,9 @@ const ENTRIES = [
   // 24.5 with a pattern refused wherever it is, a cursor builder's spec held, nothing of a stored value a prototype,
   // a filter's levels and a path's segments counted (code review №12, cluster 4) (24.453 KB measured, 313 B of it).
   // 24.5, raised by measure.
-  { label: 'mql — browser (@alexify/syncom/mql)', entry: 'src/mql/mql.js', platform: 'browser', budget: 24.5 },
+  // 24.55 with one rule in one place (code review №12, cluster 14) (24.536 KB measured, 48 B of it). 24.55, raised
+  // by measure.
+  { label: 'mql — browser (@alexify/syncom/mql)', entry: 'src/mql/mql.js', platform: 'browser', budget: 24.55 },
   // Persistent app state by name and path, over a record or a local document — measured with the paths and the
   // shapes it shares with the core (collections plan, C4.2). 2.9 measured; 3.
   // 3.1 (over by bytes) with isQuotaError's walk of the cause in errors.js, which it bundles (review №7, E7.3; 2026-11-07).
@@ -2165,7 +2195,9 @@ const ENTRIES = [
   // (15.574 KB measured, 92 B of it). 15.6, raised by measure.
   // 15.65 with the engine contract, its wrappers and the port (code review №12, cluster 13) (15.628 KB measured, 31
   // B of it). 15.65, raised by measure.
-  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 15.65 },
+  // 15.9 with one rule in one place (code review №12, cluster 14) (15.853 KB measured, 230 B of it). 15.9, raised by
+  // measure.
+  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 15.9 },
   // Connectors: a collection kept in step with a backend through pull/push handlers, the checkpoint in the `connector`
   // kv namespace (sync-parity plan, S2). The plan said 5; measured alone it brings shape.js (the id check, the canonical
   // JSON it compares a document by) and the emitter — 7.0; 7.5, raised by name.
@@ -2225,7 +2257,9 @@ const ENTRIES = [
     // 10) (11.714 KB measured, 89 B of it). 11.75, raised by measure.
     // 11.8 with the engine contract, its wrappers and the port (code review №12, cluster 13) (11.785 KB measured, 49
     // B of it). 11.8, raised by measure.
-    budget: 11.8,
+    // 11.95 with one rule in one place (code review №12, cluster 14) (11.912 KB measured, 130 B of it). 11.95,
+    // raised by measure.
+    budget: 11.95,
   },
   // The connector's adapters, each over an injected client or fetch — the plan said 2 KB each (sync-parity plan, S2).
   { label: 'connector/couchdb — browser', entry: 'src/connector/couchdb.js', platform: 'browser', budget: 2 },
@@ -2381,7 +2415,9 @@ const ENTRIES = [
     // 2026-12-20) (10.105 KB measured, 100 B of it). 10.15, raised by measure.
     // 10.25 with the engine contract, its wrappers and the port (code review №12, cluster 13) (10.237 KB measured,
     // 95 B of it). 10.25, raised by measure.
-    budget: 10.25,
+    // 10.45 with one rule in one place (code review №12, cluster 14) (10.432 KB measured, 199 B of it). 10.45,
+    // raised by measure.
+    budget: 10.45,
   },
   // What a test stands on: the in-process link, the mesh and the memory engine it re-exports (3.6 KB of the row) —
   // the plan said 3 KB for the link and the mesh alone; 6.5 measured (sync-parity plan, S6). 7, set by name.
@@ -2491,7 +2527,9 @@ const ENTRIES = [
     // builds share their rows (code review №12, cluster 11) (5.568 KB measured, 39 B of it). 5.6, raised by measure.
     // 5.65 with the engine contract, its wrappers and the port (code review №12, cluster 13) (5.611 KB measured, 44
     // B of it). 5.65, raised by measure.
-    budget: 5.65,
+    // 5.85 with one rule in one place (code review №12, cluster 14) (5.835 KB measured, 229 B of it). 5.85, raised
+    // by measure.
+    budget: 5.85,
   },
   // Tombstone cleanup: a tombstone's file folded into its catalog row (collections plan, C4.5–C4.6).
   // 3.0 with a sweep spanned and counted through the writer (review №6, E7; 2026-11-02). 3.25, raised by name.

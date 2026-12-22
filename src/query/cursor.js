@@ -39,12 +39,12 @@ const CONCURRENCY = 16;
 // held until the record changes: what a live result tells a change of the row by. A symbol: a copy
 // of the row (JSON) leaves it behind. The row's `sid` is the record's, laid LAST: a data field named
 // `sid` never stands for another record in a query, a write by query or an `ifMatch`.
-const VIEW = Symbol('syncom.view');
+const ROW_VIEW = Symbol('syncom.row.view');
 // The record's storage `_id` (src/engine.js) is laid after it, from its catalog row, where the engine keeps one.
 const rowOf = (sid, view, localId) => {
   const row = { ...view, sid };
   if (localId !== undefined) row._id = localId;
-  row[VIEW] = view;
+  row[ROW_VIEW] = view;
   return row;
 };
 
@@ -1193,7 +1193,7 @@ class Cursor {
       rowOf: read,
       matches: (candidate) => this.#predicate(candidate) && (this.#filter === null || this.#filter(candidate)),
       // The object a row was built from: the one the record reads as, held until it changes.
-      identityOf: (candidate) => candidate[VIEW] ?? candidate,
+      identityOf: (candidate) => candidate[ROW_VIEW] ?? candidate,
       project: (candidate) => this.#project(candidate),
       // A count is of every match: the window does not apply to it.
       top: () => this.#top(needsRows ? this.#limit : Infinity),

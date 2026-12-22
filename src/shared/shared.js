@@ -22,12 +22,13 @@
 // ...options, channel, election })` — the database options are what
 // `createDatabase` takes, `createDatabase` the one of the flavour in use (the
 // core's or `/all`'s: nothing of the core is bundled here, as /branch opens
-// through the parent's constructor) — requires emitter.js, errors.js,
-// hooks.js, election.js, channel.js only.
+// through the parent's constructor) — requires emitter.js, errors.js, hooks.js, election.js, channel.js, sleep.js, many-writers.js only.
 
 const { Emitter } = require('../emitter.js');
-const { SyncomError, ArgumentError, DataError } = require('../errors.js');
+const { SyncomError, ArgumentError } = require('../errors.js');
+const { manyWritersSaying } = require('../many-writers.js');
 const { notify } = require('../hooks.js');
+const { sleep } = require('../sleep.js');
 const { elect } = require('./election.js');
 const { isChannel, answerOf, unwrap, describe, revive } = require('./channel.js');
 
@@ -142,19 +143,6 @@ const TOKENS_KEPT = 64;
 const CALL_ID_MAX = 128;
 const NOOP = () => {};
 const QUIET = { warn: NOOP, error: NOOP, info: NOOP, debug: NOOP };
-
-// A pause its signal cuts short, its timer and listener let go of either way.
-const sleep = (ms, signal = null) =>
-  new Promise((resolve) => {
-    if (signal?.aborted) return void resolve();
-    const done = () => {
-      clearTimeout(timer);
-      signal?.removeEventListener?.('abort', done);
-      resolve();
-    };
-    const timer = setTimeout(done, ms);
-    signal?.addEventListener?.('abort', done, { once: true });
-  });
 
 // A forwarded call as the wire carries it: `{ id: '<token>:<n>', args, retry? }`, or null where it is none.
 const callOf = (payload) => {
@@ -581,7 +569,8 @@ class Shared extends Emitter {
   #lockStore = null;
   #lives = new Set();
   #waiters = [];
-  // The counts `stats()` answers: the calls forwarded, tried again, lost, answered from what the leader kept; the dials;
+  // The counts `stats()` answers: the calls forwarded, tried again, lost, answered from what the leader kept; the
+  // dials;
   // the changes of role.
   #stats = { forwarded: 0, retried: 0, lost: 0, answered: 0, dials: 0, promotions: 0, demotions: 0, yields: 0 };
 
@@ -607,10 +596,7 @@ class Shared extends Emitter {
     // One leader writes and the others follow it: several writers each open the database themselves.
     const { writers } = database;
     if (writers === 'many' || (typeof writers === 'object' && writers !== null && writers.mode !== 'one')) {
-      throw new DataError("openShared() is one writer's and its followers': writers: 'many' refuses it", {
-        code: 'ALX_ERR_MANY_WRITERS',
-        details: { feature: 'shared' },
-      });
+      throw manyWritersSaying("openShared() is one writer's and its followers': writers: 'many' refuses it", 'shared');
     }
     if (channel !== null && typeof channel !== 'function') {
       throw new ArgumentError('openShared(): channel must be a function answering the channel to the leader');
@@ -1015,7 +1001,8 @@ class Shared extends Emitter {
     return this.#forward(name, args);
   }
 
-  // A procedure beside the writers (`collection`, `local`, `fetchBlob`, `attachment`): run here where this instance leads, forwarded else.
+  // A procedure beside the writers (`collection`, `local`, `fetchBlob`, `attachment`): run here where this instance
+  // leads, forwarded else.
   async [CALL](name, args) {
     this.#check();
     if (this.#isLeader) return PROCEDURE[name](this.#db, args);

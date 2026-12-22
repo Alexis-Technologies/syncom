@@ -46,7 +46,7 @@ const { capabilitiesOf, nextAfter, prefixRange, unreadableRecord, eexist } = req
 const { isCountedId, withoutLocalId } = require('../local-id.js');
 const { chunkedBlobs } = require('../blobs/chunked.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
-const { isSlot, slotKeys, writeConflict } = require('../concurrent.js');
+const { isSlot, slotKeys, writeConflict, sidOfRemoval } = require('../concurrent.js');
 const { randomText } = require('../random.js');
 
 const STORES = ['kv', 'records', 'pieces', 'copies', 'log', 'meta', 'blobs', 'blobParts', 'uniques', 'catalog'];
@@ -186,9 +186,6 @@ const planOf = (batch, isCounting) => {
 
 // What a set that read nothing may free of the reservations it names a holder for: nothing.
 const NONE_FREED = new Set();
-
-// A removal of a set: a sid, or `[sid, rev]`.
-const sidOfRemoval = (removal) => (typeof removal === 'string' ? removal : removal[0]);
 
 // The stores a set touches: none for a set of nothing.
 const storesOf = (batch) => {

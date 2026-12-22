@@ -17,7 +17,8 @@
 // true }` → events `{ event: id, message }` until `{ id, h, unsubscribe }`;
 // `{ id, h, lock: options }` → `{ id, ok: { id: lockId, gen, expiresAt } }` and `{ id, h, mutex: { name, options } }`
 // → `{ id, ok: { id: lockId, token, expiresAt } }` (a named lock the engine holds), `{ lost: lockId, error }`
-// once when the lease goes, `{ leaseEvent: lockId, lease: event }` as the lease lives. A callback never crosses: `onFail` is `ok: false`
+// once when the lease goes, `{ leaseEvent: lockId, lease: event }` as the lease lives. A callback never crosses:
+// `onFail` is `ok: false`
 // with the error beside it, `entriesBetween` the entries it would answer —
 // the scrubbed ones alone — sent along. A record's `_id` crosses as the
 // medium answered it, in a record read and in `write`'s `{ assigned }` — the
@@ -31,13 +32,14 @@
 // what this port opened or what `allow` lists, and an answer that does not
 // clone crosses as an error. A port that closes, a worker that exits, fails
 // every call waiting and every call after as `ALX_ERR_ENGINE_UNREACHABLE`; so does a
-// call past `timeout`. Requires engine.js, shape.js, errors.js, blobs/door.js,
-// write-set.js and wire-error.js only — the port is the platform's (worker_threads,
+// call past `timeout`. Requires engine.js, shape.js, errors.js, blobs/door.js, write-set.js, wire-error.js and sleep.js
+// only — the port is the platform's (worker_threads,
 // a browser's MessageChannel).
 
 const { checkEngine, checkEngineDb, capabilitiesOf, isKvKey, isKvNamespace } = require('../engine.js');
 const { isDigest, checkBlobBytes, MAX_STORED_BYTES } = require('../blobs/door.js');
 const { checkWriteSet } = require('../write-set.js');
+const { isPeriod, sleep } = require('../sleep.js');
 const { isRecordSid } = require('../shape.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { packError, unpackError } = require('../wire-error.js');
@@ -47,8 +49,6 @@ const LOG_GETTERS = ['journaled', 'sealedTo', 'open', 'segments', 'corrupt', 'he
 const ARGS_MAX = 4;
 
 const refused = (what) => new ArgumentError(`serveEngine(): ${what}`);
-// The longest period a timer takes, in ms.
-const MAX_TIMER = 2 ** 31 - 1;
 // The longest prefix a `kv.list` is asked for over the port: a name's tickets ask for 129 characters.
 const MAX_PREFIX = 256;
 // The databases one port may hold open on the served side at once.
@@ -81,19 +81,6 @@ const list = (value, what) => {
   if (!Array.isArray(value)) throw refused(`${what} is a list`);
   return value;
 };
-// A pause a signal cuts short, its timer and listener let go of either way.
-const pause = (ms, signal) =>
-  new Promise((resolve) => {
-    if (signal?.aborted) return void resolve();
-    const done = () => {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', done);
-      resolve();
-    };
-    const timer = setTimeout(done, Math.max(0, ms));
-    signal?.addEventListener('abort', done, { once: true });
-  });
-
 const plain = (value, what) => {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw refused(`${what} is an object`);
   return value;
@@ -129,7 +116,7 @@ const appendOptions = (options) => {
 };
 // A number of ms a timer takes: 1 to 2^31 − 1.
 const periodOf = (value, what) => {
-  if (!Number.isInteger(value) || value < 1 || value > MAX_TIMER) throw refused(`${what} is a number of ms`);
+  if (!isPeriod(value)) throw refused(`${what} is a number of ms`);
   return value;
 };
 // What a lease may be asked over a port: how long it lasts and how often it is asked again, each a number a timer
@@ -840,7 +827,8 @@ const remoteEngine = (port, { name, capabilities: declared, timeout = DEFAULT_TI
         return false;
       },
       // A native store seals a range by its count — the rows are there — so the entries go as their seqs; the files
-      // journal reads the lines it holds and needs an entry only for a line it lacks, so a served files engine gets them whole.
+      // journal reads the lines it holds and needs an entry only for a line it lacks, so a served files engine gets
+      // them whole.
       seal(entries, from, to) {
         if (name === 'files') return logCall('seal', [entries, from, to]);
         const seqs = [];
@@ -917,13 +905,13 @@ const remoteEngine = (port, { name, capabilities: declared, timeout = DEFAULT_TI
             if (mode !== 'wait' || error?.code !== 'ALX_ERR_LOCKED') throw error;
             // Who held it at the last try, and why the medium said so (`busy`), as its refusal named them.
             if (Date.now() >= deadlineMs) throw still(waitMs, error);
-            await pause(Math.min(poll ?? 100, deadlineMs - Date.now()), signal);
+            await sleep(Math.min(poll ?? 100, deadlineMs - Date.now()), signal);
           }
         }
       };
       db.lock = async (given = {}) => {
         const still = (ms, last) =>
-          new SyncomError(`Storage at ${path} is still leased after ${ms} ms`, {
+          new SyncomError(`Database at ${path} is still leased after ${ms} ms`, {
             code: 'ALX_ERR_LOCKED',
             path,
             holder: last.holder ?? undefined,

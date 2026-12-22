@@ -6,11 +6,12 @@
 // dropped (`syncReservations`). The reservations of a WRITE are EntryStore's, in the landing's write set
 // (src/entries.js `#reserve`); this is what runs at the open and at a change of the collections. Database hands in
 // what it works over (`state`: the engine's database, the catalog, the keys, how conflicts are told) — nothing here
-// reaches the facade. Requires engine.js, named-lock.js and errors.js only.
+// reaches the facade. Requires engine.js, named-lock.js, errors.js and sid.js only.
 
 const { kvNamespace } = require('./engine.js');
 const { acquireNamed } = require('./named-lock.js');
 const { SyncomError, ArgumentError } = require('./errors.js');
+const { leastOf } = require('./sid.js');
 
 // The kv namespace of the marker of the keys reserved (`keys.json`: the `[entity, key]` pairs), and the page a
 // backfill writes reservations in.
@@ -110,10 +111,7 @@ const backfill = async (state, type, name, fields) => {
   const holdings = state.catalog.holdings(type, name);
   for (const value of holdings.keys()) {
     const holders = holdings.get(value);
-    let least = null;
-    for (const sid of holders) {
-      if (least === null || sid < least) least = sid;
-    }
+    const least = leastOf(holders);
     put.push([type, name, value, least]);
     for (const other of holders) {
       if (other === least) continue;

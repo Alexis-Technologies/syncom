@@ -1,12 +1,13 @@
 'use strict';
 
-// `open(options)`, checked and defaulted before a Storage is built: the plain
+// `createDatabase(options)`, checked and defaulted before a Database is built: the plain
 // values — the backend, the schema and the hooks are normalized by their own
 // modules. Every message names the option the way the caller wrote it.
 
-const { isPlainObject } = require('./shape.js');
+const { isPlainObject, isRecordSid } = require('./shape.js');
 const { PENDING_MAX, createPlugins } = require('./plugin.js');
 const { ArgumentError } = require('./argument-errors.js');
+const { MAX_TIMER, isPeriod } = require('./sleep.js');
 
 const DEFAULT_CACHE = 5000;
 const DEFAULT_FLUSH_EVERY = 64;
@@ -22,7 +23,6 @@ const DEFAULT_LOCK_WAIT = 60 * 1000;
 const LOCK_KNOWN = new Set(LOCK_KEYS);
 // The least a lease's length and a waiter's poll may be, in ms, and the most a timer takes.
 const LOCK_FLOORS = { staleAfter: 30, poll: 1 };
-const MAX_TIMER = 2 ** 31 - 1;
 
 // `createDatabase({ lock })`: `'fail'` (the default), `'wait'`, `false`, or an object
 // `{ mode, staleAfter, poll, timeout }` for the lockfile's knobs. `null`
@@ -48,8 +48,10 @@ const normalizeLock = (lock) => {
     // `staleAfter` and `poll` are timers' periods: the lease beats every third of the one, a waiter asks again
     // every other — a number no timer takes (Infinity, past 2^31 − 1) or too small to be a period beat every ms.
     const floor = LOCK_FLOORS[key];
-    if (floor !== undefined && !(value >= floor && value <= MAX_TIMER)) {
-      throw new ArgumentError(`createDatabase({ lock }): lock.${key} must be ${floor} to ${MAX_TIMER} ms`);
+    if (floor !== undefined && !(isPeriod(value) && value >= floor)) {
+      throw new ArgumentError(
+        `createDatabase({ lock }): lock.${key} must be ${floor} to ${MAX_TIMER} ms, a whole number`,
+      );
     }
     options[key] = value;
   }
@@ -105,7 +107,6 @@ const BACKOFF_KEYS = ['step', 'max'];
 const DEFAULT_RELAY = 30_000;
 const WRITER_KEYS = new Set(['mode', 'instance', 'slots', 'retries', 'backoff', 'retryFor', 'onConflict', 'relay']);
 // A slot's own name, as a lock's (src/named-lock.js): letters, digits, `_ @ - .`, 128 at most, no leading dot.
-const INSTANCE = /^[A-Za-z0-9_@-][A-Za-z0-9._@-]{0,127}$/;
 
 // `writers.backoff`: `{ step, max }`, ms a timer takes (0: no pause), `step` no more than `max`.
 const normalizeBackoff = (backoff) => {
@@ -165,7 +166,7 @@ const normalizeWriters = (writers) => {
     }
     return { mode: 'one', isGiven: true };
   }
-  if (instance !== null && (typeof instance !== 'string' || !INSTANCE.test(instance))) {
+  if (instance !== null && !isRecordSid(instance)) {
     throw new ArgumentError('createDatabase({ writers }): writers.instance is a name of letters, digits, _ @ - .');
   }
   const slotCount = positiveInteger(slots, 'createDatabase({ writers }): writers.slots must be a positive integer');
@@ -263,7 +264,7 @@ const normalizeStorageOptions = (options) => {
     throw new ArgumentError('createDatabase({ getSid }): getSid must be a function');
   }
   // Who writes: a string, or a function asked per write (the signed-in
-  // user). It rides on the op as a claim — see Storage#actorOf.
+  // user). It rides on the op as a claim — see Database#actorOf.
   if (options.actor !== undefined && typeof options.actor !== 'string' && typeof options.actor !== 'function') {
     throw new ArgumentError('createDatabase({ actor }): actor must be a string or a function');
   }
@@ -315,7 +316,7 @@ const normalizeStorageOptions = (options) => {
   if (rewind !== undefined && rewind !== 'report' && rewind !== 'adopt') {
     throw new ArgumentError("createDatabase({ sync }): rewind must be 'report' or 'adopt'");
   }
-  // The plugins this storage runs with — the kinds beyond registers,
+  // The plugins this database runs with — the kinds beyond registers,
   // counters and sets, and the API modules — as one registry per instance
   // (src/plugin.js); nothing is registered process-wide.
   const plugins = createPlugins(options.plugins ?? []);
@@ -338,7 +339,7 @@ const normalizeStorageOptions = (options) => {
     actor: options.actor ?? null,
     search: options.search ?? null,
     // Encrypt every record at rest by default; a per-call `{ encrypted }`
-    // still overrides. Encrypted records are local — see Storage#saveData.
+    // still overrides. Encrypted records are local — see Database#saveData.
     encrypted: options.encrypted === true,
     scope: typeof scope === 'function' ? scope : null,
     maxSkew: maxSkew ?? DEFAULT_MAX_SKEW,

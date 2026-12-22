@@ -1,8 +1,8 @@
 'use strict';
 
 // One class of characters names a record, a slot, an instance and a lock: a sid is a file name on three platforms
-// (src/CLAUDE.md, "A sid is checked where it enters"), and a module that cannot require src/shape.js for it says the
-// expression again. This holds every copy in src/ to the one of shape.js, so the class is never widened in one place.
+// (src/CLAUDE.md, "A sid is checked where it enters"). It is said once, in src/sid.js, which every module that takes
+// it requires — four copies were held equal here before — so the class is never widened in one place.
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
@@ -25,14 +25,14 @@ const filesOf = (dir) => {
 };
 
 describe('the sid class', () => {
-  it('should be one expression wherever src/ says it: a slot, an instance and a lock are named as a record is', () => {
+  it('should be one expression in one module: a slot, an instance and a lock are named as a record is', () => {
     const copies = [];
     for (const file of filesOf(SRC)) {
       const text = fs.readFileSync(file, 'utf8');
       for (const match of text.matchAll(COPY)) copies.push([path.relative(SRC, file), match[0]]);
     }
     const files = copies.map(([file]) => file).sort();
-    assert.deepStrictEqual(files, ['concurrent.js', 'named-lock.js', 'options.js', 'shape.js']);
+    assert.deepStrictEqual(files, ['sid.js']);
     for (const [file, expression] of copies) assert.strictEqual(expression, SID_CLASS, file);
   });
 });

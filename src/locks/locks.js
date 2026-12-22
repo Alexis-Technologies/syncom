@@ -4,26 +4,27 @@
 // shape over the database's medium — `request(name, [options], fn)` holds the name while `fn` runs, `query()` says
 // what this instance holds and waits for. One lock of a name at a time among every instance over the medium: Web
 // Locks in a browser, the engine's own where it has one (MongoDB's `mutex`), else the `locks` kv namespace, held as
-// the database's lock is (src/named-lock.js `acquireNamed`: a lease beaten by its holder, stale by its process or by its
+// the database's lock is (src/named-lock.js `acquireNamed`: a lease beaten by its holder, stale by its process or by
+// its
 // beat). Every grant hands a fencing token above every one before. In one instance, the requests of a name queue
 // (FIFO), as Web Locks' do; a request from inside `fn` of the same name would wait for itself, and is an
 // ArgumentError where there is an async context (Node). A lock lost while held aborts `lock.signal`, and `request()`
 // rejects with the loss whatever `fn` answered; `close()` aborts what waits and what is held. A name leaves nothing
 // here once it is let go of — one async context tells every name's `fn` apart (it was a context a name, kept for
 // good: 434 B a name) — and the count the medium keeps of it goes once nobody asked for the name in a week
-// (`sweepCounts`, at the first release here and every 256th). Requires named-lock.js, errors.js, runtime.js and
-// symbols.js only.
+// (`sweepCounts`, at the first release here and as often as the names grow). Requires named-lock.js, errors.js,
+// runtime.js, symbols.js
+// and sleep.js only.
 
 const { isLockName, acquireNamed, namedErrors, sweepCounts } = require('../named-lock.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { taskScope } = require('../runtime.js');
+const { MAX_TIMER, isPeriod } = require('../sleep.js');
 const { SOURCE } = require('../symbols.js');
 
 const DEFAULT_TIMEOUT = 60_000;
 // How many releases between two sweeps of the counts nobody asked for in a week.
 const SWEEP_EVERY = 256;
-// The longest period a timer takes, in ms.
-const MAX_TIMER = 2 ** 31 - 1;
 const OPTIONS = new Set(['ifAvailable', 'timeout', 'signal']);
 // What `/shared` asks for a lock store over a handle of the engine of its own: `locks[OVER](db)`.
 const OVER = Symbol.for('syncom.locks.over');
@@ -76,7 +77,7 @@ const leaseOf = (lock) => ({ staleAfter: lock?.staleAfter ?? 30_000, poll: lock?
 const checkedLease = (lock) => {
   const lease = leaseOf(lock);
   for (const key of ['staleAfter', 'poll']) {
-    if (!Number.isInteger(lease[key]) || lease[key] < 1 || lease[key] > MAX_TIMER) {
+    if (!isPeriod(lease[key])) {
       throw new ArgumentError(`locks: lock.${key} is a number of ms, 1 to ${MAX_TIMER}`);
     }
   }

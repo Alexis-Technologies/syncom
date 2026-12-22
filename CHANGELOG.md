@@ -1960,6 +1960,18 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed
 
+- **One rule in one place (code review №12, cluster 14).** A pause a signal cuts short was written seven times and a
+  timer's period checked four times by three rules — `staleAfter: 1000.5` passed the open and was refused at a served
+  MongoDB's door: `src/sleep.js` (`sleep`, `idle` — a loop's pause that keeps no process alive — `MAX_TIMER`,
+  `isPeriod`, a whole number of ms) is the one; `lock.staleAfter` and `lock.poll` are whole numbers of ms now. A record
+  sid's class, said in four modules and held equal by a test, is said once (`src/sid.js`, with the least of some
+  sids); a removal's sid once (`sidOfRemoval`, src/concurrent.js); every `ALX_ERR_MANY_WRITERS` is made by one
+  constructor (`manyWritersSaying`, six were made by hand). The cursor's row symbol is `ROW_VIEW`, apart from a
+  transaction's `[VIEW]`, and the seam the facade hands its blocks (`db[SOURCE]`) is held to a list as the core is.
+  Five messages said `Storage at …` beside the others' `Database at …`, `Catalog({ fsi, path })` was the tests' alone
+  (gone: a store or a rows store), and two exports nobody took are taken out (`slot.js` `NODE_NAMESPACES`,
+  `nodeNamespace`; `/mql`'s runtime `MqlCursor`, the type stays).
+  Budgets raised by measure: the main entry 111.4 (111.387 KB, 79 B of it), `/sync` 52.4 (52.354 KB, 285 B), `/encryption` 19.15 (19.143 KB, 246 B), `/dump` 15.9 (15.853 KB, 230 B), `/pipeline` 5.85 (5.835 KB, 229 B), `/engines` 19.5 (19.453 KB, 202 B), `/shared` 10.45 (10.432 KB, 199 B), `/locks` 10.05 (10.021 KB, 175 B), `/connector` 11.95 (11.912 KB, 130 B), `/branch` 8.05 (8.021 KB, 127 B), `/signing` 7.8 (7.753 KB, 63 B), `/inspect` 5.8 (5.799 KB, 60 B), `/presence` 5.05 (5.005 KB, 59 B), `/schema` 9.35 (9.316 KB, 59 B), `/undo` 9.6 (9.554 KB, 52 B), `/text` 45.65 (45.645 KB, 52 B), `/mql` 24.55 (24.536 KB, 48 B), `/all` 261.15 (261.140 KB, 44 B), `/idb` 11.05 (11.027 KB, 30 B).
 - **`updateMany()` of the driver syntax no longer reads every record three times.** To say `modifiedCount`,
   `/mql` read a record, let the update read it again, read it a third time after and compared the two readings
   whole. The update takes the reading its caller holds, and the transaction says which fields its ops changed

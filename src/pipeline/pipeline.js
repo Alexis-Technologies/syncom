@@ -31,12 +31,13 @@
 // checkpoint that is a position of the topic and the database's: the next
 // leader reads on from it, nothing handed over twice but what was in flight.
 // A batch there names the records and carries no changes (the handler reads
-// them, as on a replay). Requires symbols.js, engine.js, errors.js and
-// hooks.js only.
+// them, as on a replay). Requires symbols.js, engine.js, errors.js, hooks.js, sleep.js and many-writers.js only.
 
 const { SOURCE, DB, LISTEN } = require('../symbols.js');
 const { kvNamespace } = require('../engine.js');
-const { SyncomError, ArgumentError, DataError } = require('../errors.js');
+const { idle } = require('../sleep.js');
+const { SyncomError, ArgumentError } = require('../errors.js');
+const { manyWritersSaying } = require('../many-writers.js');
 const { notify } = require('../hooks.js');
 
 const NAMESPACE = 'pipeline';
@@ -52,19 +53,6 @@ const PASS_EVERY = 64;
 const READ_BACKOFF = 500;
 const MAX_READ_BACKOFF = 30_000;
 const NOOP = () => {};
-
-// A pause of `ms`, cut short by `signal`.
-const pause = (ms, signal) =>
-  new Promise((resolve) => {
-    const done = () => {
-      clearTimeout(timer);
-      signal.removeEventListener('abort', done);
-      resolve();
-    };
-    const timer = setTimeout(done, ms);
-    timer.unref?.();
-    signal.addEventListener('abort', done, { once: true });
-  });
 
 const isDatabase = (value) =>
   value !== null && typeof value === 'object' && typeof value.transact === 'function' && typeof value.on === 'function';
@@ -137,10 +125,7 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
   // And reads its turns from the log the instances share: one instance's own log holds its slot's ops alone, so a
   // pipeline over it handled a part of the writes, and began anew at every change of leader.
   if (isMany && db[SOURCE].topic() === null) {
-    throw new DataError("createPipeline(): writers: 'many' follows the shared log — sync.sharedLog", {
-      code: 'ALX_ERR_MANY_WRITERS',
-      details: { feature: 'pipeline' },
-    });
+    throw manyWritersSaying("createPipeline(): writers: 'many' follows the shared log — sync.sharedLog", 'pipeline');
   }
   // Without `leader` the database given, bound once; with it the leading instance, bound at every change of it.
   const own = leader === null ? bind(db) : null;
@@ -360,7 +345,7 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
         const cursor = batch.eventId;
         if (backoff === 0) binding.logger.warn({ event: 'pipeline.read.failed', name, cursor, err: cause });
         backoff = backoff === 0 ? READ_BACKOFF : Math.min(backoff * 2, MAX_READ_BACKOFF);
-        await pause(backoff * (0.75 + Math.random() / 2), binding.reading.signal);
+        await idle(backoff * (0.75 + Math.random() / 2), binding.reading.signal);
         continue;
       }
       backoff = 0;
@@ -466,7 +451,7 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
       }
       if (signal.aborted) return;
       backoff = backoff === 0 ? READ_BACKOFF : Math.min(backoff * 2, MAX_READ_BACKOFF);
-      await pause(backoff * (0.75 + Math.random() / 2), signal);
+      await idle(backoff * (0.75 + Math.random() / 2), signal);
     }
   };
 

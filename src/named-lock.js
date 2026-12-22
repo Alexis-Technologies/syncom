@@ -6,15 +6,15 @@
 // kv namespace held as the database's lock is (src/lock.js `acquireKey`: the lock `<name>`, a claim on one
 // incarnation of it `<name>~takeover~<id>`, a holder's beat `<name>~<id>~beat` — a lease beaten every third of
 // `staleAfter`, stale by its process or by its beat, taken again under the claim on its own incarnation past two
-// thirds, lost only where the lock or that claim is another opener's). Every grant hands a FENCING TOKEN above every one before: the engine's generation, or the
+// thirds, lost only where the lock or that claim is another opener's). Every grant hands a FENCING TOKEN above every
+// one before: the engine's generation, or the
 // count `<name>~gen` the holder moves once it holds the lock (`countGrant`: one up, or the clock in ms where that is
 // more) — the lock read again after it, so an opener that paused past its lease since it made the lock hands out
 // nothing. A name is a sid's class (`isLockName`: letters, digits,
 // `_ @ - .`, 128 at most, no leading `.` — a kv key and a file name on every platform, as a sid is): `~` is in none,
 // so the derived keys never meet a name. A grant also names its HOLDER as the medium knows it (`holder`: the engine's
 // own word from `db.mutex`, `{ name, id }` of the kv lease, null under Web Locks, which are never lost): what a slot's
-// handle is opened with (src/slot.js), so the medium refuses a write of a holder it no longer knows. Requires
-// lock.js, engine.js and errors.js only.
+// handle is opened with (src/slot.js), so the medium refuses a write of a holder it no longer knows. Requires lock.js, engine.js, errors.js, sleep.js and sid.js only.
 
 const { SyncomError } = require('./errors.js');
 const { kvNamespace } = require('./engine.js');
@@ -23,7 +23,6 @@ const {
   WAITS_NAMESPACE,
   DEFAULT_STALE,
   parseLock,
-  sleep,
   webLocks,
   webLock,
   unsupported,
@@ -31,11 +30,12 @@ const {
   webHeld,
   acquireKey,
 } = require('./lock.js');
+const { sleep } = require('./sleep.js');
+const { isRecordSid } = require('./sid.js');
 
 // The Web Locks name of a named lock: `syncom:lock:` and `[path, name]` as JSON.
 const WEB_PREFIX = 'syncom:lock:';
 
-const LOCK_NAME = /^[A-Za-z0-9_@-][A-Za-z0-9._@-]{0,127}$/;
 // A name's count of grants, beside its lock.
 const GEN_SUFFIX = '~gen';
 // How long the count of a name nobody asks for is kept: a week.
@@ -48,7 +48,7 @@ const NOOP = () => {};
 const MAX_TICK_WAIT = 50;
 
 /** Whether `value` names a lock: a sid's class. */
-const isLockName = (value) => typeof value === 'string' && LOCK_NAME.test(value);
+const isLockName = (value) => isRecordSid(value);
 
 // A named lock's keys in the `locks` namespace: the lock by its name, the rest after a `~`, which no name holds.
 const namedKeys = (name) => ({

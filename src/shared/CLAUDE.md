@@ -7,10 +7,9 @@ One leads, the others follow and write through it. The rules of the core are in 
 ```
 src/shared/shared.js      @alexify/syncom/shared — openShared({ createDatabase, ...options, channel, election, grace, failover }) → Shared: the
                           facade over the current instance (the leader's Database, or a follower's read-only one), the writers forwarded, the
-                          recorded transaction, live things made again at a failover, serve() — requires emitter.js, errors.js, hooks.js,
-                          election.js, channel.js only
+                          recorded transaction, live things made again at a failover, serve() — requires emitter.js, errors.js, hooks.js, election.js, channel.js, sleep.js, many-writers.js only
 src/shared/election.js    elect({ name, locks, channel, follower, heartbeat, misses }) — Web Locks, or a heartbeat over a BroadcastChannel, a
-                          follower that never leads, or alone; re-armable: onLead at every grant, yield(), request() — requires argument-errors.js, random.js only
+                          follower that never leads, or alone; re-armable: onLead at every grant, yield(), request() — requires argument-errors.js, random.js, sleep.js only
 src/shared/channel.js     the follower's channel to the leader: describe/revive (wire-error.js's packError/unpackError), answerOf, unwrap,
                           callLeader — requires errors.js, wire-error.js only
 ```

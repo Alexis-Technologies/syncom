@@ -1,6 +1,6 @@
 'use strict';
 
-// Module-private entry points between Storage and the objects it hands out.
+// Module-private entry points between a Database and the objects it hands out.
 // A Record commits through the same path every other write takes (`COMMIT`)
 // and is refreshed when the record changes underneath it (`REFRESH`); a
 // Cursor reads through the storage's catalog seam (`SOURCE`); a subpath that

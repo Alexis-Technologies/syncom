@@ -33,8 +33,7 @@ src/sync/shared-log.js    isSharedLog — the shared-log contract (wrpc BrokerLo
 src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`): the relay (what this hub accepts → the topic, a batch an
                           entry), the consumer (the topic and the inbox → applyRemote; a read-only hub shadows the vector), the marker a
                           snapshot is positioned at, a read-only hub's forwarded push, what its pages named (expect/expects) and the
-                          bytes a follower kept (landed → the inbox); normalizeShared, parseEntry — requires wire.js,
-                          protocol.js, shared-log.js, vector.js, shape.js, errors.js, hooks.js, random.js, symbols.js only
+                          bytes a follower kept (landed → the inbox); normalizeShared, parseEntry — requires wire.js, protocol.js, shared-log.js, vector.js, shape.js, errors.js, hooks.js, random.js, symbols.js, sleep.js only
 ```
 
 ## Rules

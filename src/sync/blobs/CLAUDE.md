@@ -20,8 +20,7 @@ src/sync/blobs/uploads.js UploadQueue — the attachments each dialed node waits
                           no bound — requires door.js and digest.js only
 src/sync/blobs/direct.js  a blob's bytes straight to and from a URL a host signed (`sync.direct`): dialerDirect (the dialer's
                           option), directGet and directPut over the platform's fetch — the URL held to https or a named origin,
-                          followed nowhere, sent no cookies, given up when no byte moves; ALX_ERR_DIRECT_FAILED — requires
-                          direct-body.js and errors.js only
+                          followed nowhere, sent no cookies, given up when no byte moves; ALX_ERR_DIRECT_FAILED — requires direct-body.js, errors.js and sleep.js only
 src/sync/blobs/direct-body.js the body of a direct upload as this platform's fetch sends one: a stream with the length said, a PIECE
                           (64 KiB) at a pull (Node.js); src/sync/blobs/direct-body.browser.js: a Blob, none past 64 MiB, with the
                           time the whole of it has (`span`); and `isPublicHost`, which hosts a peer's word may send this

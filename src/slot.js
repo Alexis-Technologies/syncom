@@ -12,10 +12,11 @@
 // checkpoints, uploads, blobs. The slot's handle is opened with the lock's `holder` (`open(path, { slot, holder })`):
 // the MEDIUM refuses a write of a holder it no longer knows (ALX_ERR_LEASE_LOST) — a holder that paused past its
 // lease would otherwise write on under the origin the next holder has, one op over the other in the slot's log.
-// Requires named-lock.js, lock.js, concurrent.js and errors.js only.
+// Requires named-lock.js, lock.js, concurrent.js, errors.js and sleep.js only.
 
 const { PATIENT_POLLS, acquireNamed, heldNames } = require('./named-lock.js');
-const { DEFAULT_STALE, sleep } = require('./lock.js');
+const { DEFAULT_STALE } = require('./lock.js');
+const { sleep } = require('./sleep.js');
 const { SyncomError } = require('./errors.js');
 const { WRITERS_FILE, isMarkedMany } = require('./concurrent.js');
 
@@ -230,8 +231,6 @@ module.exports = {
   readOrigins,
   heldSlots,
   refuseHeldSlots,
-  NODE_NAMESPACES,
-  nodeNamespace,
   slotView,
   acquireSlot,
 };
