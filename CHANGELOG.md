@@ -4996,6 +4996,14 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Tooling
 
+- **`bench/open.js` (code review №12, cluster 16, P-12).** What an open costs where the review found it grew, and the
+  query that once stopped the event loop: an open and a close on disk under the default lock; the same over 100 000
+  chain blocks (the sweep walks them in the background, a close stops it: 386 opens a second against 404 without
+  them, where an open over 200 000 files once took 180 ms); an open of 20 000 records over one SQLite file two builds
+  of several writers share (no record read again, ~85 ms either way); and `aggregate()` with a `$sort` and a `$limit`
+  as large as the stage's bound, the rows coming worst first (35 a second of 10 000 rows; a limit of 5 000 at a bound
+  of 5 000 took 4.9 s).
+
 - **Tests that hold what their rows say (code review №12, cluster 15).** ENG-16's test asserted nothing of a
   tombstone: it holds now that a delete's data keeps no `_id`. MANY-26 said "swap and insert-if-absent" and only
   swapped, "… and deletes" and deleted nothing: two instances race an insert of one named record (one lands, the other
