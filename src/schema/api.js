@@ -20,7 +20,7 @@ const SCHEMA_FILE = 'schema.json';
 // deterministic, a hand-written one is as stable as its author keeps it.
 // A downgrade under `ahead: 'hold'` is refused: its own records are of the
 // version it ran. Resolves to `{ hash, previous }`.
-const loadVersion = async ({ db, logger, hash: sha256 }, { version, snapshot, ahead }) => {
+const loadVersion = async ({ db, logger, hash: sha256, options }, { version, snapshot, ahead }) => {
   const hash = snapshot === undefined ? null : await sha256(snapshot);
   let stored = null;
   const text = await db.kv.get('', SCHEMA_FILE);
@@ -49,6 +49,9 @@ const loadVersion = async ({ db, logger, hash: sha256 }, { version, snapshot, ah
       );
     }
   }
+  // A follower writes nothing: the version file is its writers' (a follower of several writers reads a root none of
+  // them writes it to — each keeps its own under its slot — and an open that put it there was refused).
+  if (options?.readOnly === true) return { hash, previous };
   // `migrated`: when this version first ran here — kept across a snapshot
   // change of the same version.
   const migrated = stored?.version === version && Number.isInteger(stored.migrated) ? stored.migrated : Date.now();

@@ -59,7 +59,8 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
   };
 
   it('should follow a database several instances write without a slot: the rows read, the writes heard, nothing written', async (t) => {
-    const { engine, path, open } = cluster(t, { defer: 0, lock: { poll: 20 } });
+    // A schema too: each writer keeps its version file under its slot, and a follower reads a root without one.
+    const { engine, path, open } = cluster(t, { defer: 0, lock: { poll: 20 }, schema: { entities: { Task: {} } } });
     const a = await open({ writers: { mode: 'many', slots: 1 } });
     const first = await a.insert({ by: 'a', n: 1 });
     const raw = await engine.open(path);

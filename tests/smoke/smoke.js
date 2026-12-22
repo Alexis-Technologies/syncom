@@ -51,9 +51,9 @@ const main = async () => {
   // Two instances writing one database (`writers: 'many'`): what one writes, the other reads.
   const client = createFakeMongo();
   const mongo = mongoEngine({ client, name: 'smoke', transactions: true, changes: true });
-  const many = { engine: mongo, path: 'smoke/many', logger: false, defer: 0, schema, writers: 'many' };
-  const first = await syncom.createDatabase({ ...many, instance: 'api-1' });
-  const second = await syncom.createDatabase({ ...many, instance: 'api-2' });
+  const many = { engine: mongo, path: 'smoke/many', logger: false, defer: 0, schema };
+  const first = await syncom.createDatabase({ ...many, writers: { mode: 'many', instance: 'api-1' } });
+  const second = await syncom.createDatabase({ ...many, writers: { mode: 'many', instance: 'api-2' } });
   const written = await first.insert({ $type: 'Task', title: 'from api-1', done: false });
   for (let i = 0; i < 200 && (await second.get(written)) === null; i++) {
     await new Promise((resolve) => setTimeout(resolve, 10));

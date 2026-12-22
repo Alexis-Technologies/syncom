@@ -2776,6 +2776,13 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A follower of several writers opens with a schema (code review №12, cluster 16, found in a real browser).** Each
+  instance of `writers: 'many'` keeps its schema's version file (`schema.json`) under its slot, so a follower — which
+  holds no slot and reads the database's root — found none and wrote one, and its open failed with
+  `ALX_ERR_READ_ONLY … kv.put refused`: every follower of several writers whose database had a schema. A read-only
+  database writes no version file now (src/schema/api.js `loadVersion`); MANY-28's test opens its writers and
+  followers with a schema, on every medium.
+
 - **A Web Lock another context takes is a lost lock (code review №12, cluster 15).** In a browser a named lock, and
   the lock of an open database, is a Web Lock, and code in another tab or worker of the origin may take its name with
   `steal: true`: the holder's request rejected after its grant, and that rejection said nothing to anyone — `fn` ran
