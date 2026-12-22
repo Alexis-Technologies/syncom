@@ -15,6 +15,7 @@
 
 const { bench } = require('./support/harness.js');
 const { Catalog } = require('../src/catalog.js');
+const { fsiNamespace } = require('../src/engine.js');
 const { normalizeSchema } = require('../src/schema/define.js');
 const { memory } = require('../src/memory/memory.js');
 const { createDatabase, memoryEngine } = require('../src/all/all.js');
@@ -31,7 +32,7 @@ const main = async () => {
 
   const schema = { entities: { Post: { index: ['org', 'n'] } } };
   const fsi = memory();
-  const catalog = new Catalog({ fsi, path: 'bench', entities: entitiesOf(schema) });
+  const catalog = new Catalog({ store: fsiNamespace(fsi, 'bench/index'), entities: entitiesOf(schema) });
   for (let i = 0; i < ROWS; i++) catalog.put(idOf(i), rowOf(i, i % 1000));
 
   let extra = ROWS;
@@ -55,7 +56,7 @@ const main = async () => {
   await bench(
     `load — ${ROWS} rows, two sorted indexes built once`,
     async () => {
-      const loaded = new Catalog({ fsi, path: 'bench', entities: entitiesOf(schema) });
+      const loaded = new Catalog({ store: fsiNamespace(fsi, 'bench/index'), entities: entitiesOf(schema) });
       await loaded.load();
     },
     { warmup: 1, measureMs: 3000, opsPerIteration: ROWS },

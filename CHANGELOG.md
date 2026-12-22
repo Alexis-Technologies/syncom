@@ -5002,7 +5002,9 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   them, where an open over 200 000 files once took 180 ms); an open of 20 000 records over one SQLite file two builds
   of several writers share (no record read again, ~85 ms either way); and `aggregate()` with a `$sort` and a `$limit`
   as large as the stage's bound, the rows coming worst first (35 a second of 10 000 rows; a limit of 5 000 at a bound
-  of 5 000 took 4.9 s).
+  of 5 000 took 4.9 s). `bench/catalog.js` and `bench/sealed.js` hand their catalogs a store (`{ store }`): the
+  `{ fsi, path }` form went in cluster 14 with the tests moved and the benches not, and `catalog.js` stopped at its
+  first save.
 
 - **Tests that hold what their rows say (code review №12, cluster 15).** ENG-16's test asserted nothing of a
   tombstone: it holds now that a delete's data keeps no `_id`. MANY-26 said "swap and insert-if-absent" and only
