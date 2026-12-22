@@ -2764,6 +2764,29 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **The engine contract, its wrappers and the port (code review №12, cluster 13; the owner's decision 12).** A member
+  added to the contract and passed by one wrapper alone was lost under the others in silence: `sweep` under the
+  blobs wrapper, the at-rest wrapper and the port (FS-8 undone for `blobsEngine(filesEngine(fsi), store)`), `held`
+  over the port (a database several wrote over a served MongoDB could not be dropped nor taken back by one writer),
+  a row's `fresh` under the at-rest wrapper — each hands it on, and `tests/package/engine-wrappers.test.js` holds
+  every wrapper to a model database with every member, or to the reason it leaves one. The proxy of a port said
+  `indexes` and `catalogRows` for a catalog it does not serve: false. An engine of its own lease that writes for
+  several instances and has no `held` is refused at its open (it passed in one place and failed in another). A write
+  set's removal at a rev (`[sid, rev]`) was refused by the check the files engine and a served engine run, and
+  the memory engine took it as written and deleted nothing: the shape is the contract's, and a medium refuses what it
+  does not honour — a removal at a rev, a claim, the catalog's rows (`checkHonoured`). At the served side's door a
+  group's append took `with` unchecked (a write set landed with the group: refused by name, as anything but `first`,
+  `last`, `sealedTo`), and `log.scrub([2 ** 53])` walked the served thread for good (a seq is a positive safe integer,
+  and the entries between two are the ones held, here and under the at-rest wrapper); a subscription id used twice
+  left the first unheard for good (refused), a port held databases without bound (1 024), an error crossed without
+  its cause (one level, `{ name, message, code }`), and the served side said none of its refusals
+  (`engines.serve.refused`, warn; `engines.serve.failed`, debug). ENG-12, ENG-17, ENG-18.
+  Budgets raised by measure: the main entry 111.35 (111.310 KB, 241 B of it), `/engines` 19.3 (19.256 KB, 773 B),
+  `/all` 261.1 (261.097 KB, 410 B), `/memory` 7.2 (7.178 KB, 155 B), `/testing` 11.4 (11.354 KB, 145 B), `/encryption`
+  18.95 (18.902 KB, 109 B), `/shared` 10.25 (10.237 KB, 95 B), `/blobs` 7.3 (7.286 KB, 59 B), `/connector` 11.8
+  (11.785 KB, 49 B), `/signing` 7.7 (7.691 KB, 45 B), `/local` 3.6 (3.589 KB, 45 B), `/pipeline` 5.65 (5.611 KB, 44
+  B), `/query` 19.55 (19.526 KB, 32 B), `/dump` 15.65 (15.628 KB, 31 B).
+
 - **Several writers under load: a hot record holds up nothing else, SQLite lets the timers run, two builds share
   their rows (code review №12, cluster 11; the owner's decisions 6, 7 and 8).** A write that met a conflict was made
   again inside the instance's queue, its pauses with it: while one record two instances fought over waited out its

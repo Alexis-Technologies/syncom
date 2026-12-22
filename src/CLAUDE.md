@@ -35,7 +35,8 @@ src/concurrent.js         isSlot, slotKeys, writeConflict — what the engines o
 src/local-id.js           isCountedId, isLocalId, withoutLocalId — a record's `_id` as a medium names it (a positive integer, or an ObjectId's 24 hex digits): the engines' and the write set's, apart from engine.js, which every block bundles; keepRev, the `_id` and `rev` an entry made from another keeps — no requires
 src/blobs/blobs.js        @alexify/syncom/blobs — blobsEngine(engine, store): a database's blobs in a store of their own; the door of every blobs store, door.js (its own CLAUDE.md)
 src/write-set.js          checkWriteSet — a write set as the contract shapes it: every name a key, every sid admitted, a row's `_id` a local id,
-                          a reservation's entity and key non-empty texts and its value a text — requires engine.js, local-id.js and argument-errors.js only
+                          a reservation's entity and key non-empty texts and its value a text, a removal a sid or `[sid, rev]`; checkHonoured, what
+                          a medium does not honour refused by its capabilities — requires engine.js, local-id.js and argument-errors.js only
 src/layout.js             DIRS, tagDirs — every directory a database keeps under its path (the kv namespaces, the files engine's, a tag's two): what engine.remove sweeps, tests/package/layout.test.js holds every module to — requires engine.js only
 src/readonly.js           readOnlyDb — an engine's database that refuses every write (`keepKeys`: the key pairs a follower of several writers makes, in memory): what `createDatabase({ readOnly })` opens over;
                           leasedDb — one whose every write asks the lock key's lease first; one shape, gatedDb — no requires

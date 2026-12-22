@@ -28,7 +28,11 @@ src/engines/copy.js       copyEngine(from, to, { path, batch, blobs }): the data
   `syscall` or `errno`). A callback never crosses — `append`'s `onFail` is the answer `{ landed: false, error }`,
   `scrub`'s `entriesBetween` the scrubbed entries themselves, sent along (the journal rebuilds nothing from less than
   it held: src/files/CLAUDE.md); `drop(segment)` names the segment by its range, since the proxy's `segments` are
-  copies, and the OpLog reads `segments` again after every drop. The OpLog reads the log store's getters at once, so
+  copies, and the OpLog reads `segments` again after every drop. An error crosses with its `cause` one level deep
+  (`{ name, message, code }`). `held` (an engine of its own lease) and `sweep` (the served side's, under the lock
+  this side holds) are asked over the port; `estimate` and the catalog's store are not, and the proxy says so
+  (`indexes`, `catalogRows` false) — every wrapper's members are held to the contract's by
+  `tests/package/engine-wrappers.test.js`. The OpLog reads the log store's getters at once, so
   the proxy keeps them from the last answer. A record's `_id` crosses as the medium answered it — in a read, and in
   `write`'s `{ assigned }`, sent as the Map's entries and rebuilt on the other side (a port need not clone a Map; a
   served engine that answers nothing is an empty Map) — and a row's `_id` goes over to `checkWriteSet`. The database
@@ -45,6 +49,11 @@ src/engines/copy.js       copyEngine(from, to, { path, batch, blobs }): the data
   An answer that does not clone crosses as an error. A port that closes or a worker that exits fails every call
   waiting and every call after as `ALX_ERR_ENGINE_UNREACHABLE` (`reason: 'closed'`), and the served side lets go of what
   that port held — its leases, subscriptions, databases; a call past `timeout` fails the same (`reason: 'timeout'`).
+  A group's append takes `{ first, last, sealedTo }` alone (`with` refused by name: it reached the engine
+  unchecked), a scrub's seqs are positive safe integers and the entries between two are the ones held, never every
+  integer (one past 2⁵³ walked the served thread for good); a subscription id is used once, a port holds
+  `MAX_HANDLES` (1 024) databases; a refusal is said on the served side (`serveEngine({ logger })`:
+  `engines.serve.refused`).
   A refusal of the served side is a `TypeError`: the call was wrong, not the data. A LEASE's options (`lock`, `mutex`) are held to what a lease may be asked (`leaseOptions`: `staleAfter` and `poll` numbers a timer takes — an object there was an expression of the caller's in MongoDB's pipeline, run by the server — and `queue` a boolean), the engine is asked `mode: 'fail'` whatever the message says (a wait is the proxy's, `waited`: a try a call), and a lease granted after the port stopped is released at once (`kept`): one that waited over here took `@slot.0` for a port that had closed, with nobody left to let go of it.
 - **A copy is the node, not a snapshot of it.** `copyEngine` carries the identity, the epoch, the vector and the heads
   (the log's index) with every entry, so the node opens on the new engine as itself and a peer resumes its cursor

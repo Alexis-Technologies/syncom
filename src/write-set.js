@@ -96,7 +96,57 @@ const checkCatalog = (catalog, isSid, fail) => {
   }
 };
 
-const checkWriteSet = (batch, isSid, label) => {
+// A write set's record rows: a sid each, `stored` or `text`, the `_id` the core read, `fresh`, the `rev` it was based on,
+// its pieces.
+const checkRecords = (rows, isSid, fail) => {
+  if (!Array.isArray(rows)) fail('records is a list');
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (row === null || typeof row !== 'object') fail('a record row is an object');
+    if (!isSid(row.sid)) fail(`${JSON.stringify(row.sid)} is not a record sid`);
+    const isObjectRow = row.stored !== undefined;
+    const isTextRow = row.text !== undefined;
+    if (isObjectRow === isTextRow) fail(`record ${row.sid}: stored or text, one of them`);
+    if (isObjectRow && (row.stored === null || typeof row.stored !== 'object' || Array.isArray(row.stored))) {
+      fail(`record ${row.sid}: stored is an object`);
+    }
+    if (isTextRow && typeof row.text !== 'string') fail(`record ${row.sid}: text is a text`);
+    // The `_id` the core read, where it knows one: a positive integer or an ObjectId's 24 hex digits.
+    if (row._id !== undefined && !isLocalId(row._id)) fail(`record ${row.sid}: _id is a local id`);
+    // A record the core read and found none of: no `_id` to keep, so none is named beside it.
+    if (row.fresh !== undefined && (row.fresh !== true || row._id !== undefined)) {
+      fail(`record ${row.sid}: fresh is true, of a row that names no _id`);
+    }
+    // The rev the row was based on, where its writer compares (0: the record must not exist).
+    if (row.rev !== undefined && !(Number.isSafeInteger(row.rev) && row.rev >= 0)) {
+      fail(`record ${row.sid}: rev is a count, 0 or more`);
+    }
+    if (row.pieces !== undefined) checkPieces(row, fail);
+  }
+};
+
+// What a medium of `capabilities` does not honour is refused, never taken as something else: a removal at a rev, a
+// claim and a rev a row was based on are several writers' (`concurrent`), the catalog's rows `catalogRows`' — a
+// medium that takes none of them as written deleted no record for `[sid, rev]` (src/memory/engine.js did).
+const checkHonoured = (batch, capabilities, label) => {
+  const fail = (what) => {
+    throw new ArgumentError(`${label}: ${what}`);
+  };
+  if (capabilities.concurrent !== true) {
+    const removed = batch.remove;
+    for (let i = 0; i < (removed?.length ?? 0); i++) {
+      if (Array.isArray(removed[i])) fail("a removal at a rev is several writers' (capabilities.concurrent)");
+    }
+    if (batch.uniques?.claim !== undefined) fail("uniques.claim is several writers' (capabilities.concurrent)");
+  }
+  if (batch.catalog !== undefined && capabilities.catalogRows !== true) {
+    fail('catalog: the medium keeps no rows of it (capabilities.catalogRows)');
+  }
+};
+
+// `capabilities`: the medium's, where it refuses what it does not honour (a removal at a rev, a claim, the catalog's
+// rows); null where the set is only shaped.
+const checkWriteSet = (batch, isSid, label, capabilities = null) => {
   const fail = (what) => {
     throw new ArgumentError(`${label}: ${what}`);
   };
@@ -120,38 +170,17 @@ const checkWriteSet = (batch, isSid, label) => {
       checkKvKey(removals[i][0], removals[i][1], label);
     }
   }
-  const rows = batch.records;
-  if (rows !== undefined) {
-    if (!Array.isArray(rows)) fail('records is a list');
-    for (let i = 0; i < rows.length; i++) {
-      const row = rows[i];
-      if (row === null || typeof row !== 'object') fail('a record row is an object');
-      if (!isSid(row.sid)) fail(`${JSON.stringify(row.sid)} is not a record sid`);
-      const isObjectRow = row.stored !== undefined;
-      const isTextRow = row.text !== undefined;
-      if (isObjectRow === isTextRow) fail(`record ${row.sid}: stored or text, one of them`);
-      if (isObjectRow && (row.stored === null || typeof row.stored !== 'object' || Array.isArray(row.stored))) {
-        fail(`record ${row.sid}: stored is an object`);
-      }
-      if (isTextRow && typeof row.text !== 'string') fail(`record ${row.sid}: text is a text`);
-      // The `_id` the core read, where it knows one: a positive integer or an ObjectId's 24 hex digits.
-      if (row._id !== undefined && !isLocalId(row._id)) fail(`record ${row.sid}: _id is a local id`);
-      // A record the core read and found none of: no `_id` to keep, so none is named beside it.
-      if (row.fresh !== undefined && (row.fresh !== true || row._id !== undefined)) {
-        fail(`record ${row.sid}: fresh is true, of a row that names no _id`);
-      }
-      // The rev the row was based on, where its writer compares (0: the record must not exist).
-      if (row.rev !== undefined && !(Number.isSafeInteger(row.rev) && row.rev >= 0)) {
-        fail(`record ${row.sid}: rev is a count, 0 or more`);
-      }
-      if (row.pieces !== undefined) checkPieces(row, fail);
-    }
-  }
+  if (batch.records !== undefined) checkRecords(batch.records, isSid, fail);
   const removed = batch.remove;
   if (removed !== undefined) {
     if (!Array.isArray(removed)) fail('remove is a list');
     for (let i = 0; i < removed.length; i++) {
-      if (!isSid(removed[i])) fail(`${JSON.stringify(removed[i])} is not a record sid`);
+      // A sid, or `[sid, rev]`: removed only at the rev it was judged at (several writers).
+      const removal = removed[i];
+      const isAtRev =
+        Array.isArray(removal) && removal.length === 2 && Number.isSafeInteger(removal[1]) && removal[1] >= 0;
+      const sid = isAtRev ? removal[0] : removal;
+      if (!isSid(sid)) fail(`${JSON.stringify(removal)} is not a record sid, nor [sid, rev]`);
     }
   }
   const copied = batch.copies?.put;
@@ -175,7 +204,8 @@ const checkWriteSet = (batch, isSid, label) => {
   }
   if (batch.uniques !== undefined) checkUniques(batch.uniques, isSid, fail);
   if (batch.catalog !== undefined) checkCatalog(batch.catalog, isSid, fail);
+  if (capabilities !== null) checkHonoured(batch, capabilities, label);
   return batch;
 };
 
-module.exports = { checkWriteSet };
+module.exports = { checkHonoured, checkWriteSet };

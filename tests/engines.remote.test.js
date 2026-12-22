@@ -509,6 +509,95 @@ describe('an engine over a message port', () => {
     await plain.close();
   });
 
+  it('should hand on what failed under a served engine’s failure, refuse a subscription id used twice and a port past its handles, and say its refusals', async () => {
+    const { port1, port2 } = new MessageChannel();
+    const warned = [];
+    const logger = { debug() {}, info() {}, warn: (record) => warned.push(record), error() {} };
+    // An engine whose kv fails with what failed under it.
+    const inner = memoryEngine();
+    const failing = {
+      ...inner,
+      open: async (at, options) => {
+        const db = await inner.open(at, options);
+        const under = Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' });
+        const get = async () => {
+          throw new Error('the medium failed a read', { cause: under });
+        };
+        return { ...db, kv: { ...db.kv, get } };
+      },
+    };
+    const server = serveEngine(failing, port1, { logger });
+    const engine = await connectEngine(port2);
+    const db = await engine.open('/causes');
+    await assert.rejects(db.kv.get('', 'k'), (error) => {
+      assert.strictEqual(error.message, 'the medium failed a read');
+      assert.deepStrictEqual([error.cause?.code, error.cause?.message], ['EIO', 'EIO: i/o error, read']);
+      return true;
+    });
+    let asked = 300;
+    const ask = (message) =>
+      new Promise((resolve) => {
+        const id = message.id ?? ++asked;
+        const onMessage = (answer) => {
+          if (answer?.id !== id) return;
+          port2.off('message', onMessage);
+          resolve(answer);
+        };
+        port2.on('message', onMessage);
+        port2.postMessage({ ...message, id });
+      });
+    const { ok: h } = await ask({ open: '/subscribed' });
+    assert.strictEqual((await ask({ h, subscribe: true, id: 'feed' })).ok, true);
+    const again = await ask({ h, subscribe: true, id: 'feed' });
+    assert.match(again.error?.message ?? '', /is live already/);
+    // A refusal is said on the served side.
+    assert.ok(
+      warned.some((record) => record.event === 'engines.serve.refused'),
+      JSON.stringify(warned),
+    );
+    // So many databases a port holds open at most.
+    let refusedOpen = null;
+    for (let i = 0; i < 1100 && refusedOpen === null; i++) {
+      const answer = await ask({ open: `/many-${i}` });
+      if (answer.error !== undefined) refusedOpen = answer.error;
+    }
+    assert.match(refusedOpen?.message ?? '', /1024 databases at most/);
+    await server.close();
+    port2.close();
+  });
+
+  it('should refuse at the door a group’s write set and a seq no safe integer: what passed reached the engine unchecked, or looped', async () => {
+    const { port1, port2 } = new MessageChannel();
+    const server = serveEngine(memoryEngine(), port1);
+    let asked = 200;
+    const ask = (message) =>
+      new Promise((resolve) => {
+        const id = ++asked;
+        const onMessage = (answer) => {
+          if (answer?.id !== id) return;
+          port2.off('message', onMessage);
+          resolve(answer);
+        };
+        port2.on('message', onMessage);
+        port2.postMessage({ ...message, id });
+      });
+    const refused = async (message, fragment) => {
+      const answer = await ask(message);
+      assert.strictEqual(answer.error?.name, 'ArgumentError', JSON.stringify(answer));
+      assert.ok(answer.error.message.includes(fragment), `${answer.error.message} ⊅ ${fragment}`);
+    };
+    const { ok: h } = await ask({ open: '/log' });
+    const group = { first: 1, last: 1, with: { records: [{ sid: { $gt: '' }, stored: {} }] } };
+    await refused({ h, store: 'log', method: 'append', args: [[], null, group] }, 'does not cross the port');
+    await refused({ h, store: 'log', method: 'append', args: [[], null, { first: 1, onFail: 'x' }] }, 'takes no');
+    await refused({ h, store: 'log', method: 'append', args: [[], null, { first: 0 }] }, 'first is a positive');
+    // A scrub to 2^53 walked every integer up to it on the served thread, for good.
+    await refused({ h, store: 'log', method: 'scrub', args: [[2 ** 53], {}, []] }, 'a seq is a positive safe integer');
+    await refused({ h, store: 'log', method: 'scrub', args: [[1.5], {}, []] }, 'a seq is a positive safe integer');
+    await server.close();
+    port2.close();
+  });
+
   it('should refuse on the served side a reservation the contract does not shape, and keep no uniques store where the engine keeps none', async () => {
     const { port1, port2 } = new MessageChannel();
     const server = serveEngine(memoryEngine(), port1);

@@ -250,11 +250,13 @@ const atRestEngine = (engine, cipher) => {
           const held = entriesBetween(seqs[i], seqs[i]);
           if (held.length === 1) bySeq.set(seqs[i], await sealEntry(held[0]));
         }
+        // The sealed entries of `[from, to]`: the ones held walked, never every integer between.
         const sealedBetween = (from, to) => {
+          const held = [];
+          for (const seq of bySeq.keys()) if (seq >= from && seq <= to) held.push(seq);
+          held.sort((a, b) => a - b);
           const out = [];
-          for (let seq = from; seq <= to; seq++) {
-            if (bySeq.has(seq)) out.push(bySeq.get(seq));
-          }
+          for (let i = 0; i < held.length; i++) out.push(bySeq.get(held[i]));
           return out;
         };
         await db.log.scrub(seqs, { ...options, entriesBetween: sealedBetween });
@@ -311,6 +313,8 @@ const atRestEngine = (engine, cipher) => {
           const text = row.stored !== undefined ? JSON.stringify(row.stored) : row.text;
           const next = { sid: row.sid, stored: { sealed: await seal(recordKey(row.sid), text) } };
           if (row._id !== undefined) next._id = row._id;
+          // A record read and found none of: the medium looks for no `_id` to keep (one fewer read a fresh insert).
+          if (row.fresh === true) next.fresh = true;
           if (row.pieces !== undefined) next.pieces = await sealedPieces(row.pieces);
           out.push(next);
         }
@@ -343,6 +347,7 @@ const atRestEngine = (engine, cipher) => {
     if (typeof db.lock === 'function') wrapped.lock = (options) => db.lock(options);
     if (typeof db.mutex === 'function') wrapped.mutex = (name, options) => db.mutex(name, options);
     if (typeof db.held === 'function') wrapped.held = (prefix) => db.held(prefix);
+    if (typeof db.sweep === 'function') wrapped.sweep = (options) => db.sweep(options);
     return Object.freeze(wrapped);
   };
 

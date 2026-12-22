@@ -214,6 +214,8 @@ const blobsEngine = (engine, store) => {
     if (typeof db.lock === 'function') wrapped.lock = (lockOptions) => db.lock(lockOptions);
     if (typeof db.mutex === 'function') wrapped.mutex = (lockName, lockOptions) => db.mutex(lockName, lockOptions);
     if (typeof db.held === 'function') wrapped.held = (prefix) => db.held(prefix);
+    // The temporary files a crash left of the database's own writes: the blobs store's are its own.
+    if (typeof db.sweep === 'function') wrapped.sweep = (sweepOptions) => db.sweep(sweepOptions);
     if (db.uniques !== undefined) wrapped.uniques = db.uniques;
     return Object.freeze(wrapped);
   };

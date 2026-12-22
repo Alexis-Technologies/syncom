@@ -32,6 +32,18 @@ const CAPABILITIES = capabilitiesOf({
   uniques: true,
 });
 
+// One writer's medium: what a set of several writers carries — a removal at a rev, a claim, the catalog's rows — it
+// would take as something else (a removal at a rev deleted nothing, and was taken as done), so it refuses it
+// (src/write-set.js `checkHonoured` for a medium that checks the whole set).
+const refuseUnhonoured = (batch) => {
+  const removed = batch.remove;
+  for (let i = 0; i < (removed?.length ?? 0); i++) {
+    if (Array.isArray(removed[i])) throw new ArgumentError("memoryEngine: a removal at a rev is several writers'");
+  }
+  if (batch.uniques?.claim !== undefined) throw new ArgumentError("memoryEngine: uniques.claim is several writers'");
+  if (batch.catalog !== undefined) throw new ArgumentError('memoryEngine: catalog: the medium keeps no rows of it');
+};
+
 // A record handed in as text that is no record: kept as the text, read as
 // ALX_ERR_INTEGRITY — what a torn file reads as under the files engine.
 const unreadable = (sid) => unreadableRecord(SyncomError, sid);
@@ -409,6 +421,7 @@ const openDb = (path) => {
     },
   };
   const write = async (batch) => {
+    refuseUnhonoured(batch);
     if (batch.records !== undefined || batch.remove !== undefined) sortedSids = null;
     const sids = [];
     const assigned = new Map();

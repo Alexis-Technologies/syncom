@@ -588,7 +588,7 @@ const openDb = (fsi, path, capabilities, logger) => {
   // pieces it makes, its file, the pieces it drops — then the kv removals. Not
   // atomic: a file system has no transactions.
   const write = async (batch) => {
-    checkWriteSet(batch, isRecordSid, 'filesEngine');
+    checkWriteSet(batch, isRecordSid, 'filesEngine', capabilities);
     const assigned = new Map();
     const rows = batch.records;
     const texts = rows === undefined ? null : await textsOf(rows, assigned);

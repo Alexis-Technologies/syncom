@@ -12,7 +12,8 @@ src/memory/engine.js      memoryEngine(): the engine in memory — a record as t
                           name, kv namespaces of texts, the op log as rows (a sealed range is a segment, nothing is written), the
                           catalog's rows kept as they are (`db.catalog`), the blobs as heads and parts, a unique key's reservations as a
                           Map of its values (sorted once per change); one database per path until
-                          remove(path) — requires engine.js, local-id.js, blobs/chunked.js, errors.js only
+                          remove(path); a set of what it does not honour refused (`refuseUnhonoured`) — requires engine.js,
+                          local-id.js, blobs/chunked.js, errors.js only
 ```
 
 ## Rules

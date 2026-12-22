@@ -180,6 +180,10 @@ const missingStore = (db) => {
     if (!ok) return name;
   }
   if (db.capabilities?.uniques === true && (typeof db.uniques !== 'object' || db.uniques === null)) return 'uniques';
+  // Several writers over a lease of the engine's own: the slots held are its word alone (no lock key to read) — a
+  // database of such an engine without `held` opened in one place and was ALX_ERR_LOCK_UNSUPPORTED in another.
+  const isOwnLease = db.capabilities?.lock === 'native' && db.capabilities?.concurrent === true;
+  if (isOwnLease && typeof db.mutex === 'function' && typeof db.held !== 'function') return 'held';
   return null;
 };
 
@@ -208,13 +212,13 @@ const kvNamespace = (kv, ns) => {
   return store;
 };
 
-// The keys a `list(ns, { prefix })` may answer, as a range: `[prefix, its successor)` — the last code unit one up,
-// which bounds every text that begins with `prefix` in the code unit order, UTF-8's and code points' alike — or
-// null where there is none to take (no prefix, a last code unit of U+FFFF).
 // Where a page of rows listed by sid goes on (`catalog.rows({ after, limit })`'s `next`): after the last sid READ —
 // a row that does not parse left out of the page but not out of the count — while a page came full; null at the end.
 const nextAfter = (sids, limit) => (Number.isFinite(limit) && sids.length >= limit ? sids[sids.length - 1] : null);
 
+// The keys a `list(ns, { prefix })` may answer, as a range: `[prefix, its successor)` — the last code unit one up,
+// which bounds every text that begins with `prefix` in the code unit order, UTF-8's and code points' alike — or
+// null where there is none to take (no prefix, a last code unit of U+FFFF).
 const prefixRange = (options) => {
   const prefix = options?.prefix;
   if (typeof prefix !== 'string' || prefix.length === 0) return null;

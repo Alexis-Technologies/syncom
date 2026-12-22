@@ -126,6 +126,14 @@ These are the areas where a report matters most, roughly in order:
   and refused otherwise. Traversal out of the storage directory through a sid
   that passes that check, or through a name the check does not cover, is in
   scope. (`src/idb/idb.js` keys by `[dir, name]` and has no path semantics.)
+- **An engine served over a port** (`serveEngine`, `src/engines/remote.js`). The other side of the port — a
+  renderer against Electron's main process, a tab against a worker — is trusted as the process is, no further:
+  every call names a store and a method of the contract and every argument is checked before a store sees it — a
+  key, a sid, a reservation, a write set (`checkWriteSet`, what the medium does not honour refused), a group's
+  append (`{ first, last, sealedTo }` and nothing else: a write set landed with the group, `with`, does not cross),
+  a scrub's seqs (positive safe integers: one past 2⁵³ once walked the served thread for good), a subscription id
+  (used once), a lease's options; a port holds 1 024 databases at most. A call that reaches a store with an
+  argument it did not check, or that makes the served side loop or hold without bound, is a vulnerability.
 - **A store for attachments** (`src/blobs/`, `src/s3/`, the
   `@alexify/syncom/blobs` and `/s3` subpaths). A blobs store keeps the bytes of
   attachments by their SHA-256, a keyspace per database. The S3 store asks the
