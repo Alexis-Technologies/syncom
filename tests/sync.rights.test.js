@@ -12,7 +12,7 @@ const { MemoryLink } = require('./utils/memory-link.js');
 const { createServer } = require('../src/testing/mesh.js');
 const { createMemorySharedLog } = require('./utils/shared-log.js');
 const { waitUntil } = require('./utils/mesh.js');
-const { refusalOf } = require('./utils/refusal.js');
+const { refusalOf, isRefusal } = require('./utils/refusal.js');
 
 const scope = (id, data) => data.team ?? '*';
 const ANN = { id: 'ann' };
@@ -329,6 +329,29 @@ describe('What a user may have', () => {
     assert.deepStrictEqual((await hello).granted, ['a']);
   });
 
+  it('should lend the hello a read carries to nothing else on its connection, a feed opened while the read ran among it', async (t) => {
+    const host = await open(t);
+    let answer = null;
+    const scopes = () => new Promise((resolve) => (answer = resolve));
+    const unit = host.sync.unit({ access: 'public', query: true, scopes });
+    const link = new MemoryLink(unit, { server: createServer(), principal: ANN });
+    const hello = { node: 'phone', version: 1, scopes: ['a'] };
+    const reading = link.call('syncom/count', { entity: 'Task', hello });
+    await waitUntil(() => answer !== null);
+    // In the turns between the hello of the read and the end of it.
+    const ended = [];
+    const tries = 8;
+    answer(['a']);
+    for (let i = 0; i < tries; i++) {
+      link.subscribe('syncom/changes', {}, { onData: () => ended.push('data'), onError: (error) => ended.push(error) });
+      await Promise.resolve();
+    }
+    assert.deepStrictEqual(await reading, { count: 0, capped: false });
+    await waitUntil(() => ended.length === tries);
+    for (const error of ended) assert.ok(isRefusal(error, 428, 'HELLO_FIRST'));
+    assert.deepStrictEqual([host.sync.hosted(), link.client.data.syncom], [[], undefined]);
+  });
+
   it('should ask nobody where there is nothing to ask, and change nothing by a word that throws', async (t) => {
     const { host, rights } = await greeted(t);
     await new MemoryLink(host.sync.unit({ access: 'public', scopes: '*' })).call('syncom/hello', {
@@ -376,7 +399,6 @@ describe('What a user may have', () => {
       return op.sid !== 'no';
     };
     const { link, follow } = await greeted(t, { host, unit: { authorizeWrite } });
-    const feed = follow();
     await link.call('syncom/push', { ops: packOps([write(1, 'no', { team: 'a' })]) });
     const { granted, ...answer } = await link.call('syncom/hello', {
       node: 'phone',
@@ -386,6 +408,7 @@ describe('What a user may have', () => {
     });
     assert.strictEqual(granted, undefined);
     assert.strictEqual(JSON.stringify(answer).includes('ann'), false);
+    const feed = follow();
     await host.insert({ team: 'a', n: 1 });
     await waitUntil(() => feed.sids.length === 1);
     assert.deepStrictEqual(

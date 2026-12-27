@@ -40,8 +40,8 @@ const {
   grant,
   challengeOf,
 } = require('./rules.js');
-const { principalOf, idOf, grantedOf, allowedTo, settleRights } = require('./rights.js');
-const { claimNode, endOf, peerOf, enter, prove, handPresence } = require('./sessions.js');
+const { principalOf, grantedOf, allowedTo, settleRights } = require('./rights.js');
+const { claimNode, endOf, peerOf, stateOf, enter, prove, handPresence } = require('./sessions.js');
 const { normalizeQuery, query, count } = require('./reads.js');
 const { namedBlobs, blob, blobPut } = require('./blobs/host.js');
 const { isUpdate: isPresenceUpdate, isEntry: isPresenceEntry, sized } = require('../presence/presence.js');
@@ -115,19 +115,38 @@ const UNIT_OPTIONS = new Set([
 const NOOP = () => {};
 const encoder = new TextEncoder();
 
+// Whether a client's socket closes between here and `release()`. One heard for good would be a listener a hello.
+const watchSocket = (client) => {
+  let isClosed = false;
+  const onClose = () => {
+    isClosed = true;
+  };
+  const canHear = typeof client?.once === 'function' && typeof client.off === 'function';
+  if (canHear) client.once('close', onClose);
+  return {
+    isClosed: () => isClosed,
+    release: () => {
+      if (canHear) client.off('close', onClose);
+    },
+  };
+};
+
+// The signal a feed lasts by: its subscription's, and the grant it was opened under (src/sync/sessions.js).
+const lastingBy = (signal, standing) => (signal ? AbortSignal.any([signal, standing.signal]) : standing.signal);
+
 // Resolves on the next change (or abort). The manager keeps ONE listener on
 // the storage and wakes every waiting subscription from it, because a host
 // has as many `changes` feeds as it has peers.
 const waitFor = (wakers, signal) =>
   new Promise((resolve) => {
-    if (signal?.aborted) return void resolve();
+    if (signal.aborted) return void resolve();
     const done = () => {
       wakers.delete(done);
-      signal?.removeEventListener?.('abort', done);
+      signal.removeEventListener('abort', done);
       resolve();
     };
     wakers.add(done);
-    signal?.addEventListener?.('abort', done, { once: true });
+    signal.addEventListener('abort', done, { once: true });
   });
 
 // A snapshot page as a wrpc stream — NDJSON, serialized first because a
@@ -174,12 +193,10 @@ const proofOf = (storage, node, claimed, held) => {
   return ops.length === 0 ? null : packOps(ops);
 };
 
-// A hello: the peer named, checked and granted its scopes, its state on the client; `keep` false for a hello
-// carried by a thin client's call over a stateless transport (one request, one client — `greeted`): the state is
-// set for the call and nothing of the client is kept — no room, no session, no presence.
-const hello = (host) => (context, args) => greet(host, context, args, true);
-
-const greet = async (host, context, args, keep) => {
+// The peer of a hello, checked and granted its scopes: its state (`stateOf`), what it asked for, and the scopes of it
+// taken back from the node (null: none ever were). `keep` false for a hello a read carries over a stateless transport
+// (one request, one client — src/sync/reads.js `greeted`): nothing is bound, and the state is asked about never again.
+const meet = async (host, context, args, keep) => {
   const { storage } = host;
   // A node id is a stream name (no `@`, no control character, 128 characters at most): it goes into the session,
   // the events, the logs and every op's `via` — a peer's text of any size and shape once went there as it came.
@@ -198,8 +215,7 @@ const greet = async (host, context, args, keep) => {
   }
   // A client without a scope function mints every op a global one, for every peer to read; it may read here, not write.
   // A read that carries its hello (`keep` false) writes nothing either.
-  const isPulling = args.direction === 'pull';
-  if (host.isScoped && keep && !isPulling && args.scoped !== true) {
+  if (host.isScoped && keep && args.direction !== 'pull' && args.scoped !== true) {
     const message = "This host scopes its records; hello needs sync.scope on the client, or direction 'pull'";
     throw refuse(host, message, 400, 'UNSCOPED', args.node);
   }
@@ -222,7 +238,7 @@ const greet = async (host, context, args, keep) => {
   // What the user may have of it: asked with who calls, and with what the node said of itself — but its vector, which
   // may be large and is kept with the hello for as long as the session lasts.
   const principal = principalOf(context);
-  const { vector: claimed, ...said } = args;
+  const { vector: _claimed, ...said } = args;
   const { rights } = host;
   let scopes = asked;
   let asOf = rights.changes;
@@ -233,8 +249,6 @@ const greet = async (host, context, args, keep) => {
     await claimNode(host, args.node, principal, keep && !host.prove);
     // Rights that changed while either was answered (`sync.reauthorize`): no session was there yet to be told.
   } while (asOf !== rights.changes);
-  const schema = schemaOf(args.schema);
-  const kinds = kindsOf(args.kinds);
   // Scopes taken back from this node (`sync.revoke`): never granted again, and named in the answer.
   const taken = host.revoked.get(args.node);
   let revoked = null;
@@ -244,67 +258,46 @@ const greet = async (host, context, args, keep) => {
     for (let i = 0; i < scopes.length; i++) (taken.has(scopes[i]) ? revoked : kept).push(scopes[i]);
     scopes = kept;
   }
-  const challenge = host.prove ? challengeOf() : null;
-  if (context?.client) {
-    context.client.data ??= {};
-    // A repeated hello keeps the rate buckets: greeting again is not a refill.
-    const bucket = context.client.data.syncom?.bucket;
-    const presenceBucket = context.client.data.syncom?.presenceBucket;
-    const ref = { url: null, node: args.node };
-    const state = {
-      // Who said it: the principal as the transport hands it — a live object, a session's own state under wrpc — and
-      // its id, what another caller on the connection is told from it by.
-      principal: null,
-      principalId: idOf(principal),
-      identify(caller) {
-        state.principal = caller;
-        ref.principal = caller;
-      },
-      // What the rights are asked again with, when the answer was given, and whether it may be of before a change
-      // (src/sync/rights.js); null for a hello a read carries, which lasts as long as the read.
-      hello: keep ? said : null,
-      askedAt: Date.now(),
-      isStale: false,
-      isUndecided: false,
-      asking: null,
-      waiting: new Set(),
-      refusal: null,
-      node: args.node,
-      scopes,
-      schema,
-      kinds,
-      bucket,
-      presenceBucket,
-      ref,
-      challenge,
-      proven: false,
-      // Said at hello to read alone: its pushes and uploads are refused.
-      isPulling,
-      // Counted up by a revoke: a feed opened under an older grant ends, one opened after serves the new one.
-      generation: 0,
-      // The uploads this session was signed a URL for and has not reported yet (src/sync/blobs/host.js).
-      signed: null,
-      // The identity it was said under is over, or another node greeted on the connection (src/sync/sessions.js).
-      isOver: false,
-    };
-    state.keep = keep;
-    if (principal !== null) state.identify(principal);
-    if (keep) enter(host, context, state);
-    else context.client.data.syncom = state;
-  }
-  const greeting = { node: args.node, scopes, schema, kinds };
+  const schema = schemaOf(args.schema);
+  const kinds = kindsOf(args.kinds);
+  const challenge = keep && host.prove ? challengeOf() : null;
+  const state = stateOf(args, { principal, scopes, schema, kinds, challenge, said: keep ? said : null });
+  return { state, asked, revoked };
+};
+
+// A peer greeted, told to the application.
+const announceHello = (host, { node, scopes, schema, kinds, principal }) => {
+  const greeting = { node, scopes, schema, kinds };
   if (principal !== null) greeting.principal = principal;
   notify(host.manager, host.logger, 'hello', greeting);
-  host.drift(schema, { url: null, node: args.node });
-  if (keep && !host.prove) handPresence(host, context, scopes);
+  host.drift(schema, { url: null, node });
+};
+
+// A hello: the peer met, its session on the connection, and what it goes on from.
+const hello = (host) => async (context, args) => {
+  const { storage, shared } = host;
+  const socket = watchSocket(context?.client);
+  let met = null;
+  try {
+    met = await meet(host, context, args, true);
+  } finally {
+    socket.release();
+  }
+  // The socket went while its user's rights were asked: its `close` was heard, and will not be again — a session made
+  // now would stay for as long as the database is open. Nobody is there to read an answer either.
+  if (socket.isClosed()) return null;
+  const { state, asked, revoked } = met;
+  const { node, scopes, principal, challenge } = state;
+  if (context?.client) enter(host, context, state);
+  announceHello(host, state);
+  if (!host.prove) handPresence(host, context, scopes);
   // Over a shared log the epoch is the log's, the same on every hub, so a
   // client moved between hubs keeps its cursor; a hub that cannot write
   // answers the vector as the log moved it, not its own as of its open.
-  const { shared } = host;
   const whole = (shared === null ? null : shared.vector()) ?? storage.vector;
   const answer = {
     node: storage.nodeId,
-    vector: scopedVector(whole, scopes, args.node),
+    vector: scopedVector(whole, scopes, node),
     epoch: shared === null ? storage.log.epoch : shared.epoch,
     version: PROTOCOL,
     schema: schemaOf(storage.schemaInfo),
@@ -317,8 +310,8 @@ const greet = async (host, context, args, keep) => {
   const isWhole = asked.includes(GLOBAL_SCOPE) ? scopes.includes(GLOBAL_SCOPE) : scopes.length === asked.length;
   if (!isWhole) answer.granted = scopes;
   // A user's node speaks for itself: what other nodes made is not taken from it (`push`), so it need not be sent.
-  if (principal !== null && !isRelayNode(host, args.node)) answer.relays = false;
-  const proof = proofOf(storage, args.node, claimed, answer.vector);
+  if (principal !== null && !isRelayNode(host, node)) answer.relays = false;
+  const proof = proofOf(storage, node, args.vector, answer.vector);
   if (proof !== null) answer.proof = proof;
   if (challenge !== null) answer.challenge = challenge;
   if (revoked !== null && revoked.length > 0) answer.revoked = revoked;
@@ -547,7 +540,7 @@ const undoneFor = (host, { refused, records }, scopes) => {
 };
 
 // sharedChanges' read of the topic from the feed's cursor, read again after a failure, backed off.
-const sharedFeed = async function* (host, state, generation, feed, signal) {
+const sharedFeed = async function* (host, state, feed, signal) {
   const { shared } = host;
   const { node, scopes } = feed;
   let cursor = feed.cursor;
@@ -556,11 +549,11 @@ const sharedFeed = async function* (host, state, generation, feed, signal) {
   // Whether the last page told the peer it was caught up: told once per lull.
   let isIdle = false;
   for (;;) {
-    if (signal?.aborted) return;
-    // The read is this feed's own: let go of with it however the feed leaves (a revoke's generation, its consumer's
+    if (signal.aborted) return;
+    // The read is this feed's own: let go of with it however the feed leaves (its grant over, its consumer's
     // return) — its tail's reader count and change stream once stayed for good, a read in flight unheard.
     const reading = new AbortController();
-    const readSignal = signal ? AbortSignal.any([signal, reading.signal]) : reading.signal;
+    const readSignal = AbortSignal.any([signal, reading.signal]);
     let iterator = null;
     let pending = null;
     try {
@@ -570,7 +563,7 @@ const sharedFeed = async function* (host, state, generation, feed, signal) {
         // A lull in the log — nothing for IDLE_AFTER — is the peer's `caughtUp`: an empty page, labelled
         // with the cursor, says so once; the read goes on.
         const result = isIdle ? await pending : await nextOrIdle(pending, IDLE_AFTER);
-        if (signal?.aborted || state.isOver || state.generation !== generation) return;
+        if (signal.aborted) return;
         if (result === IDLE) {
           isIdle = true;
           yield host.track(cursor, { ops: [], eventId: cursor, idle: true });
@@ -602,12 +595,12 @@ const sharedFeed = async function* (host, state, generation, feed, signal) {
         if (parsed !== null && parsed !== undefined && parsed.node !== host.storage.nodeId) page.by = parsed.node;
         // The last thing before a page goes: whether its reader may still have it. (A hook was awaited since.)
         await settleRights(host, state, signal);
-        if (signal?.aborted || state.isOver || state.generation !== generation) return;
+        if (signal.aborted) return;
         yield host.track(cursor, page);
       }
       // The read ended without an abort — the log closed, a tail that ends: read again from the cursor.
     } catch (error) {
-      if (signal?.aborted) return;
+      if (signal.aborted) return;
       if (error?.code === 410 || error?.code === 400) {
         yield { bootstrap: true };
         return;
@@ -634,7 +627,7 @@ const sharedFeed = async function* (host, state, generation, feed, signal) {
 const sharedChanges = async function* (host, context, args, subscription) {
   const { feeds } = host;
   const state = await peerOf(host, context);
-  const { node, scopes: granted, generation } = state;
+  const { node, scopes: granted, standing } = state;
   const { lastEventId, signal } = subscription;
   const scopes = grant(args?.scopes, granted);
   if (lastEventId === undefined || lastEventId === null) {
@@ -644,7 +637,7 @@ const sharedChanges = async function* (host, context, args, subscription) {
   const feed = { node, scopes, since: Date.now(), cursor: lastEventId };
   feeds.add(feed);
   try {
-    yield* sharedFeed(host, state, generation, feed, signal);
+    yield* sharedFeed(host, state, feed, lastingBy(signal, standing));
     if (state.isOver && !signal?.aborted) throw endOf(host, state);
   } finally {
     feeds.delete(feed);
@@ -688,10 +681,11 @@ const changes = (host) =>
   async function* (context, args, subscription = {}) {
     const { storage, feeds, wakers, pageSize } = host;
     const state = await peerOf(host, context, 'changes');
-    const { node, scopes: granted, generation } = state;
+    const { node, scopes: granted, standing } = state;
     if (!host.allow.changes) throw refuseCall(host, 'changes', 'This host serves no feed', 403, 'NOT_SERVED', node);
     if (host.shared !== null) return yield* sharedChanges(host, context, args, subscription);
-    const { lastEventId, signal } = subscription;
+    const { lastEventId } = subscription;
+    const signal = lastingBy(subscription.signal, standing);
     const scopes = grant(args?.scopes, granted);
     let cursor = lastEventId ?? undefined;
     // What hosted() lists while this feed is live.
@@ -702,11 +696,12 @@ const changes = (host) =>
       let isIdle = false;
       const heed = { from: lastEventId, undoings: -1, sent: null, told: new Map() };
       for (;;) {
-        // The feed ends when the socket does, or when scopes were taken back (`sync.revoke`): the peer opens a
-        // feed again under the narrower grant, which is another generation of its session.
-        // And when the storage closes: woken, the feed ends rather than wait on a database that writes no more.
-        if (signal?.aborted || host.closing() || state.generation !== generation) return;
+        // The feed ends when the socket does, and when the storage closes: woken, it ends rather than wait on a
+        // database that writes no more. When its hello is over it says so. And when scopes were taken back
+        // (`sync.revoke`): the peer opens a feed again under the narrower grant.
+        if (subscription.signal?.aborted || host.closing()) return;
         if (state.isOver) throw endOf(host, state);
+        if (signal.aborted) return;
         const page = storage.log.read(cursor, { scopes, limit: pageSize });
         if (page === null) {
           // Cannot resume: another epoch, or compacted past the cursor.
@@ -717,7 +712,7 @@ const changes = (host) =>
         if (past !== null) {
           const told = await withRecords(host, past, scopes);
           await settleRights(host, state, signal);
-          if (signal?.aborted || state.isOver || state.generation !== generation) continue;
+          if (signal.aborted) continue;
           yield host.track(cursor, { ops: [], eventId: cursor, ...told });
           continue;
         }
@@ -759,7 +754,7 @@ const changes = (host) =>
         const undone = due === null ? null : await withRecords(host, due, scopes);
         // The last thing before a page goes: whether its reader may still have it. (A hook was awaited since.)
         await settleRights(host, state, signal);
-        if (signal?.aborted || state.isOver || state.generation !== generation) continue;
+        if (signal.aborted) continue;
         // Labelled even when every op was the peer's own echo: the position
         // still moves, and a resume must not replay it.
         yield host.track(cursor, { ops: packOps(sent), eventId: cursor, ...undone });
@@ -1005,8 +1000,12 @@ const createUnit = (
     pageBytes,
     logger: storage.logger,
     track: tracked ?? ((id, data) => ({ [TRACKED]: true, id: `${id}`, data })),
-    // What a read that carries its hello greets through (src/sync/reads.js `greeted`).
-    greet: (context, args, keep) => greet(host, context, args, keep),
+    // What a read that carries its hello greets through (src/sync/reads.js `greeted`): the state, the read's alone.
+    greet: async (context, args) => {
+      const { state } = await meet(host, context, args, false);
+      announceHello(host, state);
+      return state;
+    },
     presence: { timeout: presenceTimeout, rate: presenceRate, max: presenceMax, rooms: new Map() },
   };
   // `meta` rides on every procedure: what a wrpc `onRequest` hook reads as

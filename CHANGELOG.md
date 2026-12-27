@@ -2826,6 +2826,14 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A feed could outlive the access it was opened under.** A second `hello` of a node on its connection left the feed of
+  the first with no session behind it, so `sync.revoke()` and `sync.reauthorize()` never reached it and it went on with
+  the scopes taken back; and with `unit({ query: true })` a feed opened while a read that carried its hello was running
+  took that hello for its own, with the same end. One hello stands on a connection now: the next ends the feeds of the
+  one before (428 `HELLO_FIRST`; a dialer greets again), and a read's hello is the read's alone. A socket that closed
+  while its hello was answered left a session in `sync.sessions()` for as long as the database was open. SYNC-51.
+  Budgets raised by measure: `/all` 271 (270.961 KB, 71 B of it), `/sync` 60.7 (60.683 KB, 129 B of it).
+
 - **What a host refused stayed at every node that had it from the pusher.** A hub hands a write on to its clients
   before the center it dials says no; the clients kept it, and so did the client that wrote it where the hub had
   relayed it — the hub was told, and nobody else. A client of a hub that cannot write never heard that the writer

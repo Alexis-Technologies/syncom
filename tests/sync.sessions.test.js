@@ -8,11 +8,12 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { createDatabase, memoryEngine } = require('../src/all/all.js');
 const { createPresence } = require('../src/presence/presence.js');
-const { packOps } = require('../src/ops.js');
+const { packOps, unpackOps } = require('../src/ops.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { createServer } = require('../src/testing/mesh.js');
 const { waitUntil } = require('./utils/mesh.js');
-const { refusalOf } = require('./utils/refusal.js');
+const { createMemorySharedLog } = require('./utils/shared-log.js');
+const { refusalOf, isRefusal } = require('./utils/refusal.js');
 
 const scope = (id, data) => data.team ?? '*';
 
@@ -155,6 +156,76 @@ describe('A peer and its presence', () => {
     assert.deepStrictEqual([...ada.link.client.rooms], ['syncom:ops']);
     assert.strictEqual(toldOf(bob.heard, 'ada', 'design').isGone, true);
     assert.strictEqual(toldOf(bob.heard, 'ada', 'ops').isGone, false);
+  });
+
+  // A feed on `link`: the sids it was sent, and what it ended with.
+  const follow = (link, lastEventId) => {
+    const feed = { sids: [], ended: null, isIdle: false };
+    const onData = (value) => {
+      feed.isIdle = value.idle === true;
+      for (const op of unpackOps(value.ops)) feed.sids.push(op.sid);
+    };
+    const handlers = { lastEventId, onData, onEnd: () => (feed.ended ??= 'end') };
+    link.subscribe('syncom/changes', {}, { ...handlers, onError: (error) => (feed.ended = error) });
+    return feed;
+  };
+
+  it('should end the feed of the hello before with the next one, so that what is taken back reaches every feed', async (t) => {
+    const log = createMemorySharedLog();
+    for (const sharedLog of [undefined, { log, inbox: false }]) {
+      const host = await open(t, { sync: { sharedLog } });
+      const unit = host.sync.unit({ access: 'public', scopes: '*' });
+      const link = new MemoryLink(unit, { server: createServer() });
+      const hello = () => link.call('syncom/hello', { node: 'phone', version: 1, scopes: ['a', 'b'], scoped: true });
+      await hello();
+      const { eventId } = await link.call('syncom/snapshot', {});
+      const first = follow(link, eventId);
+      await waitUntil(() => first.isIdle);
+      await hello();
+      await waitUntil(() => first.ended !== null);
+      assert.ok(isRefusal(first.ended, 428, 'HELLO_FIRST'));
+      const second = follow(link, eventId);
+      await waitUntil(() => second.isIdle);
+      assert.strictEqual(host.sync.hosted().length, 1);
+      host.sync.revoke('phone', ['a']);
+      await waitUntil(() => second.ended !== null);
+      await host.set('secret', { team: 'a' });
+      await quiet();
+      assert.deepStrictEqual([first.sids, second.sids, host.sync.hosted()], [[], [], []]);
+    }
+  });
+
+  it('should be greeted once more, and once, where its feed ended with another hello on its connection', async (t) => {
+    const { host, unit, server } = await hosting(t);
+    let link = null;
+    const phone = await open(t, {
+      path: 'phone',
+      sync: { autoStart: false, connect: () => (link = new MemoryLink(unit, { server })) },
+    });
+    await phone.sync.addNode({ url: 'mem://host', scopes: ['design'] });
+    await phone.sync.start();
+    await phone.sync.awaitInSync();
+    const hellos = () => link.calls.filter((method) => method === 'syncom/hello').length;
+    assert.strictEqual(hellos(), 1);
+    await link.call('syncom/hello', { node: phone.nodeId, version: 1, scopes: ['design'], scoped: true });
+    await host.set('task', { team: 'design' });
+    await waitUntil(() => phone.hasRecord('task'));
+    await quiet();
+    assert.strictEqual(hellos(), 3, 'the one of the test, and one after it');
+  });
+
+  it('should leave no session where the socket went while the hello was answered', async (t) => {
+    let answer = null;
+    const { host, dial } = await hosting(t, { scopes: () => new Promise((resolve) => (answer = resolve)) });
+    const link = dial({ id: 'ann' });
+    const hello = link.call('syncom/hello', { node: 'ada', version: 1, scopes: ['design'], scoped: true });
+    await waitUntil(() => answer !== null);
+    link.disconnect();
+    answer(['design']);
+    await assert.rejects(hello, { code: 503 });
+    await quiet();
+    assert.deepStrictEqual(host.sync.sessions(), []);
+    assert.strictEqual(link.client.data.syncom, undefined);
   });
 
   it('should leave the hello before as it was where the transport refuses the next: 429 goes to the caller as it is', async (t) => {

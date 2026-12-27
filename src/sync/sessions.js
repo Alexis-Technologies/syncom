@@ -107,21 +107,21 @@ const dropSession = (host, session) => {
   if (sessions.size === 0) host.sessions.delete(node);
 };
 
-// Every live feed looks again: the one this is about ends. A copy — a waker called leaves the set.
-const wake = (host) => {
-  const wakers = [...host.wakers];
-  for (let i = 0; i < wakers.length; i++) wakers[i]();
-};
-
 const helloFirst = (host, node) => refuse(host, 'Say hello first', 428, 'HELLO_FIRST', node);
 
 /** What a feed whose hello is over ends with: its user's rights refused for good, or a word to greet again. */
 const endOf = (host, state) => state.refusal ?? helloFirst(host, state.node);
 
+/** Under `prove`, whether the peer has shown its key before anything is taken or handed (`procedure`: the call's name). */
+const checkProven = (host, state, procedure) => {
+  if (!host.prove || state.proven === true) return;
+  throw refuseCall(host, procedure, 'Prove the key first (syncom/prove)', 403, 'UNPROVEN', state.node);
+};
+
 /**
  * The peer of a call: greeted on this connection by whoever calls now — another user's sign-in is no hello of its own
- * — with its rights asked again where they are due, and, under `prove`, its key shown before anything is taken or
- * handed (`procedure`: the call's name, null for the proof itself).
+ * — with its rights asked again where they are due, and, under `prove`, its key shown (`procedure`: the call's name,
+ * null for the proof itself).
  */
 const peerOf = async (host, context, procedure = null) => {
   const state = context?.client?.data?.syncom;
@@ -136,9 +136,56 @@ const peerOf = async (host, context, procedure = null) => {
     await renew(host, state);
     if (state.isOver) throw endOf(host, state);
   }
-  if (procedure !== null && host.prove && state.proven !== true) {
-    throw refuseCall(host, procedure, 'Prove the key first (syncom/prove)', 403, 'UNPROVEN', state.node);
-  }
+  if (procedure !== null) checkProven(host, state, procedure);
+  return state;
+};
+
+/**
+ * What a hello leaves with the host. `said` is what the rights are asked again with, null for a hello a read carries:
+ * its state is the read's alone, on no client, and lasts as long as the read.
+ */
+const stateOf = (args, { principal, scopes, schema, kinds, challenge, said }) => {
+  const ref = { url: null, node: args.node };
+  const state = {
+    // Who said it: the principal as the transport hands it — a live object, a session's own state under wrpc — and
+    // its id, what another caller on the connection is told from it by.
+    principal: null,
+    principalId: idOf(principal),
+    identify(caller) {
+      state.principal = caller;
+      ref.principal = caller;
+    },
+    // What the rights are asked again with, when the answer was given, and whether it may be of before a change
+    // (src/sync/rights.js).
+    hello: said,
+    askedAt: Date.now(),
+    isStale: false,
+    isUndecided: false,
+    asking: null,
+    waiting: new Set(),
+    refusal: null,
+    node: args.node,
+    scopes,
+    schema,
+    kinds,
+    // The rates of its pushes and of its presence, filled at the first (a hello said again keeps them: `enter`).
+    bucket: undefined,
+    presenceBucket: undefined,
+    ref,
+    challenge,
+    proven: false,
+    // Said at hello to read alone: its pushes and uploads are refused.
+    isPulling: args.direction === 'pull',
+    // What the feeds opened under this grant last by: aborted as the grant is narrowed, the identity it was said under
+    // is over, or the next hello stands; one opened after a narrowing goes by the next (`Session`).
+    standing: new AbortController(),
+    // The uploads this session was signed a URL for and has not reported yet (src/sync/blobs/host.js).
+    signed: null,
+    // Over: with its identity, or with the next hello on the connection.
+    isOver: false,
+    session: null,
+  };
+  if (principal !== null) state.identify(principal);
   return state;
 };
 
@@ -147,7 +194,12 @@ const peerOf = async (host, context, procedure = null) => {
 // connection then stands as it was; only then its session, the one before let go of.
 const enter = (host, context, state) => {
   const { client } = context;
-  const previous = client.data.syncom?.session ?? null;
+  client.data ??= {};
+  const before = client.data.syncom;
+  const previous = before?.session ?? null;
+  // Greeting again is no refill of the rates.
+  state.bucket = before?.bucket;
+  state.presenceBucket = before?.presenceBucket;
   // Every look at the identity that passed is heard: the same user, its rights perhaps not the same.
   const admitted = (principal) => {
     if (principal !== null && principal !== undefined) state.identify(principal);
@@ -202,13 +254,13 @@ const prove = (host) => async (context, args) => {
   // The identity over while the signature was read: the hello went with it.
   if (state.isOver) throw endOf(host, state);
   // Its key shown, the node is its user's: bound at hello, whoever named it first would have had it.
-  await claimNode(host, state.node, principalOf(context), state.keep === true);
+  await claimNode(host, state.node, principalOf(context), true);
   if (state.isOver) throw endOf(host, state);
   // Proven: the rooms joined and the presence handed now, what hello withheld.
-  if (state.keep === true) joinRooms(context, state.scopes);
+  joinRooms(context, state.scopes);
   state.proven = true;
   state.challenge = null;
-  if (state.keep === true) handPresence(host, context, state.scopes);
+  handPresence(host, context, state.scopes);
   return { proven: true };
 };
 
@@ -267,14 +319,15 @@ class Session {
   /** The user behind it may have `gone` no more, as far as anybody knows now: the peer greets again to hear what it has. */
   narrow(kept, gone) {
     this.#shrink(kept, gone, { scopes: gone, durable: false });
-    wake(this.#host);
   }
 
-  // The grant narrowed: the feeds of the older one end at their next look, the rooms are left, the peer is told `said`.
+  // The grant narrowed: the feeds of the older one end, the rooms are left, the peer is told `said`.
   #shrink(kept, gone, said) {
     const { client, server, state } = this;
+    const { standing } = state;
     state.scopes = kept;
-    state.generation++;
+    state.standing = new AbortController();
+    standing.abort();
     leaveRooms(client, gone);
     forgetPresence(this.#host, this, gone);
     if (typeof server?.sendTo === 'function' && client.id !== undefined) {
@@ -286,22 +339,29 @@ class Session {
   end() {
     const { client, state } = this;
     if (state.isOver) return;
-    state.isOver = true;
-    for (const waiting of state.waiting) waiting.abort();
+    this.#over();
     if (client.data?.syncom === state) delete client.data.syncom;
     this.close();
     // Rooms the transport joined for the identity are its to leave, and to tell the peer of (`rooms-left`): left here
     // first, the peer would never hear why it hears of nobody.
     if (!this.followsRooms) leaveRooms(client, state.scopes);
     forgetPresence(this.#host, this, state.scopes);
-    wake(this.#host);
   }
 
-  /** The next hello stands, `next` its state: what this one had and that one has not goes. */
+  // Its feeds end, one that waits for its rights among them.
+  #over() {
+    this.state.isOver = true;
+    this.state.standing.abort();
+  }
+
+  /**
+   * The next hello stands, `next` its state: what this one had and that one has not goes, and the feeds opened under it
+   * end, of the same node too — what is taken back from the node from here on reaches the session that stands, and a
+   * feed of this one would be sent it for good.
+   */
   replace(next) {
     const { client, state } = this;
-    // Another node on the connection: a feed of the one before is nobody's now.
-    if (state.node !== next.node) state.isOver = true;
+    this.#over();
     this.close();
     // Under `prove` the next hello has no room before its key is shown, and leaves those of the one before.
     const kept = new Set(this.#host.prove ? [] : next.scopes);
@@ -314,7 +374,6 @@ class Session {
     }
     leaveRooms(client, left);
     forgetPresence(this.#host, this, gone);
-    if (state.isOver) wake(this.#host);
   }
 
   /** The socket closed, or the session ended another way: nothing reaches it any more. Its state times out. */
@@ -325,4 +384,4 @@ class Session {
   }
 }
 
-module.exports = { claimNode, endOf, peerOf, enter, prove, handPresence };
+module.exports = { claimNode, endOf, checkProven, peerOf, stateOf, enter, prove, handPresence };

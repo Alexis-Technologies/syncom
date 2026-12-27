@@ -566,7 +566,8 @@ lines and metrics name the check as `reason`.
 that has not said hello on this connection — or was said hello for by another
 user, who signed in on it since — are 428 `HELLO_FIRST` — every
 connection is a new client to a host, one wrpc made again too: the dialer
-greets again. A unit that does not serve
+greets again. One hello stands on a connection: a feed opened under the one
+before ends with 428 as the next is taken. A unit that does not serve
 a procedure (`unit({ allow })`) refuses it with 403: `READ_ONLY` for a push,
 `NOT_SERVED` for a snapshot, a feed or a blob; a host without `query`
 mounts no `query` or `count` (wrpc answers Not Found).

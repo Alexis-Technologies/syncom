@@ -680,7 +680,7 @@ class SyncManager extends Emitter {
   }
 
   // A revocation taken in — this hub's own, or another hub's read from the shared log: the scopes held back from
-  // the node from here on, every live session of it told, every feed looking again, the file saved.
+  // the node from here on, every live session of it told and its feeds ended, the file saved.
   #adoptRevocation(node, scopes) {
     let held = this.#revocations.get(node);
     if (held === undefined) this.#revocations.set(node, (held = new Set()));
@@ -694,9 +694,6 @@ class SyncManager extends Emitter {
     if (sessions !== undefined) {
       for (const session of sessions) session.revoke(scopes);
     }
-    // Every live feed looks again: one of the node's ends. A copy: a waker called leaves the set.
-    const wakers = [...this.#wakers];
-    for (const wake of wakers) wake();
     if (news > 0) this.#saveRevoked();
     return news;
   }

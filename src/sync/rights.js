@@ -91,6 +91,8 @@ const ask = async (host, state) => {
     } while (state.isStale);
     state.askedAt = Date.now();
     state.isUndecided = false;
+    // The next hello stands meanwhile, asked for itself: its rooms are no more this one's to leave.
+    if (state.isOver) return;
     // Narrower alone: what the user may have more of is the next hello's. A feed that took up a scope halfway would
     // begin its streams in the middle.
     const granted = grantedOf(state.scopes, allowed);

@@ -13,7 +13,7 @@ const { createDatabase, memoryEngine } = require('../src/all/all.js');
 const { createWrpcLink } = require('../src/wrpc/wrpc.js');
 const { createPresence } = require('../src/presence/presence.js');
 const { waitUntil } = require('./utils/mesh.js');
-const { refusalOf } = require('./utils/refusal.js');
+const { refusalOf, isRefusal } = require('./utils/refusal.js');
 
 const optional = (name) => {
   try {
@@ -217,6 +217,51 @@ describe('A user behind a node, over wrpc', { skip: wrpc ? false : '@alexify/wrp
     const hello = { node: 'ann-phone', version: 1, scopes: ['design'], scoped: true };
     for (let i = 0; i < 300; i++) await client.call('syncom/hello', hello);
     assert.deepStrictEqual(hub.sync.sessions(), [{ node: 'ann-phone', connections: 1, principals: ['ann'] }]);
+  });
+
+  it('should reach every feed of a node with a revoke, the one opened before another hello on the connection too', async (t) => {
+    const app = await application(t, ['ann-1']);
+    const hub = await open(t, 'hub');
+    const { url } = await app.serve(hub, { unit: { scopes: '*', query: true } });
+    const client = await connect(t, url, { token: 'ann-1' }, { retry: false });
+    const link = createWrpcLink(client);
+    const hello = () => link.call('syncom/hello', { node: 'phone', version: 1, scopes: ['design'], scoped: true });
+    const follow = () => {
+      const feed = { pages: [], ended: null };
+      const onData = (page) => feed.pages.push(page);
+      link.subscribe('syncom/changes', {}, { onData, onError: (error) => (feed.ended = error), onEnd: () => {} });
+      return feed;
+    };
+    await hello();
+    const first = follow();
+    await waitUntil(() => first.pages.length === 1);
+    await hello();
+    await waitUntil(() => first.ended !== null);
+    assert.ok(isRefusal(first.ended, 428, 'HELLO_FIRST'));
+    const second = follow();
+    await waitUntil(() => second.pages.length === 1);
+    hub.sync.revoke('phone', ['design']);
+    await waitUntil(() => hub.sync.hosted().length === 0);
+    await hub.insert({ team: 'design', secret: 1 });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.deepStrictEqual([first.pages.length, second.pages.length], [1, 1]);
+  });
+
+  it('should keep no session of a socket that closed while its hello was answered', async (t) => {
+    const app = await application(t, ['ann-1']);
+    const hub = await open(t, 'hub');
+    let answer = null;
+    const { url } = await app.serve(hub, { unit: { scopes: () => new Promise((resolve) => (answer = resolve)) } });
+    const client = await connect(t, url, { token: 'ann-1' }, { reconnect: false });
+    const hello = { node: 'phone', version: 1, scopes: ['design'], scoped: true };
+    const lost = assert.rejects(() => client.call('syncom/hello', hello));
+    await waitUntil(() => answer !== null);
+    client.close();
+    await lost;
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    answer(['design']);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.deepStrictEqual(hub.sync.sessions(), []);
   });
 
   it('should answer nothing of a user’s hello to the next user on the connection', async (t) => {
