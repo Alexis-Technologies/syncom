@@ -575,7 +575,7 @@ describe('Rules on the host and on the dialer', () => {
     assert.deepStrictEqual(answer.refused, [
       { stream: 'other', origin: 'other', seq: 2, scope: null, sid: 'no', reason: 'rule' },
     ]);
-    assert.deepStrictEqual(answer.records, [{ sid: 'no', data: null, meta: null }]);
+    assert.deepStrictEqual(answer.records, [{ sid: 'no', data: null, meta: null, seen: { other: 2 } }]);
     assert.deepStrictEqual(answer.vector, { other: 3 });
     assert.deepStrictEqual(await host.get('yes'), { n: 1 });
     assert.strictEqual(await host.get('no'), null);

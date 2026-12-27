@@ -22,7 +22,7 @@ const {
 } = require('./ops.js');
 const { keepRev } = require('./local-id.js');
 const { ENTRIES } = require('./symbols.js');
-const { seqAt, opKey } = require('./vector.js');
+const { seqAt, opKey, parseEventId } = require('./vector.js');
 const { sayingOf, takenOf, newsOf, tellWords } = require('./word.js');
 const { fingerprintOf } = require('./header.js');
 const { link } = require('./commit.js');
@@ -68,14 +68,28 @@ const isOnPage = (core, sid, entry, scopes) => {
 const recordFrom = (sid, { data, meta, scope }) =>
   scope === undefined ? { sid, data, meta } : { sid, data, meta, scope };
 
+// The ops this node's log retains of a record that are in it as it reads by now, by stream: the newest seq of each. One a
+// validator or a hook passed over here is not, and one still landing (`applied`, the log's position) is not said to be.
+const seenOf = (log, sid, applied) => {
+  const seen = {};
+  const entries = log.entriesOf(sid);
+  for (let i = 0; i < entries.length; i++) {
+    const { op, seq, skipped } = entries[i];
+    if (seq <= applied && (skipped !== true || op.withheld === true)) seen[opKey(op)] = op.seq;
+  }
+  return seen;
+};
+
 /**
- * The records `sids` as a peer of `scopes` is handed them beside what was refused of its page: as a snapshot has them,
- * copies, `data` and `meta` null for one this node holds nothing of. One it may not read, a sealed one and one that
- * cannot be read are left out.
+ * The records `sids` as a peer of `scopes` is handed them beside refused ops: as a snapshot has them, copies, `data` and
+ * `meta` null for one this node holds nothing of, and with `seen`, which ops are in each — what the peer has past them
+ * it lays over it. One it may not read, a sealed one and one that cannot be read are left out.
  */
 const recordsOf = async (core, sids, scopes) => {
   const records = [];
   for (const sid of sids) {
+    const applied = parseEventId(core.log.appliedEventId)?.seq ?? 0;
+    const seen = seenOf(core.log, sid, applied);
     let entry = null;
     try {
       entry = await core.current(sid);
@@ -86,9 +100,19 @@ const recordsOf = async (core, sids, scopes) => {
     if (entry?.encrypted) continue;
     if (core.ahead === 'hold') entry = heldOver(core, sid, entry);
     if (entry && !isOnPage(core, sid, entry, scopes)) continue;
-    records.push(entry ? asJson(recordFrom(sid, entry)) : { sid, data: null, meta: null });
+    records.push({ ...(entry ? asJson(recordFrom(sid, entry)) : { sid, data: null, meta: null }), seen });
   }
   return records;
+};
+
+/** Of such records, handed over by another hub of a shared log, the ones a peer of `scopes` may read. */
+const readableOf = (core, records, scopes) => {
+  const readable = [];
+  for (let i = 0; i < records.length; i++) {
+    const { sid, data, meta, scope } = records[i];
+    if (data === null || isOnPage(core, sid, { data, meta, scope }, scopes)) readable.push(records[i]);
+  }
+  return readable;
 };
 
 // One page, over the catalog, which knows every entry with a file — live
@@ -466,4 +490,4 @@ const readingOf = (core, { sid, data, meta }, version) => {
   return core.view(sid, entry);
 };
 
-module.exports = { recordsOf, snapshotPage, entryOfRecord, mergeBatch, adopt, readingOf };
+module.exports = { recordsOf, readableOf, snapshotPage, entryOfRecord, mergeBatch, adopt, readingOf };

@@ -114,6 +114,10 @@ class OpLog {
   // Record sid → the seqs of its entries: what a scrub rewrites, found
   // without a walk over everything retained.
   #bySid = new Map();
+  // The entries applied here and undone since, a host having refused them (`withhold`), by seq — and how many times one
+  // was told of: what a feed that sent them before looks at.
+  #undone = new Map();
+  #undoings = 0;
   // The entries held for a newer schema version, by seq, in log order: few, and asked for by every page of a snapshot.
   #held = new Map();
   // Whether the log is past its retention for a pin's sake, and that was said.
@@ -280,6 +284,10 @@ class OpLog {
 
   #indexEntry(entry) {
     if (entry.held !== undefined) this.#held.set(entry.seq, entry);
+    if (entry.undone !== undefined) {
+      this.#undone.set(entry.seq, entry);
+      this.#undoings++;
+    }
     const sid = entry.op?.sid;
     if (typeof sid !== 'string') return;
     let seqs = this.#bySid.get(sid);
@@ -289,6 +297,7 @@ class OpLog {
 
   #unindexEntry(entry) {
     this.#held.delete(entry.seq);
+    this.#undone.delete(entry.seq);
     const sid = entry.op?.sid;
     if (typeof sid !== 'string') return;
     const seqs = this.#bySid.get(sid);
@@ -567,6 +576,7 @@ class OpLog {
   enqueue(ops, options = {}) {
     const skipped = options.skipped ?? null;
     const held = options.held ?? null;
+    const undone = options.undone ?? null;
     const ready = options.ready ?? null;
     const fps = options.fps ?? null;
     const headers = options.headers ?? null;
@@ -586,6 +596,8 @@ class OpLog {
       // Logged as a scrub leaves it (the caller took the payload): no rewrite to come.
       if (scrubbed?.has(op)) entry.scrubbed = true;
       if (held?.has(op)) entry.held = held.get(op);
+      // Refused as it came: why, and whose push it was.
+      if (undone?.has(op)) entry.undone = [seq, ...undone.get(op)];
       const fp = fpAt(fps, isByIndex, i, op);
       entries.push(entry);
       group.entries.push(entry);
@@ -1094,11 +1106,44 @@ class OpLog {
   }
 
   /**
-   * The ops of `sid` that `named` has (`<stream>:<seq>`) taken back: withheld as a host's refusal leaves them — the
-   * header alone, applied nowhere — and skipped here, by every replay, fold and feed of this log from now on.
+   * The ops of `sid` that `named` has (`<stream>:<seq>` → why a host refused it) taken back: withheld as that host left
+   * them — the header alone, applied nowhere — and skipped here, by every replay, fold and feed of this log from now on.
+   * Each entry says so for as long as it is held, with the position the log had then (`undone`: `[at, reason]`, another
+   * one where it is said again): who reads this log is told (`undone()`), once `tellUndone(sid, named)` says the record
+   * is made again — who had the op, and who had its header alone, since a record handed over may have held it.
    */
   withhold(sid, named) {
     return this.#serialize(() => this.#scrub([sid], true, named));
+  }
+
+  tellUndone(sid, named) {
+    const entries = this.entriesOf(sid);
+    for (let i = 0; i < entries.length; i++) {
+      const { op, seq, undone } = entries[i];
+      if (undone !== undefined && named.has(`${opKey(op)}:${op.seq}`)) this.#undone.set(seq, entries[i]);
+    }
+    this.#undoings++;
+  }
+
+  /** How many undoings were told of since the open: another number, and `undone()` may say something new. */
+  get undoings() {
+    return this.#undoings;
+  }
+
+  /**
+   * What the feed of `node`, resumed at `eventId`, is to tell of refused ops as it goes past `sent`: the entries up to
+   * there undone here once the log was at `eventId` or past it, and those `node` pushed here and was refused.
+   */
+  undone(eventId, sent, node) {
+    const from = parseEventId(eventId)?.seq ?? 0;
+    const to = parseEventId(sent)?.seq ?? 0;
+    const entries = [];
+    for (const entry of this.#undone.values()) {
+      const by = entry.undone[2];
+      const isDue = entry.undone[0] >= from && entry.seq <= to;
+      if (isDue && (by === undefined || by === node)) entries.push(entry);
+    }
+    return entries;
   }
 
   // `skip`: the entries are flagged `skipped` too — never applied here again, by a replay or a fold
@@ -1126,13 +1171,14 @@ class OpLog {
         if (!entry || (named !== null && !named.has(`${opKey(entry.op)}:${entry.op.seq}`))) continue;
         const isSkipping = skip && entry.skipped !== true;
         if (isSkipping) entry.skipped = true;
-        if (named !== null) entry.op.withheld = true;
+        if (named !== null) entry.undone = [this.#next - 1, named.get(`${opKey(entry.op)}:${entry.op.seq}`)];
         if (!entry.scrubbed) {
           scrubOp(entry.op);
           entry.scrubbed = true;
           fresh++;
           taken.push(seq);
-        } else if (isTorn || isSkipping) taken.push(seq);
+        } else if (isTorn || isSkipping || named !== null) taken.push(seq);
+        if (named !== null) entry.op.withheld = true;
       }
     }
     if (taken.length === 0) return 0;

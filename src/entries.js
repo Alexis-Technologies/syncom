@@ -440,6 +440,10 @@ class EntryStore {
     }
     if (stored === null) return this.#fromTombstone(sid);
     const entry = await this.#fromStored(sid, stored);
+    // Laid while this read was under way: a landing's, newer than what was read. The read put back the record as it
+    // was before (a record made again — `repair()`, an op undone — is written with nothing of it in the cache).
+    const laid = this.#cache.get(sid);
+    if (laid !== undefined) return laid;
     this.remember(sid, entry);
     return entry;
   }

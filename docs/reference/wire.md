@@ -376,8 +376,10 @@ again once read); `payload` its `data`, `meta`, `key`, `value` and `vector`
 and `flags` the entry's: `skipped: true` for a peer's op a `beforeApply`
 hook or a validator declined (accepted into the log, never applied here, so
 a reopen does not apply it either), `held: <version>` for an op of a newer
-schema version kept for the node that runs it, and `scrubbed: true` once a
-purge took its payload. The last two are left out when empty (`rest` is null
+schema version kept for the node that runs it, `scrubbed: true` once a
+purge took its payload, and `undone` for a refused op: `[at, reason]` where a host
+refused it after it was applied here, `at` the log's position as it was undone,
+`[at, reason, node]` where this node did as `node` pushed it. The last two are left out when empty (`rest` is null
 where only `flags` are there). Read back, an entry is `{ seq, op, fp }` and
 its flags again. An entry without `fp` is
 read; its op is then nothing a chain is held to. The index after a clean
@@ -697,13 +699,14 @@ than the host's `schema.aheadMax` ahead of the one it runs, under `ahead:
 `2`) and relayed as a no-op, so the stream has no gap.
 
 `records` are those records as the host holds them once the whole page has
-landed — `{ sid, data, meta, scope? }` as in a [snapshot](#snapshot), `data` and
-`meta` null for one it holds nothing of — each once: for every refusal of a rule
+landed — `{ sid, data, meta, scope?, seen }` as in a [snapshot](#snapshot), `data`
+and `meta` null for one it holds nothing of, `seen` the newest op of each stream
+that is in the record — each once: for every refusal of a rule
 or of an author, and one of a scope where the pusher may read the record (never
 one outside the grant), but for a sealed one. The pusher reports each refusal
 (`ALX_ERR_WRITE_REFUSED`, with the `reason`) and undoes its own whose record
-came: the record becomes the host's, with the ops of this node's log past the
-host's vector applied over it, but for the refused ones, which its log keeps as
+came: the record becomes the host's, with the ops of this node's log past `seen`
+applied over it, but for the refused ones, which its log keeps as
 the host's does — the header alone, withheld. No op is made of it: one that took
 the refused op back would be applied by the host too, to a record that never had
 it.
@@ -1104,6 +1107,14 @@ subscriber's own and what came from it. Once the feed is read to its end
 the host sends one empty page marked `{ ops: [], eventId, idle: true }`,
 labelled with the position (the log's first, `<epoch>.0`, when nothing was
 read yet), and again after every page with ops: the dialer's `caughtUp`.
+A page may carry `refused` and `records` beside its ops, or alone: ops a host refused
+that this one had taken and undid since, and ops the subscriber pushed here and this
+host refused (the answer may have been lost with the link), as the answer to a
+[`push`](#push) has them. The subscriber undoes them once the page's ops landed. The
+word goes with the page that passes the op or, for one passed before, ahead of
+anything past the position it was undone at (`undone` on the log's entry), so a feed
+resumed from before that is told as well; one told twice finds nothing to undo. A
+node whose cursor the host's log let go of is not told.
 `{ bootstrap: true }` ends the
 feed when the cursor cannot be resumed — another epoch, or compacted past
 it — and the dialer pages `snapshot` instead. Over a [shared log](#the-shared-log)
@@ -1358,7 +1369,10 @@ positions a snapshot: the id its append answered is the first page's
 every hub to fold (`sync.revoke`), `{ v: 1, node, binding: { node, principal,
 at, released } }` whose a node is (`unit({ nodes: 'bind' })`): two such rows of
 one node merge to the last `released` of both and, of the bindings made after
-it, the earliest — the same on every hub in whatever order it hears them. `{ v: 1, node, dropped: [[key, seq]…], inbox }` names what a
+it, the earliest — the same on every hub in whatever order it hears them. `{ v: 1, node, refused, records }` is what a
+host refused this hub and it undid, or what a writer refused of an inbox entry,
+as the answer to a [`push`](#push) has them: every hub undoes it, and tells the
+clients it feeds. `{ v: 1, node, dropped: [[key, seq]…], inbox }` names what a
 writer did not take of the inbox entry `inbox` — a gap, an equivocation —
 by stream key and seq: a follower lets go of the hold it kept on the
 client's stream for it (an op refused by the rule or as out of scope is

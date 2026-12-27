@@ -135,6 +135,8 @@ const inboxText = (ops, { node, scopes, isRelay, principal, author }) => {
   if (author !== null) entry.actor = author.actor;
   return JSON.stringify(entry);
 };
+// Ops a host refused and this hub undid, or refused of a client's, with the records as they are without them.
+const refusedText = (node, refused, records) => JSON.stringify({ v: ENTRY_VERSION, node, refused, records });
 // Whose a node is, told by the hub that bound or released it (src/sync/nodes.js): its row.
 const bindingText = (node, binding) => JSON.stringify({ v: ENTRY_VERSION, node, binding });
 const markText = (node) => JSON.stringify({ v: ENTRY_VERSION, node, mark: true });
@@ -180,6 +182,14 @@ const revokeOf = (value) => {
   return scopes.length === 0 ? null : { node: value.node, scopes };
 };
 
+// The plain objects of a list, whatever else it holds.
+const objectsOf = (list) => {
+  const objects = [];
+  if (!Array.isArray(list)) return objects;
+  for (let i = 0; i < list.length; i++) if (isPlainObject(list[i])) objects.push(list[i]);
+  return objects;
+};
+
 // What an entry says of whose a node is, a row of src/sync/nodes.js: `{ node, principal, at, released }`, or null.
 const bindingOf = (said) => {
   if (!isPlainObject(said) || !isStreamName(said.node)) return null;
@@ -196,7 +206,8 @@ const bindingOf = (said) => {
  * for what a writer did not take of an inbox entry, with `revoke`
  * (`{ node, scopes }`, `ops` empty) for scopes a hub took back from a node,
  * with `landed` (digests, `ops` empty) for bytes a read-only hub kept, with
- * `binding` (`ops` empty) for whose a node is; an inbox entry with `relay`,
+ * `binding` (`ops` empty) for whose a node is, with `refused` and `records`
+ * (`ops` empty) for what a host refused; an inbox entry with `relay`,
  * `principal` and `actor` as the hub that forwarded it knows its pusher —
  * null for a marker, undefined for a text that is no entry of ours.
  */
@@ -221,6 +232,15 @@ const parseEntry = (text) => {
   if (value.binding !== undefined) {
     const binding = bindingOf(value.binding);
     return binding === null ? undefined : { node: value.node, ops: [], scopes: null, binding };
+  }
+  if (Array.isArray(value.refused)) {
+    return {
+      node: value.node,
+      ops: [],
+      scopes: null,
+      refused: objectsOf(value.refused),
+      records: objectsOf(value.records),
+    };
   }
   if (!Array.isArray(value.ops)) return undefined;
   const entry = { node: value.node, ops: unpackOps(value.ops), scopes: scopesOf(value.scopes) };
@@ -800,6 +820,8 @@ class SharedHub {
         } else if (parsed.binding !== undefined) {
           // Whose a node is, as another hub bound it: kept by every hub with a medium of its own.
           await this.#adoptBinding(topic, entry.id, parsed.binding);
+        } else if (parsed.refused !== undefined) {
+          await this.#adoptRefused(topic, entry.id, parsed);
         } else if (this.#storage.readOnly || this.#isMany) {
           if (name === 'inbox') return false;
           await this.#shadowAdvance(parsed.ops, parsed.node);
@@ -829,6 +851,16 @@ class SharedHub {
       await this.#manager.adoptBinding(binding);
     } catch (error) {
       this.#logger.warn({ event: 'shared.binding.failed', topic, id, err: error });
+    }
+  }
+
+  // An op another hub undid, applied here from the topic before: undone here too, by the record that hub has.
+  async #adoptRefused(topic, id, parsed) {
+    if (typeof this.#manager.adoptRefused !== 'function') return;
+    try {
+      await this.#manager.adoptRefused(parsed);
+    } catch (error) {
+      this.#logger.warn({ event: 'shared.refused.failed', topic, id, err: error });
     }
   }
 
@@ -938,6 +970,8 @@ class SharedHub {
     tell('forged', result.forged);
     tell('unsigned', result.unsigned);
     tell('equivocation', result.equivocations);
+    // The client heard nothing: its push was answered by the hub that forwarded it, before anybody judged it.
+    if (result.refused !== undefined) await this.tellRefused(result.refused, result.records ?? []);
     const { vector } = this.#storage;
     const dropped = [];
     for (let i = 0; i < parsed.ops.length; i++) {
@@ -1175,6 +1209,19 @@ class SharedHub {
     this.#log
       .append(this.#topic, text, { headers: { by: this.#token } })
       .catch((error) => this.#logger.warn({ event: 'shared.revoke.failed', topic: this.#topic, node, err: error }));
+  }
+
+  /**
+   * Ops a host refused, undone here, or refused here of a client's push another hub forwarded: appended for every hub to
+   * undo and to tell the peers it feeds. Best effort: told where the append fails, they keep what was refused.
+   */
+  async tellRefused(refused, records) {
+    try {
+      const text = refusedText(this.#storage.nodeId, refused, records);
+      await this.#log.append(this.#topic, text, { headers: { by: this.#token } });
+    } catch (error) {
+      this.#logger.warn({ event: 'shared.refused.failed', topic: this.#topic, err: error });
+    }
   }
 
   /** Whose a node is, bound or released on this hub, appended for the others: best effort, as a revocation. */

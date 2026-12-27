@@ -12,6 +12,7 @@ const { sync } = require('../src/sync/sync.js');
 const { SOURCE } = require('../src/symbols.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { waitUntil } = require('./utils/mesh.js');
+const { createMemorySharedLog } = require('./utils/shared-log.js');
 
 const NO = { actor: 'no' };
 const URL = 'mem://host';
@@ -38,15 +39,18 @@ const dialer = async (t, path, unit, options = {}) => {
 };
 
 // The host with a record of every kind of field, and two nodes that hold it.
-const mesh = async (t) => {
-  const host = await open(t, 'host');
-  const unit = host.sync.unit({ access: 'public', authorizeWrite });
+const seeded = async (host) => {
   await host.set('k', { title: 'T' });
   await host.inc('k', 'hits', 5);
   await host.add('k', 'tags', ['x']);
   await host.updateText('k', 'body', 'hello');
   await host.push('k', 'list', ['a', 'b']);
   await host.treeMove('k', 'tree', 'root', null);
+};
+const mesh = async (t) => {
+  const host = await open(t, 'host');
+  const unit = host.sync.unit({ access: 'public', authorizeWrite });
+  await seeded(host);
   const { db: a, refused } = await dialer(t, 'a', unit);
   const { db: b } = await dialer(t, 'b', unit);
   return { host, a, b, refused, nodes: [host, a, b] };
@@ -66,10 +70,10 @@ const stateOf = async (db, sid = 'k') => {
   const entry = await db[SOURCE].entry(sid);
   return entry === null ? null : sorted(JSON.parse(JSON.stringify({ data: entry.data, meta: entry.meta })));
 };
-const calm = async ({ host, a, b }) => {
+const calm = async ({ nodes }) => {
   const same = async () => {
-    for (const db of [a, b]) await db.sync.awaitInSync();
-    const [first, ...rest] = await Promise.all([host, a, b].map((db) => stateOf(db)));
+    for (const db of nodes.slice(1)) await db.sync.awaitInSync();
+    const [first, ...rest] = await Promise.all(nodes.map((db) => stateOf(db)));
     return rest.every((state) => JSON.stringify(state) === JSON.stringify(first));
   };
   await waitUntil(same, { timeout: 2000 }).catch(() => {});
@@ -244,5 +248,304 @@ describe('An op a host refused', () => {
     assert.strictEqual(refused[1].undone, false);
     assert.match(refused[1].message, /it stands here/);
     assert.deepStrictEqual(await db.get('loose'), { hits: 2 });
+  });
+});
+
+// A center with the rule, a hub that dials it, and the hub's own clients: what the hub took it has handed on before the
+// center said no.
+const chain = async (t, options = {}) => {
+  const center = await open(t, 'center');
+  await seeded(center);
+  const centerUnit = center.sync.unit({ access: 'public', authorizeWrite });
+  const hub = await dialer(t, 'hub', centerUnit, options);
+  const hubUnit = hub.db.sync.unit({ access: 'public' });
+  const phone = await dialer(t, 'phone', hubUnit);
+  const tablet = await dialer(t, 'tablet', hubUnit);
+  return { center, hub, hubUnit, phone, tablet, nodes: [center, hub.db, phone.db, tablet.db] };
+};
+
+describe('An op a host refused, at the nodes that had it from another', () => {
+  it('should go at the clients of a hub whose own it was, who hear of no error', async (t) => {
+    await Promise.all(
+      Object.entries(KINDS).map(async ([kind, [refuse, write]]) => {
+        const nodes = await chain(t);
+        const before = await stateOf(nodes.center);
+        await refuse(nodes.hub.db);
+        await waitUntil(() => nodes.hub.refused.length > 0);
+        await calm(nodes);
+        assert.deepStrictEqual(await assertSame(nodes, kind), before, kind);
+        await write(nodes.phone.db);
+        await calm(nodes);
+        await assertSame(nodes, `${kind}, written over`);
+        assert.deepStrictEqual([nodes.phone.refused, nodes.tablet.refused], [[], []], kind);
+      }),
+    );
+  });
+
+  it('should go at the client that wrote it, told as if it had pushed it there itself, and at the hub and its others', async (t) => {
+    await Promise.all(
+      Object.entries(KINDS).map(async ([kind, [refuse, write]]) => {
+        const nodes = await chain(t);
+        const before = await stateOf(nodes.center);
+        await refuse(nodes.phone.db);
+        await waitUntil(() => nodes.phone.refused.length > 0);
+        await calm(nodes);
+        assert.deepStrictEqual(await assertSame(nodes, kind), before, kind);
+        const [error] = nodes.phone.refused;
+        assert.deepStrictEqual(
+          [error.code, error.reason, error.own, error.undone],
+          ['ALX_ERR_WRITE_REFUSED', 'rule', true, true],
+        );
+        assert.strictEqual(error.op.actor, 'no');
+        const [relayed] = nodes.hub.refused;
+        assert.deepStrictEqual([relayed.code, relayed.own, relayed.undone], ['ALX_ERR_WRITE_REFUSED', false, true]);
+        await write(nodes.phone.db);
+        await write(nodes.tablet.db);
+        await calm(nodes);
+        await assertSame(nodes, `${kind}, written over`);
+        assert.deepStrictEqual([nodes.phone.refused.length, nodes.tablet.refused.length], [1, 0], kind);
+      }),
+    );
+  });
+
+  it('should go at a client that was away as it was undone, the hub opened again since, and be told once', async (t) => {
+    const engine = memoryEngine();
+    const { center, hub, phone, tablet } = await chain(t, { engine });
+    await hub.db.sync.enableNode(URL, false);
+    await phone.db.inc('k', 'hits', 1, NO);
+    await waitUntil(async () => (await tablet.db.get('k')).hits === 6);
+    // Neither client hears the center's word: they are away before the hub does, and the hub is another process after.
+    await phone.db.sync.stop();
+    await tablet.db.sync.stop();
+    await hub.db.sync.enableNode(URL, true);
+    await waitUntil(() => hub.refused.length === 1);
+    await hub.db.close();
+    const again = await open(t, 'hub', { engine });
+    const unit = again.sync.unit({ access: 'public' });
+    const returning = async (name, { db }) => {
+      const back = await open(t, name, {
+        engine: db.engine,
+        sync: { autoStart: false, connect: async () => new MemoryLink(unit) },
+      });
+      const errors = [];
+      back.sync.on('error', (error) => errors.push(error));
+      await back.sync.start();
+      await waitUntil(async () => (await back.get('k')).hits === 5);
+      return { back, errors };
+    };
+    await phone.db.close();
+    await tablet.db.close();
+    const first = await returning('phone', phone);
+    const second = await returning('tablet', tablet);
+    assert.deepStrictEqual(
+      first.errors.map(({ code, own, undone }) => [code, own, undone]),
+      [['ALX_ERR_WRITE_REFUSED', true, true]],
+    );
+    // Told again where the feed resumes from no further on, and heard as what it is: nothing new.
+    await first.back.sync.enableNode(URL, false);
+    await first.back.sync.enableNode(URL, true);
+    await first.back.sync.awaitInSync();
+    await again.inc('k', 'hits', 10);
+    await waitUntil(async () => (await first.back.get('k')).hits === 15);
+    await waitUntil(async () => (await second.back.get('k')).hits === 15);
+    assert.deepStrictEqual([first.errors.length, second.errors.length], [1, 0]);
+    assert.strictEqual((await center.get('k')).hits, 5);
+  });
+
+  it('should be told to a peer in its scopes alone, with no record it may not read', async (t) => {
+    const scope = (sid, data) => data.team ?? '*';
+    const center = await open(t, 'center', { sync: { scope } });
+    const unit = center.sync.unit({ access: 'public', scopes: '*', authorizeWrite });
+    const hub = await dialer(t, 'hub', unit, { sync: { scope } });
+    const hubUnit = hub.db.sync.unit({ access: 'public', scopes: '*' });
+    const pages = [];
+    const listen = async (node, scopes) => {
+      const link = new MemoryLink(hubUnit);
+      await link.call('syncom/hello', { node, version: 1, scopes, scoped: true });
+      const onData = ({ refused, records }) => refused !== undefined && pages.push([node, refused, records]);
+      link.subscribe('syncom/changes', {}, { onData, onError() {} });
+    };
+    await listen('design', ['design']);
+    await listen('ops', ['ops']);
+    await hub.db.set('mine', { team: 'design', n: 1 });
+    await hub.db.sync.awaitInSync();
+    await hub.db.update('mine', { n: 2 }, NO);
+    await waitUntil(() => hub.refused.length === 1);
+    await waitUntil(() => pages.length > 0);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.deepStrictEqual(
+      pages.map(([node, refused, records]) => [node, refused.length, refused[0].scope, records[0].data]),
+      [['design', 1, 'design', { team: 'design', n: 1 }]],
+    );
+  });
+
+  it('should go at a client of a hub that cannot write: the writer behind it says no, and the client hears', async (t) => {
+    const engine = memoryEngine();
+    const log = createMemorySharedLog();
+    const writer = await open(t, 'shared', { engine, sync: { sharedLog: log, authorizeWrite } });
+    await seeded(writer);
+    const follower = await open(t, 'shared', { engine, readOnly: true, sync: { sharedLog: log } });
+    // Joined at the writer; from here on a balancer sends it to the follower.
+    let unit = writer.sync.unit({ access: 'public' });
+    const connect = async () => new MemoryLink(unit);
+    const { db: phone, refused: errors } = await dialer(t, 'phone', null, { sync: { connect } });
+    await phone.sync.enableNode(URL, false);
+    unit = follower.sync.unit({ access: 'public' });
+    await phone.sync.enableNode(URL, true);
+    await phone.sync.awaitInSync();
+    await phone.inc('k', 'hits', 1, NO);
+    await phone.update('k', { mine: 1 });
+    await waitUntil(() => errors.length === 1);
+    assert.deepStrictEqual([errors[0].code, errors[0].own, errors[0].undone], ['ALX_ERR_WRITE_REFUSED', true, true]);
+    await waitUntil(async () => (await writer.get('k')).mine === 1);
+    await calm({ nodes: [writer, phone] });
+    const { data } = await assertSame({ nodes: [writer, phone] });
+    assert.deepStrictEqual([data.hits, data.mine], [5, 1], 'what it wrote since stands');
+    assert.strictEqual(errors.length, 1);
+  });
+
+  it('should go at every hub of a shared log once one of them was refused it, and at their clients', async (t) => {
+    const log = createMemorySharedLog();
+    const center = await open(t, 'center');
+    await seeded(center);
+    const unit = center.sync.unit({ access: 'public', authorizeWrite });
+    const one = await dialer(t, 'one', unit, { sync: { sharedLog: { log, inbox: false } } });
+    const two = await open(t, 'two', { sync: { sharedLog: { log, inbox: false } } });
+    const errors = [];
+    two.sync.on('error', (error) => errors.push(error));
+    await waitUntil(() => two.hasRecord('k'));
+    const { db: phone, refused } = await dialer(t, 'phone', two.sync.unit({ access: 'public' }));
+    // Written at the hub that does not dial the center: it reaches it by the one that does.
+    await two.updateText('k', 'body', 'hello!', NO);
+    await waitUntil(() => errors.length === 1);
+    assert.deepStrictEqual([errors[0].code, errors[0].own, errors[0].undone], ['ALX_ERR_WRITE_REFUSED', true, true]);
+    const nodes = [center, one.db, two, phone];
+    const same = async () => {
+      const [first, ...rest] = await Promise.all(nodes.map((db) => stateOf(db)));
+      return rest.every((state) => JSON.stringify(state.data) === JSON.stringify(first.data));
+    };
+    await waitUntil(same);
+    assert.strictEqual((await phone.get('k')).body, 'hello');
+    await phone.updateText('k', 'body', 'hello?');
+    await waitUntil(async () => (await center.get('k')).body === 'hello?');
+    await waitUntil(same);
+    assert.deepStrictEqual(refused, []);
+  });
+
+  it('should go at the pusher whose answer was lost with the link, told by its feed as it comes back', async (t) => {
+    const host = await open(t, 'host');
+    const unit = host.sync.unit({ access: 'public', authorizeWrite });
+    let isLosing = false;
+    const connect = async () => {
+      const link = new MemoryLink(unit);
+      const { call } = link;
+      link.call = async (method, ...args) => {
+        const answer = await call.call(link, method, ...args);
+        if (method !== 'syncom/push' || !isLosing) return answer;
+        isLosing = false;
+        throw new Error('the link went as it answered');
+      };
+      return link;
+    };
+    const { db, refused } = await dialer(t, 'a', null, { sync: { connect } });
+    await db.set('k', { title: 'T' });
+    await db.sync.awaitInSync();
+    isLosing = true;
+    await db.update('k', { title: 'X' }, NO);
+    const refusals = () => refused.filter((error) => error.code === 'ALX_ERR_WRITE_REFUSED');
+    await waitUntil(() => refusals().length === 1);
+    assert.deepStrictEqual([refusals()[0].own, refusals()[0].undone], [true, true]);
+    assert.deepStrictEqual(await db.get('k'), { title: 'T' });
+    await db.sync.enableNode(URL, false);
+    await db.sync.enableNode(URL, true);
+    await db.sync.awaitInSync();
+    assert.strictEqual(refusals().length, 1, 'told once');
+  });
+
+  it('should leave one state on every node after random writes, a third of them refused, the links dropped at random (seeded)', async (t) => {
+    // Every kind of field but a counter beside a write of the whole record: that pair is a limit of its own (SYNC-1).
+    const writes = [
+      (db, sid, n, o) => db.update(sid, { n }, o),
+      (db, sid, n, o) => db.add(sid, 'tags', [n % 5], o),
+      (db, sid, n, o, held) => held.tags?.length > 0 && db.remove(sid, 'tags', [held.tags[n % held.tags.length]], o),
+      (db, sid, n, o, held) => db.updateText(sid, 'body', `${held.body ?? ''}${n % 10}`, o),
+      (db, sid, n, o, held) => held.body?.length > 1 && db.splice(sid, 'body', n % (held.body.length - 1), 1, '', o),
+      (db, sid, n, o) => db.push(sid, 'list', [n], o),
+      (db, sid, n, o, held) => held.list?.length > 0 && db.splice(sid, 'list', n % held.list.length, 1, [], o),
+      (db, sid, n, o) => db.treeMove(sid, 'tree', `n${n % 5}`, n % 2 === 0 ? `n${(n + 1) % 5}` : null, o),
+      (db, sid, n, o) => db.set(sid, { n, whole: true }, o),
+      (db, sid, n, o) => db.unset(sid, ['tags', 'n'][n % 2], o),
+      (db, sid, n, o) => db.delete(sid, o),
+    ];
+    const run = async (seed) => {
+      let state = (seed * 2654435761) >>> 0;
+      const random = (below) => {
+        state = (state ^ (state << 13)) >>> 0;
+        state ^= state >>> 17;
+        state = (state ^ (state << 5)) >>> 0;
+        return state % below;
+      };
+      const { nodes } = await chain(t);
+      const links = nodes.slice(1).map((db) => ({ db, isUp: true }));
+      for (let step = 0; step < 40; step++) {
+        const at = random(4);
+        const isRefused = random(3) === 0 && at > 0;
+        const write = writes[random(writes.length)];
+        const held = (await nodes[at].get('k')) ?? {};
+        try {
+          await write(nodes[at], 'k', random(100), isRefused ? NO : {}, held);
+        } catch (error) {
+          assert.match(error.code, /^ALX_ERR_(NOT_FOUND|CYCLE|OUT_OF_RANGE)$/, `seed ${seed}: ${error.message}`);
+        }
+        if (random(6) === 0) {
+          const link = links[random(3)];
+          link.isUp = !link.isUp;
+          await link.db.sync.enableNode(URL, link.isUp);
+        }
+        if (random(4) === 0) await new Promise((resolve) => setTimeout(resolve, random(4)));
+      }
+      for (const { db } of links) await db.sync.enableNode(URL, true);
+      await calm({ nodes });
+      await assertSame({ nodes }, `seed ${seed}`);
+    };
+    await Promise.all([11, 16, 205, 303, 422, 519, 624, 724].map(run));
+  });
+});
+
+describe('A record made again', () => {
+  it('should stand over a read that began before it: repair() hands no reader’s older copy to the next', async (t) => {
+    const inner = memoryEngine();
+    const reading = { gate: null };
+    const engine = {
+      ...inner,
+      name: inner.name,
+      capabilities: inner.capabilities,
+      open: async (...args) => {
+        const db = await inner.open(...args);
+        const { get } = db.records;
+        db.records.get = async (sid) => {
+          const { gate } = reading;
+          if (gate === null) return get.call(db.records, sid);
+          await gate.promise;
+          return structuredClone(gate.stored);
+        };
+        return db;
+      },
+    };
+    const first = await open(t, 'repaired', { engine });
+    await first.set('k', { n: 1 });
+    const raw = await inner.open('repaired');
+    const stored = structuredClone(await raw.records.get('k'));
+    await first.update('k', { n: 2 });
+    await first.close();
+    const db = await open(t, 'repaired', { engine });
+    reading.gate = { stored, ...Promise.withResolvers() };
+    const late = db.get('k');
+    await new Promise((resolve) => setImmediate(resolve));
+    await db.repair('k');
+    reading.gate.resolve();
+    await late;
+    reading.gate = null;
+    assert.deepStrictEqual(await db.get('k'), { n: 2 });
   });
 });

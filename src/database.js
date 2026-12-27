@@ -34,8 +34,8 @@ const fieldMethods = require('./fields.js');
 const patchMethods = require('./patches.js');
 const blame = require('./blame.js');
 const { applyBatch, checkPage } = require('./apply.js');
-const { snapshotPage, mergeBatch, adopt, readingOf, entryOfRecord } = require('./bootstrap.js');
-const { refOf, foldedFromLog, remade, toldOver } = require('./remake.js');
+const { recordsOf, readableOf, snapshotPage, mergeBatch, adopt, readingOf, entryOfRecord } = require('./bootstrap.js');
+const { refOf, foldedFromLog, remade, isSameEntry, toldOver } = require('./remake.js');
 const { applyOp, isAlive, keepScope, kindOf } = require('./ops.js');
 const { keepRev } = require('./local-id.js');
 const { Clock } = require('./vector.js');
@@ -2741,8 +2741,11 @@ class Database extends Emitter {
       adoptWord: (vector, options) => this.#run(() => adopt(this.#core, vector, { ...options, isChecked: true })),
       // A record without the ops of it a host refused, `refs` by stream and seq (src/remake.js): the host's own as its
       // answer gives it (`record`, undefined where it cannot stand for this node's) with what this node's log has past
-      // `vector`. No op is made of it. Answers whether it was: false where nothing says what the record is without them.
+      // the ops that are in it (`record.seen`). No op is made of it. Answers whether it was: false where nothing says what the record is without them.
       undo: (sid, refs, options) => this.#undo(sid, refs, options),
+      // The records `sids` as a peer of `scopes` is handed them beside a refusal, and which of a hub's such a peer reads.
+      recordsOf: (sids, scopes) => recordsOf(this.#core, sids, scopes),
+      readableOf: (records, scopes) => readableOf(this.#core, records, scopes),
       // SHA-256 of a text as base64url (src/crypto/digest.js hashText): what a connector names the backend's state
       // by in its checkpoint, so that it bundles no hasher of its own.
       digest: (text) => hashText(text),
@@ -4380,6 +4383,8 @@ class Database extends Emitter {
   }
 
   async #repair(sid) {
+    // A write made just before is in no fold of the log until it landed.
+    await this.#drained();
     const folded = foldedFromLog(this.#core, sid);
     if (folded === null) {
       const message = `Record ${sid} cannot be rebuilt: the log holds no whole-record op for it`;
@@ -4606,17 +4611,22 @@ class Database extends Emitter {
   // leaves them applied here and told to nobody as this node's — then the record laid without them, in one turn of the
   // queue. No op says it, so the turn's `transaction` event has none: its changes alone, for whoever follows a record
   // by them (`observe`, a connector, a pipeline).
-  #undo(sid, refs, { record, vector = {}, fields = null, via = null } = {}) {
+  #undo(sid, refs, { record, fields = null, via = null } = {}) {
     return this.#run(async () => {
       const core = this.#core;
-      const out = new Set();
-      for (let i = 0; i < refs.length; i++) out.add(refOf(refs[i].stream, refs[i].seq));
+      const out = new Map();
+      for (let i = 0; i < refs.length; i++) out.set(refOf(refs[i].stream, refs[i].seq), refs[i].reason ?? 'rule');
+      // A write made just before is in no fold of the log until it landed, and would land under this one.
+      await this.#drained();
       let mine = await core.current(sid);
       if (mine?.encrypted) return false;
       const theirs = record === undefined ? undefined : entryOfRecord(core, record);
+      const vector = isPlainObject(record?.seen) ? record.seen : {};
       const remake = () => remade(core, sid, { out, record: theirs, vector, fields, mine: this.#isMany ? mine : null });
       let entry = remake();
       if (entry === undefined) return false;
+      // The record as it is already, the ops said to be undone: heard again.
+      if (isSameEntry(mine, entry) && this.#isAllUndone(refs)) return true;
       await this.#log.withhold(sid, out);
       // Through the landing chain, behind a deferred flush of the same record, whose slot goes with it.
       await this.#landing(async () => {
@@ -4625,12 +4635,12 @@ class Database extends Emitter {
         for (let tries = 1; ; tries++) {
           if (entry === null) return this.#entries.remove(sid);
           keepRev(entry, mine);
-          this.#entries.forget(sid);
           try {
             return await this.#persistOnce(new Map([[sid, entry]]), at, at);
           } catch (error) {
             // Several writers: another moved the record meanwhile. Made again over what it is now.
             if (!this.#isMany || error?.code !== 'ALX_ERR_WRITE_CONFLICT' || tries >= this.#retries) throw error;
+            this.#entries.forget(sid);
             mine = await this.#entries.load(sid);
             entry = remake();
             await conflictPause(tries, this.#settings.writers.backoff);
@@ -4638,9 +4648,18 @@ class Database extends Emitter {
         }
       });
       this.#flushCatalog();
+      this.#log.tellUndone(sid, out);
       this.#toldUndone(sid, mine, entry, via);
       return true;
     });
+  }
+
+  #isAllUndone(refs) {
+    for (let i = 0; i < refs.length; i++) {
+      const held = this.#log.entryOf(refs[i].stream, refs[i].seq);
+      if (held !== undefined && held.undone === undefined) return false;
+    }
+    return true;
   }
 
   #toldUndone(sid, mine, entry, via) {

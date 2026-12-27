@@ -1180,6 +1180,11 @@ export interface LogEntry {
   held?: number;
   /** The payload was scrubbed (a purge): `data`, `meta`, `key` and `value` are gone. */
   scrubbed?: true;
+  /**
+   * Refused: by a host after it was applied here, and undone, `at` the log's position then — or by this node as
+   * `pushedBy` pushed it.
+   */
+  undone?: [at: number, reason: string, pushedBy?: string | null];
   /** The op's fingerprint — SHA-256 of its header, hex — as the append was handed it; what its stream's next op names as `prev`. */
   fp?: string;
 }
@@ -2869,9 +2874,10 @@ export interface ApplyRemoteResult {
   }>;
   /**
    * The records of the `refused` the pusher may read, each once, as they are with the page landed: what it undoes the
-   * refused ops by. `data` and `meta` null for one this node holds nothing of.
+   * refused ops by. `data` and `meta` null for one this node holds nothing of; `seen` names the newest op of each stream
+   * that is in the record.
    */
-  records?: Array<SnapshotRecord | { sid: string; data: null; meta: null }>;
+  records?: Array<(SnapshotRecord | { sid: string; data: null; meta: null }) & { seen: VersionVector }>;
   /** The streams of the `gaps`, by key: what this node holds of each and the first seq that came past it; there only when something was. */
   gapped?: Record<string, { held: number; offered: number }>;
   /** The streams moved by the word of `adoptFrom` on what a state it joined covers, by key; there only when something was. */

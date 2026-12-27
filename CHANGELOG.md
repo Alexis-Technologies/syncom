@@ -2826,6 +2826,23 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **What a host refused stayed at every node that had it from the pusher.** A hub hands a write on to its clients
+  before the center it dials says no; the clients kept it, and so did the client that wrote it where the hub had
+  relayed it — the hub was told, and nobody else. A client of a hub that cannot write never heard that the writer
+  refused its push, and neither did a pusher whose answer was lost with the link. The hub undoes the op now and says
+  so on its feeds, to a client that comes back later too, and over a shared log by an entry of the topic; a host tells
+  the pusher on its feed as well. Everybody undoes it, and the one who wrote it gets `ALX_ERR_WRITE_REFUSED`, once.
+  SYNC-49. Budgets raised by measure: the main entry 113.9 (113.893 KB, 597 B of it), `/all` 270.9 (270.892 KB, 1652
+  B), `/sync` 60.6 (60.557 KB, 1043 B), `/versions` 48.45 (48.407 KB, 386 B).
+
+- **A feed could sleep through an op that landed while its idle page went out**, until the next write woke it: it looks
+  once more before it waits. SYNC-50.
+
+- **`repair()` and a reader at once could leave the record as it was before in the cache.** The record is written with
+  nothing of it cached, and a read that began before the write put its older copy there after it. A write still landing
+  was missed by the fold, too; `repair()` waits for it now. LOG-15.
+
+
 - **A write a host refused parted the nodes for good, and could double a text on all of them.** The dialer took a
   refused op back with ops of its own — an `inc` of the other sign, a cut text typed anew — and the host applied those
   too, to a record that never had what they undid: a counter of 5 read 4 at the host and 5 at the client, a refused

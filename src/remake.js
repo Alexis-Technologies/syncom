@@ -8,12 +8,13 @@
 // what this node's log has past the host's vector, the refused ops left out; where the host's cannot stand for this
 // node's — it holds fewer kinds, or a newer schema version — the log alone, from its first whole-record op. An op the
 // host's record has already is a no-op over it (as after a snapshot), so a vector known to be behind costs a second
-// look and nothing else. Requires ops.js, log.js and
-// vector.js only.
+// look and nothing else. Requires ops.js, log.js,
+// vector.js and shape.js only.
 
 const { applyOp, isAlive, keepScope, changesOver } = require('./ops.js');
 const { isAppliedHere } = require('./log.js');
 const { opKey, seqAt } = require('./vector.js');
+const { deepEqual } = require('./shape.js');
 
 // The ops a record is made of whole: what a fold of the log may begin at.
 const WHOLE = new Set(['write', 'merge', 'delete']);
@@ -100,8 +101,8 @@ const lessOwn = ({ data, meta }, nodeId, fields) => {
 
 /**
  * `sid` without the ops `out` names (`refOf`): an entry, null for a record of which nothing is left, undefined where it
- * cannot be made. `record` is the host's as an entry (null: it holds none; undefined: not to be gone by), `vector` how
- * far it goes. `mine` — several writers over one database — is the record as they hold it, joined less what this node
+ * cannot be made. `record` is the host's as an entry (null: it holds none; undefined: not to be gone by), `vector` the
+ * ops that are in it, the newest of each stream. `mine` — several writers over one database — is the record as they hold it, joined less what this node
  * wrote of the fields the refused ops touched (`fields`; null for all): what another of them wrote is in no log here.
  */
 const remade = (core, sid, { out, record, vector = {}, mine = null, fields = null }) => {
@@ -121,6 +122,12 @@ const remade = (core, sid, { out, record, vector = {}, mine = null, fields = nul
   return entry;
 };
 
+/** Whether two entries of a record (null for none) are one state: data, metadata, a tombstone's scope. */
+const isSameEntry = (a, b) => {
+  if (!a || !b) return !a && !b;
+  return a.scope === b.scope && deepEqual(a.meta, b.meta) && deepEqual(a.data, b.data);
+};
+
 /** What reads otherwise in `entry` than in `mine` — `{ delta, changes }`, as a joined state's are told. */
 const toldOver = (core, sid, mine, entry) => {
   const { delta, changes } = changesOver(isAlive(mine) ? mine : null, entry, core.plugins);
@@ -129,4 +136,4 @@ const toldOver = (core, sid, mine, entry) => {
   return { delta, changes: tagged };
 };
 
-module.exports = { refOf, foldedFromLog, remade, toldOver };
+module.exports = { refOf, foldedFromLog, remade, isSameEntry, toldOver };

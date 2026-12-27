@@ -76,6 +76,7 @@ const openBatch = (core, options = {}) => {
     author,
     refused: null,
     shown: null,
+    undone: null,
     // The scopes its records were in, by sid: the batch's own ops, and the log's (`wasIn`).
     filed: null,
     logged: new Map(),
@@ -604,6 +605,8 @@ const refuse = (batch, op, reason, isReadable = false) => {
   skip(batch, op);
   const { origin, seq, sid } = op;
   (batch.refused ??= []).push({ stream: opKey(op), origin, seq, scope: op.scope ?? null, sid, reason });
+  // Said in the log too, with whose push it was: its answer may be lost with the link, and the feed tells it then.
+  if (batch.peer !== null) (batch.undone ??= new Map()).set(op, [reason, batch.peer.node]);
   if (isReadable) (batch.shown ??= new Set()).add(sid);
 };
 
@@ -779,6 +782,7 @@ const persist = async (batch) => {
   const ticket = core.log.enqueue(accepted, {
     skipped: batch.skipped,
     held: batch.held,
+    undone: batch.undone,
     fps: batch.fps,
     headers,
     scrubbed: batch.stripped ?? null,

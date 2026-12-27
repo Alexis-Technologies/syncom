@@ -323,4 +323,23 @@ describe('A peer and its presence', () => {
     await waitUntil(() => db.hasRecord(missed));
     await db.sync.awaitInSync();
   });
+
+  it('should be handed what landed while its feed’s idle page went out, not at the next write after it', async (t) => {
+    const { host, unit } = await hosting(t);
+    const client = { data: {}, id: 'c', join() {}, leave() {}, once() {} };
+    const context = { client };
+    await unit.hello.handler(context, { node: 'slow', version: 1, scoped: true });
+    const ending = new AbortController();
+    const feed = unit.changes.handler(context, {}, { signal: ending.signal });
+    const { value: idle } = await feed.next();
+    assert.strictEqual((idle.data ?? idle).idle, true);
+    // The transport still holds the page; the op lands, and nobody waits to be woken.
+    await host.set('k', { team: 'design' });
+    const late = setTimeout(() => ending.abort(), 1000);
+    const { value } = await feed.next();
+    clearTimeout(late);
+    assert.strictEqual((value?.data ?? value)?.ops.length, 1);
+    ending.abort();
+    await feed.return();
+  });
 });

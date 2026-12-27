@@ -313,7 +313,7 @@ describe('Whose name an op carries', () => {
       answer.refused.map(({ reason, sid }) => [reason, sid]),
       [['actor', 'r']],
     );
-    assert.deepStrictEqual(answer.records, [{ sid: 'r', data: null, meta: null }]);
+    assert.deepStrictEqual(answer.records, [{ sid: 'r', data: null, meta: null, seen: { phone: 1 } }]);
     assert.deepStrictEqual([answer.gaps, answer.vector.phone], [0, 1]);
     assert.strictEqual(host.log.entriesOf('r')[0].op.withheld, true);
     // No name is free: what a dialer takes back it takes back with no op.

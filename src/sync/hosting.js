@@ -21,7 +21,7 @@
 const { packOps, unpackOps } = require('./wire.js');
 const { opKey, seqAt, scopedVector } = require('../vector.js');
 const { notify } = require('../hooks.js');
-const { GLOBAL_SCOPE, isOpInScope } = require('../scope.js');
+const { GLOBAL_SCOPE, isInScope, isOpInScope } = require('../scope.js');
 const { isKeyId, isPlainObject, isStreamName, isWellFormed, VERDICT } = require('../shape.js');
 const { SIGNER, SOURCE } = require('../symbols.js');
 const { streams, sendLater } = require('./chunks.js');
@@ -537,6 +537,15 @@ const peerOps = (entryOps, node, scopes, ops) => {
   return isEchoed;
 };
 
+// What a peer of `scopes` is told of a refusal a hub appended, or null for nothing of its.
+const undoneFor = (host, { refused, records }, scopes) => {
+  const told = [];
+  for (let i = 0; i < refused.length; i++) {
+    if (isInScope(refused[i].scope ?? GLOBAL_SCOPE, scopes)) told.push(refused[i]);
+  }
+  return told.length === 0 ? null : { refused: told, records: host.storage[SOURCE].readableOf(records, scopes) };
+};
+
 // sharedChanges' read of the topic from the feed's cursor, read again after a failure, backed off.
 const sharedFeed = async function* (host, state, generation, feed, signal) {
   const { shared } = host;
@@ -572,6 +581,8 @@ const sharedFeed = async function* (host, state, generation, feed, signal) {
         pending = iterator.next();
         backoff = 0;
         const parsed = parseEntry(entry.value);
+        // An op a hub took and a host refused it, or its writer did a client's (src/sync/shared.js `tellRefused`).
+        const undone = parsed?.refused === undefined ? null : undoneFor(host, parsed, scopes);
         const ops = [];
         // The peer's own op, landed by a writer: no page for it, but the lull after it is told (an idle
         // page) — what the peer waits for of its own ops, an upload this hub said "not yet" to, is asked again.
@@ -579,7 +590,7 @@ const sharedFeed = async function* (host, state, generation, feed, signal) {
         cursor = entry.id;
         // Nothing for this peer: the position moves without a page, labelled
         // every PASS_EVERY entries so a resume looks at few of these again.
-        if (ops.length === 0 && ++passed < PASS_EVERY) continue;
+        if (ops.length === 0 && undone === null && ++passed < PASS_EVERY) continue;
         passed = 0;
         isIdle = false;
         feed.cursor = cursor;
@@ -587,7 +598,7 @@ const sharedFeed = async function* (host, state, generation, feed, signal) {
         const sent = ops.length === 0 ? ops : await host.manager.sendable(ops, state.ref);
         // Whose word of what a state covers these ops may carry: the hub that appended them — as good as this one's,
         // which takes it itself (src/sync/shared.js #apply).
-        const page = { ops: packOps(sent), eventId: cursor };
+        const page = { ops: packOps(sent), eventId: cursor, ...undone };
         if (parsed !== null && parsed !== undefined && parsed.node !== host.storage.nodeId) page.by = parsed.node;
         // The last thing before a page goes: whether its reader may still have it. (A hook was awaited since.)
         await settleRights(host, state, signal);
@@ -640,6 +651,39 @@ const sharedChanges = async function* (host, context, args, subscription) {
   }
 };
 
+// What a feed tells of refused ops as it goes past `sent`, the ones it told before left out: what a host refused of those
+// it handed over and this node undid, and what this one refused of the peer's own pushes (their answer may have been
+// lost with the link) — `{ refused, records }` for the peer to undo them by, as the answer to a push has them
+// (src/sync/manager.js `#refused`), but for the records, whose sids it names (`withRecords`), or null: at once, since a
+// feed that awaited between its read and its wait slept through the op that came meanwhile. `heed`: from which position on, how many undoings it has looked at, which
+// it told. It goes with the page that passes the op, or alone, never behind anything past the position it was undone at:
+// a feed resumed further on would not hear.
+const refusedUpTo = (host, { node, scopes }, heed, sent) => {
+  const { log } = host.storage;
+  const { undoings } = log;
+  if (sent === undefined || (heed.undoings === undoings && heed.sent === sent)) return null;
+  heed.undoings = undoings;
+  heed.sent = sent;
+  const entries = log.undone(heed.from, sent, node);
+  const refused = [];
+  const sids = new Set();
+  for (let i = 0; i < entries.length; i++) {
+    const { op, seq, undone } = entries[i];
+    if (heed.told.get(seq) === undone[0]) continue;
+    heed.told.set(seq, undone[0]);
+    if (!isOpInScope(op, scopes)) continue;
+    const { origin, sid, scope = null } = op;
+    refused.push({ stream: opKey(op), origin, seq: op.seq, scope, sid, reason: undone[1] });
+    // An op of a version too far ahead stands at who made it: no record goes with it, as with the answer to a push.
+    if (undone[1] !== 'ahead') sids.add(sid);
+  }
+  return refused.length === 0 ? null : { refused, sids };
+};
+const withRecords = async (host, { refused, sids }, scopes) => ({
+  refused,
+  records: await host.storage[SOURCE].recordsOf(sids, scopes),
+});
+
 const changes = (host) =>
   async function* (context, args, subscription = {}) {
     const { storage, feeds, wakers, pageSize } = host;
@@ -656,6 +700,7 @@ const changes = (host) =>
     try {
       // Whether the last page told the peer it was caught up: told once per lull.
       let isIdle = false;
+      const heed = { from: lastEventId, undoings: -1, sent: null, told: new Map() };
       for (;;) {
         // The feed ends when the socket does, or when scopes were taken back (`sync.revoke`): the peer opens a
         // feed again under the narrower grant, which is another generation of its session.
@@ -667,6 +712,14 @@ const changes = (host) =>
           // Cannot resume: another epoch, or compacted past the cursor.
           yield { bootstrap: true };
           return;
+        }
+        const past = refusedUpTo(host, { node, scopes }, heed, cursor);
+        if (past !== null) {
+          const told = await withRecords(host, past, scopes);
+          await settleRights(host, state, signal);
+          if (signal?.aborted || state.isOver || state.generation !== generation) continue;
+          yield host.track(cursor, { ops: [], eventId: cursor, ...told });
+          continue;
         }
         const { entries, last } = page;
         if (entries.length === 0) {
@@ -687,6 +740,8 @@ const changes = (host) =>
             isIdle = true;
             const at = cursor ?? storage.log.formatId(0);
             yield host.track(at, { ops: [], eventId: at, idle: true });
+            // Looked at once more before the wait: what landed while the page went out woke nobody.
+            continue;
           }
           await waitFor(wakers, signal);
           continue;
@@ -700,12 +755,14 @@ const changes = (host) =>
         isIdle = false;
         // `beforeSend` rules a hosted page as it rules a push: an op it says no to goes as its header.
         const sent = ops.length === 0 ? ops : await host.manager.sendable(ops, state.ref);
+        const due = refusedUpTo(host, { node, scopes }, heed, cursor);
+        const undone = due === null ? null : await withRecords(host, due, scopes);
         // The last thing before a page goes: whether its reader may still have it. (A hook was awaited since.)
         await settleRights(host, state, signal);
         if (signal?.aborted || state.isOver || state.generation !== generation) continue;
         // Labelled even when every op was the peer's own echo: the position
         // still moves, and a resume must not replay it.
-        yield host.track(cursor, { ops: packOps(sent), eventId: cursor });
+        yield host.track(cursor, { ops: packOps(sent), eventId: cursor, ...undone });
       }
     } finally {
       feeds.delete(feed);

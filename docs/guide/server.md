@@ -106,6 +106,10 @@ the client puts back on top only what it wrote and the server has not seen yet. 
 from others in the meantime stays, and so do the client's own later writes, whatever kind of field they touch. The
 write leaves no trace on the server or on any other node.
 
+That holds along a chain, too. A hub may have passed the write on to its other clients before the server refused it.
+The hub undoes it as a client would, and tells the nodes that follow it, at once or when they come back. If the
+write was made by one of the hub's clients, that client gets the same error as if it had dialed the server itself.
+
 The error carries `sid`, `op` (the refused write as it was, so your app can show the user what was lost), `current`
 (the record as the host holds it), `touched` (the fields the write changed, or `null` for the whole record) and
 `undone`. The last one is `false` in the rare case where the client cannot undo: a refused `purge()`, whose data is
@@ -179,6 +183,8 @@ P2P](./replication-webrtc) shows the setup.
   field on a core-only host) is still logged and relayed, so the host carries it between peers, but
   its own copy of that field stays empty, and a dialer that runs more kinds than the host will not
   bootstrap from it (`ALX_ERR_KINDS_MISMATCH`).
+- **A refusal is one server's.** If a client dials two servers and one refuses what the other accepted, the client
+  undoes the write and the second server keeps it. Give both the same rule.
 - **Rules are per op and per record, not per field of a query.** There is no field that exists only
   on the server. Keep server-only data in records of a scope that clients are not granted, or in
   [local documents](./local), which never replicate.
