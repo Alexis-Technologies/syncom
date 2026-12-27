@@ -50,6 +50,10 @@ the unit as the user who calls:
 With the [signing](./signing) plugin on every peer, `unit({ prove: true })` also makes each peer prove it
 holds the key that is its node id before it can push or read.
 
+A peer the gate knows pushes what it wrote itself and nothing of others. In a room where every peer links to every
+other, that is all there is to push. A peer that carries the work of peers you cannot reach has to be named in
+`unit({ relays, prove: true })`, by its node id.
+
 ### Start the peer and dial the hub
 
 <<< @/examples/replication-webrtc.mjs#start

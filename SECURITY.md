@@ -28,26 +28,31 @@ Three parties, three levels of trust:
   outside them. With the `signing` plugin every op is signed by its origin's
   Ed25519 key, and a node's id is that key, so an op's header (`actor` among
   it) and content are bound to the key that made them through any relay; a
-  node without the plugin signs nothing and checks nothing, and its id is
-  what `getSid` mints. What is still a claim: that
-  `actor` names a user (hold it to `peer.principal`, in `authorizeWrite`); that the node greeting is the holder of the key it names
-  (unless the host asks for proof with `sync.unit({ prove: true })`, on by default under
-  `signatures: 'require'`: the hello then carries a challenge the node signs before anything is handed
-  to it; without it a node that is not the key's holder sees its pushes fail as `forged`);
-  and, under the default `sync.signatures: 'verify'`, that an unsigned op
-  came from a node that does not sign — only `'require'` refuses unsigned
-  ops, and so resists a relay stripping signatures: `'require'` with the
-  `signing` plugin on every node is the configuration that resists it. It cannot move another node's
-  version vector: an `advance`, the word that a state a node joined covers the
-  ops of others, is taken only from the host a subscription is read from, and
-  only that host's own — or, from a push, of a node the unit names in `relays`
-  whose key is proved. It cannot move another node's clock more
-  than `sync.maxSkew` ahead, cannot make a dialer step over a page it could
-  not apply (the page is retried from the saved cursor, then the peer is
-  `stuck`), cannot grow a dialer's memory through the outbox
-  (`sync.maxOutbox`), and cannot reach a property name, a file name or a type
-  the engine does not index records by. What events and hooks say about a
-  peer is `{ url, node }` — never the link, the client or the token.
+  node without the plugin signs nothing and checks nothing, and its id is what
+  `getSid` mints. Where the transport signs its callers in, a node is its
+  first user's (`unit({ nodes: 'bind' })`, until `sync.release(node)`), pushes
+  its own ops alone unless the unit names it in `relays`, and an op of its
+  that names an `actor` names that user. What is still a claim: all of that
+  where nobody signs in; the `actor` of an op a relay handed over; that the
+  node greeting is the holder of the key it names (unless the host asks for
+  proof with `sync.unit({ prove: true })`, on by default under `signatures:
+  'require'`: the hello then carries a challenge the node signs before
+  anything is handed to it; without it a node that is not the key's holder
+  sees its pushes fail as `forged`); and, under the default `sync.signatures:
+  'verify'`, that an unsigned op came from a node that does not sign — only
+  `'require'` refuses unsigned ops, and so resists a relay stripping
+  signatures: `'require'` with the `signing` plugin on every node is the
+  configuration that resists it. It cannot move another node's version vector:
+  an `advance`, the word that a state a node joined covers the ops of others,
+  is taken only from the host a subscription is read from, and only that
+  host's own — or, from a push, of a node the unit names in `relays` whose key
+  is proved. It cannot move another node's clock more than `sync.maxSkew`
+  ahead, cannot make a dialer step over a page it could not apply (the page is
+  retried from the saved cursor, then the peer is `stuck`), cannot grow a
+  dialer's memory through the outbox (`sync.maxOutbox`), and cannot reach a
+  property name, a file name or a type the engine does not index records by.
+  What events and hooks say about a peer is `{ url, node }` — never the link,
+  the client or the token.
 - **A host this node reads** — one you dial, or name in `unit({ relays })` — is
   trusted with what its state covers, and so is every node behind it: whoever
   takes its word says it again. A word is checked by the signature of the last

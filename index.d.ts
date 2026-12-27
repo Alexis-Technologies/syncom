@@ -2860,9 +2860,9 @@ export interface ApplyRemoteResult {
     scope: string | null;
     sid: string;
     actor: string | null;
-    /** `authorizeWrite` said no, the record is outside the pusher's scopes, or the op's schema version too far ahead (`schema.aheadMax`). */
-    reason: 'rule' | 'scope' | 'ahead';
-    /** The record as it is here (`null` for none), and its fields that are no registers: for `'rule'` alone. */
+    /** `authorizeWrite` said no, the op names another author than its user, the record is outside the pusher's scopes, or the op's schema version too far ahead (`schema.aheadMax`). */
+    reason: 'rule' | 'actor' | 'scope' | 'ahead';
+    /** The record as it is here (`null` for none), and its fields that are no registers: for `'rule'` and `'actor'`, and for a `'scope'` the pusher may read. */
     current?: RecordData | null;
     kinds?: Record<string, string>;
   }>;
@@ -3539,6 +3539,8 @@ export interface Database {
       peer?: PeerRef | null;
       adoptFrom?: string | null;
       bound?: readonly string[] | null;
+      /** The peer's node and the only `actor` an op of its may name, on a host that knows its users. */
+      author?: { origin: string; actor: string | null };
       /** A host's rule on what the peer may write (see `SyncUnitOptions.authorizeWrite`). */
       authorize?: (context: {
         op: SyncOp;

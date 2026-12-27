@@ -131,6 +131,11 @@ server ask now, use wrpc's `recheck`:
 
 <<< @/examples/partial-sync.mjs#revoke
 
+If you run one server, or the change is known to one server alone, say it to syncom itself. `reauthorize()` takes a
+function that picks the sessions, and from then on nothing goes to them by the old answer:
+
+<<< @/examples/replication-server-users.mjs#reauthorize
+
 The laptop's live feed ends at once, it leaves the scope's [presence](./presence) room and the others see it go,
 and the laptop is told. It reports `ALX_ERR_REVOKED` on its `error` event and opens its feed again under the
 narrower grant. If Ada comes back to the team, the laptop's next hello is granted the scope again and it fetches

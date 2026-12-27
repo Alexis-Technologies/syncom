@@ -164,7 +164,8 @@ own options (`maxCalls`, `maxSubscriptions`, `maxBatch`, `maxMessage`) bound the
 With the [signing plugin](./signing), a node's id is its public key. `unit({ prove: true })` (the
 default when the host runs `sync: { signatures: 'require' }`) hands every peer a random challenge at
 hello and refuses everything else with 403 `UNPROVEN` until the peer signs it. A dialing syncom node
-answers the challenge by itself; you only turn it on.
+answers the challenge by itself; you only turn it on. Without it a node id is what the node says it is, held to the
+user who first greeted as it ([Know the user behind a node](./replication-server#know-the-user-behind-a-node)).
 
 ## Host from a browser
 

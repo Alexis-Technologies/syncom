@@ -5018,6 +5018,12 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Documentation
 
+- **Users, not only nodes.** [syncom server replication](docs/guide/replication-server.md) says whose a node is and
+  whose name an op carries, and puts a hub that signs its users in between them and a center that knows the hub alone;
+  [Scaling](docs/guide/server-scaling.md) runs a hub in every thread of a process; the
+  [wrpc transport](docs/guide/replication-websocket.md) page says what goes on by itself after a server that refuses for
+  a while, and how a user signs in again; SECURITY.md, what is still a node's own claim.
+
 - **The README runs as written, and the references say what the code keeps (code review №12, cluster 15; the owner's
   decision 12).** The README's first two examples threw as written — `@alexify/syncom` alone has no chain and no
   schema plugin: `ALX_ERR_NO_CHAIN`, `ALX_ERR_PLUGIN_MISSING`. Every block of the README is a region of a file of
