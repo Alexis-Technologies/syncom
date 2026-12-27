@@ -242,7 +242,7 @@ are CONTRIBUTING.md's "Release checklist". What syncom adds to the steps of the 
 
 ## Skills
 
-The skills are [alexiskills](https://alexiskills.vercel.app), `@alexify/metaskills` 1.2, a devDependency: its 37 skills,
+The skills are [alexiskills](https://alexiskills.vercel.app), `@alexify/metaskills` 1.5, a devDependency: its 37 skills,
 `.claude/skills` one symlink to `node_modules/@alexify/metaskills/skills` the `prepare` script (`alexiskills claude`)
 makes on every `pnpm install` and `.gitignore` leaves out. They are not edited here: a change goes to
 `Alexis-Technologies/metaskills` and comes back with a release. What the six metarhia 1.0.5 skills kept here until

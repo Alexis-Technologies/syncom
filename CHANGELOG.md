@@ -5199,13 +5199,14 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   driver refuses an operation on a closed one, the fake did not); and the three examples that elect through
   `navigator.locks` — which 24.0.0 lacks — say so on their first line (`// docs-examples: web-locks (…)`) and are
   parsed alone where the running Node has no Web Locks.
-- **The skills are alexiskills 1.2.0** (`@alexify/metaskills` ^1.2.0, a devDependency), linked into `.claude/skills`
+- **The skills are alexiskills 1.5.0** (`@alexify/metaskills` ^1.5.0, a devDependency), linked into `.claude/skills`
   by the `prepare` script in place of the six metarhia 1.0.5 skills the repository kept; what they said of syncom
   alone is in CLAUDE.md ("Conventions", "Release process"). 1.1.2 allows `for...of` and `for...in` in library `src/`:
   the `Object.keys` loops stay, and the `for...in` of `hasAny` in `src/ops.js` is no longer an exception. Its rule
   that a loop replacing an array method skips the holes of a caller's array as the method did is followed where the
   lean-core release made those loops (see Fixed). 1.2.0 makes every error class `(message, options = {})` (see
-  Changed (breaking)).
+  Changed (breaking)). 1.3 to 1.5 are about wrpc 4, Kerberos 5, migronaut 3 and worker threads: the rules `src/` was
+  reviewed against did not change.
 - **The lint is alexiskills' reference**: `correctness` and `suspicious` as errors, `eqeqeq` with `null` included,
   `func-style`, `max-depth` 4, `no-nested-ternary`, `no-console`, the unicorn rules and `max-lines-per-function` in
   `src/`; an unused disable comment is an error. `no-underscore-dangle` and `unicorn/prefer-add-event-listener` are
