@@ -237,6 +237,61 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
     assert.strictEqual(c.sync.peers()[0].subscribed, true);
   });
 
+  it('should keep one feed at the host through reconnects whose feed is refused for a while: an update comes once', async (t2) => {
+    const h = await openTemp(t2);
+    const unit = h.sync.unit({ access: 'public' });
+    const { handler } = unit.changes;
+    // A host away for a moment as each connection comes back: the feed refused with 503, which wrpc's `retry` — for
+    // subscriptions too — asks again. The feed it held before the drop once came back beside the one syncom opened.
+    let isAway = false;
+    let live = 0;
+    let pages = 0;
+    unit.changes.handler = async function* (context, args, subscription) {
+      if (isAway) throw Object.assign(new Error('Away'), { code: 503, expose: true });
+      live++;
+      try {
+        for await (const page of handler(context, args, subscription)) {
+          if (page.data.ops.length > 0) pages++;
+          yield page;
+        }
+      } finally {
+        live--;
+      }
+    };
+    const server = new wrpc.Server({
+      router: wrpc.defineRouter({ syncom: unit }),
+      host: '127.0.0.1',
+      port: 0,
+      protocol: 'http',
+      logger: false,
+    });
+    await server.listen();
+    t2.after(() => server.close().catch(() => {}));
+    const url = `ws://127.0.0.1:${server.address().port}${server.rpc.basePath}`;
+    const retry = { attempts: Infinity, minDelay: 20, maxDelay: 40 };
+    const c = await openTemp(t2, { sync: { connect: connect({ retry }) } });
+    await c.sync.addNode({ url });
+    await c.sync.awaitInSync();
+    for (let round = 0; round < 3; round++) {
+      isAway = true;
+      const greeted = h.sync.toPromise('hello');
+      for (const client of server.rpc.clients) client.close();
+      await greeted;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      isAway = false;
+      await waitUntil(() => live > 0);
+    }
+    // What a feed too many would take to come back.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.strictEqual(live, 1);
+    assert.strictEqual(h.sync.hosted().length, 1);
+    pages = 0;
+    const id = await h.insert({ n: 1 });
+    await waitUntil(() => c.hasRecord(id));
+    await c.sync.awaitInSync();
+    assert.strictEqual(pages, 1, 'sent once');
+  });
+
   it('should bootstrap a late joiner through a binary stream', async (t2) => {
     const a = await openTemp(t2, { sync: { log: { rollAfter: 2 }, retention: { ops: 4 } } });
     const id = await a.insert({ n: 0 });

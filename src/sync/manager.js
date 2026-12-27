@@ -6,10 +6,11 @@
 //   injected `connect(node)` factory for a link (a duck-typed SyncLink — the
 //   `@alexify/syncom/wrpc` subpath wraps a WrpcClient into one), then runs
 //   the handshake: hello, push what the host lacks, subscribe to what the
-//   host learns from now on. Reconnecting, backing off and resuming the
-//   subscription from the last event id are the LINK's job (wrpc already
-//   does all three); on `reconnect` the manager only repeats hello + push,
-//   the outbound half a transport cannot know about.
+//   host learns from now on. Reconnecting and backing off are the LINK's job
+//   (wrpc does both), and so is resuming a feed that failed on a connection
+//   that stands. On `reconnect` the manager greets, pushes and opens its feed
+//   from the cursor it saved: the feed of the lost connection is let go of as
+//   it closes, so there is one, opened behind the hello.
 //
 //   unit() — the HOSTING side, built in src/sync/hosting.js: a plain object of
 //   `{ access, handler }` procedures shaped for wrpc's defineRouter, with no
@@ -847,6 +848,9 @@ class SyncManager extends Emitter {
           },
           close: () => {
             peer.connected = false;
+            // Let go of, not only forgotten: the link would restore it as the connection comes back — and a client that
+            // retries, after every refusal — beside the feed opened behind the hello, and the host would serve both.
+            peer.subscription?.unsubscribe?.();
             peer.subscription = null;
             peer.caughtUp = false;
             notify(this, this.#storage.logger, 'peer', { url: node.url, connected: false });
@@ -854,8 +858,8 @@ class SyncManager extends Emitter {
           reconnect: () => {
             peer.connected = true;
             notify(this, this.#storage.logger, 'peer', { url: node.url, connected: true, reconnected: true });
-            // The link restored the subscription itself (when the host still
-            // knows us); what it cannot restore is the outbound half.
+            // Greeted anew — the host may know nothing of this node on a new connection — then what it lacks pushed
+            // and the feed opened from the cursor saved: the one before the drop was let go of at `close`.
             this.#handshake(peer, { resubscribe: !peer.subscription }).catch((error) => this.#fail(peer, error));
           },
         };
@@ -1581,9 +1585,9 @@ class SyncManager extends Emitter {
         onError: (error) => {
           ended();
           if (peer.closed) return;
-          // 428 "say hello first": the host forgot us — on wrpc a reconnect
-          // is a new server-side client, and its restored subscription
-          // arrives before our hello does. Greet again, then subscribe.
+          // 428 "say hello first": the host forgot us on a connection that
+          // stands (its process kept the socket, not the session). Greet
+          // again, then subscribe.
           if (error?.code === 428 && peer.connected) {
             if (++peer.rehellos > MAX_REHELLOS) {
               const message = `The host answered 428 to ${MAX_REHELLOS} fresh hellos in a row; not greeting again`;

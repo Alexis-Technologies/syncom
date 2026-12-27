@@ -2783,6 +2783,12 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A reconnect leaves one feed at the host, not one more each time.** As its connection closed the dialer forgot the
+  subscription without letting go of it, and opened a new one behind the next hello; the link restored the old one as
+  well. With wrpc's `retry` for subscriptions a restored feed that was refused (428, a 503) came back however often:
+  after three reconnects a host served one dialer four feeds, and sent it every record four times. The feed is let go
+  of at `close` and opened once, behind the hello, from the cursor saved. SYNC-6.
+
 - **An op goes to the peers of a scope its record is in, whatever it says.** A host held the RECORD a pushed op wrote to
   the pusher's grant, and sent the op on by the scope the OP declared, which it never compared with the record's: a
   record of `A` written as a global one, or by a peer granted everything as one of `B`, was relayed with its payload to

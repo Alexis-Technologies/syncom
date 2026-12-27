@@ -98,18 +98,17 @@ is skipped and reported as `ALX_ERR_OP_UNREADABLE`, and the rest of the page lan
 
 ## Pick up after a reconnect
 
-Reconnecting is the link's job, and wrpc already does it: it backs off, reconnects, and reopens the
-subscription from the last event id it delivered, so the feed replays exactly what was missed. syncom
-runs no reconnect loop or timer of its own. What a transport cannot know is the outbound half, so
-after a reconnect the dialer only repeats hello and the push:
+Reconnecting is the link's job, and wrpc already does it: it backs off and dials again. syncom runs no
+reconnect loop or timer of its own. It lets go of its feed as the connection closes; once the link is
+back it says hello again, pushes what the host lacks, and opens the feed from the last position it
+saved, so the feed replays exactly what was missed:
 
 <<< @/examples/sync-protocol.mjs#resume
 
 <LiveReplication />
 
-wrpc gives a reconnected client a new server-side identity, so the reopened subscription can reach
-the host before the new hello does; the host answers it with 428 ("say hello first") and the dialer
-greets again. A host that answers 428 to five fresh hellos in a row is reported once as
+A host that has forgotten the dialer while the connection stands answers its next call or feed with 428
+("say hello first"), and the dialer greets again. A host that answers 428 to five fresh hellos in a row is reported once as
 `ALX_ERR_HANDSHAKE_LOOP` and not greeted again until the link reconnects. Timeouts on a call are the link's
 too: give the wrpc client a `timeout`.
 

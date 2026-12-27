@@ -556,9 +556,9 @@ naming the check.
 | `query`, `count` | caller → host | A thin client's read of the host's records in its scopes (`unit({ query: true })`) |
 
 `push`, `snapshot`, `changes`, `query`, `count` and `blob` from a client
-that has not said hello on this connection are 428 `HELLO_FIRST` — the
-ordinary course of a wrpc reconnect, whose restored subscription reaches a
-new server-side client: the dialer greets again. A unit that does not serve
+that has not said hello on this connection are 428 `HELLO_FIRST` — every
+connection is a new client to a host, one wrpc made again too: the dialer
+greets again. A unit that does not serve
 a procedure (`unit({ allow })`) refuses it with 403: `READ_ONLY` for a push,
 `NOT_SERVED` for a snapshot, a feed or a blob; a host without `query`
 mounts no `query` or `count` (wrpc answers Not Found).
@@ -708,7 +708,7 @@ until the hub hears the record.
 
 | Code | `reason` | When |
 | --- | --- | --- |
-| 428 | `HELLO_FIRST` | No hello on this connection — the ordinary course of a reconnect |
+| 428 | `HELLO_FIRST` | No hello on this connection, or the host forgot it |
 | 413 | `OPS_PER_PUSH` / `BYTES_PER_PUSH` | Over `unit({ limits })` |
 | 429 | `OPS_PER_SECOND` | The peer's token bucket is empty |
 | 403 | `READ_ONLY` | The unit takes no pushes (`allow.push` false), or the caller said at hello that it only pulls |
@@ -1240,11 +1240,11 @@ not wait for it until a hello succeeds again. A hello that answers another
 epoch than the one saved (a host reinstalled) voids the cursor, and the feed
 answers `bootstrap`.
 
-**Reconnects** are the link's: reconnecting, backing off and reopening the
-subscription from its last event id — a wrpc client does all three. After a
-reconnect the manager repeats `hello` and the push, the outbound half a
-transport cannot know about; a 428 on the restored subscription triggers a
-fresh hello, at most five in a row (`ALX_ERR_HANDSHAKE_LOOP`). Timeouts on a call are
+**Reconnects** are the link's: reconnecting and backing off, as a wrpc client
+does. The manager lets go of its feed as the connection closes, and after a
+reconnect says `hello`, pushes and subscribes from the cursor it saved, so a
+host serves a dialer one feed; a 428 on a feed (the host forgot the node)
+triggers a fresh hello, at most five in a row (`ALX_ERR_HANDSHAKE_LOOP`). Timeouts on a call are
 the link's: give `connect(node)` a wrpc client with a `timeout`.
 `await db.close()` stops sync and seals the log; a write that arrives once
 `close()` was called is refused at once.

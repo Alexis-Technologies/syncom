@@ -383,6 +383,28 @@ describe('SyncManager edges', () => {
 });
 
 describe('SyncManager: events are contained', () => {
+  it('should open its feed itself after a reconnect: the one before the drop is let go of, whatever the link restores', async (t2) => {
+    const host = await openTemp(t2);
+    let link = null;
+    const unit = host.sync.unit({ access: 'public' });
+    const connect = async () => (link = new MemoryLink(unit));
+    const node = await openTemp(t2, { sync: { autoStart: false, connect } });
+    await node.sync.addNode({ url: 'mem://host' });
+    await node.sync.start();
+    await node.sync.awaitInSync();
+    for (let round = 0; round < 3; round++) {
+      link.disconnect();
+      // The host kept the client: a feed the link restored would be served beside the one opened after the hello.
+      await link.reconnect({ freshClient: false });
+      await waitUntil(() => node.sync.peers()[0].subscribed);
+      await settle([host, node]);
+    }
+    assert.strictEqual(host.sync.hosted().length, 1);
+    const id = await host.insert({ n: 1 });
+    await waitUntil(() => node.hasRecord(id));
+    assert.strictEqual(node.sync.peers()[0].subscribed, true);
+  });
+
   it('should not break the handshake or the feed when listeners throw', async (t2) => {
     const entries = [];
     const logger = { warn: (entry) => entries.push(entry), info() {}, debug() {}, error() {} };

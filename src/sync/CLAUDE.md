@@ -238,10 +238,12 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   [src/sync/blobs/CLAUDE.md](./blobs/CLAUDE.md) — never repeated here. What the manager keeps is the peer
   (`peer.sending`, `peer.uploading`, `peer.uploads`, `peer.deferred`, `peer.direct`), the three public doors as
   delegates (`fetchBlob`, `fetchBytes`, `blobLink`) and `adoptBlob`.
-- **Reconnect/backoff/resume belong to the link.** `SyncManager` re-runs only
-  `hello` + `push` on `reconnect`; a refused restored subscription (428 "say
-  hello first" — wrpc gives a reconnect a NEW server-side client) triggers a
-  fresh handshake, at most `MAX_REHELLOS` in a row. Do not add a reconnect
+- **Reconnect and backoff belong to the link, the feed over a new connection to the manager.** `close`
+  UNSUBSCRIBES (`peer.subscription`), never only forgets: a link restores what it holds as the connection comes back,
+  and a client with `retry` asks a refused one again, so the host served the old feed beside the one the manager opens
+  behind the hello — one more at every reconnect, each op sent once a feed. `reconnect` runs `hello` + `push` and
+  subscribes from the saved cursor. A 428 ("say hello first": a host that forgot this node on a connection that stands)
+  triggers a fresh handshake, at most `MAX_REHELLOS` in a row. Do not add a reconnect
   loop or a timer to syncom: a failed push marks the peer `behind` and
   `#recover` pushes from the vector at the next sign of life on the link (a
   page in `#receive`, an op in `#fanOut`) or on `sync()`, backed off by a

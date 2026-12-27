@@ -72,8 +72,8 @@ Using wrpc's rule (the lower peer id dials) means both sides agree without a wor
 ## Reconnects and closed links
 
 Nothing here is syncom's own. When wrpc redials a link (an ICE restart, a new peer connection), the link
-announces `reconnect` after wrpc has restored the subscription, and syncom says hello again and pushes what
-the peer lacks. When wrpc gives up on a link, or the other side closes it, syncom sees `close`, emits `peer`
+announces `reconnect`, and syncom says hello again, pushes what the peer lacks and opens its feed from where it
+stopped. When wrpc gives up on a link, or the other side closes it, syncom sees `close`, emits `peer`
 with `connected: false` and dials nothing; in a room, wrpc dials the edge again and `join` fires, which is
 what `attach` above handles. `removeNode(id)` or `enableNode(id, false)` closes the whole link, both
 directions, and the other side sees it leave.
