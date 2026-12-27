@@ -97,6 +97,10 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   stream is as good as acked (this log's retention waits for none of it), and one the receiver was sent a part of is
   sent to its end. `#fanOut` keeps silent on it until a word says more than the host has; the push then is by the
   vector, the stream from its start.
+- **A refusal says what the wire carries, and the dialer reads no more.** `coded` (src/sync/rules.js) puts the check in
+  `details.check`; any other field of the error stays on the host. A 403 has wrpc's `details.reason: 'forbidden'` beside
+  it: without the word a client that renews its credential on a refusal (bearerAuth) renews a good one at every
+  refused scope. A decision of the dialer's on a refusal reads `error.details?.check`, never `error.reason`.
 - **A gap is an `error`, never a log line.** Its ops are gone for the receiver — the cursor moves on — so `#gapped`
   tells `ALX_ERR_GAP` once a stream and a hello: the dialer of its feed, and of a push only for a stream this log
   cannot give the host the next op of (`#beyond`; the rest the next push by the vector carries). A hub tells its

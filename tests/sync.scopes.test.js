@@ -10,6 +10,7 @@ const { packOps, unpackOps } = require('../src/ops.js');
 const { createTemp, cleanupTemp } = require('./utils/temp.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { settle, waitUntil } = require('./utils/mesh.js');
+const { refusalOf } = require('./utils/refusal.js');
 
 const openTemp = async (t, options = {}) => {
   const dir = await createTemp();
@@ -70,11 +71,10 @@ describe('Hosting scopes', () => {
     assert.deepStrictEqual(types(await link.call('syncom/snapshot', {})), ['*', 'A'], 'nothing asked: its scopes');
     assert.deepStrictEqual(types(await link.call('syncom/snapshot', { scopes: ['*'] })), ['*', 'A'], "'*': its scopes");
     assert.deepStrictEqual(types(await link.call('syncom/snapshot', { scopes: ['A', 'B'] })), ['*', 'A'], 'narrowed');
-    await assert.rejects(() => link.call('syncom/snapshot', { scopes: ['B'] }), {
-      code: 403,
-      reason: 'SCOPES',
-      message: 'Scopes not granted',
-    });
+    await assert.rejects(
+      () => link.call('syncom/snapshot', { scopes: ['B'] }),
+      refusalOf(403, 'SCOPES', { message: 'Scopes not granted' }),
+    );
     // The live feed is bound the same way.
     let failed = null;
     link.subscribe('syncom/changes', { scopes: ['B'] }, { onData() {}, onError: (error) => (failed = error) });
@@ -502,13 +502,13 @@ describe('The scope an op declares', () => {
     assert.deepStrictEqual(errors, []);
     const link = new MemoryLink(unit);
     await link.call('syncom/hello', { node: 'reader', version: 1, direction: 'pull' });
-    await assert.rejects(() => push(link, remoteOp('reader', 1, 'write', 'x', { data: { n: 1 } })), {
-      code: 403,
-      reason: 'READ_ONLY',
-    });
-    await assert.rejects(() => link.call('syncom/blobPut', { digest: 'a'.repeat(64), sid: 'x', name: 'f' }), {
-      code: 403,
-      reason: 'READ_ONLY',
-    });
+    await assert.rejects(
+      () => push(link, remoteOp('reader', 1, 'write', 'x', { data: { n: 1 } })),
+      refusalOf(403, 'READ_ONLY'),
+    );
+    await assert.rejects(
+      () => link.call('syncom/blobPut', { digest: 'a'.repeat(64), sid: 'x', name: 'f' }),
+      refusalOf(403, 'READ_ONLY'),
+    );
   });
 });

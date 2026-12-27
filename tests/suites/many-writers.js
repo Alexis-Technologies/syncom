@@ -29,6 +29,7 @@ const { createMemorySharedLog } = require('../utils/shared-log.js');
 const { SOURCE } = require('../../src/symbols.js');
 const { copyEngine } = require('../../src/engines/copy.js');
 const { acquireNamed } = require('../../src/named-lock.js');
+const { isRefusal } = require('../utils/refusal.js');
 
 let n = 0;
 
@@ -120,7 +121,7 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
         link.call('syncom/push', {
           ops: packOps([{ origin: 'probe', seq: 1, ts: Date.now(), type: 'write', sid: 'x', data: {} }]),
         }),
-      (error) => error.code === 503 && error.reason === 'READ_ONLY',
+      (error) => isRefusal(error, 503, 'READ_ONLY'),
     );
   });
 

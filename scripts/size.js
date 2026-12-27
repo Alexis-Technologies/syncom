@@ -1281,7 +1281,9 @@ const ENTRIES = [
   // 353 B of it). 261.6, raised by measure.
   // 262.25 with the scope an op declares held to its record's, a client without scopes refused (2026-12-27) (262.240 KB
   // measured, 684 B of it). 262.25, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 262.25 },
+  // 262.3 with a refusal's check in the details wrpc carries (2026-12-27) (262.283 KB measured, 41 B of it). 262.3,
+  // raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 262.3 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1798,7 +1800,9 @@ const ENTRIES = [
   // measure.
   // 52.6 with the scope an op declares held to its record's, a client without scopes refused (2026-12-27) (52.586 KB
   // measured, 237 B of it). 52.6, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 52.6 },
+  // 52.65 with a refusal's check in the details wrpc carries (2026-12-27) (52.621 KB measured, 31 B of it). 52.65,
+  // raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 52.65 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -2489,7 +2493,9 @@ const ENTRIES = [
   // measure.
   // 11.4 with the engine contract, its wrappers and the port (code review №12, cluster 13) (11.354 KB measured, 145
   // B of it). 11.4, raised by measure.
-  { label: 'testing — browser', entry: 'src/testing/testing.js', platform: 'browser', budget: 11.4 },
+  // 11.55 with a refusal's check in the details wrpc carries (2026-12-27) (11.512 KB measured, 161 B of it). 11.55,
+  // raised by measure.
+  { label: 'testing — browser', entry: 'src/testing/testing.js', platform: 'browser', budget: 11.55 },
   // Agent tools: the definitions per collection and the argument check — the plan said 2 KB (sync-parity plan, S6).
   // 2.7 with `$regex` refused at the door, the `tools` allowlist, `annotations` on every tool and `changes` paged by
   // `limit` through `log.read` (review №7, E5.4; 2026-11-07). 2.75, raised by name — the plan's cap.

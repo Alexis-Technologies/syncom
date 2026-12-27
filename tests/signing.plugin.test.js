@@ -14,6 +14,7 @@ const { createSigner, tamper } = require('./utils/signed.js');
 const { createMesh, settle } = require('./utils/mesh.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { memory } = require('../src/memory/memory.js');
+const { refusalOf } = require('./utils/refusal.js');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const KEY = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
@@ -147,9 +148,6 @@ describe('signing as a plugin', () => {
     const strict = await createStorage(t2, 'S', { plugins: [signing], sync: { signatures: 'require' } });
     strict.on('error', () => {});
     const link = new MemoryLink(strict.sync.unit({ access: 'public' }));
-    await assert.rejects(() => link.call('syncom/hello', { node: a.nodeId, version: 1 }), {
-      code: 403,
-      reason: 'UNSIGNED',
-    });
+    await assert.rejects(() => link.call('syncom/hello', { node: a.nodeId, version: 1 }), refusalOf(403, 'UNSIGNED'));
   });
 });

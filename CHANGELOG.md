@@ -57,6 +57,13 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed (breaking)
 
+- **A host's refusal names its check in `details.check`, not in `reason`.** The dialer never saw `reason`: wrpc carries
+  an error's code, message and `details` alone. `error.details.check` is what an application reads where it read
+  `error.reason` (over the in-process link, the one place it was there), `error.details.detail` what a snapshot refused
+  503 `SHARED_LOG` had as `detail`. A 403 has `details.reason: 'forbidden'` beside it, wrpc's own word. The host's log
+  lines, metrics and the `refused` event keep `reason`. `MemoryLink` hands an error over as wrpc does: a failure of the
+  host's own — a hook that threw — is a 500 without its words.
+
 - **A host that scopes its records refuses a client that does not.** A node without `sync.scope` mints every op a global
   one, so what it wrote went to every peer of its host, whatever board or tenant the record named — the WebRTC hub
   example did just that. Its hello says so now (`scoped`, and the link's `direction`), and a host with a scope function
@@ -2782,6 +2789,13 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   `examples/` covers the same ground.
 
 ### Fixed
+
+- **An upload a full host puts off is sent again, over wrpc too.** A host that takes so many blobs at once
+  (`limits.blobsAtOnce`, `blobsPerPeer`) answers 503 `BUSY`, and the dialer goes on one at a time. It told `BUSY` from
+  any other 503 by `error.reason`, which no wire carries: over a real wrpc three of six attachments sent to a host
+  that takes one at a time were failures, and a download waited on nobody. It reads `details.check` now, and a syncom
+  403 no longer makes `bearerAuth` renew a credential that is good. Budgets raised by measure: `/all` 262.3 (262.283
+  KB, 41 B of it), `/sync` 52.65 (52.621 KB, 31 B), `/testing` 11.55 (11.512 KB, 161 B).
 
 - **A reconnect leaves one feed at the host, not one more each time.** As its connection closed the dialer forgot the
   subscription without letting go of it, and opened a new one behind the next hello; the link restored the old one as

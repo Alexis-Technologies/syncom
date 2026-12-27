@@ -42,13 +42,16 @@ const normalizeAllow = (allow) => {
   return normalized;
 };
 
-// A refusal as it goes on the wire: the numeric `code` a transport carries
-// (wrpc sends code and message), and `reason` — a constant naming which
-// check refused — for the host's own logs and listeners.
-const coded = (message, code, reason) => {
+// A refusal as it goes on the wire: the numeric `code`, the message, and
+// `details` — all that wrpc hands on of an error, any other field stays here.
+// `details.check` is the constant naming which check refused, what the dialer
+// tells one 503 from another by; `details.reason` is wrpc's own word, there
+// for a right the caller lacks: `'forbidden'` keeps its client from renewing a
+// credential that is good.
+const coded = (message, code, check) => {
   const error = new Error(message);
   error.code = code;
-  error.reason = reason;
+  error.details = code === 403 ? { reason: 'forbidden', check } : { check };
   error.expose = true;
   return error;
 };

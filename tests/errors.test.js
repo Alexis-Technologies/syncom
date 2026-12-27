@@ -13,6 +13,7 @@ const { ArgumentError, ArgumentRangeError, DataError } = require('../src/errors.
 const { memory } = require('../src/memory/memory.js');
 const { createTemp, cleanupTemp } = require('./utils/temp.js');
 const { MemoryLink } = require('./utils/memory-link.js');
+const { refusalOf } = require('./utils/refusal.js');
 
 const { SyncomError, HookError, ValidationError } = syncom;
 
@@ -227,7 +228,7 @@ describe('SyncomError', () => {
     const link = new MemoryLink(other.sync.unit({ access: 'public' }));
     // A node id is a stream name: no `@`, no control character, 128 characters at most, never `__proto__`.
     for (const node of ['a@b', 'line\nbreak', 'x'.repeat(129), '__proto__', '', 42]) {
-      await assert.rejects(() => link.call('syncom/hello', { node, version: 1 }), { code: 400, reason: 'BAD_HELLO' });
+      await assert.rejects(() => link.call('syncom/hello', { node, version: 1 }), refusalOf(400, 'BAD_HELLO'));
     }
     assert.strictEqual((await link.call('syncom/hello', { node: 'peer', version: 1 })).node, other.nodeId);
   });
@@ -238,17 +239,14 @@ describe('SyncomError', () => {
     const other = await openTemp(t2, { logger, sync: { autoStart: false } });
     const unit = other.sync.unit({ access: 'public', authorize: (context, hello) => hello.node !== 'banned' });
     const link = new MemoryLink(unit);
-    await assert.rejects(() => link.call('syncom/push', { ops: [] }), { code: 428, reason: 'HELLO_FIRST' });
-    await assert.rejects(() => link.call('syncom/hello', {}), { code: 400, reason: 'BAD_HELLO' });
-    await assert.rejects(() => link.call('syncom/hello', { node: 'peer', version: 99 }), {
-      code: 400,
-      reason: 'PROTOCOL',
-    });
-    await assert.rejects(() => link.call('syncom/hello', { node: other.nodeId }), { code: 409, reason: 'SELF' });
-    await assert.rejects(() => link.call('syncom/hello', { node: 'banned' }), { code: 403, reason: 'UNAUTHORIZED' });
+    await assert.rejects(() => link.call('syncom/push', { ops: [] }), refusalOf(428, 'HELLO_FIRST'));
+    await assert.rejects(() => link.call('syncom/hello', {}), refusalOf(400, 'BAD_HELLO'));
+    await assert.rejects(() => link.call('syncom/hello', { node: 'peer', version: 99 }), refusalOf(400, 'PROTOCOL'));
+    await assert.rejects(() => link.call('syncom/hello', { node: other.nodeId }), refusalOf(409, 'SELF'));
+    await assert.rejects(() => link.call('syncom/hello', { node: 'banned' }), refusalOf(403, 'UNAUTHORIZED'));
     const strict = await openTemp(t2, { logger, sync: { autoStart: false, signatures: 'require' } });
     const strictLink = new MemoryLink(strict.sync.unit({ access: 'public' }));
-    await assert.rejects(() => strictLink.call('syncom/hello', { node: 'peer' }), { code: 403, reason: 'UNSIGNED' });
+    await assert.rejects(() => strictLink.call('syncom/hello', { node: 'peer' }), refusalOf(403, 'UNSIGNED'));
     const logged = refusals.filter((entry) => entry.event === 'sync.hello.refused');
     assert.deepStrictEqual(
       logged.map((entry) => [entry.code, entry.reason, entry.node]),

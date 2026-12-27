@@ -25,7 +25,10 @@ src/testing/mesh.js       createMesh(names, edges, { createStorage, link, sync, 
   `sync.connect` (the links) and `autoStart: false` over what `nodes[name]` and `sync` say, and spreads them into
   its own `createDatabase()` — the engine, the plugins, the schema under test are the caller's; this module
   requires nothing of the core but `utils.js` (the emitter) and the memory engine it re-exports.
-- **The link is wrpc at the boundary, no more.** Arguments and results cross as JSON (the tracked symbol stripped),
+- **The link is wrpc at the boundary, no more.** Arguments and results cross as JSON (the tracked symbol stripped), and
+  so does an error (`wireError`): the numeric `code`, the message and `details`, a 5xx's words only where it says
+  `expose`. It once handed the handler's own error over, and the suite never saw that a dialer read a field no wire
+  carries (`reason`: every upload refused `BUSY` failed over wrpc, and none here).
   `changes` runs as an async generator with `{ lastEventId, signal }`, `disconnect()` aborts it and fails every call
   with code 503, `reconnect()` re-opens every subscription from the last event id it delivered against a fresh
   server-side client (its `data` bag empty, so the host greets it again) and then announces `reconnect` — wrpc's

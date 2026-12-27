@@ -111,8 +111,8 @@ them all, coverage included; `pnpm docs:build` is the one gate it leaves to CI a
   status is `statusCode`. `ErrorCode` is the union of all three, and the table of `docs/reference/api.md` has one row
   per code (who raises it, which fields ride on it); `tests/package/consistency.test.js` reads every code off the
   `code:` of `src/`'s constructions and holds both unions and the table to it. **The wire is the exception:** a host's
-  refusal (`coded` in `src/sync/rules.js`) keeps the numeric code wrpc carries and names the check in `reason` (`403`
-  `READ_ONLY`, `404` `BLOB_NOT_FOUND`): that constant is the protocol's, not an error code, and keeps its name. Never `new Error(...)` for something a caller
+  refusal (`coded` in `src/sync/rules.js`) keeps the numeric code and names the check in `details.check`, what wrpc
+  carries of an error beside its message (`403` `READ_ONLY`, `404` `BLOB_NOT_FOUND`): that constant is the protocol's, not an error code, and keeps its name. Never `new Error(...)` for something a caller
   may handle, never invent a code without its row in the table and its union.
 - **A `.d.ts` change and its `tsd` test land together** (`tests/*.test-d.ts`).
 - **Record types are phantom.** `Schema<Shapes>` (`shapes?`) and a Standard Schema's `~standard.types` are read by

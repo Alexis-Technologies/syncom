@@ -40,6 +40,7 @@ const { createFakeLocks } = require('./utils/fake-locks.js');
 const { createChannelPair } = require('./utils/fake-channel.js');
 const { blobsEngine } = require('../src/blobs/blobs.js');
 const { film, hollowStore } = require('./utils/hollow-store.js');
+const { refusalOf } = require('./utils/refusal.js');
 
 const MIB = 1024 * 1024;
 
@@ -410,6 +411,44 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
     assert.strictEqual(stalls, 1, 'the store stood once, in the middle of the stream');
     assert.deepStrictEqual([written.stats.sessions, written.stats.written], [1, size], 'one stream, sent once');
     assert.deepStrictEqual(errors, [], 'no upload failed');
+  });
+
+  it('should renew no credential at a refusal of syncom’s: a scope that is not granted is no expired token', async (t2) => {
+    const h = await openTemp(t2);
+    const { url } = await host(t2, h);
+    let renewed = 0;
+    const refresh = { on: [401, 403], handler: async () => void renewed++ };
+    const client = await wrpc.WrpcClient.connect(url, { logger: false, reconnect: false, refresh });
+    t2.after(() => client.close());
+    await client.call('syncom/hello', { node: 'tenant', version: 1, scopes: ['A'] });
+    const refused = refusalOf(403, 'SCOPES');
+    await assert.rejects(() => client.call('syncom/snapshot', { scopes: ['B'] }), refused);
+    const ended = await new Promise((resolve) => {
+      createWrpcLink(client).subscribe('syncom/changes', { scopes: ['B'] }, { onData() {}, onError: resolve });
+    });
+    assert.deepStrictEqual([ended.code, ended.details], [refused.code, refused.details], 'a feed the same');
+    assert.strictEqual(renewed, 0);
+  });
+
+  it('should send every attachment to a host that takes one at a time: told busy, one after another, none a failure', async (t2) => {
+    const h = await openTemp(t2, { plugins: [attachments()] });
+    const { url } = await host(t2, h, { access: 'public', limits: { blobsAtOnce: 1 } });
+    const c = await openTemp(t2, { plugins: [attachments()], sync: { connect: connect(), autoStart: false } });
+    const errors = [];
+    c.sync.on('error', (error) => errors.push(error));
+    const id = await c.insert({ title: 'six' });
+    const names = [];
+    for (let i = 0; i < 6; i++) {
+      names.push(`${i}.bin`);
+      await c.attachments.put(id, `${i}.bin`, new Uint8Array(64 * 1024).fill(i + 1), { type: 'image/png' });
+    }
+    await c.sync.addNode({ url });
+    await c.sync.start();
+    await waitUntil(async () => {
+      for (const name of names) if (!(await h.attachments.has(id, name))) return false;
+      return true;
+    });
+    assert.deepStrictEqual(errors, []);
   });
 
   it('should leave an upload to be sent again where the host’s store stands still past the stream’s idle timeout: wrpc ends the stream, the host answers that it stalled, and the bytes arrive when they are next tried', async (t2) => {

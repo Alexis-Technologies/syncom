@@ -54,6 +54,9 @@ const FETCHES_AT_ONCE = 6;
 // A peer that cannot serve NOW — the transport's or the host's rate (429), a host that carries as many as it may, is
 // closing, or whose store failed (503): no word on the blob. How often one peer is asked again for one blob.
 const WAIT = new Set([429, HOST_BUSY]);
+// A host that carries as many blobs at once as it may, told from one whose store failed or that is closing: all 503,
+// and what crosses the wire of a refusal beside its code is its `details` (`coded`, src/sync/rules.js).
+const isFullHost = (error) => error?.code === HOST_BUSY && error.details?.check === 'BUSY';
 const MAX_ASKS = 4;
 // The longest an upload's call may last (12 days): half of what a timer takes, 2^31 − 1 ms. Not the whole of it: a
 // link keeps a call's deadline on a timer of its own and may round it up (wrpc: by a thirty-second), and a timer
@@ -409,7 +412,7 @@ class BlobTransfers {
       // The host carries fewer for one peer than this node sent it at once: one at a time from here on, and this
       // one again behind the rest — no failure, the bound was this node's to find. (Sent alone and still told to
       // wait, the host is busy with others: owed, like any failure.)
-      if (error?.code === HOST_BUSY && error.reason === 'BUSY' && atOnce > 1) {
+      if (isFullHost(error) && atOnce > 1) {
         peer.slots = 1;
         line.push({ digest, entry, size: item.size, error: null });
         return;
@@ -726,7 +729,7 @@ class BlobTransfers {
       }
       const isBusy = WAIT.has(cause?.code);
       // Only a peer that is FULL is asked again: one that is closing, or whose store failed, gains nothing by it.
-      const isFull = isBusy && (cause.code !== HOST_BUSY || cause.reason === 'BUSY');
+      const isFull = isBusy && (cause.code !== HOST_BUSY || isFullHost(cause));
       if (!isFull || inFlight === 1 || asks >= MAX_ASKS) return { next: cause, isBusy };
       turns.most = Math.max(1, Math.min(turns.most, inFlight - 1));
     }

@@ -15,6 +15,7 @@ const { createMesh, settle, waitUntil } = require('./utils/mesh.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { createSigner } = require('./utils/signed.js');
 const { attachments } = require('../src/attachments/attachments.js');
+const { refusalOf, isRefusal } = require('./utils/refusal.js');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const scope = (id, data) => data.$type ?? '*';
@@ -589,7 +590,7 @@ describe('Rules on the host and on the dialer', () => {
     const link = new MemoryLink(unit);
     await link.call('syncom/hello', { node: 'peer', version: 1 });
     const op = (seq, id) => ({ origin: 'other', seq, ts: Date.now() + seq, type: 'write', sid: id, data: { n: seq } });
-    await assert.rejects(() => link.call('syncom/push', { ops: packOps([op(1, 'boom')]) }), /rule broke/);
+    await assert.rejects(() => link.call('syncom/push', { ops: packOps([op(1, 'boom')]) }), { code: 500 });
     const answer = await link.call('syncom/push', { ops: packOps([op(1, 'yes'), op(2, 'no'), op(3, 'also')]) });
     assert.strictEqual(answer.applied, 3, 'the refused op is accepted (logged, skipped): the stream moves on');
     assert.strictEqual(answer.skipped, 1);
@@ -750,7 +751,7 @@ describe('Rules on the host and on the dialer', () => {
     const hello = await link.call('syncom/hello', { node: peer.id, version: 1 });
     assert.match(hello.challenge, /^[A-Za-z0-9_-]{43}$/);
     const op = await peer.sign({ seq: 1, ts: Date.now(), type: 'write', sid: 'p1', data: { n: 1 } });
-    const unproven = (error) => error.code === 403 && error.reason === 'UNPROVEN';
+    const unproven = (error) => isRefusal(error, 403, 'UNPROVEN');
     await assert.rejects(() => link.call('syncom/push', { ops: packOps([op]) }), unproven);
     await assert.rejects(() => link.call('syncom/snapshot', { cursor: null }), unproven);
     const failures = [];
@@ -761,17 +762,17 @@ describe('Rules on the host and on the dialer', () => {
     const wrong = peer.signMessage(JSON.stringify([1, 'prove', 'other', host.nodeId, peer.id]));
     await assert.rejects(
       () => link.call('syncom/prove', { sig: wrong }),
-      (error) => error.code === 403 && error.reason === 'BAD_PROOF',
+      (error) => isRefusal(error, 403, 'BAD_PROOF'),
     );
     await assert.rejects(
       () => link.call('syncom/prove', {}),
-      (error) => error.code === 400 && error.reason === 'BAD_PROOF',
+      (error) => isRefusal(error, 400, 'BAD_PROOF'),
     );
     const other = await createSigner();
     const stranger = other.signMessage(JSON.stringify([1, 'prove', hello.challenge, host.nodeId, peer.id]));
     await assert.rejects(
       () => link.call('syncom/prove', { sig: stranger }),
-      (error) => error.code === 403 && error.reason === 'BAD_PROOF',
+      (error) => isRefusal(error, 403, 'BAD_PROOF'),
     );
     const sig = peer.signMessage(JSON.stringify([1, 'prove', hello.challenge, host.nodeId, peer.id]));
     assert.deepStrictEqual(await link.call('syncom/prove', { sig }), { proven: true });
@@ -971,7 +972,7 @@ describe('Rules on the host and on the dialer', () => {
     const ids = (page) => page.records.map((record) => record.sid).sort();
     assert.deepStrictEqual(ids(asked), ids(omitted));
     assert.deepStrictEqual(ids(asked), [g1, g2].sort());
-    await assert.rejects(probe.call('syncom/snapshot', { scopes: ['A'] }), { code: 403, reason: 'SCOPES' });
+    await assert.rejects(probe.call('syncom/snapshot', { scopes: ['A'] }), refusalOf(403, 'SCOPES'));
     // An empty list asks for no scope whatever the grant: the global records alone, never the grant's scopes.
     const scoped = new MemoryLink(mesh.units.get('H'));
     await scoped.call('syncom/hello', { node: 'scoped', version: 1, scopes: ['A'], scoped: true });
@@ -1031,7 +1032,7 @@ describe('Rules on the host and on the dialer', () => {
     assert.deepStrictEqual(await elsewhere.call('syncom/query', { entity: 'Task' }), { rows: [], capped: false });
     assert.deepStrictEqual(await elsewhere.call('syncom/count', { entity: 'Task' }), { count: 0, capped: false });
     // Refusals by code: no entity, a query that is no object, an order that is no field.
-    const bad = (error) => error.code === 400 && error.reason === 'BAD_QUERY';
+    const bad = (error) => isRefusal(error, 400, 'BAD_QUERY');
     await assert.rejects(() => link.call('syncom/query', {}), bad);
     await assert.rejects(() => link.call('syncom/query', { entity: 'Task', query: 7 }), bad);
     await assert.rejects(() => link.call('syncom/query', { entity: 'Task', order: [7] }), bad);
@@ -1086,7 +1087,7 @@ describe('Rules on the host and on the dialer', () => {
       await link.call('syncom/hello', { node: 'thin', version: 1 });
       return link;
     };
-    const regex = (error) => error.code === 400 && error.reason === 'REGEX';
+    const regex = (error) => isRefusal(error, 400, 'REGEX');
     // Off by default: a $regex anywhere in the query — the top level, under $or, under $not, under $elemMatch.
     const off = await linkTo({ query: true });
     await assert.rejects(() => off.call('syncom/query', { entity: 'Task', query: { title: { $regex: '^a' } } }), regex);
@@ -1251,7 +1252,7 @@ describe('Rules on the host and on the dialer', () => {
     assert.strictEqual(rows.length, 1);
     assert.strictEqual(link.client.data.syncom, undefined, 'nothing left on the client');
     assert.deepStrictEqual(host.sync.sessions(), [], 'no session for a read');
-    const first = (error) => error.code === 428 && error.reason === 'HELLO_FIRST';
+    const first = (error) => isRefusal(error, 428, 'HELLO_FIRST');
     await assert.rejects(
       () =>
         link.call('syncom/push', {
@@ -1309,7 +1310,7 @@ describe('Rules on the host and on the dialer', () => {
     const sealed = await host.insert({ $type: 'A', [`${FIELD}/f`]: register }, { encrypted: true });
     const link = new MemoryLink(host.sync.unit({ access: 'public' }));
     await link.call('syncom/hello', { node: 'tenant-a', version: 1, scopes: ['A'], scoped: true });
-    const notFound = (error) => error.code === 404 && error.reason === 'BLOB_NOT_FOUND';
+    const notFound = (error) => isRefusal(error, 404, 'BLOB_NOT_FOUND');
     const served = await link.call('syncom/blob', { digest, sid: inA, name: 'f' });
     assert.strictEqual(served.size, 64);
     await assert.rejects(() => link.call('syncom/blob', { digest }), notFound, 'a digest alone');

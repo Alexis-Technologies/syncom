@@ -172,7 +172,7 @@ const failures = [];
 // #region sync-error
 laptop.sync.on('error', (error) => {
   // A failure on the way to a peer: `url` names it
-  console.log(error.url, error.code, error.reason); // mem://server 403 UNAUTHORIZED
+  console.log(error.url, error.code, error.details?.check); // mem://server 403 UNAUTHORIZED
 });
 // #endregion sync-error
 laptop.sync.on('error', (error) => failures.push(error));
@@ -181,5 +181,5 @@ await laptop.sync.start();
 await waitUntil(() => failures.length > 0);
 assert.equal(failures[0].url, 'mem://server');
 assert.equal(failures[0].code, 403);
-assert.equal(failures[0].reason, 'UNAUTHORIZED');
+assert.equal(failures[0].details.check, 'UNAUTHORIZED');
 await closed.close();

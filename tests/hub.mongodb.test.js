@@ -17,6 +17,7 @@ const { createFakeMongo } = require('./utils/fake-mongo.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { waitUntil } = require('./utils/mesh.js');
 const { createSigner, forge } = require('./utils/signed.js');
+const { refusalOf, isRefusal } = require('./utils/refusal.js');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const base = { logger: false, defer: 0 };
@@ -175,7 +176,7 @@ describe('A writer and a follower hub over one MongoDB database', () => {
     await link.call('syncom/hello', { node: 'probe', version: 1 });
     await assert.rejects(
       () => link.call('syncom/snapshot', { cursor: null }),
-      (error) => error.code === 403 && error.reason === 'READ_ONLY',
+      (error) => isRefusal(error, 403, 'READ_ONLY'),
     );
     // A fresh client the load balancer sent to the follower is told so, holds nothing, and bootstraps once it
     // lands on the writer; from then on it follows on any hub.
@@ -194,7 +195,7 @@ describe('A writer and a follower hub over one MongoDB database', () => {
     c.sync.on('bootstrap', (event) => bootstraps.push(event));
     await c.sync.addNode({ url: 'mem://LB' });
     await c.sync.start();
-    await waitUntil(() => errors.some((error) => error.code === 403 && error.reason === 'READ_ONLY'), {
+    await waitUntil(() => errors.some((error) => isRefusal(error, 403, 'READ_ONLY')), {
       timeout: 5000,
     });
     assert.strictEqual(c.hasRecord(seeded), false);
@@ -482,12 +483,12 @@ describe('A writer and a follower hub over one MongoDB database', () => {
         link.call('syncom/push', {
           ops: packOps([{ origin: 'probe', seq: 1, ts: Date.now(), type: 'write', sid: 'x', data: {} }]),
         }),
-      (error) => error.code === 503 && error.reason === 'READ_ONLY',
+      (error) => isRefusal(error, 503, 'READ_ONLY'),
     );
     // A follower serves no snapshot, inbox or not.
     await assert.rejects(
       () => link.call('syncom/snapshot', { cursor: null }),
-      (error) => error.code === 403 && error.reason === 'READ_ONLY',
+      (error) => isRefusal(error, 403, 'READ_ONLY'),
     );
     await sleep(10);
   });
@@ -594,7 +595,7 @@ describe('A writer and a follower hub over one MongoDB database', () => {
     const failed = errors.filter((error) => error.code === 'ALX_ERR_BLOB_UPLOAD_FAILED');
     assert.strictEqual(failed.length, 1, 'reported once');
     assert.deepStrictEqual(
-      [failed[0].digest, failed[0].cause.code, failed[0].cause.reason, failed[0].retry],
+      [failed[0].digest, failed[0].cause.code, failed[0].cause.details?.check, failed[0].retry],
       [entry.digest, 403, 'READ_ONLY', false],
     );
     const asked = () => dial.calls.filter((method) => method === 'syncom/blobPut').length;
@@ -626,9 +627,9 @@ describe('A writer and a follower hub over one MongoDB database', () => {
     // Asked by hand, with the bytes or without: the same answer.
     const probe = new MemoryLink(unit);
     await probe.call('syncom/hello', { node: 'probe', version: 1 });
-    await assert.rejects(probe.call('syncom/blobPut', { digest: entry.digest, sid: id, name: 'f.bin', size: 1 }), {
-      code: 403,
-      reason: 'READ_ONLY',
-    });
+    await assert.rejects(
+      probe.call('syncom/blobPut', { digest: entry.digest, sid: id, name: 'f.bin', size: 1 }),
+      refusalOf(403, 'READ_ONLY'),
+    );
   });
 });

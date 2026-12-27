@@ -13,6 +13,7 @@ const { packOps } = require('../src/ops.js');
 const { createMesh, settle, waitUntil } = require('./utils/mesh.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { createMemorySharedLog } = require('./utils/shared-log.js');
+const { isRefusal } = require('./utils/refusal.js');
 
 const TOPIC = 'syncom';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -454,7 +455,7 @@ describe('Hubs over a shared log', () => {
     await link.call('syncom/hello', { node: 'probe', version: 1 });
     await assert.rejects(
       () => link.call('syncom/snapshot', { cursor: null }),
-      (error) => error.code === 503 && error.reason === 'SHARED_LOG' && error.detail === 'behind',
+      (error) => isRefusal(error, 503, 'SHARED_LOG') && error.details.detail === 'behind',
     );
     assert.ok(!shared.entries(TOPIC).some((entry) => JSON.parse(entry.value).mark === true), 'no marker');
     // Recovered: the snapshot is positioned behind every op the hub offered.

@@ -26,6 +26,20 @@ const HIGH = 4;
 const CHUNK = 64 * 1024;
 const closedError = () => Object.assign(new Error('Connection closed'), { code: 503 });
 
+// What a server says of an error whose words are its own: the status line.
+const STATUS = { 500: 'Internal Server Error', 501: 'Not Implemented', 502: 'Bad Gateway', 503: 'Service Unavailable' };
+// A handler's error as the caller reads it off wrpc's wire: a numeric `code` of 400 to 599, 500 for any other; the
+// message and `details` of a 4xx, or of a 5xx that says `expose`; and no other field of it. A test that read more
+// here held for no transport there is.
+const wireError = (error) => {
+  const code = Number.isInteger(error?.code) && error.code >= 400 && error.code <= 599 ? error.code : 500;
+  const isSaid = error !== null && error !== undefined && (code < 500 || error.expose === true);
+  const wire = new Error(isSaid ? error.message : (STATUS[code] ?? 'Unknown error'));
+  wire.code = code;
+  if (isSaid && error.details !== undefined) wire.details = clone(error.details);
+  return wire;
+};
+
 // wrpc's pair of one binary stream, in process: what `write` takes — a copy — the readable's iteration hands on. A
 // writable is an emitter (`drain`, `close`) with `closed`, `error`, `write`, `writeAll`, `end()` and `terminate()`;
 // a readable is async-iterable with `size` and `terminate()`, which stops its writer as wrpc does: `closed`, `close`
@@ -264,7 +278,7 @@ class MemoryLink extends Emitter {
       answer = clone(await procedure.handler(this.context, clone(args)));
     } catch (error) {
       // The socket went while the host worked: its refusal has nowhere to go, as its answer has not.
-      throw this.#isDown ? closedError() : error;
+      throw this.#isDown ? closedError() : wireError(error);
     }
     if (this.#isDown) throw closedError();
     return answer;
@@ -317,7 +331,7 @@ class MemoryLink extends Emitter {
     run().catch((error) => {
       if (controller.signal.aborted) return;
       this.#subscriptions.delete(record);
-      onError?.(error);
+      onError?.(wireError(error));
     });
   }
 

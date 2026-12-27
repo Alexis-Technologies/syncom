@@ -13,6 +13,7 @@ const { createTemp, cleanupTemp } = require('./utils/temp.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { waitUntil } = require('./utils/mesh.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
+const { refusalOf } = require('./utils/refusal.js');
 
 const openTemp = async (t, options = {}) => {
   const dir = await createTemp();
@@ -39,22 +40,20 @@ describe('Hosting limits', () => {
     const unit = host.sync.unit({ access: 'public', limits: { opsPerPush: 3, bytesPerPush: 400 } });
     const link = new MemoryLink(unit);
     await link.call('syncom/hello', { node: 'peer', version: 1 });
-    await assert.rejects(() => link.call('syncom/push', { ops: packOps(ops('peer', 1, 4)) }), {
-      code: 413,
-      reason: 'OPS_PER_PUSH',
-      message: 'Push of 4 ops exceeds opsPerPush 3',
-    });
+    await assert.rejects(
+      () => link.call('syncom/push', { ops: packOps(ops('peer', 1, 4)) }),
+      refusalOf(413, 'OPS_PER_PUSH', { message: 'Push of 4 ops exceeds opsPerPush 3' }),
+    );
     assert.deepStrictEqual(host.vector, {}, 'nothing applied');
     // Counted at its rows, before one is unpacked: rows that are no op count too.
-    await assert.rejects(() => link.call('syncom/push', { ops: [1, 2, 3, 4] }), { code: 413, reason: 'OPS_PER_PUSH' });
+    await assert.rejects(() => link.call('syncom/push', { ops: [1, 2, 3, 4] }), refusalOf(413, 'OPS_PER_PUSH'));
     const answer = await link.call('syncom/push', { ops: packOps(ops('peer', 1, 3)) });
     assert.strictEqual(answer.applied, 3);
     const big = packOps(ops('peer', 4, 1, { text: 'x'.repeat(500) }));
-    await assert.rejects(() => link.call('syncom/push', { ops: big }), {
-      code: 413,
-      reason: 'BYTES_PER_PUSH',
-      message: /bytes exceeds bytesPerPush 400/,
-    });
+    await assert.rejects(
+      () => link.call('syncom/push', { ops: big }),
+      refusalOf(413, 'BYTES_PER_PUSH', { message: /bytes exceeds bytesPerPush 400/ }),
+    );
     assert.strictEqual((await link.call('syncom/push', {})).applied, 0, 'no ops: nothing to limit');
   });
 
@@ -64,11 +63,10 @@ describe('Hosting limits', () => {
     const link = new MemoryLink(unit);
     await link.call('syncom/hello', { node: 'peer', version: 1 });
     assert.strictEqual((await link.call('syncom/push', { ops: packOps(ops('peer', 1, 10)) })).applied, 10);
-    await assert.rejects(() => link.call('syncom/push', { ops: packOps(ops('peer', 11, 1)) }), {
-      code: 429,
-      reason: 'OPS_PER_SECOND',
-      message: 'Rate limited: 1 ops over opsPerSecond 10',
-    });
+    await assert.rejects(
+      () => link.call('syncom/push', { ops: packOps(ops('peer', 11, 1)) }),
+      refusalOf(429, 'OPS_PER_SECOND', { message: 'Rate limited: 1 ops over opsPerSecond 10' }),
+    );
     await new Promise((resolve) => setTimeout(resolve, 150));
     assert.strictEqual((await link.call('syncom/push', { ops: packOps(ops('peer', 11, 1)) })).applied, 1, 'refilled');
     // Another peer has its own bucket.
@@ -82,10 +80,10 @@ describe('Hosting limits', () => {
     const unit = host.sync.unit({ access: 'public' });
     const link = new MemoryLink(unit);
     await link.call('syncom/hello', { node: 'peer', version: 1 });
-    await assert.rejects(() => link.call('syncom/push', { ops: packOps(ops('peer', 1, 10_001)) }), {
-      code: 413,
-      reason: 'OPS_PER_PUSH',
-    });
+    await assert.rejects(
+      () => link.call('syncom/push', { ops: packOps(ops('peer', 1, 10_001)) }),
+      refusalOf(413, 'OPS_PER_PUSH'),
+    );
     assert.deepStrictEqual(host.vector, {}, 'refused at the length, nothing applied');
     const open = new MemoryLink(host.sync.unit({ access: 'public', limits: { opsPerPush: Infinity } }));
     await open.call('syncom/hello', { node: 'wide', version: 1 });

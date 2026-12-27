@@ -23,6 +23,7 @@ const { createFakeS3 } = require('./utils/fake-aws-sdk.js');
 const { DISABLED } = require('../src/telemetry/writer.js');
 const { createTelemetry } = require('../src/telemetry/telemetry.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
+const { refusalOf } = require('./utils/refusal.js');
 
 const MIB = 1024 * 1024;
 let n = 0;
@@ -196,10 +197,10 @@ describe('a reading of a store is opened where it is read, and let go of on ever
     await link.call('syncom/hello', { node: 'reader', version: 1 });
     side.seen.opened = 0;
     for (let i = 0; i < 20; i++) {
-      await assert.rejects(link.call('syncom/blob', { digest: large.digest, sid: id, name: 'film.bin' }), {
-        code: 413,
-        reason: 'NEEDS_STREAM',
-      });
+      await assert.rejects(
+        link.call('syncom/blob', { digest: large.digest, sid: id, name: 'film.bin' }),
+        refusalOf(413, 'NEEDS_STREAM'),
+      );
     }
     assert.deepStrictEqual([side.seen.opened, side.seen.released], [0, 0], 'refused by the size, no reading opened');
     // One that fits is read to its end.
@@ -248,10 +249,10 @@ describe('a reading of a store is opened where it is read, and let go of on ever
     const text = new MemoryLink(unit);
     await text.call('syncom/hello', { node: 'writer', version: 1 });
     const base64 = 'A'.repeat(Math.ceil((4 * MIB + 3) / 3) * 4);
-    await assert.rejects(text.call('syncom/blobPut', { digest: large.digest, sid: id, name: 'film.bin', base64 }), {
-      code: 413,
-      reason: 'NEEDS_STREAM',
-    });
+    await assert.rejects(
+      text.call('syncom/blobPut', { digest: large.digest, sid: id, name: 'film.bin', base64 }),
+      refusalOf(413, 'NEEDS_STREAM'),
+    );
     // Greeted anew over a link that carries a stream, it goes up.
     hasStreams = true;
     await dialer.sync.stop();
@@ -457,7 +458,7 @@ describe('what a page names is owed from the moment the host may have the page',
     };
     const reported = [];
     const dialer = await open(t, syncom.memoryEngine(), { sync: { connect, autoStart: false } });
-    dialer.sync.on('error', (error) => reported.push([error.code, error.cause?.reason]));
+    dialer.sync.on('error', (error) => reported.push([error.code, error.cause?.details?.check]));
     await dialer.sync.addNode({ url: 'mem://host' });
     await dialer.sync.start();
     await dialer.sync.awaitInitialReplication();
@@ -550,7 +551,7 @@ describe('bytes that failed to go up are owed: tried again in their time, and th
     const entry = await dialer.attachments.put(id, 'film.bin', pattern(MIB, 5));
     await waitUntil(() => failures.length === 1);
     assert.deepStrictEqual(
-      [failures[0].retry, failures[0].attempt, failures[0].cause.code, failures[0].cause.reason],
+      [failures[0].retry, failures[0].attempt, failures[0].cause.code, failures[0].cause.details?.check],
       [true, 1, 503, 'STORE_FAILED'],
     );
     // The user goes on typing: thirty small writes, each a push — and each ended in a pass that sent the blob whole
@@ -670,7 +671,7 @@ describe('a peer is sent a few uploads at once, the smaller first', () => {
     const dialer = await open(t, syncom.memoryEngine(), {
       sync: { connect: () => new MemoryLink(unit, { streams: true }), autoStart: false },
     });
-    dialer.sync.on('error', (error) => reported.push([error.code, error.cause?.reason]));
+    dialer.sync.on('error', (error) => reported.push([error.code, error.cause?.details?.check]));
     await dialer.sync.addNode({ url: 'mem://host' });
     return { host, dialer, seen, busy, reported };
   };
@@ -853,13 +854,13 @@ describe('a node that closes ends the transfers of blobs it makes and serves', (
     await up.close();
     // By the time close() answered, the call was answered (no refusal of the bytes: the stream broke) and its
     // session was gone.
-    await assert.rejects(answered, { code: 503, reason: 'STREAM_STALLED' });
+    await assert.rejects(answered, refusalOf(503, 'STREAM_STALLED'));
     assert.deepStrictEqual([taking.seen.sessions, taking.seen.aborted], [1, 1]);
     // The peer's link is still up — the transport is the application's to close — and the rest of the bytes come:
     // nothing of them lands, and a call made now is told the host is closing. (The call went on into the engine
     // once: a closed database's store took the blob, and over SQLite its file was opened again for it.)
     await stream.writeAll(bytes.subarray(MIB + 5)).catch(() => {});
-    const closing = { code: 503, reason: 'CLOSING' };
+    const closing = refusalOf(503, 'CLOSING');
     await assert.rejects(link.call('syncom/blobPut', { digest, sid: id, name: 'f', size: bytes.length }), closing);
     await assert.rejects(link.call('syncom/blob', { digest, sid: id, name: 'f' }), closing);
     assert.strictEqual(await (await taking.inner.open(up[DB].path)).has(digest), false);
@@ -1060,7 +1061,7 @@ describe('a unit carries no more transfers of a blob at once than it was told', 
     };
     return { host, gate, busy, peer, named };
   };
-  const BUSY = { code: 503, reason: 'BUSY' };
+  const BUSY = refusalOf(503, 'BUSY');
 
   it('should answer 503 past blobsAtOnce or blobsPerPeer, to be asked again, and give a slot back when its transfer ends — kept, refused or cut', async (t) => {
     const { host, gate, busy, peer, named } = await gated(t, { blobsAtOnce: 2, blobsPerPeer: 1 });
@@ -1089,7 +1090,7 @@ describe('a unit carries no more transfers of a blob at once than it was told', 
     assert.strictEqual((await send(first, blobs[3][0], [blobs[3][1]])).have, true);
     // A refusal gives its slot back as a kept upload does: wrong bytes, then the right ones.
     const more = await named(1);
-    await assert.rejects(send(first, more[0][0], [pattern(3000, 99)]), { code: 400, reason: 'BLOB_MISMATCH' });
+    await assert.rejects(send(first, more[0][0], [pattern(3000, 99)]), refusalOf(400, 'BLOB_MISMATCH'));
     assert.strictEqual((await send(first, more[0][0], [more[0][1]])).have, true);
     // A download holds a slot until its stream was read to the end.
     const reading = await first.call('syncom/blob', { digest: blobs[0][0].digest, sid: blobs[0][0].sid, name: 'f0' });
@@ -1210,8 +1211,8 @@ describe('a blob’s bytes between a node and its host', () => {
     const size = bytes.length;
     const empty = (await host[DB].estimate()).usage;
     const pieces = [bytes.subarray(0, 65_536), bytes.subarray(65_536, 131_072), bytes.subarray(131_072)];
-    const stalled = { code: 503, reason: 'STREAM_STALLED' };
-    const bad = { code: 400, reason: 'BAD_BLOB' };
+    const stalled = refusalOf(503, 'STREAM_STALLED');
+    const bad = refusalOf(400, 'BAD_BLOB');
     // The transport's own failures of the stream, as wrpc 3.1 words them: this reader idle too long (408), the
     // sender too far ahead of it (413: a peer whose wrpc does not pace). No word on the bytes.
     for (const code of [408, 413]) {
@@ -1224,10 +1225,7 @@ describe('a blob’s bytes between a node and its host', () => {
     await assert.rejects(cut, bad);
     await assert.rejects(send(await peer(), { ...named, size }, pieces.slice(0, 2)), bad);
     await assert.rejects(send(await peer(), { ...named, size }, [...pieces, Uint8Array.of(1)]), bad);
-    await assert.rejects(send(await peer(), { ...named, size }, [pattern(size, 5)]), {
-      code: 400,
-      reason: 'BLOB_MISMATCH',
-    });
+    await assert.rejects(send(await peer(), { ...named, size }, [pattern(size, 5)]), refusalOf(400, 'BLOB_MISMATCH'));
     // Nothing of any of them: no blob, and no part of a session left in the store.
     assert.strictEqual(await host[DB].blobs.has(digest), false);
     assert.strictEqual((await host[DB].estimate()).usage, empty);
@@ -1264,10 +1262,10 @@ describe('a blob’s bytes between a node and its host', () => {
     warned.length = 0;
     const link = await peer();
     const put = (args) => link.call('syncom/blobPut', args);
-    await assert.rejects(put({ ...named, name: 'no such', size }), { code: 404, reason: 'NOT_NAMED' });
-    await assert.rejects(put({ ...named, size: 2 ** 40 }), { code: 413, reason: 'BLOB_TOO_LARGE' });
+    await assert.rejects(put({ ...named, name: 'no such', size }), refusalOf(404, 'NOT_NAMED'));
+    await assert.rejects(put({ ...named, size: 2 ** 40 }), refusalOf(413, 'BLOB_TOO_LARGE'));
     const junk = { digest: 'x'.repeat(5000), sid: { $ne: null }, name: 'n'.repeat(5000), size: 'many' };
-    await assert.rejects(put(junk), { code: 400, reason: 'BAD_DIGEST' });
+    await assert.rejects(put(junk), refusalOf(400, 'BAD_DIGEST'));
     await assert.rejects(link.call('syncom/blob', { ...named, name: 'no such' }), { code: 404 });
     assert.deepStrictEqual(
       warned.map(({ event, reason, digest: of, sid, name, size: said }) => [event, reason, of, sid, name, said]),
@@ -1318,7 +1316,7 @@ describe('a blob’s bytes between a node and its host', () => {
     const pieces = [bytes.subarray(0, 65_536), bytes.subarray(65_536, 131_072), bytes.subarray(131_072)];
     // The sender has not ended its stream yet: the host's answer lets go of it, and the sender is told to stop.
     const taking = send(await peer(), { ...named, size }, pieces, { end: false });
-    await assert.rejects(taking, { code: 503, reason: 'STORE_FAILED' });
+    await assert.rejects(taking, refusalOf(503, 'STORE_FAILED'));
     assert.deepStrictEqual(
       [taking.stream.closed, taking.stream.error.code],
       [true, 499],
@@ -1337,7 +1335,7 @@ describe('a blob’s bytes between a node and its host', () => {
       const link = await setup.peer();
       return link.call('syncom/blobPut', { ...setup.named, size }).then(
         (answer) => answer.have,
-        (error) => `${error.code} ${error.reason}`,
+        (error) => `${error.code} ${error.details.check}`,
       );
     };
     // A store that takes gigabytes does not open a host to them unasked.
@@ -1390,7 +1388,7 @@ describe('a blob’s bytes between a node and its host', () => {
     await dialer.attachments.put(id, 'large.bin', bytes);
     await waitUntil(() => failures.length > 0);
     assert.deepStrictEqual(
-      [failures[0].retry, failures[0].cause.code, failures[0].cause.reason],
+      [failures[0].retry, failures[0].cause.code, failures[0].cause.details?.check],
       [false, 413, 'BYTES_PER_BLOB'],
     );
     assert.deepStrictEqual(
@@ -1428,7 +1426,7 @@ describe('a blob’s bytes between a node and its host', () => {
     const entry = await dialer.attachments.put(id, 'kept.bin', bytes);
     await waitUntil(() => failures.length > 0);
     assert.deepStrictEqual(
-      [failures[0].retry, failures[0].attempt, failures[0].cause.code, failures[0].cause.reason],
+      [failures[0].retry, failures[0].attempt, failures[0].cause.code, failures[0].cause.details?.check],
       [true, 1, 503, 'STREAM_STALLED'],
     );
     assert.strictEqual(await host[DB].blobs.has(entry.digest), false);
@@ -1958,7 +1956,10 @@ describe('a node asks one peer for a few blobs at once, and a peer that says wai
     const held = await other.call('syncom/blob', { digest: blobs[0].digest, sid: ID, name: blobs[0].name });
     const waiting = (code, reason) => (error) => {
       assert.strictEqual(error.code, 'ALX_ERR_BLOB_NOT_FOUND');
-      assert.deepStrictEqual([error.asked, error.busy, error.cause.code, error.cause.reason], [1, 1, code, reason]);
+      assert.deepStrictEqual(
+        [error.asked, error.busy, error.cause.code, error.cause.details?.check],
+        [1, 1, code, reason],
+      );
       assert.match(error.message, /1 said to wait/);
       return true;
     };
@@ -2173,7 +2174,7 @@ describe('a blob fetched from a peer', () => {
     hostSide.seen.gets = 0;
     await assert.rejects(dialer.sync.fetchBlob(await hashBytes(large), named), (error) => {
       assert.deepStrictEqual(
-        [error.code, error.cause.code, error.cause.reason],
+        [error.code, error.cause.code, error.cause.details?.check],
         ['ALX_ERR_BLOB_NOT_FOUND', 413, 'NEEDS_STREAM'],
       );
       return true;

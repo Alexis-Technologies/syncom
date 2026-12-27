@@ -9,6 +9,7 @@ const { it } = require('node:test');
 const { settle, waitUntil } = require('../utils/mesh.js');
 const { createSigner, forge, tamper } = require('../utils/signed.js');
 const { INVALID_ARGUMENT } = require('../utils/errors.js');
+const { refusalOf } = require('../utils/refusal.js');
 
 const nothing = {
   applied: 0,
@@ -234,10 +235,10 @@ const runSignatureTests = (assert, createStorage) => {
     strict.sync.on('refused', (event) => strictRefused.push(event));
     // A require host asks for proof of the key by default; this link is a hand-made pusher (the proof is its own test).
     const unit = strict.sync.unit({ access: 'public', prove: false });
-    await assert.rejects(() => new MemoryLink(unit).call('syncom/hello', { node: 'peer', version: 1 }), {
-      code: 403,
-      reason: 'UNSIGNED',
-    });
+    await assert.rejects(
+      () => new MemoryLink(unit).call('syncom/hello', { node: 'peer', version: 1 }),
+      refusalOf(403, 'UNSIGNED'),
+    );
     const keyed = new MemoryLink(unit);
     await keyed.call('syncom/hello', { node: peer.id, version: 1 });
     const ops = packOps([good, unsignedOp(peer.id, 2, 'r1', { b: 1 })]);

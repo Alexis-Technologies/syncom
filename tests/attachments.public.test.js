@@ -17,6 +17,7 @@ const { pattern } = require('./suites/blobs.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
 const { DB } = require('../src/symbols.js');
 const { responseOf, variantOf } = require('../src/blobs/response.js');
+const { refusalOf } = require('./utils/refusal.js');
 
 const sha = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
 // The name of the copy of a register's bytes, worked out apart from the source: `<digest>` for bytes to download
@@ -349,7 +350,7 @@ describe('public attachments', () => {
     await waitUntil(() => third.db.hasRecord(id));
     await assert.rejects(third.db.attachments.url(id, 'avatar.png'), (error) => {
       assert.deepStrictEqual(
-        [error.code, error.cause.code, error.cause.reason],
+        [error.code, error.cause.code, error.cause.details?.check],
         ['ALX_ERR_BLOB_URL_UNAVAILABLE', 403, 'NO_LINKS'],
       );
       return true;
@@ -589,15 +590,15 @@ describe('public attachments', () => {
     await unit.hello.handler(context, { node: 'peer', scopes: ['*'], protocol: 1 });
     copies.clear();
     warned.length = 0;
-    const NOT_FOUND = { code: 404, reason: 'BLOB_NOT_FOUND' };
+    const NOT_FOUND = refusalOf(404, 'BLOB_NOT_FOUND');
     for (const name of ['evil.png', 'bare.png', 'loud.png', 'long.png']) {
       await assert.rejects(unit.blob.handler(context, { digest, sid: id, name, link: true }), NOT_FOUND, name);
       await assert.rejects(unit.blob.handler(context, { digest, sid: id, name }), NOT_FOUND, name);
       // Nor are bytes taken for it: nobody reads through a register that is none.
-      await assert.rejects(unit.blobPut.handler(context, { digest, sid: id, name, size: 600 }), {
-        code: 404,
-        reason: 'NOT_NAMED',
-      });
+      await assert.rejects(
+        unit.blobPut.handler(context, { digest, sid: id, name, size: 600 }),
+        refusalOf(404, 'NOT_NAMED'),
+      );
     }
     assert.strictEqual(copies.size, 0, 'and nothing was published for them');
     // The register that is one is served as before, its copy saying its own words.
@@ -629,7 +630,7 @@ describe('public attachments', () => {
     assert.strictEqual((await reader.db.attachments.url(record, 'open.png')).public, true);
     await assert.rejects(reader.db.attachments.url(record, 'shut.png'), (error) => {
       assert.deepStrictEqual(
-        [error.code, error.cause.code, error.cause.reason],
+        [error.code, error.cause.code, error.cause.details?.check],
         ['ALX_ERR_BLOB_URL_UNAVAILABLE', 403, 'NO_LINKS'],
       );
       return true;

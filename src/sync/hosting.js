@@ -408,7 +408,7 @@ const positioned = async (host, node) => {
       node,
     );
     // What of the log: the relay `behind`, the `marker` not reached in time, a `stopped` consumer.
-    refused.detail = error.reason ?? null;
+    refused.details.detail = error.reason ?? null;
     throw refused;
   }
 };

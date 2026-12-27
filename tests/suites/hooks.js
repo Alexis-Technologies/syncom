@@ -476,7 +476,8 @@ const runHooksTests = (assert, createStorage) => {
     refuse = true;
     await assert.rejects(
       () => link.call('syncom/push', { ops: packOps([remoteOp('peer', 2, 'write', 'r2', { data: {} })]) }),
-      /beforeApply hook failed: not here/,
+      { code: 500 },
+      'the host’s own failure: its words stay with it',
     );
     assert.deepStrictEqual(host.vector, { peer: 1 });
   });
@@ -498,7 +499,7 @@ const runHooksTests = (assert, createStorage) => {
     const id = await dialer.insert({ n: 1 });
     await dialer.sync.start();
     await waitUntil(() => errors.length > 0);
-    assert.match(errors[0].message, /beforeApply hook failed: not yet/);
+    assert.strictEqual(errors[0].code, 500);
     assert.strictEqual(errors[0].url, 'mem://host');
     assert.strictEqual(await host.get(id), null);
     refuse = false;

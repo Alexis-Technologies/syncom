@@ -542,8 +542,11 @@ source `rotateAtRest` copied away, fenced: `createDatabase` refuses it as `ALX_E
 A host mounts `storage.sync.unit()` as a wrpc router unit named `syncom`;
 a dialer calls `syncom/hello`, `syncom/push`, `syncom/snapshot` and
 subscribes to `syncom/changes`. Arguments and answers are JSON. A refusal
-is an error with a numeric `code` (what wrpc carries) and a `reason`
-naming the check.
+is an error with a numeric `code`, a message and `details` — all that wrpc
+carries of one: `details.check` is a constant naming the check, the word the
+tables below give, and a 403 has wrpc's `details.reason: 'forbidden'` beside
+it, which tells a client that a new credential would not help. The host's log
+lines and metrics name the check as `reason`.
 
 | Procedure | Direction | Purpose |
 | --- | --- | --- |
@@ -631,7 +634,7 @@ op of it names as `prev`. The answer, from the run above:
 {"node":"VLH7Ywu…","vector":{"VLH7Ywu…":16},"epoch":"mvqe40dinmi2cx","version":1,"schema":{"version":1,"hash":null},"kinds":["text","tree"]}
 ```
 
-| Code | `reason` | When |
+| Code | `check` | When |
 | --- | --- | --- |
 | 400 | `BAD_HELLO` | No `node`, or one that is no stream name (an `@`, a control character, past 128 characters) |
 | 400 | `PROTOCOL` | `version` is not this host's |
@@ -706,7 +709,7 @@ attachments a forwarded page names are remembered for the node that pushed
 it, 30 s and 1 024 a node: a [`blobPut`](#blobput) of one answers "not yet"
 until the hub hears the record.
 
-| Code | `reason` | When |
+| Code | `check` | When |
 | --- | --- | --- |
 | 428 | `HELLO_FIRST` | No hello on this connection, or the host forgot it |
 | 413 | `OPS_PER_PUSH` / `BYTES_PER_PUSH` | Over `unit({ limits })` |
@@ -999,7 +1002,7 @@ every op it offered to the topic — and its consumer passed before the page
 was taken, and its `vector` is what the host's reads reflect (every op
 announced, none merely reserved in its log). A hub that cannot write serves
 no snapshot: 403 `READ_ONLY` (bootstrap from a hub that writes); a log that
-did not answer is 503 `SHARED_LOG` with `detail` `behind` (the relay has an
+did not answer is 503 `SHARED_LOG` with `details.detail` `behind` (the relay has an
 append to recover first), `marker` (the consumer did not reach it in time)
 or `stopped`. On a binary-capable transport a page under
 `pageBytes` (4 MiB) goes as a wrpc stream of NDJSON — one record per line

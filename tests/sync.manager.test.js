@@ -377,7 +377,7 @@ describe('SyncManager edges', () => {
     };
     link.disconnect();
     await link.reconnect({ freshClient: false });
-    await waitUntil(() => errors.some((error) => /feed broke/.test(error.message)));
+    await waitUntil(() => errors.some((error) => error.code === 500));
     unit.changes.handler = original;
   });
 });
