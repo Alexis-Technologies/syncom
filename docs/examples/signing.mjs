@@ -52,7 +52,7 @@ const router = defineRouter({
 const http = new Server({ router, host: '127.0.0.1', port: 8901, protocol: 'http' });
 await http.listen();
 
-const connect = async (node) => createWrpcLink(await WrpcClient.connect(node.url));
+const connect = async (node) => createWrpcLink(await WrpcClient.connect(node.url, { retry: { attempts: Infinity } }));
 const phone = await createDatabase({ engine: memoryEngine(), sync: { connect } });
 await phone.sync.addNode({ url: 'ws://127.0.0.1:8901/api' }); // signs the challenge, then syncs
 await phone.sync.awaitInSync();

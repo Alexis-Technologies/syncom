@@ -32,7 +32,9 @@ const laptop = await createDatabase({
   path: 'laptop',
   plugins: [schema, query, sync],
   schema: { entities: { Task: { index: ['done'] } } },
-  sync: { connect: async (node) => createWrpcLink(await WrpcClient.connect(node.url)) },
+  sync: {
+    connect: async (node) => createWrpcLink(await WrpcClient.connect(node.url, { retry: { attempts: Infinity } })),
+  },
 });
 await laptop.sync.addNode({ url: 'ws://127.0.0.1:8217/api' });
 await laptop.sync.awaitInitialReplication();

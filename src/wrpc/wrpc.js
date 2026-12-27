@@ -10,7 +10,7 @@
 //   const { createWrpcLink } = require('@alexify/syncom/wrpc');
 //   const storage = await createDatabase({
 //     path: 'data',
-//     sync: { connect: async (node) => createWrpcLink(await WrpcClient.connect(node.url)) },
+//     sync: { connect: async (node) => createWrpcLink(await WrpcClient.connect(node.url, { retry: { attempts: Infinity } })) },
 //   });
 //
 // Everything the engine leaves to the transport — reconnecting with backoff,
@@ -44,6 +44,16 @@ const SYNC_INTROSPECTION = Object.freeze({
   }),
 });
 
+// The calls the engine asks again itself — a push by the vector at the next sign of life, a blob's bytes from the queue
+// on disk —, so a refusal of theirs is heard at once and answered once: a client told to retry every 503
+// (`retry: { attempts: Infinity }`, what a feed, a hello and a snapshot are for) would ask a hub that takes no push
+// for ever, and nobody would be told.
+const NOT_RETRIED = Object.freeze({ retry: false });
+const ASKED_AGAIN = new Set(['push', 'blob', 'blobPut']);
+
+// A procedure's name without the unit the engine calls it under: `syncom/push`, mounted as anything.
+const nameOf = (method) => method.slice(method.indexOf('/') + 1);
+
 const isWrpcClient = (client) =>
   Boolean(client) &&
   typeof client.call === 'function' &&
@@ -60,15 +70,14 @@ const isWrpcClient = (client) =>
 const createWrpcLink = (client, { unit = UNIT } = {}) => {
   if (!isWrpcClient(client)) throw new ArgumentError('createWrpcLink: expected a WrpcClient (call/use/on/off/close)');
   client.use({ [unit]: SYNC_INTROSPECTION[UNIT] });
-  const target = (method) => {
-    const slash = method.indexOf('/');
-    const name = slash === -1 ? method : method.slice(slash + 1);
-    return `${unit}/${name}`;
-  };
+  const target = (method) => `${unit}/${nameOf(method)}`;
 
   const link = {
     // `options` is wrpc's own, a call's `timeout` among them: what an upload's call lifts the client's deadline by.
-    call: (method, args, options) => client.call(target(method), args, options),
+    call: (method, args, options) => {
+      const isOwn = ASKED_AGAIN.has(nameOf(method));
+      return client.call(target(method), args, isOwn ? { ...options, ...NOT_RETRIED } : options);
+    },
 
     subscribe(method, args, { lastEventId, onData, onError, onEnd } = {}) {
       const name = target(method).slice(unit.length + 1);
@@ -142,10 +151,11 @@ const createSharedChannel = (client, { unit = 'syncom-db' } = {}) => {
   return {
     // A call that never left is told so (`sent: false`): the follower took every rejection for a call that may have
     // reached the leader, and a write made after the leader's socket had closed — which went nowhere — ended as
-    // ALX_ERR_LEADER_LOST with `maybeApplied`.
+    // ALX_ERR_LEADER_LOST with `maybeApplied`. And it is the follower's to try again, by the call's id and flagged a
+    // retry: asked again by the client, word for word, a new leader took a write its predecessor had landed for a new one.
     call: async (method, args) => {
       try {
-        return await client.call(`${unit}/${method}`, args);
+        return await client.call(`${unit}/${method}`, args, NOT_RETRIED);
       } catch (error) {
         throw isUnsent(error) ? unsent(error) : error;
       }

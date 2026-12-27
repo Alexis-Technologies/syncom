@@ -6,12 +6,11 @@ const runSyncManagerCoreTests = (assert, getSync) => {
   it('should add, list and remove a node with addNode, listNodes and removeNode', async (t2) => {
     const sync = await getSync(t2);
 
-    await sync.addNode({ url: 'wss://peer.example.com/api', token: 't1' });
+    await sync.addNode({ url: 'wss://peer.example.com/api' });
 
     const nodes = sync.listNodes();
     assert.strictEqual(nodes.length, 1);
     assert.strictEqual(nodes[0].url, 'wss://peer.example.com/api');
-    assert.strictEqual(nodes[0].token, 't1');
     assert.deepStrictEqual(nodes[0].scopes, ['*']);
     assert.strictEqual(nodes[0].enabled, true);
     assert.strictEqual(nodes[0].lastSync, null);
@@ -23,7 +22,7 @@ const runSyncManagerCoreTests = (assert, getSync) => {
   it('should reject bad input to addNode', async (t2) => {
     const sync = await getSync(t2);
 
-    await assert.rejects(() => sync.addNode({ token: 'x' }), /URL is required/);
+    await assert.rejects(() => sync.addNode({ scopes: ['*'] }), /URL is required/);
     await assert.rejects(() => sync.addNode({ url: 'ws://a.com:1', scopes: 'nope' }), /scopes/);
 
     await sync.addNode({ url: 'ws://dup.example.com:80' });
@@ -57,7 +56,8 @@ const runSyncManagerCoreTests = (assert, getSync) => {
     const reopened = await getSync(t2, sync);
     const [node] = reopened.listNodes();
     assert.strictEqual(node.url, 'wss://persist.example.com/api');
-    assert.strictEqual(node.token, 'k');
+    // A credential is the link's: one handed over all the same is kept nowhere, the disk least of all.
+    assert.strictEqual('token' in node, false);
     assert.deepStrictEqual(node.scopes, ['docs']);
   });
 };

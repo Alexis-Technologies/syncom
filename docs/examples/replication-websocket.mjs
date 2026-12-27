@@ -23,9 +23,14 @@ const laptop = await createDatabase({
   path: 'laptop',
   schema,
   sync: {
-    // One client per dial: wrpc reconnects it, backs off, and resumes the feed.
+    // One client per dial: wrpc reconnects it, backs off, and asks again while the server answers 503.
     connect: async (node) =>
-      createWrpcLink(await WrpcClient.connect(node.url, { reconnect: { minDelay: 250, maxDelay: 10_000 } })),
+      createWrpcLink(
+        await WrpcClient.connect(node.url, {
+          reconnect: { minDelay: 250, maxDelay: 10_000 },
+          retry: { attempts: Infinity },
+        }),
+      ),
   },
 });
 await laptop.sync.addNode({ url: 'ws://127.0.0.1:8203/api' });
@@ -67,7 +72,8 @@ const kiosk = await createDatabase({
   path: 'kiosk',
   schema,
   sync: {
-    connect: async (node) => createWrpcLink(await WrpcClient.connect(node.url, { transport: 'sse' })),
+    connect: async (node) =>
+      createWrpcLink(await WrpcClient.connect(node.url, { transport: 'sse', retry: { attempts: Infinity } })),
   },
 });
 await kiosk.sync.addNode({ url: 'http://127.0.0.1:8203/api' }); // the same server, its HTTP side

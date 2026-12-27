@@ -295,7 +295,7 @@ class SyncManager extends Emitter {
   // Registry
 
   async addNode(nodeData) {
-    const { url, token, scopes, direction = 'both' } = nodeData ?? {};
+    const { url, scopes, direction = 'both' } = nodeData ?? {};
     if (typeof url !== 'string' || url.length === 0) throw new ArgumentError('Node URL is required');
     // The nodes a node dials are its own: under several writers, its slot's (told once where the slot is no named one).
     this.#storage[SOURCE].slotBound('a registered node');
@@ -316,7 +316,6 @@ class SyncManager extends Emitter {
     if (!DIRECTIONS.has(direction)) throw new ArgumentError("Node direction must be 'both', 'pull' or 'push'");
     const node = {
       url,
-      token,
       scopes: named ?? [GLOBAL_SCOPE],
       direction,
       enabled: true,
@@ -763,7 +762,10 @@ class SyncManager extends Emitter {
     return out;
   }
 
-  /** Pushes whatever the connected peers lack right now; resolves when done. */
+  /**
+   * Pushes whatever the connected peers lack right now, and opens the feeds that are closed — one the host refused for
+   * a while, or whose user signs in again —, a hello said first; resolves when done.
+   */
   async sync(url) {
     // An enabled node whose dial failed has no peer: it is dialled again.
     if (this.#isStarted) {
@@ -774,13 +776,22 @@ class SyncManager extends Emitter {
     const peers = peersAt(this.#peers, url);
     const results = [];
     for (const peer of peers) {
+      let pushed = 0;
+      if (this.#isUnheard(peer)) pushed += (await this.#handshake(peer, { resubscribe: true })) ?? 0;
       if (!peer.remote) continue;
-      const pushed = await this.#catchUp(peer, 'manual');
+      pushed += await this.#catchUp(peer, 'manual');
       // And the bytes that failed to go up are tried now, whatever they have waited.
       this.#transfers.resume(peer, true);
       results.push({ url: peer.node.url, pushed });
     }
     return results;
+  }
+
+  // A peer on a link that stands whose hello did not go through, or whose feed is closed, with nothing under way that
+  // opens it.
+  #isUnheard(peer) {
+    if (peer.link === null || !peer.connected || peer.closed || peer.bootstrapping) return false;
+    return peer.remote === null || (directionOf(peer.node) !== 'push' && !peer.subscription);
   }
 
   /** Ops queued for peers, over every dialed peer — what the outbox gauge reads. */
@@ -835,7 +846,7 @@ class SyncManager extends Emitter {
     const peer = {
       node,
       // What the application sees as `via` on a change, an apply, a hook:
-      // the peer by url and node id, never the link or its token.
+      // the peer by url and node id, never the link.
       ref: { url: node.url, node: null },
       lastError: null,
       link: null,
@@ -1018,6 +1029,8 @@ class SyncManager extends Emitter {
     // What failed may be any thrown value, a symbol too: String() names it where a template would throw.
     peer.lastError = { code: error?.code ?? null, message: error?.message ?? String(error), at: Date.now() };
     this.#storage.logger.warn({ event: 'sync.error', url: peer.node.url, err: error });
+    // Nobody to the host any more — signed out, a token run out that the link could not renew — whichever call heard it.
+    if (error?.code === 401 && !peer.terminal) this.#terminal(peer);
     notify(this, this.#storage.logger, 'error', this.#told(error, peer.node.url));
   }
 
@@ -1158,17 +1171,19 @@ class SyncManager extends Emitter {
     return peer.handshaking;
   }
 
-  // The hello itself. One the host cannot read, or takes from no node as it is set up (400), is refused again however
-  // often it is said: the peer is not waited for until one succeeds.
+  // The hello itself. One the host cannot read, or takes from no node as it is set up (400), or from nobody signed in as
+  // this client is (401, and the link renewed nothing), is refused again however often it is said: the peer is not
+  // waited for until one succeeds.
   async #greeting(peer, hello) {
     try {
       return await peer.link.call('syncom/hello', hello);
     } catch (error) {
-      if (error?.code === 400) this.#terminal(peer);
+      if (error?.code === 400 || error?.code === 401) this.#terminal(peer);
       throw error;
     }
   }
 
+  // Answers how many ops it pushed (nothing where it ended before).
   async #hello(peer, { resubscribe }) {
     const { node } = peer;
     const answer = await this.#greeting(peer, {
@@ -1180,9 +1195,6 @@ class SyncManager extends Emitter {
       // Whether this node's ops say what scope they are in: a host that scopes its records takes none that cannot.
       scoped: typeof this.#options.scope === 'function',
       direction: directionOf(node),
-      // For `authorize(context, hello)`; a transport-level credential (a
-      // wrpc `headers`/`authenticate` option) is the other way to carry it.
-      token: node.token,
       schema: schemaOf(this.#storage.schemaInfo),
       kinds: this.#storage.kinds,
     });
@@ -1236,9 +1248,10 @@ class SyncManager extends Emitter {
     const direction = directionOf(node);
     // A pull-only link carries nothing of this node's; a push-only one takes no feed and joins no snapshot.
     const shouldPull = direction !== 'push';
+    let pushed = 0;
     if (direction !== 'pull') {
       try {
-        await this.#catchUp(peer, 'handshake');
+        pushed = await this.#catchUp(peer, 'handshake');
       } catch (error) {
         // Reported by the caller; what the host lacks waits for #recover. The
         // inbound half does not wait on it: the feed opens (but for a rewound
@@ -1252,13 +1265,15 @@ class SyncManager extends Emitter {
     if (!shouldPull) {
       // Pushed once: a push-only link has been in sync.
       peer.initial = true;
-      return void this.#settle();
+      this.#settle();
+      return pushed;
     }
     // The state the lost ops made is in the host's: joined back, and the
     // bootstrap subscribes from where its first page was taken. So does a scope this node had not: the feed goes on from
     // the cursor, and what the scope held before is behind it.
     if (rewound || isWider) await this.#bootstrap(peer);
     if (resubscribe && !peer.subscription) this.#subscribe(peer);
+    return pushed;
   }
 
   // The host holds more of this node's own streams than its log does: the
@@ -1484,6 +1499,8 @@ class SyncManager extends Emitter {
   #fallBehind(peer, error) {
     if (peer.closed) return;
     peer.behind = true;
+    // A link that pushes alone has no feed to hear it by: its hello catches the host up.
+    if (directionOf(peer.node) === 'push' && this.#isForgotten(peer, error)) return;
     // Jittered (±25 %): peers that failed together recover apart. A stamp, never a timer.
     peer.recoverAfter = Date.now() + peer.backoff * (0.75 + Math.random() / 2);
     peer.backoff = peer.backoff === 0 ? RECOVER_BACKOFF : Math.min(peer.backoff * 2, MAX_RECOVER_BACKOFF);
@@ -1659,6 +1676,8 @@ class SyncManager extends Emitter {
       if (hasTaken) sent += await this.#pushFromLog(peer, 'recover');
     }
     peer.backoff = 0;
+    // A push taken is what ends a run of 428s where no feed's page does.
+    if (sent > 0 && directionOf(peer.node) === 'push') peer.rehellos = 0;
     if (sent > 0 && !peer.closed) {
       peer.node.lastSync = Date.now();
       await this.#saveNode(peer.node);
@@ -1739,9 +1758,22 @@ class SyncManager extends Emitter {
     }
   }
 
-  // A fresh handshake for a feed the host forgot (428), the feed subscribed again after it.
+  // A fresh handshake, the feed subscribed again after it.
   #rehello(peer) {
     this.#handshake(peer, { resubscribe: true }).catch((error) => this.#fail(peer, error));
+  }
+
+  // 428 "say hello first": the host forgot this node on a connection that stands — its process kept the socket, not
+  // the session; the identity the hello was given to is over, and the link has another. Greeted again, MAX_REHELLOS
+  // times in a row at most. False for any other refusal.
+  #isForgotten(peer, error) {
+    if (error?.code !== 428 || !peer.connected) return false;
+    if (++peer.rehellos > MAX_REHELLOS) {
+      const message = `The host answered 428 to ${MAX_REHELLOS} fresh hellos in a row; not greeting again`;
+      this.#fail(peer, new SyncomError(message, { code: 'ALX_ERR_HANDSHAKE_LOOP', cause: error }));
+      this.#terminal(peer);
+    } else this.#rehello(peer);
+    return true;
   }
 
   // What this node was granted is another thing now: the feed of the older grant let go of, and a hello said behind the
@@ -1780,17 +1812,7 @@ class SyncManager extends Emitter {
         onError: (error) => {
           ended();
           if (peer.closed) return;
-          // 428 "say hello first": the host forgot us on a connection that
-          // stands (its process kept the socket, not the session). Greet
-          // again, then subscribe.
-          if (error?.code === 428 && peer.connected) {
-            if (++peer.rehellos > MAX_REHELLOS) {
-              const message = `The host answered 428 to ${MAX_REHELLOS} fresh hellos in a row; not greeting again`;
-              this.#fail(peer, new SyncomError(message, { code: 'ALX_ERR_HANDSHAKE_LOOP', cause: error }));
-              return void this.#terminal(peer);
-            }
-            return void this.#rehello(peer);
-          }
+          if (this.#isForgotten(peer, error)) return;
           this.#fail(peer, error);
           // A refusal by code (NOT_SERVED, ALX_ERR_UNPROVEN, SCOPES): the feed is not opened again until the next
           // hello.

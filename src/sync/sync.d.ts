@@ -367,7 +367,6 @@ export interface SyncEvents {
 
 export interface NodeData {
   url: string;
-  token?: string;
   scopes?: string[];
   /**
    * What the link carries. `'both'` (the default) pushes and subscribes; `'pull'` only subscribes — nothing of this

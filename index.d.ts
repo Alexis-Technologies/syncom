@@ -2661,7 +2661,6 @@ export interface StorageEntry {
 
 export interface Node {
   url: string;
-  token?: string;
   /** What it asks the host for. */
   scopes: string[];
   /** What the last hello granted of it, where that is less: what this node has of the host until the next one. */

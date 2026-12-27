@@ -42,10 +42,9 @@ or `sync.stop()`), the client is closed with it.
 
 ## Let wrpc reconnect and resume
 
-Reconnecting is the client's job, not syncom's. When the connection drops, the wrpc client retries with
-backoff and, once it is back, reopens the feed's subscription from the last position it delivered. syncom
-adds only what a transport cannot know: it says hello again and pushes what the node wrote meanwhile.
-Here the server restarts for a deploy while the laptop keeps writing:
+Reconnecting is the client's job, not syncom's. When the connection drops, the wrpc client dials again with
+backoff. Once it is back, syncom does what a transport cannot know: it says hello again, pushes what the node
+wrote meanwhile, and opens the feed from the position it saved. Here the server restarts for a deploy while the laptop keeps writing:
 
 <<< @/examples/replication-websocket.mjs#restart
 
@@ -54,6 +53,29 @@ snapshot. Keep wrpc's `reconnect` and `heartbeat` on (they are by default) for e
 syncom; tune `reconnect: { minDelay, maxDelay }` for how fast clients come back, and `callTimeout` for how
 long one call may take. An attachment's upload is the exception: its call lasts as long as its bytes move, however
 long that is, and wrpc's `streamIdleTimeout` ends a stream that stands still.
+
+## Go on after a server that refuses for a while
+
+A connection that drops is one kind of outage. The other is a server that stands and answers `503`: its session
+store is down for a minute, or it cannot tell what your user may sync. wrpc asks such a call again only if you
+tell it to, so give every client you hand to syncom `retry: { attempts: Infinity }`, as the example above does. The
+hello, the feed and the snapshot are then asked again with a growing pause until the server answers.
+
+Without `retry` the first `503` ends the feed. The `error` event tells you, `sync.peers()` shows the peer with
+`subscribed: false`, and nothing opens the feed again until the next reconnect. Open it yourself with
+`sync.sync(url)`: it says hello, pushes, and subscribes from the saved position.
+
+You need no care for the calls syncom repeats on its own. A push goes out again from the log, and an attachment's
+bytes from their queue, so `createWrpcLink()` keeps both out of the client's `retry`. A server that takes no push
+is reported at once, not asked for ever.
+
+## Sign in again
+
+A credential belongs to the client: `headers` or `bearerAuth` of wrpc, never `addNode()`. When the server ends the
+user's session, wrpc renews the credential if it can, and syncom greets the server again as the same user. If it
+cannot, the `401` reaches the `error` event, the peer is `terminal` in `sync.peers()`, and `awaitInSync()` stops
+waiting for it. Your node keeps working and keeps its writes. Once the user has signed in on the client again, call
+`sync.sync(url)` to go on where it stopped.
 
 ## Fall back to Server-Sent Events
 

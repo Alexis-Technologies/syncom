@@ -272,4 +272,55 @@ describe('A peer and its presence', () => {
     await assert.rejects(() => ada.link.call('syncom/push', { ops: packOps([op]) }), refusalOf(428, 'HELLO_FIRST'));
     assert.strictEqual(await host.get('x'), null);
   });
+
+  // A node that dials the host over `link`, as whoever the link says.
+  const dialing = async (t, link, data = {}) => {
+    const db = await open(t, { path: 'node', sync: { autoStart: false, connect: async () => link } });
+    const errors = [];
+    db.sync.on('error', (error) => errors.push(error));
+    await db.sync.addNode({ url: 'mem://host', scopes: ['design'], ...data });
+    await db.sync.start();
+    return { db, errors, peer: () => db.sync.peers()[0] };
+  };
+
+  it('should greet again where the link only pushes and the hello it said is over: no feed hears of it', async (t) => {
+    const { host, dial } = await hosting(t);
+    const link = dial({ id: 'ann' });
+    const { db, errors, peer } = await dialing(t, link, { direction: 'push' });
+    await db.sync.awaitInSync();
+    // A token run out and renewed on the connection: the same user, the hello before it over.
+    link.identify(null, { reason: 'expired' });
+    link.identify({ id: 'ann' });
+    assert.deepStrictEqual(host.sync.sessions(), []);
+    const id = await db.insert({ team: 'design', after: true });
+    await waitUntil(() => host.hasRecord(id));
+    await waitUntil(() => !peer().behind);
+    assert.deepStrictEqual(errors, []);
+    assert.strictEqual(host.sync.sessions().length, 1);
+  });
+
+  it('should wait no more for a host it is nobody to, and go on at sync() once its user signed in again', async (t) => {
+    const { host, dial } = await hosting(t);
+    const link = dial({ id: 'ann' });
+    // What wrpc answers a call of nobody's, where the unit asks for a session: before the unit hears of it.
+    let isOut = false;
+    const out = () => Object.assign(new Error('Unauthorized'), { code: 401, details: { reason: 'expired' } });
+    const { call } = link;
+    link.call = (...args) => (isOut ? Promise.reject(out()) : call.apply(link, args));
+    const { db, errors, peer } = await dialing(t, link);
+    await db.sync.awaitInSync();
+    isOut = true;
+    link.identify(null, { reason: 'expired' });
+    await waitUntil(() => peer().terminal);
+    assert.strictEqual(errors.at(-1).code, 401);
+    assert.strictEqual(peer().subscribed, false);
+    await assert.rejects(() => db.sync.sync('mem://host'), { code: 401 });
+    const missed = await host.insert({ team: 'design', n: 1 });
+    isOut = false;
+    link.identify({ id: 'ann' });
+    await db.sync.sync('mem://host');
+    assert.deepStrictEqual([peer().terminal, peer().subscribed], [false, true]);
+    await waitUntil(() => db.hasRecord(missed));
+    await db.sync.awaitInSync();
+  });
 });

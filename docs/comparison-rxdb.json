@@ -2851,9 +2851,9 @@
         },
         "authn": {
           "mark": "✅",
-          "text": "wrpc's `auth` knows the caller at every call, `unit({ scopes })` says what they may have; `access: 'session'` refuses everyone by default",
-          "note": "`hello` does not prove the peer holds its key, and the dialer's `token` sits in plain text in `<path>/remote/`.",
-          "source": "src/sync/hosting.js; src/sync/manager.js; docs/guide/replication-websocket.md"
+          "text": "wrpc's `auth` knows the caller at every call, `unit({ scopes })` says what they may have, a node is its first user's (`unit({ nodes })`); `access: 'session'` refuses everyone by default",
+          "note": "`hello` alone does not prove the peer holds its key: that is `unit({ prove })`. The credential is the transport's; syncom neither sends nor stores one.",
+          "source": "src/sync/rights.js; src/sync/nodes.js; docs/guide/replication-websocket.md"
         },
         "peerValidation": {
           "mark": "✅",

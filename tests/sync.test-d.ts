@@ -34,10 +34,12 @@ expectError((await createDatabase()).sync);
 // sync
 const sync = storage.sync;
 expectType<Node[]>(sync.listNodes());
-expectType<Promise<void>>(sync.addNode({ url: 'ws://a', token: 't', scopes: ['*'] }));
+expectType<Promise<void>>(sync.addNode({ url: 'ws://a', scopes: ['*'] }));
 expectType<Promise<void>>(sync.addNode({ url: 'ws://a' }));
 expectError(sync.addNode({ url: 'ws://a', type: 'uplink' }));
-expectError(sync.addNode({ token: 't' }));
+expectError(sync.addNode({ scopes: ['*'] }));
+// Who is behind a node is the transport's to say: no credential goes through syncom.
+expectError(sync.addNode({ url: 'ws://a', token: 't' }));
 expectType<Promise<void>>(sync.start());
 expectType<Promise<void>>(sync.stop());
 expectType<Promise<void>>(sync.close());

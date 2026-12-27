@@ -9,7 +9,7 @@ import { memoryEngine } from '@alexify/syncom/memory';
 import { attachments } from '@alexify/syncom/attachments';
 
 const schema = { entities: { Task: { index: ['done'] } } };
-const connect = async (node) => createWrpcLink(await WrpcClient.connect(node.url));
+const connect = async (node) => createWrpcLink(await WrpcClient.connect(node.url, { retry: { attempts: Infinity } }));
 const wait = async (check) => {
   for (let i = 0; i < 250 && !(await check()); i++) await new Promise((resolve) => setTimeout(resolve, 20));
   assert.ok(await check());
@@ -62,7 +62,9 @@ const client = await createDatabase({
   path: 'client',
   schema,
   logger: false,
-  sync: { connect: async () => createWrpcLink(await WrpcClient.connect(behindBalancer)) },
+  sync: {
+    connect: async () => createWrpcLink(await WrpcClient.connect(behindBalancer, { retry: { attempts: Infinity } })),
+  },
 });
 await client.sync.addNode({ url: 'wss://hubs.example.com/api' });
 await client.sync.awaitInSync();
@@ -114,7 +116,9 @@ const tablet = await createDatabase({
   schema,
   plugins,
   logger: false,
-  sync: { connect: async () => createWrpcLink(await WrpcClient.connect(tabletTarget)) },
+  sync: {
+    connect: async () => createWrpcLink(await WrpcClient.connect(tabletTarget, { retry: { attempts: Infinity } })),
+  },
 });
 await tablet.sync.addNode({ url: 'wss://hubs.example.com/api' });
 await tablet.sync.awaitInSync();

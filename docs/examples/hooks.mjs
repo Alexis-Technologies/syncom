@@ -127,7 +127,7 @@ const laptop = await createDatabase({
   path: 'laptop',
   schema,
   sync: {
-    connect: async (node) => createWrpcLink(await WrpcClient.connect(node.url)),
+    connect: async (node) => createWrpcLink(await WrpcClient.connect(node.url, { retry: { attempts: Infinity } })),
     hooks: {
       // Dial only over TLS, except to this machine.
       beforeConnect: (node) => node.url.startsWith('wss://') || node.url.startsWith('ws://127.0.0.1'),

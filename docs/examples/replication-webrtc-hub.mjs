@@ -38,7 +38,10 @@ import { settle } from '@alexify/syncom/testing';
 const laptop = await createDatabase({
   path: 'laptop',
   schema,
-  sync: { scope, connect: async (node) => createWrpcLink(await WrpcClient.connect(node.url)) },
+  sync: {
+    scope,
+    connect: async (node) => createWrpcLink(await WrpcClient.connect(node.url, { retry: { attempts: Infinity } })),
+  },
 });
 await laptop.sync.addNode({ url: 'ws://127.0.0.1:8204/api' });
 const task = await laptop.Task.insert({ title: 'Through the hub', board: 'design' });

@@ -574,7 +574,7 @@ sequenceDiagram
   autonumber
   participant D as dialer
   participant H as host
-  D->>H: hello { node, version, vector, scopes, token, schema, kinds }
+  D->>H: hello { node, version, vector, scopes, scoped, direction, schema, kinds }
   H-->>D: { node, vector, epoch, version, schema, kinds, proof?, challenge?, revoked? }
   D->>H: prove { sig } (only when the answer carried a challenge)
   D->>H: push { ops the host lacks }
@@ -589,7 +589,7 @@ sequenceDiagram
 ### `hello`
 
 ```
-→ { node, version: 1, vector, scopes, scoped, direction, token?, schema, kinds }
+→ { node, version: 1, vector, scopes, scoped, direction, schema, kinds }
 ← { node, vector, epoch, version: 1, schema, kinds, duplicate?, proof?, challenge?, granted?, relays?, revoked? }
 ```
 
@@ -662,9 +662,10 @@ op of it names as `prev`. The answer, from the run above:
 
 A refused hello reaches the dialer's `error` event with the code and is kept
 as `peers()[i].lastError`; the host is greeted again when the link
-reconnects, or after `enableNode(url, false)` and `true`. A 400 is what the same
-hello gets every time: the peer is `terminal`, and nobody waits for it, until
-one succeeds. An answer without
+reconnects, at `sync(url)`, or after `enableNode(url, false)` and `true`. A 400
+is what the same hello gets every time, and a 401 — nobody signed in on the
+link, which renewed nothing — what every call does: the peer is `terminal`, and
+nobody waits for it, until one succeeds. An answer without
 a node id is the dialer's `ALX_ERR_BAD_HELLO`. `schema` both ways is `{ version, hash }`
 — the node's schema version and the hash of its snapshot (a hash past 128 characters is none) — or `null`; `kinds`
 is read as at most 64 names of 128 characters; the
@@ -1273,17 +1274,20 @@ reopened from the last cursor saved, and the page comes again (`error` with
 leaves the peer **stuck** (`ALX_ERR_STUCK`, `peers()[i].stuck`): nothing past that
 page is taken until `enableNode(url, false)` then `true`. The cursor never
 moves past a page that did not land. A peer the host refused for good — a
-403 on the feed or the bootstrap, a handshake loop, a stuck feed, a kinds
+403 on the feed or the bootstrap, a 401 on any call, a handshake loop, a stuck feed, a kinds
 mismatch — is `terminal`: the awaits (`awaitInSync()` and the others) do
-not wait for it until a hello succeeds again. A hello that answers another
+not wait for it until a hello succeeds again, which `sync(url)` says at once —
+to any peer on a link that stands whose feed is closed. A hello that answers another
 epoch than the one saved (a host reinstalled) voids the cursor, and the feed
 answers `bootstrap`.
 
 **Reconnects** are the link's: reconnecting and backing off, as a wrpc client
 does. The manager lets go of its feed as the connection closes, and after a
 reconnect says `hello`, pushes and subscribes from the cursor it saved, so a
-host serves a dialer one feed; a 428 on a feed (the host forgot the node)
-triggers a fresh hello, at most five in a row (`ALX_ERR_HANDSHAKE_LOOP`). Timeouts on a call are
+host serves a dialer one feed; a 428 on a feed (the host forgot the node), or
+on a push where the link only pushes, triggers a fresh hello, at most five in a
+row (`ALX_ERR_HANDSHAKE_LOOP`). A 503 is the link's to ask again (wrpc's
+`retry`), but for a push and a blob's bytes, which the manager sends again. Timeouts on a call are
 the link's: give `connect(node)` a wrpc client with a `timeout`.
 `await db.close()` stops sync and seals the log; a write that arrives once
 `close()` was called is refused at once.

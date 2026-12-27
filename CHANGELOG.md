@@ -57,6 +57,10 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed (breaking)
 
+- **No credential goes through syncom: `token` is gone from `addNode()`, from `hello` and from the registry on disk.** It
+  was sent for `authorize()` to read and lay in `remote/<url>.json` as plain text. Who calls is the transport's to know:
+  give wrpc's client `headers` or `bearerAuth` (`@alexify/wrpc/auth`) in `sync.connect`.
+
 - **On a host that knows its users a node is somebody's, and so is an op.** A node id was whatever its caller said,
   and `op.actor` whatever the writer wrote: a signed-in user could greet as another's phone, push ops in its name and
   sign an edit with a colleague's. The first user a node greets as has it now (`unit({ nodes: 'bind' })`, the default;
@@ -2821,6 +2825,16 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   `examples/` covers the same ground.
 
 ### Fixed
+
+- **A host that refuses for a while, and a client that retries.** wrpc's `retry` asks a feed again since 4.2, and
+  syncom's calls went through it as they were. A push refused with 503 for good was asked for ever and nobody told; a
+  write a tab forwarded to its leader went to the next one word for word, and an `inc` counted twice. `push`, `blob`,
+  `blobPut` and the calls of `createSharedChannel()` are left out of the client's `retry` now: syncom asks them again
+  itself. The hello, the feed and the snapshot are the client's, and every recipe sets `retry: { attempts: Infinity
+  }`. Without it a feed refused once stayed closed until a reconnect: `sync.sync(url)` greets the host and opens it. A
+  401 the client could not renew leaves the peer `terminal` instead of a line in the log, and a node that only pushes
+  greets again once its hello is over (428), where every later push failed. SYNC-46, SYNC-47. Budgets raised by
+  measure: `/all` 268 (267.992 KB, 112 B of it), `/sync` 59.25 (59.248 KB, 131 B).
 
 - **A peer leaves a scope's presence room with the scope, and with the user behind it.** `sync.revoke()` narrowed what
   a node may read and left its connection in the room `syncom:<scope>`: it went on hearing who was there, and the

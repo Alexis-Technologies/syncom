@@ -112,20 +112,18 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   tells `ALX_ERR_GAP` once a stream and a hello: the dialer of its feed, and of a push only for a stream this log
   cannot give the host the next op of (`#beyond`; the rest the next push by the vector carries). A hub tells its
   topic's (`ALX_ERR_SHARED_LOG_FAILED` `gap`), once a stream and a start.
-- **`via` is a descriptor, never the link.** `peer.ref` (`{ url, node }`,
-  `node` filled by hello) is what `change`, `apply` and the apply hooks get
-  on the dialing side; the host's is `state.ref` (`url` null). `#fanOut`
-  compares `peer.ref === via`. Never hand the peer object, the link or the
-  wrpc client out of `SyncManager`: they carry the token and the socket.
-- **A failed page is a break in the stream.** `#receive` runs pages one after
-  another per peer (`peer.inbound`), numbered by `peer.feed`; a rejection goes
-  to `#pageFailed`, which closes the feed (pages of the old feed are dropped),
-  reports `ALX_ERR_PAGE_FAILED` with the saved cursor, and resubscribes from it —
-  `ALX_ERR_STUCK` after `MAX_PAGE_RETRIES`. Never move `node.cursor` past a page that
-  did not land, and never catch inside `#receive` to "keep going". A peer the host refused for good — a 403 on the
-  feed or the bootstrap, a handshake loop, a stuck feed, a kinds mismatch — is `terminal` (`#terminal`): not waited
-  for by the awaits (`#peerOf` answers null, as for a failed dial, and `#settle()` runs so a waiter is told) until a
-  hello succeeds again; a dial that fails settles the waiters too.
+- **`via` is a descriptor, never the link.** `peer.ref` (`{ url, node }`, `node` filled by hello) is what `change`,
+  `apply` and the apply hooks get on the dialing side; the host's is `state.ref` (`url` null). `#fanOut` compares
+  `peer.ref === via`. Never hand the peer object, the link or the wrpc client out of `SyncManager`: they carry the
+  credential and the socket.
+- **A failed page is a break in the stream.** `#receive` runs pages one after another per peer (`peer.inbound`),
+  numbered by `peer.feed`; a rejection goes to `#pageFailed`, which closes the feed (pages of the old feed are
+  dropped), reports `ALX_ERR_PAGE_FAILED` with the saved cursor, and resubscribes from it — `ALX_ERR_STUCK` after
+  `MAX_PAGE_RETRIES`. Never move `node.cursor` past a page that did not land, and never catch inside `#receive` to
+  "keep going". A peer the host refused for good — a 403 on the feed or the bootstrap, a handshake loop, a stuck feed,
+  a kinds mismatch — is `terminal` (`#terminal`): not waited for by the awaits (`#peerOf` answers null, as for a
+  failed dial, and `#settle()` runs so a waiter is told) until a hello succeeds again; a dial that fails settles the
+  waiters too.
 - **A hosted feed's cursor moves to a real entry, never to `lastEventId`.**
   `changes` in `src/sync/hosting.js` reads through `OpLog.read`, whose `last` is
   the seq of the last entry examined (in scope or not); when a wake brings
@@ -282,16 +280,16 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   [src/sync/blobs/CLAUDE.md](./blobs/CLAUDE.md) — never repeated here. What the manager keeps is the peer
   (`peer.sending`, `peer.uploading`, `peer.uploads`, `peer.deferred`, `peer.direct`), the three public doors as
   delegates (`fetchBlob`, `fetchBytes`, `blobLink`) and `adoptBlob`.
-- **Reconnect and backoff belong to the link, the feed over a new connection to the manager.** `close`
-  UNSUBSCRIBES (`peer.subscription`), never only forgets: a link restores what it holds as the connection comes back,
-  and a client with `retry` asks a refused one again, so the host served the old feed beside the one the manager opens
-  behind the hello — one more at every reconnect, each op sent once a feed. `reconnect` runs `hello` + `push` and
-  subscribes from the saved cursor. A 428 ("say hello first": a host that forgot this node on a connection that stands)
-  triggers a fresh handshake, at most `MAX_REHELLOS` in a row. Do not add a reconnect
-  loop or a timer to syncom: a failed push marks the peer `behind` and
-  `#recover` pushes from the vector at the next sign of life on the link (a
-  page in `#receive`, an op in `#fanOut`) or on `sync()`, backed off by a
-  timestamp. Every push goes through `#serializePush` — never call
+- **Reconnect and backoff belong to the link, the feed over a new connection to the manager.** `close` UNSUBSCRIBES
+  (`peer.subscription`), never only forgets: a link restores what it holds as the connection comes back, and a client
+  with `retry` asks a refused one again, so the host served the old feed beside the one the manager opens behind the
+  hello — one more at every reconnect, each op sent once a feed. `reconnect` runs `hello` + `push` and subscribes from
+  the saved cursor. A 428 ("say hello first": a host that forgot this node on a connection that stands) triggers a
+  fresh handshake, at most `MAX_REHELLOS` in a row — heard by the feed, or by a push where the link only pushes
+  (`#isForgotten`). A 401 is `terminal` whichever call heard it. A feed closed by a refusal is opened by `sync(url)`
+  alone (`#isUnheard`), an explicit call. Do not add a reconnect loop or a timer to syncom: a failed push marks the
+  peer `behind` and `#recover` pushes from the vector at the next sign of life on the link (a page in `#receive`, an
+  op in `#fanOut`) or on `sync()`, backed off by a timestamp. Every push goes through `#serializePush` — never call
   `#sendPages` from a new place.
 - **The `error` event lays `url` on the error it hands on — the one field set after an error is made.** A refusal comes
   as the link delivered it, its numeric `code` the host's (docs/reference/events.md), so the manager cannot make it
