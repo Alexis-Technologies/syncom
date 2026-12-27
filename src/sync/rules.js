@@ -3,11 +3,12 @@
 // The host's rules, what the procedures of src/sync/hosting.js and src/sync/reads.js stand on: a refusal as it goes
 // on the wire (`coded`, `refuse`, `refuseCall`), the refusals told (`announceRefused`, `refuseOps`), the unit's options checked (`normalizeAllow`, `normalizeLimits`),
 // the push limits (`limit`), the scopes a read may cover (`grant`), what a peer's key is asked to sign
-// (`challengeOf`). What a host keeps for a greeted peer is src/sync/sessions.js. Requires hooks.js, scope.js,
+// (`challengeOf`). What a host keeps for a greeted peer is src/sync/sessions.js. Requires hooks.js, scope.js, grants.js,
 // response.js and argument-errors.js only.
 
 const { notify } = require('../hooks.js');
-const { GLOBAL_SCOPE } = require('../scope.js');
+const { GLOBAL_SCOPE, isInScope } = require('../scope.js');
+const { isEverything, isException } = require('../grants.js');
 const { WEEK, isSeconds } = require('../blobs/response.js');
 const { ArgumentError } = require('../argument-errors.js');
 
@@ -141,27 +142,25 @@ const unitDirect = (direct) => {
 // list asks for no scope, whatever the grant — the global records alone,
 // what a peer whose last scope was revoked still reads (its list is empty,
 // never a reason to refuse it). A peer granted `'*'` reads what it names;
-// one granted a list reads the intersection — naming `'*'` is naming its
-// list, naming only scopes none of which is granted is 403.
+// one granted a list, or everything but some, reads the intersection —
+// naming `'*'` is naming its grant, naming only scopes none of which is
+// granted is 403. What a peer leaves out of what it asks for is not asked.
 const grant = (asked, granted) => {
-  const hasEverything = granted.includes(GLOBAL_SCOPE);
-  const held = hasEverything ? null : new Set(granted);
+  const isWhole = isEverything(granted);
   const scopes = [];
   let named = 0;
   const count = Array.isArray(asked) ? asked.length : 0;
   for (let i = 0; i < count; i++) {
     const scope = asked[i];
-    if (typeof scope !== 'string') continue;
+    if (typeof scope !== 'string' || isException(scope)) continue;
     named++;
-    if (held === null) scopes.push(scope);
-    else if (scope === GLOBAL_SCOPE) return granted;
-    else if (held.has(scope)) scopes.push(scope);
+    if (scope === GLOBAL_SCOPE && !isWhole) return granted;
+    if (isInScope(scope, granted)) scopes.push(scope);
   }
   if (named === 0) {
     if (Array.isArray(asked)) return [];
-    return hasEverything ? null : granted;
+    return isWhole ? null : granted;
   }
-  if (held === null) return scopes;
   if (scopes.length === 0) throw coded('Scopes not granted', 403, 'SCOPES');
   return scopes;
 };

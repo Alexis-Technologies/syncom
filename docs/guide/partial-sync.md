@@ -163,10 +163,14 @@ boards and the phone must lose them, whoever holds it. Take the scopes back from
 
 <<< @/examples/partial-sync.mjs#last
 
-`revoke()` is for good. The server saves it, so the phone's next hello, even after a restart, is granted no board
-again, and over a [shared log](./replication-nats) every hub takes it back. The phone forgets the tasks and its
+`revoke()` is for good. The phone's access ends at the call, and the promise resolves once the server has saved it, so
+the phone's next hello, even after a restart, is granted no board again, and over a [shared log](./replication-nats) every hub takes it back. The phone forgets the tasks and its
 registry entry is left empty. It stays connected, and its feed carries the global records alone; end the user's
 session as well, with wrpc's `revoke({ subject })`, if the phone should receive nothing at all.
+
+A node that was granted everything keeps the rest: after `revoke(node, ['mobile'])` it has every board but that one,
+and `sync.peers()` on it shows the grant as `['*', '@mobile']`. If the promise rejects (`ALX_ERR_UNPERSISTED`), the
+server could not write it down: the access is gone until the server restarts, so call `revoke()` again.
 
 ## Trade-offs
 

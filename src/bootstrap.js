@@ -28,6 +28,7 @@ const { fingerprintOf } = require('./header.js');
 const { link } = require('./commit.js');
 const { traced, now } = require('./telemetry/writer.js');
 const { GLOBAL_SCOPE, isInScope } = require('./scope.js');
+const { isEverything } = require('./grants.js');
 const { isPlainObject, asJson, isRecordSid, isStreamName, nestsWithin, MAX_WIRE_DEPTH } = require('./shape.js');
 const { isUnder } = require('./paths.js');
 const { isNewer, heldOver } = require('./hold.js');
@@ -54,7 +55,7 @@ const upperBound = (sorted, value) => {
 const isOnPage = (core, sid, entry, scopes) => {
   if (scopes === null) return true;
   if (core.scoped && !isAlive(entry)) {
-    return entry.scope === undefined ? scopes.includes(GLOBAL_SCOPE) : isInScope(entry.scope, scopes);
+    return entry.scope === undefined ? isEverything(scopes) : isInScope(entry.scope, scopes);
   }
   try {
     return isInScope(core.scopeOf(sid, entry.data), scopes);

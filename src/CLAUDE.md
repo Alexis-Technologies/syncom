@@ -49,12 +49,12 @@ src/crypto/sha256.js      sha256Now — SHA-256 in JavaScript, at once: the brow
 src/crypto/hasher.js      createHasher — SHA-256 of bytes that come in pieces, as hex: a blob named as its stream goes by; node:crypto here, src/crypto/hasher.browser.js
                           (JavaScript, rounds of its own — sha256.js is the op path's — the event loop let run every 8 ms, by `scheduler.yield()` or a message and never a timer: `update` awaited in shared code) in the browser
 src/crypto/keys.js        loadKeyPair — the on-disk key pairs (RSA for sealing, Ed25519 for signing), generator injected by each crypto half; the signing and encryption subpaths share it; KEY_FILE_MODE — requires errors.js only
-src/crypto/pem.js         base64/PEM helpers over btoa/atob (Buffer where there is one) for the browser crypto halves of signing and encryption, and
-                          the one base64 of a blob's bytes (the files engine, the at-rest wrapper, the host's `blob` answer) — no requires
+src/crypto/pem.js         base64/PEM helpers over btoa/atob (Buffer where there is one) for the browser crypto halves of signing and encryption, and the one base64 of a blob's bytes (the files engine, the at-rest wrapper, the host's `blob` answer) — no requires
 src/sid.js                isRecordSid, leastOf — a record sid's class, the one expression of it (a slot's, a lock's, an instance's name too), and the least of some sids — no requires
 src/many-writers.js       manyWritersSaying, manyWriters — the one ALX_ERR_MANY_WRITERS, made by every module that refuses one — requires argument-errors.js only
 src/sleep.js              sleep, idle, MAX_TIMER, isPeriod — a pause a signal cuts short (`idle`: it keeps no process alive) and the period a timer takes, one rule — no requires
-src/scope.js              GLOBAL_SCOPE, isInScope, isOpInScope — the one definition of "in scope" — no requires
+src/scope.js              GLOBAL_SCOPE, isInScope, isOpInScope — the one definition of "in scope", `['*', '@a']` (everything but `a`) among it — no requires
+src/grants.js             isEverything, isException, exceptionsOf, lessOf — a list of scopes as a grant, taken apart — requires scope.js only
 src/runtime.js            processInfo — the host, the process's start, the thread and the pid space (`spaceFrom`: Linux's boot and pid namespace) a lock key names; taskScope — a task's async
                           context (`holds(tag)`: one scope for many names); src/runtime.browser.js answers nulls and none (a tab locks through Web Locks) — requires
                           node:fs, node:os, node:worker_threads and node:async_hooks only

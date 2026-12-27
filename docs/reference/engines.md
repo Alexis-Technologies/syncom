@@ -119,7 +119,7 @@ sweeps):
 
 | Namespace | Keys |
 | --- | --- |
-| `''` | `node.json`, `name.json`, `writers.json`, `slot.<name>.json`, `schema.json`, `tags.json` (and `tags.corrupt.json`), `branch.json`, `lock.json` (and its holder's `lock.<id>.beat`), `revoked.json`, `moved.json`, `copy.json` |
+| `''` | `node.json`, `name.json`, `writers.json`, `slot.<name>.json`, `schema.json`, `tags.json` (and `tags.corrupt.json`), `branch.json`, `lock.json` (and its holder's `lock.<id>.beat`), `moved.json`, `copy.json` |
 | `keys` | `public.pem`, `private.pem` (RSA, the encryption plugin), `sign-public.pem`, `sign-private.pem` (Ed25519, the signing plugin) |
 | `blockchain` | `<hash>.json` per block, `.blockchain.json` the tail |
 | `index` | `catalog.json` |
@@ -133,6 +133,7 @@ sweeps):
 | `locks` | the [named locks](#named-locks) held here, a lock its holder's and never copied: `<name>` the lock, `<name>~takeover~<id>` the claim on one incarnation of it while one opener takes it over, `<name>~<id>~beat` its holder's beat, `<name>~gen` the count of its grants |
 | `waits` | the tickets of those who wait for a [named lock](#named-locks), a ticket its waiter's and never copied: `<name>~<when, base 36>~<id>`, a body as a lock's, written again every third of the waiter's lease and taken out when it leaves the line |
 | `nodes` | `<hash>` per node a host bound to a user (`unit({ nodes: 'bind' })`): `{ v: 1, node, principal, at, released }` (`principal` null for one released, `released` the binding it ended), under the SHA-256 of the node's id as base64url; the database's, one for every instance |
+| `revoked` | `<hash>` per node a host took scopes back from (`sync.revoke`): `{ v: 1, node, scopes }`, under the same hash; the database's, one for every instance |
 | `uploads` | `<digest>.<node>` per attachment a dialed node still waits for the bytes of: `{ v: 1, url, sid, name, at }` — `<node>` 20 characters of the SHA-256 of the node's url, `at` its place in the order noted; written once, removed once the bytes went up (see [`blobPut`](./wire#blobput)) |
 | `tags/<tag>/index` | `catalog.json`, a tag's catalog |
 
@@ -148,7 +149,6 @@ What the root namespace's keys hold:
 | `slot.<name>.json` | `{ origin }`: the node of slot `<name>` of a database several instances write, written by the slot's holder once its identity is read. Every instance reads them: an op naming a sibling slot's origin is the database's own, whatever peer brought it |
 | `writers.json` | `{ mode: 'many' }`: the database is several instances' (`writers: 'many'`), written before its first slot is taken and kept. An open without `writers: 'many'` is refused while it is there (`ALX_ERR_MANY_WRITERS`); `writers: 'one'` given by name takes it off once no slot is held |
 | `lock.json` | `{ id, pid, threadId, host, started, space, since, ttl }` while an instance holds the database through the lock key outside a browser, never written again; its holder beats under `lock.<id>.beat` (`{ at }`) (see [One instance per database](#one-instance-per-database)) |
-| `revoked.json` | `{ v: 1, nodes: { [node]: scopes } }`: the scopes a host took back, per peer |
 | `moved.json` | `{ to: { path, engine }, at }`: where `rotateAtRest()` copied the database; the directory opens nowhere until `dropDatabase()` (`ALX_ERR_MOVED`) |
 | `copy.json` | `{ from, started }` while `copyEngine()` writes a target; a target that holds it without an identity is a copy cut short |
 

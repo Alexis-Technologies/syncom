@@ -8,39 +8,36 @@ The dialing side and the host: scopes, the feed's cursor, failed pages, reconnec
 src/sync/sync.js          @alexify/syncom/sync — the sync plugin: `open(ctx)` after the replay hands the core its SyncManager
 src/sync/manager.js       SyncManager — the dialing side; `unit()` delegates to hosting.js, a blob's bytes to blobs/transfers.js
 src/sync/registry.js      NodeRegistry — the dialed nodes on disk (remote/<url>.json), saves coalesced per node — no requires
-src/sync/hosting.js       createUnit — the hosting side: hello/greet, push, snapshot, the two feeds (changes, sharedChanges), the
-                          presence event and the unit itself; the rules and the reads below, `blob` and `blobPut` in blobs/host.js
+src/sync/hosting.js       createUnit — the hosting side: hello/greet, push, snapshot, the two feeds (changes, sharedChanges), the presence event and the unit itself; the rules and the reads below,
+                          `blob` and `blobPut` in blobs/host.js
 src/sync/rules.js         what the procedures stand on: a refusal on the wire (coded, refuse, refuseCall), the refusals told (announceRefused, refuseOps), the unit's options (normalizeAllow,
-                          normalizeLimits, unitDirect), the push limits (limit), the scopes a read covers (grant), what a peer's key is to
-                          sign (challengeOf) — requires hooks.js, scope.js, blobs/response.js and argument-errors.js only
-src/sync/rights.js        what a user may have here, `unit({ scopes })` asked at hello and again: allowedTo (the function's answer as a list,
-                          403, or 503 UNDECIDED), grantedOf (of what the node asked), isDue/renew/touch, settleRights (what a feed does
-                          before a page goes) — requires rules.js, scope.js, shape.js and sleep.js only
-src/sync/sessions.js      what a host keeps for a greeted peer and for how long: stateOf (what a hello leaves), Session (revoke, replace, end, close), enter (a hello taken:
-                          the watch of who said it, the rooms), peerOf (the peer of a call: greeted by whoever calls, its rights due asked again, proven
-                          under `prove`: checkProven), claimNode, endOf, prove, handPresence — requires rules.js, rights.js, protocol.js, symbols.js and argument-errors.js only
-src/sync/nodes.js         NodeBindings — whose a node is (`nodes/<hash>` of the kv): ownerOf, claim, release, adopt (another hub's row,
-                          merged) — requires engine.js, shape.js, symbols.js and crypto/digest.js only
-src/sync/reads.js         the thin client's reads: query/count (normalizeQuery, the $regex gate regexRefusal, cursorOf, the scoped walk
-                          walkScoped, greeted for a hello carried by the call) — requires rules.js, sessions.js, safe-regex.js, scope.js,
-                          shape.js, symbols.js and argument-errors.js only
-src/sync/chunks.js        bytes over a link's stream — a snapshot page's, a blob's: streams (a host's client that carries binary
-                          streams); pump (a read written a chunk at a time, each when the transport took the one before; pumpLater,
-                          a tick on) and drain (a stream handed on as it comes) for a blob neither end holds; sendAll and collect
-                          for bytes held whole — no requires
+                          normalizeLimits, unitDirect), the push limits (limit), the scopes a read covers (grant), what a peer's key is to sign (challengeOf) — requires hooks.js, scope.js, grants.js,
+                          blobs/response.js and argument-errors.js only
+src/sync/rights.js        what a user may have here, `unit({ scopes })` asked at hello and again: allowedTo (the function's answer as a list, 403, or 503 UNDECIDED), grantedOf (of what the node
+                          asked), isDue/renew/touch, settleRights (what a feed does before a page goes) — requires rules.js, scope.js, grants.js, shape.js and sleep.js only
+src/sync/sessions.js      what a host keeps for a greeted peer and for how long: stateOf (what a hello leaves), Session (revoke, replace, end, close), enter (a hello taken: the watch of who said it,
+                          the rooms), peerOf (the peer of a call: greeted by whoever calls, its rights due asked again, proven under `prove`: checkProven), claimNode, endOf, prove, handPresence —
+                          requires rules.js, rights.js, protocol.js, grants.js, symbols.js and argument-errors.js only
+src/sync/nodes.js         NodeBindings — whose a node is (`nodes/<hash>`): ownerOf, claim, release, adopt (another hub's row, merged) — requires rows.js, shape.js only
+src/sync/revocations.js   Revocations — what was taken back from a node (`revoked/<hash>`): of, hold (at once, here), save — requires rows.js, shape.js only
+src/sync/rows.js          NodeRows — a row a node in a kv namespace, read from the medium, changed by one at a time — requires engine.js, symbols.js, crypto/digest.js only
+src/sync/reads.js         the thin client's reads: query/count (normalizeQuery, the $regex gate regexRefusal, cursorOf, the scoped walk walkScoped, greeted for a hello carried by the call) — requires
+                          rules.js, sessions.js, safe-regex.js, scope.js, shape.js, symbols.js and argument-errors.js only
+src/sync/chunks.js        bytes over a link's stream — a snapshot page's, a blob's: streams (a host's client that carries binary streams); pump (a read written a chunk at a time, each when the
+                          transport took the one before; pumpLater, a tick on) and drain (a stream handed on as it comes) for a blob neither end holds; sendAll and collect for bytes held whole — no
+                          requires
 src/sync/blobs/           a blob's bytes between two nodes — host.js, transfers.js, uploads.js, direct.js: a zone, its own CLAUDE.md
-src/sync/protocol.js      PROTOCOL, DEFAULT_PAGE_SIZE, schemaOf, kindsOf, proveMessage, untoldOf, refusedFor — what both halves of the sync protocol
-                          agree on — no requires
-src/sync/wire.js          packOps / unpackOps and the type codes — the ops as they cross between peers; the core's ops.js re-exports
-                          them — no requires
+src/sync/protocol.js      PROTOCOL, DEFAULT_PAGE_SIZE, scopedVector, schemaOf, kindsOf, proveMessage, untoldOf, refusedFor — what both halves of the sync protocol agree on — requires scope.js,
+                          grants.js, vector.js only
+src/sync/wire.js          packOps / unpackOps and the type codes — the ops as they cross between peers; the core's ops.js re-exports them — no requires
 src/sync/link.js          isSyncLink — the link contract check; the root barrel and the wrpc adapter take it from here — no requires
-src/sync/outbound.js      outbound(log, { exclude, vector, scopes, own }) — the ops a receiver lacks, the first retained seq per own
-                          stream; a push and a branch merge both pick with it — requires scope.js, vector.js only
+src/sync/outbound.js      outbound(log, { exclude, vector, scopes, own }) — the ops a receiver lacks, the first retained seq per own stream; a push and a branch merge both pick with it — requires
+                          scope.js, vector.js only
 src/sync/shared-log.js    isSharedLog — the shared-log contract (wrpc BrokerLog shape: append/read/parseId); the root barrel exports it — no requires
-src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`): the relay (what this hub accepts → the topic, a batch an
-                          entry), the consumer (the topic and the inbox → applyRemote; a read-only hub shadows the vector), the marker a
-                          snapshot is positioned at, a read-only hub's forwarded push, what its pages named (expect/expects) and the
-                          bytes a follower kept (landed → the inbox); normalizeShared, parseEntry — requires wire.js, protocol.js, shared-log.js, vector.js, shape.js, errors.js, hooks.js, random.js, symbols.js, sleep.js only
+src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`): the relay (what this hub accepts → the topic, a batch an entry), the consumer (the topic and the inbox → applyRemote; a
+                          read-only hub shadows the vector), the marker a snapshot is positioned at, a read-only hub's forwarded push, what its pages named (expect/expects) and the bytes a follower
+                          kept (landed → the inbox); normalizeShared, parseEntry — requires wire.js, protocol.js, shared-log.js, vector.js, shape.js, scope.js, errors.js, hooks.js, random.js,
+                          symbols.js, sleep.js only
 ```
 
 ## Rules
@@ -67,9 +64,9 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   record as it leaves it (`scopeData` in `src/commit.js`, re-read after validation), never of a `set`'s delta alone.
   `applyRemote`'s `scopes` option only gates `advance` adoption (the next rule).
 - **A peer is told of its own scopes alone.** The vector at `hello`, both ways, and beside a snapshot goes through
-  `scopedVector` (src/vector.js): the global streams, the scopes granted, and the caller's own streams of EVERY scope —
-  `#rewind` and `proofOf` stand on those. Whole, it named every tenant of a hub to a client of one, and was 646 KB at 4
-  000 scopes. Never answer `storage.vector` as it is.
+  `scopedVector` (src/sync/protocol.js): the global streams, the scopes granted, and the caller's own streams of EVERY
+  scope — `#rewind` and `proofOf` stand on those. Whole, it named every tenant of a hub to a client of one, and was 646
+  KB at 4 000 scopes. Never answer `storage.vector` as it is.
 - **What a node joined as state is numbered by source and scope, and its word for it is its own.** `opKey`
   (src/vector.js) gives a `merge` the stream `origin@~@from@scope`: a peer is never sent its own state back nor a scope
   it does not take, and in ONE stream for them all every such op was a hole — a client of one scope behind a hub that
@@ -213,19 +210,19 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   the presence handed at the proof, not at hello (`joinRooms`, `state.keep`), and an unproven presence update is
   `PRESENCE_UNPROVEN`.
 - **A revoke is the manager's, durable and shared.** `sync.revoke(node, scopes)` lives on the manager, never on the unit
-  (a function on the unit would be a procedure on the wire): the sessions a unit greeted are the manager's Map by node
-  (src/sync/sessions.js; a session goes with its client's `close` — wrpc hands a reconnect a new client, so one outlived
-  by its socket would stay for good — `sync.sessions()` lists them), a revoke narrows their grant, leaves the rooms,
-  counts their `standing` over (what every feed opened under the grant lasts by, its signal: the narrowed one's feeds
-  end and no other is woken; one opened after goes by the next) and tells the client through `server.sendTo`; hello
-  narrows what a revoked node asks for and answers `revoked`. The revocations are durable — `revoked.json` of the root
-  kv (`#loadRevoked`/`#saveRevoked`, coalesced; a read-only hub saves none) — and shared: a writer over a shared log
-  appends `{ v, node, revoke }` to the topic (`SharedHub.revoke`), every hub folds it (`manager.adoptRevocation`: never
-  appended again, `revoke` event `via: 'shared'`). The dialer narrows its registry entry, reports `ALX_ERR_REVOKED`,
-  runs `onRevoke` or forgets the records of those scopes (`storage.forget`: the file and the row gone, the deferred slot
-  settled with them — a flush after would lay the record back — and the log's entries scrubbed and flagged skipped in
-  the same turn of the queue; never an op, the host would refuse it) and subscribes again (a feed's end never takes a
-  newer handle off the peer: `#subscribe` compares).
+  (a function on the unit would be a procedure on the wire): the sessions a unit greeted are the manager's Map by node,
+  a session going with its client's `close` (`sync.sessions()` lists them); a revoke narrows their grant at the call,
+  leaves the rooms, ends the grant's `standing` and tells the client through `server.sendTo`. It resolves once the
+  node's row is on the medium (src/sync/revocations.js), read at every hello with what this process took back since
+  (`hold`: a hello that read the row before it was written; a write that failed). A row that does not read is 503, never
+  "nothing was taken", and never an empty grant: the dialer would forget its records for a bad sector of the host's. Of
+  a grant of everything the rest is left, `['*', '@a']` (src/grants.js, which takes such a list apart: `lessOf`,
+  `isException`): never ask a list for `includes('*')` where `isEverything` is meant. A writer over a shared log appends
+  `{ v, node, revoke }` to the topic, every hub folds it (`adoptRevocation`: never appended again, `via: 'shared'`). The
+  dialer narrows its registry entry — of `'*'` its `granted` — reports `ALX_ERR_REVOKED` of what it had, runs `onRevoke`
+  or forgets those records (`storage.forget`: the file, the row and the deferred slot gone — a flush after would lay the
+  record back — and the log's entries scrubbed and skipped in the same turn of the queue; never an op, the host would
+  refuse it) and subscribes again (a feed's end never takes a newer handle off the peer).
 - **Who the caller is, is the transport's; what the user may have, the unit's `scopes`** (src/sync/rights.js). syncom
   keeps no token, no session and no expiry: it reads `context.principal`. The answer is a right as of when it was given:
   past `revalidate`, or once wrpc looked at the user anew or the application said so (`touch`; `reauthorize`, which a

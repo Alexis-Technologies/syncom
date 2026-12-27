@@ -43,8 +43,8 @@
 // (`by`), so a hub passes its own without parsing them. The cursor, the inbox
 // cursor and the relay's watermark are one kv text (`shared/cursor.json`),
 // written coalesced; a read-only hub writes none and reads the topic whole.
-// Requires wire.js, protocol.js, shared-log.js, vector.js, shape.js, errors.js, hooks.js, random.js, symbols.js and
-// sleep.js only.
+// Requires wire.js, protocol.js, shared-log.js, vector.js, shape.js, scope.js, errors.js, hooks.js, random.js, symbols.js
+// and sleep.js only.
 
 const { packOps, unpackOps } = require('./wire.js');
 const { DEFAULT_PAGE_SIZE, untoldOf, refusedFor } = require('./protocol.js');
@@ -54,6 +54,7 @@ const { vectorAdvance, opKey, parseEventId, vectorMerge, seqAt } = require('../v
 const { asJson, isPlainObject, isStreamName, isWellFormed } = require('../shape.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { notify } = require('../hooks.js');
+const { GLOBAL_SCOPE } = require('../scope.js');
 const { randomText } = require('../random.js');
 const { SOURCE } = require('../symbols.js');
 
@@ -177,7 +178,7 @@ const revokeOf = (value) => {
   if (!isPlainObject(value) || typeof value.node !== 'string' || !Array.isArray(value.scopes)) return null;
   const scopes = [];
   for (let i = 0; i < value.scopes.length; i++) {
-    if (typeof value.scopes[i] === 'string') scopes.push(value.scopes[i]);
+    if (value.scopes[i] === GLOBAL_SCOPE || isStreamName(value.scopes[i])) scopes.push(value.scopes[i]);
   }
   return scopes.length === 0 ? null : { node: value.node, scopes };
 };
@@ -814,9 +815,7 @@ class SharedHub {
           if (this.#storage.readOnly) this.#release(parsed.dropped);
         } else if (parsed.revoke !== undefined) {
           // Another hub took scopes back from a node: every hub of the log does.
-          if (typeof this.#manager.adoptRevocation === 'function') {
-            this.#manager.adoptRevocation(parsed.revoke.node, parsed.revoke.scopes);
-          }
+          await this.#adoptRevocation(topic, entry.id, parsed.revoke);
         } else if (parsed.binding !== undefined) {
           // Whose a node is, as another hub bound it: kept by every hub with a medium of its own.
           await this.#adoptBinding(topic, entry.id, parsed.binding);
@@ -842,6 +841,15 @@ class SharedHub {
       this.#trimInbox(topic, entry.id);
     }
     return true;
+  }
+
+  async #adoptRevocation(topic, id, { node, scopes }) {
+    if (typeof this.#manager.adoptRevocation !== 'function') return;
+    try {
+      await this.#manager.adoptRevocation(node, scopes);
+    } catch (error) {
+      this.#logger.warn({ event: 'sync.revoked.failed', topic, id, node, err: error });
+    }
   }
 
   // Best effort, as a revocation's append is: a medium that does not take it leaves this hub to bind the node itself.

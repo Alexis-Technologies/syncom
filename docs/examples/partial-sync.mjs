@@ -139,7 +139,7 @@ assert.deepEqual(await laptop.Task.get(retro.sid), { title: 'Book the retro', do
 
 // #region last
 // Bob's phone is stolen: whoever holds it, and whatever Bob may have, this node gets no board again.
-server.sync.revoke(phone.nodeId, ['mobile', 'web']);
+await server.sync.revoke(phone.nodeId, ['mobile', 'web']);
 // #endregion last
 await waitUntil(async () => (await phone.Task.get(login.sid)) === null);
 assert.deepEqual(phone.sync.listNodes()[0].scopes, []);

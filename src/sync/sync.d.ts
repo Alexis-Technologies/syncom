@@ -36,7 +36,7 @@ export { isSyncLink } from '../../index.js';
 /** Hosting side: a peer with a live `changes` feed on this node. */
 export interface HostedPeer {
   node: string;
-  /** The scopes the feed serves; `null` for every scope. */
+  /** The scopes the feed serves; `null` for every scope, `['*', '@a']` for every one but `a`. */
   scopes: string[] | null;
   since: number;
   cursor: string | null;
@@ -93,7 +93,10 @@ export interface PeerView {
     push: Record<string, { held: number; offered: number }>;
   };
   direction: 'both' | 'pull' | 'push';
-  /** The scopes its last hello granted, where they are less than this node asks for; null where it has them all. */
+  /**
+   * The scopes its last hello granted, where they are less than this node asks for (`['*', '@a']`: every one but `a`,
+   * which the host took back); null where it has them all.
+   */
   granted: string[] | null;
   /** The host's feed read to its end since the last page with ops (its idle page) — what `awaitInSync()` waits for. */
   caughtUp: boolean;
@@ -425,10 +428,12 @@ export interface SyncManager {
   awaitDocumentPushed(sid: string, options?: { signal?: AbortSignal | null }): Promise<void>;
   /**
    * Hosting side: takes `scopes` back from the peer `node` on every unit of this manager — its live feeds end, it
-   * is told at once (`syncom/revoke`), its grant is narrower from here on and its next hello says so (`revoked`).
-   * A grant of everything (`'*'`) is not narrowed by a scope: revoke what hello granted.
+   * is told at once (`syncom/revoke`), its grant is narrower from here on and its next hello says so (`revoked`). Of a
+   * grant of everything the rest is left (`['*', '@a']`: every scope but `a`). All of that at the call. Resolves once it
+   * is on the medium, so that a restart grants the scopes no more; rejects with `ALX_ERR_UNPERSISTED` where it is not
+   * (held back for as long as this process lasts: say it again), and with `ALX_ERR_READ_ONLY` on a hub that cannot write.
    */
-  revoke(node: string, scopes: string[]): void;
+  revoke(node: string, scopes: string[]): Promise<void>;
   /**
    * Hosting side: what users may have changed: the unit's `scopes` is asked again now for the sessions `where` picks
    * (every one without it), and nothing more goes by the answer before. Answers how many were asked. On this hub: the

@@ -6,11 +6,12 @@
 // that it may have changed (`touch`), it is asked again BEFORE anything more is taken from the peer or sent to it, and
 // what the user may have no more goes (`Session.narrow`, src/sync/sessions.js). A function that cannot say — it threw —
 // takes nothing away and lets nothing through: a call is 503, a feed waits and asks again. Whether the user is who it
-// says, and may call at all, is the transport's to know (wrpc's `auth`). Requires rules.js, scope.js, shape.js and
-// sleep.js only.
+// says, and may call at all, is the transport's to know (wrpc's `auth`). Requires rules.js, scope.js, grants.js,
+// shape.js and sleep.js only.
 
 const { coded, refuse } = require('./rules.js');
-const { GLOBAL_SCOPE } = require('../scope.js');
+const { GLOBAL_SCOPE, isInScope } = require('../scope.js');
+const { isException } = require('../grants.js');
 const { isStreamName } = require('../shape.js');
 const { idle } = require('../sleep.js');
 
@@ -38,12 +39,26 @@ const listOf = (answer) => {
   return list;
 };
 
-/** What of `asked` a user allowed `allowed` is granted: everything it may have where it asked for everything. */
+/**
+ * What of `asked` a user allowed `allowed` is granted: everything it may have where it asked for everything — but what
+ * `asked`, a grant asked about again, leaves out of it.
+ */
 const grantedOf = (asked, allowed) => {
-  if (asked.includes(GLOBAL_SCOPE)) return allowed.includes(GLOBAL_SCOPE) ? [GLOBAL_SCOPE] : allowed;
-  if (allowed.includes(GLOBAL_SCOPE)) return asked;
-  const may = new Set(allowed);
+  const isAsking = asked.includes(GLOBAL_SCOPE);
+  const isFree = allowed.includes(GLOBAL_SCOPE);
+  if (isFree && !isAsking) return asked;
   const granted = [];
+  if (isFree) {
+    for (let i = 0; i < asked.length; i++) {
+      if (asked[i] === GLOBAL_SCOPE || isException(asked[i])) granted.push(asked[i]);
+    }
+    return granted;
+  }
+  if (isAsking) {
+    for (let i = 0; i < allowed.length; i++) if (isInScope(allowed[i], asked)) granted.push(allowed[i]);
+    return granted;
+  }
+  const may = new Set(allowed);
   for (let i = 0; i < asked.length; i++) if (may.has(asked[i])) granted.push(asked[i]);
   return granted;
 };
@@ -98,7 +113,9 @@ const ask = async (host, state) => {
     const granted = grantedOf(state.scopes, allowed);
     const kept = new Set(granted);
     const gone = [];
-    for (let i = 0; i < state.scopes.length; i++) if (!kept.has(state.scopes[i])) gone.push(state.scopes[i]);
+    for (let i = 0; i < state.scopes.length; i++) {
+      if (!kept.has(state.scopes[i]) && !isException(state.scopes[i])) gone.push(state.scopes[i]);
+    }
     if (gone.length > 0) state.session.narrow(granted, gone);
   } catch (error) {
     state.isStale = true;

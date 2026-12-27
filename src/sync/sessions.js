@@ -6,11 +6,12 @@
 // identity it was given to — a logout, a token run out, another user's sign-in on the connection: what wrpc's
 // `context.watch()` tells — and with the next hello; and it narrows where scopes are taken back (`sync.revoke`). With
 // a scope goes its room, and the peer's state in it, of which the others are told. Requires rules.js, rights.js,
-// protocol.js, symbols.js and argument-errors.js only.
+// protocol.js, grants.js, symbols.js and argument-errors.js only.
 
 const { coded, refuse, refuseCall } = require('./rules.js');
 const { principalOf, idOf, isDue, renew, touch } = require('./rights.js');
 const { proveMessage } = require('./protocol.js');
+const { isException, lessOf } = require('../grants.js');
 const { SIGNER } = require('../symbols.js');
 const { ArgumentError } = require('../argument-errors.js');
 
@@ -62,7 +63,7 @@ const joinRooms = (context, scopes) => {
   const joined = [];
   try {
     for (let i = 0; i < scopes.length; i++) {
-      if (target.join(roomOf(scopes[i])) !== false) joined.push(scopes[i]);
+      if (!isException(scopes[i]) && target.join(roomOf(scopes[i])) !== false) joined.push(scopes[i]);
     }
   } catch (error) {
     leaveRooms(client, joined);
@@ -306,14 +307,10 @@ class Session {
     return this.#host.scopes !== null;
   }
 
-  /** Scopes taken back from the node for good (`sync.revoke`): the peer told at once. */
-  revoke(scopes) {
-    const taken = new Set(scopes);
-    const kept = [];
-    const gone = [];
-    const held = this.state.scopes;
-    for (let i = 0; i < held.length; i++) (taken.has(held[i]) ? gone : kept).push(held[i]);
-    this.#shrink(kept, gone, { scopes: scopes.slice() });
+  /** Scopes taken back from the node for good (`sync.revoke`), as a Set: the peer told at once. */
+  revoke(taken) {
+    const { kept, gone } = lessOf(this.state.scopes, taken);
+    if (gone.length > 0) this.#shrink(kept, gone, { scopes: gone });
   }
 
   /** The user behind it may have `gone` no more, as far as anybody knows now: the peer greets again to hear what it has. */

@@ -529,8 +529,8 @@ a folded tombstone lives whole in the `tombstones` kv namespace, see [cleanup](.
 taken on a peer's [word](#snapshot), in shards by the last two digits of the CRC-32 of the stream's key), `local/` (the
 local documents), `pipeline/` (the pipelines' checkpoints), `tags/`, `blobs/<digest>` (an attachment's bytes under
 their SHA-256, base64 text in the files engine), and the texts a block keeps in the root namespace or one of its own:
-`revoked.json` `{ v: 1, nodes: { "<node>": ["<scope>", …] } }` (the scopes a host took back from each node,
-[revoke](#the-revoke-event)), `nodes/<hash>` `{ v: 1, node, principal, at, released }`
+`revoked/<hash>` `{ v: 1, node, scopes }` (the scopes a host took back from a node, a row each under the SHA-256 of
+its id as base64url: [revoke](#the-revoke-event)), `nodes/<hash>` `{ v: 1, node, principal, at, released }`
 (whose a node is on a host that knows its users, under the SHA-256 of its id as base64url: bound at `at`, `principal`
 null for nobody's, `released` the `at` of the last binding let go of), `uploads/<digest>.<node>` `{ v: 1, url, sid, name, at }` (an attachment a dialed node still
 waits for the bytes of, a key each: `<node>` 20 characters of the SHA-256 of the node's url, `at` its place in the
@@ -603,7 +603,8 @@ anything else is taken or handed. `revoked` names the scopes the host took
 back from this node (`sync.revoke`): asked for again, they are not granted.
 `granted` is the scopes the caller has of the host from here on, there only
 when they are less than it asked for: what the user behind it may have, as the
-host's `scopes(principal, hello)` says, of what the node asked. The dialer
+host's `scopes(principal, hello)` says, of what the node asked, less what was
+taken back from the node (`['*', '@B']`: everything but `B`). The dialer
 pushes and reads those alone, keeps asking for what it was registered with, lets
 go of the records of a scope it had before and has no more, and bootstraps where
 it was granted one it had not.
@@ -1134,12 +1135,25 @@ host → dialer   syncom/revoke { scopes: ['…'], durable?: false }
 
 `sync.revoke(node, scopes)` on the host: the peer's live feeds end, this
 event reaches it at once — every connection of the node's live session, a
-session going with its socket — its grant is narrower from here on, and its
-next hello says `revoked`. The host keeps what it took back in `revoked.json`
-of its root kv namespace (`{"v":1,"nodes":{"<node>":["B"]}}`), so a restart
-grants it no more, and over a [shared log](#the-shared-log) appends it to the
+session going with its socket — with the scopes it had and has no more, its
+grant is narrower from here on, and its next hello says `revoked`. The host
+keeps what it took back in a row of its `revoked` kv namespace
+(`{"v":1,"node":"<node>","scopes":["B"]}`), read at every hello, so a restart
+grants it no more; while the row cannot be read a hello of that node is 503
+`UNDECIDED`: nothing is granted, and nothing is taken from it either. Over a
+[shared log](#the-shared-log) it appends the revocation to the
 topic (`{ v: 1, node, revoke: { node, scopes } }`), so every hub takes it
-back. The dialer narrows its registry entry, reports `ALX_ERR_REVOKED`, runs
+back.
+
+A node that was granted everything keeps the rest: `granted` is then
+`['*', '@B']`, every scope but `B` — an entry that begins with `@`, which no
+scope's name has in it, leaves a scope out of a list that has `'*'`. The host
+holds the node's pushes, feeds, snapshots, queries and blobs to it, and names
+the scope in no vector it answers; the dialer sends nothing of it, waits for
+nothing of it, and goes on asking for `'*'`. What a caller itself asks for
+by such an entry is not read.
+
+The dialer narrows its registry entry, reports `ALX_ERR_REVOKED`, runs
 `onRevoke` — without the hook it forgets every record of those scopes
 (`forget(sid)`: no op) — and opens its feed again, under an empty grant too
 (the global records alone) when the revoke took its last scope.

@@ -19,9 +19,10 @@
 // hello, the push, the snapshot, the two feeds, the presence and the unit.
 
 const { packOps, unpackOps } = require('./wire.js');
-const { opKey, seqAt, scopedVector } = require('../vector.js');
+const { opKey, seqAt } = require('../vector.js');
 const { notify } = require('../hooks.js');
 const { GLOBAL_SCOPE, isInScope, isOpInScope } = require('../scope.js');
+const { isEverything, isException, lessOf } = require('../grants.js');
 const { isKeyId, isPlainObject, isStreamName, isWellFormed, VERDICT } = require('../shape.js');
 const { SIGNER, SOURCE } = require('../symbols.js');
 const { streams, sendLater } = require('./chunks.js');
@@ -45,7 +46,7 @@ const { claimNode, endOf, peerOf, stateOf, enter, prove, handPresence } = requir
 const { normalizeQuery, query, count } = require('./reads.js');
 const { namedBlobs, blob, blobPut } = require('./blobs/host.js');
 const { isUpdate: isPresenceUpdate, isEntry: isPresenceEntry, sized } = require('../presence/presence.js');
-const { PROTOCOL, DEFAULT_PAGE_SIZE, schemaOf, kindsOf, refusedFor } = require('./protocol.js');
+const { PROTOCOL, DEFAULT_PAGE_SIZE, scopedVector, schemaOf, kindsOf, refusedFor } = require('./protocol.js');
 const { parseEntry } = require('./shared.js');
 const { idle } = require('../sleep.js');
 
@@ -193,8 +194,25 @@ const proofOf = (storage, node, claimed, held) => {
   return ops.length === 0 ? null : packOps(ops);
 };
 
+// The scopes taken back from a node (`sync.revoke`), as a Set: read at every hello. What does not read is no word that
+// nothing was.
+const takenFrom = async (host, node) => {
+  try {
+    return await host.revocations.of(node);
+  } catch (error) {
+    host.logger.warn({ event: 'sync.revoked.unreadable', node, err: error });
+    throw refuse(
+      host,
+      'This host cannot tell now what was taken back from this node: ask again',
+      503,
+      'UNDECIDED',
+      node,
+    );
+  }
+};
+
 // The peer of a hello, checked and granted its scopes: its state (`stateOf`), what it asked for, and the scopes of it
-// taken back from the node (null: none ever were). `keep` false for a hello a read carries over a stateless transport
+// taken back from the node. `keep` false for a hello a read carries over a stateless transport
 // (one request, one client — src/sync/reads.js `greeted`): nothing is bound, and the state is asked about never again.
 const meet = async (host, context, args, keep) => {
   const { storage } = host;
@@ -241,23 +259,20 @@ const meet = async (host, context, args, keep) => {
   const { vector: _claimed, ...said } = args;
   const { rights } = host;
   let scopes = asked;
+  let taken = null;
   let asOf = rights.changes;
   do {
     asOf = rights.changes;
     scopes = grantedOf(asked, await allowedTo(host, principal, said));
     // And whose node it says it is. Under `prove` a node is bound once its key is shown, not at its name.
     await claimNode(host, args.node, principal, keep && !host.prove);
+    // And what was taken back from it for good.
+    taken = await takenFrom(host, args.node);
     // Rights that changed while either was answered (`sync.reauthorize`): no session was there yet to be told.
   } while (asOf !== rights.changes);
-  // Scopes taken back from this node (`sync.revoke`): never granted again, and named in the answer.
-  const taken = host.revoked.get(args.node);
-  let revoked = null;
-  if (taken !== undefined) {
-    const kept = [];
-    revoked = [];
-    for (let i = 0; i < scopes.length; i++) (taken.has(scopes[i]) ? revoked : kept).push(scopes[i]);
-    scopes = kept;
-  }
+  // Never granted again, and named in the answer.
+  const { kept, gone: revoked } = lessOf(scopes, taken);
+  scopes = kept;
   const schema = schemaOf(args.schema);
   const kinds = kindsOf(args.kinds);
   const challenge = keep && host.prove ? challengeOf() : null;
@@ -307,14 +322,14 @@ const hello = (host) => async (context, args) => {
     kinds: storage.kinds,
   };
   // Less than it asked for, said: what it holds of the rest, and pushes of it, is its own to think of.
-  const isWhole = asked.includes(GLOBAL_SCOPE) ? scopes.includes(GLOBAL_SCOPE) : scopes.length === asked.length;
+  const isWhole = asked.includes(GLOBAL_SCOPE) ? isEverything(scopes) : scopes.length === asked.length;
   if (!isWhole) answer.granted = scopes;
   // A user's node speaks for itself: what other nodes made is not taken from it (`push`), so it need not be sent.
   if (principal !== null && !isRelayNode(host, node)) answer.relays = false;
   const proof = proofOf(storage, node, args.vector, answer.vector);
   if (proof !== null) answer.proof = proof;
   if (challenge !== null) answer.challenge = challenge;
-  if (revoked !== null && revoked.length > 0) answer.revoked = revoked;
+  if (revoked.length > 0) answer.revoked = revoked;
   return answer;
 };
 
@@ -811,7 +826,7 @@ const presence = (host) => async (context, update) => {
   bucket.tokens -= 1;
   // Who is gone is a host's to say, never a peer's of another.
   if (!isPresenceUpdate(update) || update.gone !== undefined) return void no('PRESENCE_MALFORMED');
-  if (!scopes.includes(update.scope)) return void no('PRESENCE_SCOPE');
+  if (!scopes.includes(update.scope) || isException(update.scope)) return void no('PRESENCE_SCOPE');
   for (const entry of update.s) {
     // Checked as a receiver checks it — the shape, a stamp not ahead, the
     // bounds — before the host keeps or relays a byte of it.
@@ -864,7 +879,7 @@ const createUnit = (
     drift,
     shared = null,
     sessions = new Map(),
-    revoked = new Map(),
+    revocations = null,
     scopeOf = null,
     isScoped = false,
     landed = null,
@@ -968,7 +983,7 @@ const createUnit = (
     drift,
     shared,
     sessions,
-    revoked,
+    revocations,
     scopeOf: scopeOf ?? (() => GLOBAL_SCOPE),
     isScoped,
     // Whether a URL is answered in place of the bytes, and for how long one is good (null: never).

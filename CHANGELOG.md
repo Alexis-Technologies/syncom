@@ -57,6 +57,18 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed (breaking)
 
+- **`sync.revoke()` returns a promise, and what it takes back stays taken.** Access ends at the call, as before; the
+  promise resolves once the revocation is on the medium and rejects with `ALX_ERR_UNPERSISTED` where it is not — a write
+  that failed was a line of the log, and a restart granted the scopes again. On a hub that cannot write it is
+  `ALX_ERR_READ_ONLY`, as `release()` is: it went no further than that process. A node granted everything (`'*'`) keeps
+  the rest, `['*', '@a']`: it forgot what it had of `a` and was sent every new record of it. What was taken back is a
+  row a node (`revoked/<hash>` of the kv, in place of `revoked.json`), read at every hello, so every instance over one
+  database goes by it; a row that does not read makes that node's hello 503 `UNDECIDED`, where a torn `revoked.json`
+  granted every node everything. SYNC-52. Budgets raised by measure: the main entry 114.15 (114.119 KB, 232 B of it),
+  `/branch` 8.4 (8.356 KB, 296 B of it), `/presence` 5.15 (5.121 KB, 26 B of it), `/all` 271.7 (271.679 KB, 735 B of
+  it), `/sync` 61.5 (61.450 KB, 786 B of it), `/versions` 48.6 (48.589 KB, 186 B of it), `/dump` 15.95 (15.903 KB, 9 B
+  of it).
+
 - **No credential goes through syncom: `token` is gone from `addNode()`, from `hello` and from the registry on disk.** It
   was sent for `authorize()` to read and lay in `remote/<url>.json` as plain text. Who calls is the transport's to know:
   give wrpc's client `headers` or `bearerAuth` (`@alexify/wrpc/auth`) in `sync.connect`.

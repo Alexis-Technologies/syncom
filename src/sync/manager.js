@@ -22,16 +22,26 @@
 
 const { Emitter } = require('../utils.js');
 const { packOps, unpackOps } = require('./wire.js');
-const { vectorAdvance, vectorMerge, scopedVector, opKey, seqAt, covers } = require('../vector.js');
+const { vectorAdvance, vectorMerge, opKey, seqAt, covers } = require('../vector.js');
 const { outbound, unreachable } = require('./outbound.js');
 const { isSyncLink } = require('./link.js');
 const { writerOf, traced } = require('../telemetry/writer.js');
 const { notify, runHook, normalizeHooks } = require('../hooks.js');
 const { GLOBAL_SCOPE, isInScope, isOpInScope } = require('../scope.js');
-const { PROTOCOL, DEFAULT_PAGE_SIZE, schemaOf, kindsOf, proveMessage, untoldOf } = require('./protocol.js');
+const { isException, exceptionsOf, lessOf } = require('../grants.js');
+const {
+  PROTOCOL,
+  DEFAULT_PAGE_SIZE,
+  scopedVector,
+  schemaOf,
+  kindsOf,
+  proveMessage,
+  untoldOf,
+} = require('./protocol.js');
 const { createUnit } = require('./hosting.js');
 const { NodeRegistry } = require('./registry.js');
 const { NodeBindings } = require('./nodes.js');
+const { Revocations } = require('./revocations.js');
 const { BlobTransfers } = require('./blobs/transfers.js');
 const { SharedHub, normalizeShared } = require('./shared.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
@@ -69,10 +79,6 @@ const STOP_WAIT = 5000;
 // scopes })` runs when a host takes scopes back; without it the records of
 // those scopes are forgotten here.
 const SYNC_HOOKS = ['beforeConnect', 'beforeBootstrap', 'beforeSend', 'onRevoke'];
-
-// The scopes taken back from each node, kept in the root kv namespace so a restart grants them no more (SYNC-23).
-const REVOKED_FILE = 'revoked.json';
-const REVOKED_VERSION = 1;
 
 // The fields an op touches — what a revert of it brings back to the host's: a set's keys, an unset's names, the
 // field of a kind's op (`key`); null for the whole record (a write, a delete, a merge).
@@ -224,9 +230,7 @@ class SyncManager extends Emitter {
   // Who waits for a state of the peers (`awaitInSync`, `awaitInitialReplication`, `awaitDocumentPushed`): each a
   // check run whenever a peer moves, resolved once it holds.
   #waiters = new Set();
-  // Hosting side: the live sessions by node (what the units greeted) and the scopes taken back from each node —
-  // the latter saved to `revoked.json` of the root kv namespace (coalesced: one save in flight, the next after it)
-  // and, over a shared log, appended to the topic for every hub to fold.
+  // Hosting side: the live sessions by node, what the units greeted.
   #sessions = new Map();
   // How often somebody said that what users may have changed (`reauthorize`): a hello being answered is asked anew.
   #rights = { changes: 0 };
@@ -236,9 +240,8 @@ class SyncManager extends Emitter {
   #standing = new Set();
   // Whose the nodes greeted here are, where a host knows its users (src/sync/nodes.js).
   #bindings;
-  #revocations = new Map();
-  #savingRevoked = Promise.resolve();
-  #isSaveRevokedQueued = false;
+  // The scopes taken back from the nodes (src/sync/revocations.js), and over a shared log told to every hub.
+  #revocations;
   // The host's rule on what a peer may write (`sync.authorizeWrite`): every unit's unless it names its own, and the
   // writer's over what a follower forwarded to the inbox (src/sync/shared.js).
   #authorizeWrite = null;
@@ -273,6 +276,7 @@ class SyncManager extends Emitter {
       this.#endOthers(row.node, row.principal);
       if (this.#shared !== null) this.#shared.tellBinding(row);
     });
+    this.#revocations = new Revocations(storage);
     this.#transfers = new BlobTransfers({
       storage,
       otel: this.#otel,
@@ -294,7 +298,6 @@ class SyncManager extends Emitter {
   async #init() {
     this.#nodes = await this.#registry.load();
     await this.#transfers.load((url) => this.#nodes.has(url));
-    await this.#loadRevoked();
     // One listener for both halves: the dialing side's fan-out to its
     // links, and the hosting side's wake-up of every live `changes` feed.
     this.#onChange = (op, via, detail) => this.#fanOut(op, via, detail);
@@ -629,88 +632,28 @@ class SyncManager extends Emitter {
     await step(() => this.#within(ended));
     await step(() => this.#registry.drain());
     await step(() => this.#transfers.drain());
-    await step(() => this.#savingRevoked);
     notify(this, this.#storage.logger, 'stop');
     if (failure !== null) throw failure;
   }
 
-  // The scopes taken back from each node, as the root kv holds them: `{ v: 1, nodes: { <node>: [scopes] } }`; a
-  // text that does not read is said and read as none.
-  async #loadRevoked() {
-    let parsed = null;
-    try {
-      const text = await this.#storage[DB].kv.get('', REVOKED_FILE);
-      if (text !== null) parsed = JSON.parse(text);
-    } catch (error) {
-      this.#storage.logger.warn({ event: 'sync.revoked.unreadable', err: error });
-    }
-    if (!isPlainObject(parsed) || parsed.v !== REVOKED_VERSION || !isPlainObject(parsed.nodes)) return;
-    for (const node of Object.keys(parsed.nodes)) {
-      const scopes = parsed.nodes[node];
-      if (!Array.isArray(scopes)) continue;
-      const held = new Set();
-      for (let i = 0; i < scopes.length; i++) {
-        if (typeof scopes[i] === 'string') held.add(scopes[i]);
-      }
-      if (held.size > 0) this.#revocations.set(node, held);
-    }
-  }
-
-  #saveRevoked() {
-    if (this.#storage.readOnly || this.#isSaveRevokedQueued) return;
-    this.#isSaveRevokedQueued = true;
-    this.#savingRevoked = this.#savingRevoked.then(() => this.#writeRevoked());
-  }
-
-  async #writeRevoked() {
-    this.#isSaveRevokedQueued = false;
-    const nodes = {};
-    for (const entry of this.#revocations) {
-      const node = entry[0];
-      const scopes = [...entry[1]];
-      scopes.sort();
-      nodes[node] = scopes;
-    }
-    try {
-      const text = JSON.stringify({ v: REVOKED_VERSION, nodes });
-      await this.#storage[DB].kv.put('', REVOKED_FILE, text, { atomic: true });
-    } catch (error) {
-      this.#storage.logger.warn({ event: 'sync.revoked.failed', err: error });
-    }
-  }
-
-  // A revocation taken in — this hub's own, or another hub's read from the shared log: the scopes held back from
-  // the node from here on, every live session of it told and its feeds ended, the file saved.
-  #adoptRevocation(node, scopes) {
-    let held = this.#revocations.get(node);
-    if (held === undefined) this.#revocations.set(node, (held = new Set()));
-    let news = 0;
-    for (let i = 0; i < scopes.length; i++) {
-      if (held.has(scopes[i])) continue;
-      held.add(scopes[i]);
-      news++;
-    }
-    const sessions = this.#sessions.get(node);
-    if (sessions !== undefined) {
-      for (const session of sessions) session.revoke(scopes);
-    }
-    if (news > 0) this.#saveRevoked();
+  // A revocation taken in — this hub's own, or another hub's read from the shared log: the scopes held back from the
+  // node from here on and every live session of it told, at once. Answers how many were news here.
+  #takeBack(node, scopes) {
+    const news = this.#revocations.hold(node, scopes);
+    const taken = new Set(scopes);
+    // A copy: a session that ends leaves the set.
+    const sessions = [...(this.#sessions.get(node) ?? [])];
+    for (let i = 0; i < sessions.length; i++) sessions[i].revoke(taken);
     return news;
   }
 
   /** A revocation another hub of the shared log made (src/sync/shared.js): folded here, never appended again. */
-  adoptRevocation(node, scopes) {
-    if (typeof node !== 'string' || !Array.isArray(scopes)) return;
-    const taken = [];
-    for (let i = 0; i < scopes.length; i++) {
-      if (typeof scopes[i] === 'string') taken.push(scopes[i]);
-    }
-    if (taken.length === 0) return;
-    if (this.#adoptRevocation(node, taken) > 0) {
-      this.#otel.recordRevoke('shared');
-      this.#storage.logger.info({ event: 'sync.revoke', node, scopes: taken, via: 'shared' });
-      notify(this, this.#storage.logger, 'revoke', { node, scopes: taken, via: 'shared' });
-    }
+  async adoptRevocation(node, scopes) {
+    if (this.#takeBack(node, scopes) === 0) return;
+    this.#otel.recordRevoke('shared');
+    this.#storage.logger.info({ event: 'sync.revoke', node, scopes, via: 'shared' });
+    notify(this, this.#storage.logger, 'revoke', { node, scopes, via: 'shared' });
+    if (!this.#storage.readOnly) await this.#revocations.save(node);
   }
 
   /**
@@ -743,12 +686,16 @@ class SyncManager extends Emitter {
    */
   async release(node) {
     if (typeof node !== 'string' || node.length === 0) throw new ArgumentError('release(node): node must be a string');
-    if (this.#storage.readOnly) {
-      const { path } = this.#storage;
-      const message = `Database at ${path} is read-only: release the node on a hub that writes`;
-      throw new SyncomError(message, { code: 'ALX_ERR_READ_ONLY', path, lease: this.#storage.stats().lock !== null });
-    }
+    this.#checkWrites('release the node');
     return this.#bindings.release(node);
+  }
+
+  // What a hub keeps of a node goes to its medium: one that cannot write says so, not nothing.
+  #checkWrites(what) {
+    if (!this.#storage.readOnly) return;
+    const { path } = this.#storage;
+    const message = `Database at ${path} is read-only: ${what} on a hub that writes`;
+    throw new SyncomError(message, { code: 'ALX_ERR_READ_ONLY', path, lease: this.#storage.stats().lock !== null });
   }
 
   /** Whose a node is as another hub of the shared log says it (src/sync/shared.js): a hub that writes keeps it too. */
@@ -1388,15 +1335,18 @@ class SyncManager extends Emitter {
     }
     if (!isKnown) return false;
     const has = scopesOf(node);
-    if (!has.includes(GLOBAL_SCOPE)) {
-      // Of everything, a list is left: which scopes those were is what the records held here say.
-      const before = had.includes(GLOBAL_SCOPE) ? await this.#scopesHeld() : had;
-      const lost = new Set();
-      for (const scope of before) if (!has.includes(scope)) lost.add(scope);
-      if (lost.size > 0) await this.#lose(peer, lost, { durable: false });
-    }
-    if (had.includes(GLOBAL_SCOPE)) return false;
-    for (let i = 0; i < has.length; i++) if (!had.includes(has[i])) return true;
+    const lost = new Set();
+    // Of everything, a list is left: which scopes those were is what the records held here say.
+    const isList = !has.includes(GLOBAL_SCOPE);
+    const before = isList && had.includes(GLOBAL_SCOPE) ? await this.#scopesHeld() : had;
+    for (const scope of before) if (!isException(scope) && !isInScope(scope, has)) lost.add(scope);
+    // Of everything, all but some.
+    for (const scope of exceptionsOf(has)) if (isInScope(scope, had)) lost.add(scope);
+    if (lost.size > 0) await this.#lose(peer, lost, { durable: false });
+    for (let i = 0; i < has.length; i++) if (!isException(has[i]) && !isInScope(has[i], had)) return true;
+    if (!isList && !had.includes(GLOBAL_SCOPE)) return true;
+    // What was left out of everything, and is no more.
+    for (const scope of exceptionsOf(had)) if (isInScope(scope, has)) return true;
     return false;
   }
 
@@ -1408,20 +1358,17 @@ class SyncManager extends Emitter {
     const { node } = peer;
     const taken = new Set();
     for (let i = 0; i < scopes.length; i++) {
-      if (typeof scopes[i] === 'string') taken.add(scopes[i]);
+      if (typeof scopes[i] === 'string' && !isException(scopes[i])) taken.add(scopes[i]);
     }
-    const kept = [];
-    for (let i = 0; i < node.scopes.length; i++) {
-      if (!taken.has(node.scopes[i])) kept.push(node.scopes[i]);
-    }
-    node.scopes = kept;
-    if (node.granted !== undefined) {
-      const left = [];
-      for (let i = 0; i < node.granted.length; i++) if (!taken.has(node.granted[i])) left.push(node.granted[i]);
-      node.granted = left;
-    }
+    const { kept, gone } = lessOf(scopesOf(node), taken);
+    // It asks for them no more. A node that asks for everything goes on asking: what it lives by is all but these.
+    if (!node.scopes.includes(GLOBAL_SCOPE) || taken.has(GLOBAL_SCOPE)) node.scopes = lessOf(node.scopes, taken).kept;
+    else node.granted = kept;
+    if (node.granted !== undefined) node.granted = kept;
     await this.#saveNode(node);
-    await this.#lose(peer, taken, { durable: true });
+    // Said again, as every hello of a node that asks for everything says it: nothing more goes.
+    if (gone.length === 0) return;
+    await this.#lose(peer, new Set(gone), { durable: true });
     if (resubscribe && !peer.closed && peer.connected && directionOf(node) !== 'push') {
       peer.subscription?.unsubscribe?.();
       peer.subscription = null;
@@ -2406,7 +2353,7 @@ class SyncManager extends Emitter {
       sessions: this.#sessions,
       bindings: this.#bindings,
       rights: this.#rights,
-      revoked: this.#revocations,
+      revocations: this.#revocations,
       scopeOf: (sid, data) =>
         typeof this.#options.scope === 'function' ? this.#options.scope(sid, data) : GLOBAL_SCOPE,
       isScoped: typeof this.#options.scope === 'function',
@@ -2431,9 +2378,11 @@ class SyncManager extends Emitter {
   /**
    * Hosting side: takes `scopes` back from the peer `node` on every unit of this manager — its live feeds end,
    * it is told at once (`syncom/revoke`), its grant is narrower from here on and its next hello says so
-   * (`revoked`). A grant of everything (`'*'`) cannot be narrowed by a scope: revoke what hello granted.
+   * (`revoked`). Of a grant of everything (`'*'`) the rest is left. All of that at the call; it resolves once the
+   * scopes are on the medium too, so that a restart grants them no more, and rejects where they are not
+   * (`ALX_ERR_UNPERSISTED`): held back for as long as this process lasts, and to be said again.
    */
-  revoke(node, scopes) {
+  async revoke(node, scopes) {
     if (typeof node !== 'string' || node.length === 0) {
       throw new ArgumentError('revoke(node, scopes): node must be a string');
     }
@@ -2441,14 +2390,25 @@ class SyncManager extends Emitter {
       throw new ArgumentError('revoke(node, scopes): scopes must be a non-empty array');
     }
     for (let i = 0; i < scopes.length; i++) {
-      if (typeof scopes[i] !== 'string') throw new ArgumentError('revoke(node, scopes): scopes must be strings');
+      if (scopes[i] !== GLOBAL_SCOPE && !isStreamName(scopes[i])) {
+        throw new ArgumentError("revoke(node, scopes): each a scope's name, or '*'");
+      }
     }
-    this.#adoptRevocation(node, scopes);
+    this.#checkWrites('revoke');
+    const taken = scopes.slice();
+    this.#takeBack(node, taken);
     // Over a shared log every hub takes the scopes back: the revocation goes to the topic, folded by each.
-    if (this.#shared !== null && !this.#storage.readOnly) this.#shared.revoke(node, scopes);
+    if (this.#shared !== null) this.#shared.revoke(node, taken);
     this.#otel.recordRevoke('local');
-    this.#storage.logger.info({ event: 'sync.revoke', node, scopes: scopes.slice(), via: 'local' });
-    notify(this, this.#storage.logger, 'revoke', { node, scopes: scopes.slice() });
+    this.#storage.logger.info({ event: 'sync.revoke', node, scopes: taken, via: 'local' });
+    notify(this, this.#storage.logger, 'revoke', { node, scopes: taken.slice() });
+    try {
+      await this.#revocations.save(node);
+    } catch (error) {
+      this.#storage.logger.warn({ event: 'sync.revoked.failed', node, err: error });
+      const message = `What was taken back from ${node} is not on the medium: a restart would grant it again`;
+      throw new SyncomError(message, { code: 'ALX_ERR_UNPERSISTED', node, scopes: taken, cause: error });
+    }
   }
 }
 

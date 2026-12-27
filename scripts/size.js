@@ -412,7 +412,9 @@ const ENTRIES = [
   // it). 112.4, raised by measure.
   // 113.35 with a refused op undone (2026-12-27) (113.310 KB measured, 943 B of it). 113.35, raised by measure.
   // 113.9 with what a host refused, told on (2026-12-27) (113.893 KB measured, 597 B of it). 113.9, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 113.9 },
+  // 114.15 with what is taken back staying taken (2026-12-27) (114.119 KB measured, 232 B of it). 114.15, raised by
+  // measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 114.15 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -683,6 +685,7 @@ const ENTRIES = [
   // 5.1 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
   // place of array destructuring, the helpers the lint split out (5.064 KB measured). 5.1, raised by name.
   {
+    // 8.4 with what is taken back staying taken (2026-12-27) (8.356 KB measured, 296 B of it). 8.4, raised by measure.
     label: 'branch — browser (@alexify/syncom/branch)',
     entry: 'src/branch/branch.js',
     platform: 'browser',
@@ -716,11 +719,12 @@ const ENTRIES = [
     // by measure.
     // 8.1 with a node bound to its user, a user's own ops and name alone (2026-12-27) (8.067 KB measured, 47 B of it).
     // 8.1, raised by measure.
-    budget: 8.1,
+    budget: 8.4,
   },
   // Presence: the emitter, the bounds, the signed entries; the identity comes from the storage.
   // 4.5 (over by bytes) with the writer's new record methods it bundles (review №6, E7; 2026-11-02). 4.75, raised by name.
   {
+    // 5.15 with what is taken back staying taken (2026-12-27) (5.121 KB measured, 26 B of it). 5.15, raised by measure.
     label: 'presence — browser (@alexify/syncom/presence)',
     entry: 'src/presence/presence.js',
     platform: 'browser',
@@ -738,7 +742,7 @@ const ENTRIES = [
     // measure.
     // 5.1 with a peer's rooms and its hello ended with its scope and its identity (2026-12-27) (5.096 KB measured, 93 B
     // of it). 5.1, raised by measure.
-    budget: 5.1,
+    budget: 5.15,
   },
   // The editor binding: deltas composed and transformed, the diff between two readings (the text plugin's Myers
   // comes along, and the vector keys), the binding itself, selections and presence cursors. The plan said 4; the
@@ -1303,7 +1307,9 @@ const ENTRIES = [
   // 269.3 with a refused op undone (2026-12-27) (269.278 KB measured, 1317 B of it). 269.3, raised by measure.
   // 270.9 with what a host refused, told on (2026-12-27) (270.892 KB measured, 1652 B of it). 270.9, raised by measure.
   // 271 with one hello on a connection (2026-12-27) (270.961 KB measured, 71 B of it). 271, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 271 },
+  // 271.7 with what is taken back staying taken (2026-12-27) (271.679 KB measured, 735 B of it). 271.7, raised by
+  // measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 271.7 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1836,7 +1842,9 @@ const ENTRIES = [
   // 59.55 with a refused op undone (2026-12-27) (59.538 KB measured, 297 B of it). 59.55, raised by measure.
   // 60.6 with what a host refused, told on (2026-12-27) (60.557 KB measured, 1043 B of it). 60.6, raised by measure.
   // 60.7 with one hello on a connection (2026-12-27) (60.683 KB measured, 129 B of it). 60.7, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 60.7 },
+  // 61.5 with what is taken back staying taken (2026-12-27) (61.450 KB measured, 786 B of it). 61.5, raised by
+  // measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 61.5 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1968,6 +1976,8 @@ const ENTRIES = [
   // 42.35 with the error classes of alexiskills 1.2 (2026-11-27): the code and the fields in the options,
   // `(message, { code, ...fields })`, at every construction (42.314 KB measured). 42.35, raised by name.
   {
+    // 48.6 with what is taken back staying taken (2026-12-27) (48.589 KB measured, 186 B of it). 48.6, raised by
+    // measure.
     label: 'versions — browser (@alexify/syncom/versions)',
     entry: 'src/versions/versions.js',
     platform: 'browser',
@@ -2058,7 +2068,7 @@ const ENTRIES = [
     // 262 B of it). 47.6, raised by measure.
     // 48.05 with a refused op undone (2026-12-27) (48.030 KB measured, 470 B of it). 48.05, raised by measure.
     // 48.45 with what a host refused, told on (2026-12-27) (48.407 KB measured, 386 B of it). 48.45, raised by measure.
-    budget: 48.45,
+    budget: 48.6,
   },
   // Local documents: a store over the `local` kv namespace, the plugin — measured with the kv namespace and the
   // contained event it shares with the core (collections plan, C4.1). 2.3 measured; 2.5.
@@ -2257,7 +2267,9 @@ const ENTRIES = [
   // B of it). 15.65, raised by measure.
   // 15.9 with one rule in one place (code review №12, cluster 14) (15.853 KB measured, 230 B of it). 15.9, raised by
   // measure.
-  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 15.9 },
+  // 15.95 with what is taken back staying taken (2026-12-27) (15.903 KB measured, 9 B of it). 15.95, raised by
+  // measure.
+  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 15.95 },
   // Connectors: a collection kept in step with a backend through pull/push handlers, the checkpoint in the `connector`
   // kv namespace (sync-parity plan, S2). The plan said 5; measured alone it brings shape.js (the id check, the canonical
   // JSON it compares a document by) and the emitter — 7.0; 7.5, raised by name.

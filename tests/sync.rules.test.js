@@ -849,10 +849,11 @@ describe('Rules on the host and on the dialer', () => {
     c.sync.on('error', (error) => errors.push(error));
     const revokes = [];
     h.sync.on('revoke', (event) => revokes.push(event));
-    assert.throws(() => h.sync.revoke('', ['B']), { name: 'ArgumentError' });
-    assert.throws(() => h.sync.revoke(c.nodeId, []), { name: 'ArgumentError' });
-    assert.throws(() => h.sync.revoke(c.nodeId, [7]), { name: 'ArgumentError' });
-    h.sync.revoke(c.nodeId, ['B']);
+    await assert.rejects(() => h.sync.revoke('', ['B']), { name: 'ArgumentError' });
+    await assert.rejects(() => h.sync.revoke(c.nodeId, []), { name: 'ArgumentError' });
+    await assert.rejects(() => h.sync.revoke(c.nodeId, [7]), { name: 'ArgumentError' });
+    await assert.rejects(() => h.sync.revoke(c.nodeId, ['@B']), { name: 'ArgumentError' });
+    await h.sync.revoke(c.nodeId, ['B']);
     assert.deepStrictEqual(revokes, [{ node: c.nodeId, scopes: ['B'] }]);
     await waitUntil(() => errors.some((error) => error.code === 'ALX_ERR_REVOKED'));
     const [revoked] = errors.filter((error) => error.code === 'ALX_ERR_REVOKED');
