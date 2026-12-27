@@ -140,9 +140,6 @@ const definitionsOf = (defs) => {
   return given;
 };
 
-// The ops that leave a record's whole state behind them — where a repair
-// can start replaying from. A purge counts even scrubbed; the others not.
-
 const NOOP = () => {};
 
 // How many records a collection defined after the open indexes at a time, inside the queue.

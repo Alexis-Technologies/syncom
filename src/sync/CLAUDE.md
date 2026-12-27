@@ -7,12 +7,15 @@ The dialing side and the host: scopes, the feed's cursor, failed pages, reconnec
 ```
 src/sync/sync.js          @alexify/syncom/sync — the sync plugin: `open(ctx)` after the replay hands the core its SyncManager
 src/sync/manager.js       SyncManager — the dialing side; `unit()` delegates to hosting.js, a blob's bytes to blobs/transfers.js
+src/sync/undoing.js       Undoing — what a host refused of this node's log taken back, one at a time; writeRefused, its error — requires shape.js, symbols.js and errors.js only
 src/sync/registry.js      NodeRegistry — the dialed nodes on disk (remote/<url>.json), saves coalesced per node — no requires
 src/sync/hosting.js       createUnit — the hosting side: hello/greet, push, snapshot, the two feeds (changes, sharedChanges), the presence event and the unit itself; the rules and the reads below,
                           `blob` and `blobPut` in blobs/host.js
 src/sync/rules.js         what the procedures stand on: a refusal on the wire (coded, refuse, refuseCall), the refusals told (announceRefused, refuseOps), the unit's options (normalizeAllow,
                           normalizeLimits, unitDirect), the push limits (limit), the scopes a read covers (grant), what a peer's key is to sign (challengeOf) — requires hooks.js, scope.js, grants.js,
                           blobs/response.js and argument-errors.js only
+src/sync/hosted.js        HostedNodes — the nodes greeted here, over every unit: sessions, hellos under way, bindings, revocations; revoke, reauthorize, release, tables, adopt… — requires nodes.js,
+                          revocations.js, scope.js, shape.js, hooks.js and errors.js only
 src/sync/rights.js        what a user may have here, `unit({ scopes })` asked at hello and again: allowedTo (the function's answer as a list, 403, or 503 UNDECIDED), grantedOf (of what the node
                           asked), isDue/renew/touch, settleRights (what a feed does before a page goes) — requires rules.js, scope.js, grants.js, shape.js, sleep.js and telemetry/writer.js only
 src/sync/sessions.js      what a host keeps for a greeted peer and for how long: stateOf (what a hello leaves), Session (revoke, replace, end, close), enter (a hello taken: the watch of who said it,
@@ -140,12 +143,12 @@ src/sync/outbound.js      outbound(log, { exclude, vector, scopes, own }) — th
   where this node refused it: an answer is lost with its link), and the word goes with the page that passes the op,
   never behind anything past `at`. A node that had the header alone makes the record again too: one handed to it before
   may have held the op. A record goes with `seen`, the ops that are in it: gone by the peer's vector, one older than the
-  feed had come lost what the feed brought since. Undone one at a time (`#undoRefused`), behind the writes under way
-  (`#drained`), and judged by `tests/sync.undo.test.js`'s seeded walk: every one of these was a node parted for good,
-  found by it. A sealed record at the host is skipped before the rule is asked: it has no meta to try an op over. A
-  `beforeSend` rules a hosted page too (`manager.sendable(ops, ref)` in `changes` and `sharedChanges`), never a snapshot
-  page or a query row (records: the scopes'). An op flagged `scrubbed` that carries a payload is scrubbed before it is
-  logged (`applyOne`): the flag is the peer's word, the payload goes all the same.
+  feed had come lost what the feed brought since. Undone one at a time (src/sync/undoing.js), behind the writes under
+  way (`#drained`), and judged by `tests/sync.undo.test.js`'s seeded walk: every one of these was a node parted for
+  good, found by it. A sealed record at the host is skipped before the rule is asked: it has no meta to try an op over.
+  A `beforeSend` rules a hosted page too (`manager.sendable(ops, ref)` in `changes` and `sharedChanges`), never a
+  snapshot page or a query row (records: the scopes'). An op flagged `scrubbed` that carries a payload is scrubbed
+  before it is logged (`applyOne`): the flag is the peer's word, the payload goes all the same.
 - **A host may ask for proof of the key before anything else.** `prove`: a `require` host (or `unit({ prove: true })`)
   hands a `challenge` at hello and refuses push, blobPut, snapshot, changes, query, count and blob (403 `UNPROVEN`)
   until `syncom/prove` carries its signature under the peer's key — `[1, 'prove', challenge, host, node]`, both ids

@@ -42,7 +42,17 @@ const {
   grant,
   challengeOf,
 } = require('./rules.js');
-const { MAX_ASKS, principalOf, idOf, grantedOf, Asks, allowedTo, standsUntil, settleRights } = require('./rights.js');
+const {
+  MAX_ASKS,
+  principalOf,
+  idOf,
+  scopeListOf,
+  grantedOf,
+  Asks,
+  allowedTo,
+  standsUntil,
+  settleRights,
+} = require('./rights.js');
 const { claimNode, endOf, peerOf, stateOf, enter, prove, handPresence } = require('./sessions.js');
 const { normalizeQuery, query, count } = require('./reads.js');
 const { namedBlobs, blob, blobPut } = require('./blobs/host.js');
@@ -247,14 +257,7 @@ const meet = async (host, context, args, keep) => {
     if (args.scopes.length > MAX_SCOPES) {
       throw refuse(host, `hello asks for more than ${MAX_SCOPES} scopes`, 400, 'BAD_HELLO', args.node);
     }
-    asked = [];
-    const seen = new Set();
-    for (let i = 0; i < args.scopes.length; i++) {
-      const scope = args.scopes[i];
-      if (seen.has(scope) || (scope !== GLOBAL_SCOPE && !isStreamName(scope))) continue;
-      seen.add(scope);
-      asked.push(scope);
-    }
+    asked = scopeListOf(args.scopes);
   }
   const schema = schemaOf(args.schema);
   const kinds = kindsOf(args.kinds);

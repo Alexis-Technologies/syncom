@@ -2033,6 +2033,10 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed
 
+- **The sync manager is the dialing side again.** What a host keeps of the nodes that greeted it, and the undoing of what
+  a host refused, are modules of their own (src/sync/hosted.js, src/sync/undoing.js); nothing else changes.
+  Budgets raised by measure: `/all` 276.05 (276.040 KB, 150 B of it), `/sync` 64.9 (64.865 KB, 148 B of it).
+
 - **One rule in one place (code review №12, cluster 14).** A pause a signal cuts short was written seven times and a
   timer's period checked four times by three rules — `staleAfter: 1000.5` passed the open and was refused at a served
   MongoDB's door: `src/sleep.js` (`sleep`, `idle` — a loop's pause that keeps no process alive — `MAX_TIMER`,

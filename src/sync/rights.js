@@ -36,9 +36,11 @@ const principalOf = (context) => context?.principal ?? null;
 /** What tells one caller from another: the principal's `id`, or null. */
 const idOf = (principal) => principal?.id ?? null;
 
-// The function's answer as a list of scopes, each once; null for what is none: a function that forgot to answer
-// allowed nothing.
-const listOf = (answer) => {
+/**
+ * What a function answered, or a peer asked for, as a list of scopes, each once; null for what is no list: a function
+ * that forgot to answer allowed nothing.
+ */
+const scopeListOf = (answer) => {
   if (!Array.isArray(answer)) return null;
   const list = [];
   const seen = new Set();
@@ -103,7 +105,7 @@ const allowedTo = async (host, principal, hello, state = null) => {
     if (state !== null) state.isUndecided = true;
     throw undecided(host);
   }
-  const allowed = listOf(answer);
+  const allowed = scopeListOf(answer);
   took(allowed === null ? 'refused' : 'ok');
   if (allowed === null) throw refuse(host, 'Not authorized to sync', 403, 'UNAUTHORIZED', hello.node);
   return allowed;
@@ -251,6 +253,7 @@ module.exports = {
   MAX_ASKS,
   principalOf,
   idOf,
+  scopeListOf,
   grantedOf,
   allowedTo,
   standsUntil,
