@@ -12,8 +12,10 @@ src/sync/hosting.js       createUnit — the hosting side: hello/greet, push, sn
                           presence event and the unit itself; the rules and the reads below, `blob` and `blobPut` in blobs/host.js
 src/sync/rules.js         what the procedures stand on: a refusal on the wire (coded, refuse, refuseCall), the peer of a call (peerOf: greeted,
                           proven under `prove`), the refusals told (announceRefused, refuseOps), the unit's options (normalizeAllow,
-                          normalizeLimits, unitDirect), the push limits (limit), the scopes a read covers (grant), the proof of the key (challengeOf,
-                          prove — the message protocol.js's), the sessions a revoke reaches (remember, joinRooms, handPresence) — requires hooks.js, protocol.js, scope.js, symbols.js, blobs/response.js and argument-errors.js only
+                          normalizeLimits, unitDirect), the push limits (limit), the scopes a read covers (grant), what a peer's key is to
+                          sign (challengeOf) — requires hooks.js, scope.js, blobs/response.js and argument-errors.js only
+src/sync/sessions.js      what a host keeps for a greeted peer and for how long: Session (revoke, replace, end, close), enter (a hello taken:
+                          the watch of who said it, the rooms), prove, handPresence — requires rules.js, protocol.js and symbols.js only
 src/sync/reads.js         the thin client's reads: query/count (normalizeQuery, the $regex gate regexRefusal, cursorOf, the scoped walk
                           walkScoped, greeted/ungreet for a hello carried by the call) — requires rules.js, safe-regex.js, scope.js,
                           shape.js, symbols.js and argument-errors.js only
@@ -212,8 +214,8 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   `state.keep`), and an unproven presence update is `PRESENCE_UNPROVEN`.
 - **A revoke is the manager's, durable and shared.** `sync.revoke(node, scopes)` lives on the manager, never on the
   unit (a function on the unit would be a procedure on the wire): the sessions a unit greeted are the manager's Map by
-  node (`remember`; a session goes with its client's `close` — wrpc hands a reconnect a new client, so one outlived by
-  its socket would stay for good — `sync.sessions()` lists them), a revoke narrows their grant, counts their
+  node (src/sync/sessions.js; a session goes with its client's `close` — wrpc hands a reconnect a new client, so one outlived by
+  its socket would stay for good — `sync.sessions()` lists them), a revoke narrows their grant, leaves the rooms, counts their
   `generation` up (a feed of an older generation ends at its next wake; one opened after serves the new grant) and
   tells the client through `server.sendTo`; hello narrows what a revoked node asks for and answers `revoked`. The
   revocations are durable — `revoked.json` of the root kv (`#loadRevoked`/`#saveRevoked`, coalesced; a read-only hub
@@ -224,6 +226,13 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   would lay the record back — and the log's entries scrubbed and flagged skipped in the same turn of the queue; never
   an op, the host would refuse it) and subscribes again (a feed's end never takes a newer handle off the peer:
   `#subscribe` compares).
+- **What a hello is given lasts as long as the scope and the identity it was given for** (src/sync/sessions.js). The rooms
+  are joined through wrpc's `context.join` and the state watched through `context.watch`: `client.join` is for good, and a
+  user signed out went on hearing the room. The transport's holds are taken FIRST — it may refuse them (429) — and the hello
+  before stands until they are. At the identity's end the rooms joined through the context are the transport's to leave
+  (`followsRooms`): left here first, the peer is never told (`rooms-left`), and keeps the states it knows. A feed of a
+  hello that is over throws 428 (`isOver`), never returns: a feed that ends quietly is one the dialer does not open again.
+  A state goes with its scope unless the node is in the room by another session, and `gone` is a host's word alone.
 - **`query` and `count` are a thin client's door, never a write's.** `query`/`count` are opt-in (`unit({ query: true |
 { regex } })`), read through `storage[CURSOR]` as it is — never a sealed record, which is the key holder's (SEC-7) —
   refuse a `$regex` from the wire unless the unit takes them (`regexRefusal`: 400 `REGEX`; `'safe'` runs `safeRegex`

@@ -12,7 +12,8 @@
 // with what the two halves share: the storage, the telemetry writer, the
 // wakers every live feed waits on and the set `hosted()` lists. The rules the
 // procedures stand on — refusals, the peer of a call, the options, the limits,
-// the grant, the proof, the sessions — are src/sync/rules.js; the reads a thin
+// the grant — are src/sync/rules.js, what a host keeps for a greeted peer
+// (its session, its proof, its presence) src/sync/sessions.js; the reads a thin
 // client makes (`query`, `count`) are src/sync/reads.js, and an attachment's
 // bytes both ways (`blob`, `blobPut`) src/sync/blobs/host.js; here are the
 // hello, the push, the snapshot, the two feeds, the presence and the unit.
@@ -38,11 +39,8 @@ const {
   limit,
   grant,
   challengeOf,
-  prove,
-  joinRooms,
-  remember,
-  handPresence,
 } = require('./rules.js');
+const { enter, prove, handPresence, helloFirst } = require('./sessions.js');
 const { normalizeQuery, query, count } = require('./reads.js');
 const { namedBlobs, blob, blobPut } = require('./blobs/host.js');
 const { isUpdate: isPresenceUpdate, isEntry: isPresenceEntry, sized } = require('../presence/presence.js');
@@ -231,14 +229,12 @@ const greet = async (host, context, args, keep) => {
       generation: 0,
       // The uploads this session was signed a URL for and has not reported yet (src/sync/blobs/host.js).
       signed: null,
+      // The identity it was said under is over, or another node greeted on the connection (src/sync/sessions.js).
+      isOver: false,
     };
     state.keep = keep;
-    context.client.data.syncom = state;
-    if (keep) {
-      // Under `prove` the rooms and the presence wait for the proof: nothing is handed before the key is shown.
-      if (!host.prove) joinRooms(context, scopes);
-      remember(host, context, state);
-    }
+    if (keep) enter(host, context, state);
+    else context.client.data.syncom = state;
   }
   notify(host.manager, host.logger, 'hello', { node: args.node, scopes, schema, kinds });
   host.drift(schema, { url: null, node: args.node });
@@ -472,7 +468,7 @@ const sharedFeed = async function* (host, state, generation, feed, signal) {
         // A lull in the log — nothing for IDLE_AFTER — is the peer's `caughtUp`: an empty page, labelled
         // with the cursor, says so once; the read goes on.
         const result = isIdle ? await pending : await nextOrIdle(pending, IDLE_AFTER);
-        if (signal?.aborted || state.generation !== generation) return;
+        if (signal?.aborted || state.isOver || state.generation !== generation) return;
         if (result === IDLE) {
           isIdle = true;
           yield host.track(cursor, { ops: [], eventId: cursor, idle: true });
@@ -542,6 +538,7 @@ const sharedChanges = async function* (host, context, args, subscription) {
   feeds.add(feed);
   try {
     yield* sharedFeed(host, state, generation, feed, signal);
+    if (state.isOver && !signal?.aborted) throw helloFirst(host, node);
   } finally {
     feeds.delete(feed);
   }
@@ -568,6 +565,7 @@ const changes = (host) =>
         // feed again under the narrower grant, which is another generation of its session.
         // And when the storage closes: woken, the feed ends rather than wait on a database that writes no more.
         if (signal?.aborted || host.closing() || state.generation !== generation) return;
+        if (state.isOver) throw helloFirst(host, node);
         const page = storage.log.read(cursor, { scopes, limit: pageSize });
         if (page === null) {
           // Cannot resume: another epoch, or compacted past the cursor.
@@ -653,7 +651,8 @@ const presence = (host) => async (context, update) => {
   bucket.at = now;
   if (bucket.tokens < 1) return void no('PRESENCE_RATE');
   bucket.tokens -= 1;
-  if (!isPresenceUpdate(update)) return void no('PRESENCE_MALFORMED');
+  // Who is gone is a host's to say, never a peer's of another.
+  if (!isPresenceUpdate(update) || update.gone !== undefined) return void no('PRESENCE_MALFORMED');
   if (!scopes.includes(update.scope)) return void no('PRESENCE_SCOPE');
   for (const entry of update.s) {
     // Checked as a receiver checks it — the shape, a stamp not ahead, the

@@ -730,7 +730,9 @@ const ENTRIES = [
     // 4.95, raised by measure.
     // 5.05 with one rule in one place (code review №12, cluster 14) (5.005 KB measured, 59 B of it). 5.05, raised by
     // measure.
-    budget: 5.05,
+    // 5.1 with a peer's rooms and its hello ended with its scope and its identity (2026-12-27) (5.096 KB measured, 93 B
+    // of it). 5.1, raised by measure.
+    budget: 5.1,
   },
   // The editor binding: deltas composed and transformed, the diff between two readings (the text plugin's Myers
   // comes along, and the vector keys), the binding itself, selections and presence cursors. The plan said 4; the
@@ -1283,7 +1285,9 @@ const ENTRIES = [
   // measured, 684 B of it). 262.25, raised by measure.
   // 262.3 with a refusal's check in the details wrpc carries (2026-12-27) (262.283 KB measured, 41 B of it). 262.3,
   // raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 262.3 },
+  // 263.3 with a peer's rooms and its hello ended with its scope and its identity (2026-12-27) (263.286 KB measured,
+  // 1027 B of it). 263.3, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 263.3 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1802,7 +1806,9 @@ const ENTRIES = [
   // measured, 237 B of it). 52.6, raised by measure.
   // 52.65 with a refusal's check in the details wrpc carries (2026-12-27) (52.621 KB measured, 31 B of it). 52.65,
   // raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 52.65 },
+  // 53.7 with a peer's rooms and its hello ended with its scope and its identity (2026-12-27) (53.664 KB measured, 1068
+  // B of it). 53.7, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 53.7 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -2495,7 +2501,9 @@ const ENTRIES = [
   // B of it). 11.4, raised by measure.
   // 11.55 with a refusal's check in the details wrpc carries (2026-12-27) (11.512 KB measured, 161 B of it). 11.55,
   // raised by measure.
-  { label: 'testing — browser', entry: 'src/testing/testing.js', platform: 'browser', budget: 11.55 },
+  // 11.95 with a peer's rooms and its hello ended with its scope and its identity (2026-12-27) (11.901 KB measured, 399
+  // B of it). 11.95, raised by measure.
+  { label: 'testing — browser', entry: 'src/testing/testing.js', platform: 'browser', budget: 11.95 },
   // Agent tools: the definitions per collection and the argument check — the plan said 2 KB (sync-parity plan, S6).
   // 2.7 with `$regex` refused at the door, the `tools` allowlist, `annotations` on every tool and `changes` paged by
   // `limit` through `log.read` (review №7, E5.4; 2026-11-07). 2.75, raised by name — the plan's cap.

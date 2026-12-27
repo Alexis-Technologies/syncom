@@ -42,7 +42,9 @@ src/testing/mesh.js       createMesh(names, edges, { createStorage, link, sync, 
   `drain` after, wrpc's `writeAll` (pieces of 64 KiB, each when the writable takes it, false once it closed), a
   reader's `terminate` that stops its writer as wrpc does (`closed`, `close` announced, `error` with code 499),
   every stream closed with the socket — so a snapshot page and an attachment's bytes cross as they do over a
-  WebSocket. And a stream FAILS as wrpc 3.1 fails one (read from wrpc's own streams module, written anew): what was queued
+  WebSocket. A call's context is made anew (`#contextOf`): `principal`, `watch()` and `join()` follow the identity of the
+  link (`identify`), 256 watches at most, as wrpc's — a host that lets go of none is refused here too.
+  And a stream FAILS as wrpc 3.1 fails one (read from wrpc's own streams module, written anew): what was queued
   is let go of, the reader's iteration THROWS the error with wrpc's code and the writer stops with it — past the
   size `createStream(name, size)` announced or ended short of it (400), let go of by its own sender (`terminate()`:
   499), its socket gone before its end (503; a stream that had ended is still read to its end), and whatever

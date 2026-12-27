@@ -73,7 +73,8 @@ const isUpdate = (update) =>
   update.p === FORMAT &&
   typeof update.scope === 'string' &&
   Array.isArray(update.s) &&
-  update.s.length <= MAX_STATES;
+  update.s.length <= MAX_STATES &&
+  (update.gone === undefined || (Array.isArray(update.gone) && update.gone.length <= MAX_STATES));
 
 const isEntry = (entry) =>
   Array.isArray(entry) &&
@@ -292,7 +293,10 @@ class Presence extends Emitter {
    * refused, a signature that does not verify is forged, an unsigned one
    * under 'require' refused — this node's own entries, and another scope's
    * update, are ignored. `from`, when given, must be the node of every
-   * entry: a peer speaks for itself. Resolves to the counts.
+   * entry: a peer speaks for itself. `gone` in it, a host's word (never a
+   * peer's: `from`), names the nodes that are in its room no more — a scope
+   * taken back, an identity over: their states go as with a leave. Resolves
+   * to the counts.
    */
   async apply(update, { from = null } = {}) {
     const out = { applied: 0, stale: 0, forged: 0, unsigned: 0, refused: 0 };
@@ -347,11 +351,24 @@ class Presence extends Emitter {
       }
       out.applied++;
     }
+    if (from === null && update.gone !== undefined) this.#leave(update.gone, removed);
     this.#changed(added, updated, removed);
     if (out.forged + out.unsigned + out.refused > 0) {
       this.#notify('refused', { from, forged: out.forged, unsigned: out.unsigned, refused: out.refused });
     }
     return out;
+  }
+
+  // The states of `nodes` gone, but for this node's own: a tombstone at the clock held, so what is on its way still
+  // brings nobody back, and a newer state does.
+  #leave(nodes, removed) {
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i];
+      const held = this.#states.get(node);
+      if (node === this.#node || held === undefined || held.state === null) continue;
+      this.#states.set(node, { clock: held.clock, ts: held.ts, state: null, sig: undefined });
+      removed.push(node);
+    }
   }
 
   /** Leaves and stops: the timers cleared, every state forgotten; a last `update` says this node is gone. */

@@ -63,6 +63,10 @@ leaving (a closed laptop, a lost connection) stops renewing its state, and the o
 of the timeout at a time, so you call `set()` only when something changed. `destroy()` leaves and stops
 the instance's timers.
 
+A node also goes at once when it may be there no more: the host took the scope back, or the user behind it
+signed out. The host tells the others, and the node itself hears nothing further of the room and forgets
+who was in it.
+
 ## What a state may hold
 
 A state is one JSON object of at most 64 keys, 8 levels deep and 16 KiB as JSON; `set()` rejects a larger

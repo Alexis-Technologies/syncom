@@ -165,4 +165,4 @@ const prng = (seed) => {
   };
 };
 
-module.exports = { createMesh, sameVectors, settle, waitUntil, prng };
+module.exports = { createServer, createMesh, sameVectors, settle, waitUntil, prng };

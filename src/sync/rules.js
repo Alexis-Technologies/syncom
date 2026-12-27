@@ -3,14 +3,12 @@
 // The host's rules, what the procedures of src/sync/hosting.js and src/sync/reads.js stand on: a refusal as it goes
 // on the wire (`coded`, `refuse`, `refuseCall`), the peer of a call (`peerOf`: greeted, proven under `prove`), the
 // refusals told (`announceRefused`, `refuseOps`), the unit's options checked (`normalizeAllow`, `normalizeLimits`),
-// the push limits (`limit`), the scopes a read may cover (`grant`), the proof of the key (`challengeOf`,
-// `proveMessage`, the `prove` procedure), and the sessions a revoke reaches (`remember`, `joinRooms`,
-// `handPresence`). Requires hooks.js, scope.js, symbols.js, protocol.js, response.js and argument-errors.js only.
+// the push limits (`limit`), the scopes a read may cover (`grant`), what a peer's key is asked to sign
+// (`challengeOf`). What a host keeps for a greeted peer is src/sync/sessions.js. Requires hooks.js, scope.js,
+// response.js and argument-errors.js only.
 
 const { notify } = require('../hooks.js');
-const { proveMessage } = require('./protocol.js');
 const { GLOBAL_SCOPE } = require('../scope.js');
-const { SIGNER } = require('../symbols.js');
 const { WEEK, isSeconds } = require('../blobs/response.js');
 const { ArgumentError } = require('../argument-errors.js');
 
@@ -266,101 +264,7 @@ const refuseOps = (host, node, reason, count) => {
   announceRefused(host, node, reason, count);
 };
 
-// The rooms of the scopes a persistent peer asked for: where a presence update of a scope is relayed.
-const joinRooms = (context, scopes) => {
-  if (typeof context.client.join !== 'function') return;
-  for (const scope of scopes) context.client.join(`syncom:${scope}`);
-};
-
-// The live session of a greeted peer, by node, for `sync.revoke(node, scopes)`: told at once through the
-// server (`syncom/revoke`), its grant narrowed, its feeds ended. A session is let go of when the same client
-// greets again, when its socket closes (the client's `close` — wrpc hands a reconnect a new client, so a session
-// outlived by its socket would stay for good), and the node's set with its last one.
-const remember = (host, context, state) => {
-  const { client, server } = context;
-  let sessions = host.sessions.get(state.node);
-  if (sessions === undefined) host.sessions.set(state.node, (sessions = new Set()));
-  for (const session of sessions) {
-    if (session.client === client) sessions.delete(session);
-  }
-  const session = {
-    client,
-    revoke(scopes) {
-      const taken = new Set(scopes);
-      const kept = [];
-      for (let i = 0; i < state.scopes.length; i++) {
-        if (!taken.has(state.scopes[i])) kept.push(state.scopes[i]);
-      }
-      state.scopes = kept;
-      state.generation++;
-      if (server && typeof server.sendTo === 'function' && client?.id !== undefined) {
-        server.sendTo(client.id, 'syncom/revoke', { scopes: scopes.slice() });
-      }
-    },
-  };
-  sessions.add(session);
-  if (typeof client?.once === 'function') {
-    client.once('close', () => {
-      const held = host.sessions.get(state.node);
-      if (held === undefined) return;
-      held.delete(session);
-      if (held.size === 0) host.sessions.delete(state.node);
-    });
-  }
-};
-
-// `prove`: the challenge hello handed this peer, signed under its key — the key that is its node id.
-const prove = (host) => async (context, args) => {
-  const state = peerOf(host, context);
-  const sig = args?.sig;
-  if (state.challenge === null || typeof sig !== 'string') {
-    throw refuseCall(host, 'prove', 'Nothing to prove, or no signature', 400, 'BAD_PROOF', state.node);
-  }
-  const signer = host.storage[SIGNER];
-  let isOk = false;
-  try {
-    isOk = await signer.verifyMessage(proveMessage(state.challenge, host.storage.nodeId, state.node), sig, state.node);
-  } catch {
-    isOk = false;
-  }
-  if (isOk !== true) {
-    throw refuseCall(host, 'prove', 'The signature does not prove the key', 403, 'BAD_PROOF', state.node);
-  }
-  state.proven = true;
-  state.challenge = null;
-  // Proven: the rooms joined and the presence handed now, what hello withheld.
-  if (state.keep === true) {
-    joinRooms(context, state.scopes);
-    handPresence(host, context, state.scopes);
-  }
-  return { proven: true };
-};
-
-// What a newcomer is handed at hello: the room's states of every scope it asked for.
-const handPresence = (host, context, scopes) => {
-  const server = context?.server;
-  const client = context?.client;
-  if (!server || typeof server.sendTo !== 'function' || !client || client.id === undefined) return;
-  const floor = Date.now() - host.presence.timeout;
-  const self = client.data?.syncom?.node;
-  const { rooms } = host.presence;
-  const seen = new Set();
-  for (let i = 0; i < scopes.length; i++) {
-    const scope = scopes[i];
-    if (seen.has(scope)) continue;
-    seen.add(scope);
-    const room = rooms.get(scope);
-    if (room === undefined) continue;
-    const states = [];
-    for (const entry of room.values()) {
-      if (entry[2] >= floor && entry[0] !== self) states.push(entry);
-    }
-    if (states.length > 0) server.sendTo(client.id, 'syncom/presence', { p: 1, scope, s: states });
-  }
-};
-
 module.exports = {
-  proveMessage,
   normalizeAllow,
   coded,
   normalizeLimits,
@@ -374,8 +278,4 @@ module.exports = {
   pushesBarred,
   announceRefused,
   refuseOps,
-  joinRooms,
-  remember,
-  prove,
-  handPresence,
 };

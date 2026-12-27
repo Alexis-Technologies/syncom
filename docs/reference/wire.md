@@ -1133,6 +1133,17 @@ key is shown) — counted, announced, never relayed. What passes goes to the roo
 into the host's memory of the room (`max` 1 024 states per scope, for
 `timeout` ms, 30 000), which a newcomer is sent at hello.
 
+A peer is in a room for as long as it may be: a scope the host took back, a
+hello that asks for it no more, and the end of the identity that said hello — a
+logout, a token run out, another user on the connection — take it out, and its
+state with it, unless the node is in the room by another connection. The others
+are told by the host, for the node signs only its own word: `{ p: 1, scope, s:
+[], gone: [node…] }`, taken from a host alone (400 `PRESENCE_MALFORMED` from a
+peer). A receiver lets those states go as with a leave: at the clock it held, so
+nothing late brings one back and a newer state does. The peer itself hears no
+more of the room and lets go of whoever it knew through it. A socket that
+closed is no such end: a node away for a moment stays until its state times out.
+
 ## Scopes
 
 By default a database is one scope, `'*'`, and every peer gets everything.

@@ -16,6 +16,8 @@ export interface PresenceUpdate {
   p: 1;
   scope: string;
   s: PresenceEntry[];
+  /** A host's word, never a peer's: the nodes that are in its room no more — a scope taken back, an identity over. */
+  gone?: string[];
 }
 
 export interface PresenceOptions {

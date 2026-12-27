@@ -2790,6 +2790,16 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A peer leaves a scope's presence room with the scope, and with the user behind it.** `sync.revoke()` narrowed what
+  a node may read and left its connection in the room `syncom:<scope>`: it went on hearing who was there, and the
+  others went on seeing it. So did a user who had signed out, and after another had signed in on the same connection
+  the host still answered by the hello of the first. A host joins the rooms and keeps a hello for as long as the
+  identity that said it lasts now (wrpc's `context.join` and `context.watch`), takes a node that may not be in a room
+  out of it and says so to the others (`gone` of a presence update, a host's word alone), and a dialer lets go of the
+  states of a room it is out of. `MemoryLink` has an identity to test it with: `principal`, `identify()`. PRES-3,
+  SYNC-37. Budgets raised by measure: `/presence` 5.1 (5.096 KB, 93 B of it), `/all` 263.3 (263.286 KB, 1027 B),
+  `/sync` 53.7 (53.664 KB, 1068 B), `/testing` 11.95 (11.901 KB, 399 B).
+
 - **An upload a full host puts off is sent again, over wrpc too.** A host that takes so many blobs at once
   (`limits.blobsAtOnce`, `blobsPerPeer`) answers 503 `BUSY`, and the dialer goes on one at a time. It told `BUSY` from
   any other 503 by `error.reason`, which no wire carries: over a real wrpc three of six attachments sent to a host

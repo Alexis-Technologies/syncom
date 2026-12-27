@@ -128,8 +128,8 @@ node ids `authorize` noted:
 
 <<< @/examples/partial-sync.mjs#revoke
 
-The laptop's live feed ends at once, the laptop is told, and its registry entry narrows to the scopes it
-keeps. It reports `ALX_ERR_REVOKED` on its `error` event and opens its feed again under the narrower grant. The
+The laptop's live feed ends at once, it leaves the scope's [presence](./presence) room and the others see
+it go, the laptop is told, and its registry entry narrows to the scopes it keeps. It reports `ALX_ERR_REVOKED` on its `error` event and opens its feed again under the narrower grant. The
 revocation is saved on the server, so the next hello, even after a restart, grants no more; over a
 [shared log](./replication-nats) every hub takes it back.
 

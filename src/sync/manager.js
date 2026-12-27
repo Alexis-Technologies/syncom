@@ -39,6 +39,7 @@ const { isWellFormed, VERDICT, isPlainObject, isStreamName } = require('../shape
 const { withholdOp } = require('../header.js');
 const { SIGNER, REWIND, DB, SOURCE, LISTEN, TOPIC } = require('../symbols.js');
 const { isDigest } = require('../blobs/door.js');
+const { isUpdate: isPresenceUpdate, isEntry: isPresenceEntry, MAX_STATES } = require('../presence/presence.js');
 
 // A page that fails this many times in a row leaves its peer `stuck`.
 const MAX_PAGE_RETRIES = 3;
@@ -102,6 +103,30 @@ const peersAt = (peers, url) => {
   if (!url) return [...peers.values()];
   const peer = peers.get(url);
   return peer ? [peer] : [];
+};
+
+// The scopes of a host's rooms by their names (`syncom:<scope>`), those of anybody else's left out.
+const ROOM = 'syncom:';
+const scopesOfRooms = (rooms) => {
+  const scopes = [];
+  const count = Array.isArray(rooms) ? rooms.length : 0;
+  for (let i = 0; i < count; i++) {
+    if (typeof rooms[i] === 'string' && rooms[i].startsWith(ROOM)) scopes.push(rooms[i].slice(ROOM.length));
+  }
+  return scopes;
+};
+
+// Whom a host's presence update names, kept by scope in `heard`: added with a state, let go of with a leave.
+const noteHeard = (heard, update) => {
+  if (!isPresenceUpdate(update)) return;
+  let nodes = heard.get(update.scope);
+  if (nodes === undefined) heard.set(update.scope, (nodes = new Set()));
+  for (const entry of update.s) {
+    if (!isPresenceEntry(entry)) continue;
+    if (entry[3] === null) nodes.delete(entry[0]);
+    else if (nodes.size < MAX_STATES) nodes.add(entry[0]);
+  }
+  for (const node of update.gone ?? []) nodes.delete(node);
 };
 
 // The streams with a gap kept for `peers()`, a direction of a node.
@@ -798,6 +823,8 @@ class SyncManager extends Emitter {
       // Streams of this node's own the host claimed more of at the last
       // hello, without proof: nothing of them goes to it (see #rewind).
       rewound: null,
+      // Whose presence this host said, by scope: what goes when this node hears of the scope no more (`#leftRooms`).
+      heard: new Map(),
       // The streams a gap was told of since the last hello (`#gapped`).
       toldGaps: new Set(),
       // The streams the host was pushed ops of past what it holds of them, and took none (`#gapsOf`; what came down its
@@ -835,10 +862,14 @@ class SyncManager extends Emitter {
           // A host's presence event: its own, or what it relays of its
           // room — the host checked who said what, a signature says the rest.
           'syncom/presence': (update) => {
+            noteHeard(peer.heard, update);
             this.receivePresence(update, null).catch((error) => {
               this.#storage.logger.warn({ event: 'sync.presence.receive', url: peer.node.url, err: error });
             });
           },
+          // The transport's word that the host took this node out of rooms: its identity there is over (wrpc). Once
+          // it has a new one a hello joins them again; until then nothing is heard of who is in them.
+          'rooms-left': (left) => this.#leftRooms(peer, scopesOfRooms(left?.rooms)),
           // The host took scopes back: what it granted shrinks, what it held of them is forgotten here.
           'syncom/revoke': (event) => {
             this.#revoked(peer, event?.scopes).catch((error) => this.#fail(peer, error));
@@ -1226,6 +1257,7 @@ class SyncManager extends Emitter {
       if (!taken.has(node.scopes[i])) kept.push(node.scopes[i]);
     }
     node.scopes = kept;
+    this.#leftRooms(peer, taken);
     await this.#saveNode(node);
     const revoked = [...taken];
     const message = `${node.url} took back the scopes ${revoked.join(', ')}`;
@@ -1979,6 +2011,18 @@ class SyncManager extends Emitter {
       if (counts.forged > 0) this.#otel.recordPresenceRefused('forged', counts.forged);
       if (counts.unsigned > 0) this.#otel.recordPresenceRefused('unsigned', counts.unsigned);
       if (counts.refused > 0) this.#otel.recordPresenceRefused('invalid', counts.refused);
+    }
+  }
+
+  // Rooms of a host this node is in no more: whoever it heard of through them alone is gone, as far as it can tell.
+  #leftRooms(peer, scopes) {
+    for (const scope of scopes) {
+      const nodes = peer.heard.get(scope);
+      if (nodes === undefined) continue;
+      peer.heard.delete(scope);
+      this.receivePresence({ p: 1, scope, s: [], gone: [...nodes] }, null).catch((error) => {
+        this.#storage.logger.warn({ event: 'sync.presence.receive', url: peer.node.url, err: error });
+      });
     }
   }
 
