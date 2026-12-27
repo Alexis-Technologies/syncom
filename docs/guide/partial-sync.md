@@ -120,7 +120,8 @@ fits a device that only reports, such as a kiosk or a sensor.
 
 The host can make the same choice for everyone who dials a unit with `unit({ allow })`:
 `{ push: false }` serves a read-only mirror that answers pushes with 403 (`READ_ONLY`), and
-`{ changes: false, snapshot: false }` a write-only sink. Mount several units with different rules if
+`{ changes: false, snapshot: false }` a write-only sink, which hands no record over, not even beside a write it
+refuses. Mount several units with different rules if
 different callers need different ones.
 
 ## Take access back

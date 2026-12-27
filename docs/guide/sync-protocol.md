@@ -23,7 +23,7 @@ on a given link that is the only difference.
 
 The dialer's first call is `hello`. It says who it is (its node id), which protocol version it speaks,
 what it has (its whole [version vector](./operation-log#what-a-node-has-seen-version-vectors)), which
-[scopes](./partial-sync) it asks for, the token it registered, its [schema](./schema) version and hash,
+[scopes](./partial-sync) it asks for, its [schema](./schema) version and hash,
 and the field kinds it runs (the plugins such as `text` and `tree`). The host checks the hello and
 answers with the same about itself, plus its log's epoch.
 

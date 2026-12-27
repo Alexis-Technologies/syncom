@@ -618,7 +618,7 @@ each other: the global streams, those of the scopes asked for — of those
 granted, in the answer — and the caller's own streams of every scope, which is
 how a rewound node finds out (`proof`). It names no other scope. `scopes` are
 the scopes the caller asks to be held to (`['*']` for all, and the vector is
-whole then); `token` its registered credential; `schema` `{ version, hash }` or `null`; `kinds`
+whole then); `schema` `{ version, hash }` or `null`; `kinds`
 the names of the kind plugins it runs. `scoped` says the caller has a
 `sync.scope` of its own, `direction` what its link carries (`'both'`, `'pull'`,
 `'push'`): a host with a scope function takes no writes from a node without
@@ -1268,8 +1268,10 @@ What the dialing side does around the procedures (`src/sync/manager.js`).
 
 **The registry.** Each registered node is a file of the `remote` namespace
 (`<path>/remote/` under the files engine), named by its percent-encoded url,
-holding `{ url, token, scopes, direction, enabled, lastSync, cursor, remote:
-{ id, epoch, schema }, acked }`. The cursor and the remote node's identity
+holding `{ url, scopes, granted?, direction, enabled, lastSync, cursor, remote:
+{ id, epoch, schema }, acked, gaps? }` (`granted` what its last hello has of the
+scopes, where that is less than it asks for; `gaps` the streams it was sent ops
+past). The cursor and the remote node's identity
 are kept there, which is why a restart resumes instead of bootstrapping, and
 why a node is registered once (`addNode()` of a url already there is
 `ALX_ERR_NODE_EXISTS`). `url` is whatever `connect(node)` understands; syncom never

@@ -2853,6 +2853,11 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **SECURITY.md speaks of what the code does.** It told of a `token` in `addNode()` that is gone, and of events that say
+  no more of a peer than its node; it says now what access taken back ends and when, what a host that says "refused" is
+  trusted with, and that whoever may append to a shared log is one of the hubs. `bench/sync.js` ran no more on a host
+  with scopes, and times a push there.
+
 - **A change of rights cost a host the square of its sessions.** Each session narrowed or ended woke every feed there
   was: 2 000 sessions narrowed by one `reauthorize()` read the log 2 million times. A session's end is its own feeds'
   now, and the unit's `scopes` is asked for 64 sessions at once, for 30 s each. While the function failed every call of a
