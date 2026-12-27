@@ -68,6 +68,30 @@ const host = async (t, storage, unitOptions = { access: 'public' }, port = 0, se
   return { server, url: `ws://127.0.0.1:${address.port}${server.rpc.basePath}`, port: address.port };
 };
 
+// The rate-limit recipe of docs/guide/server.md: a window per procedure, a count per user in it — or per address
+// where nobody signed in. Never per client: over HTTP every request is a client of its own.
+const rateLimitRecipe = () => {
+  const windows = new Map();
+  return (context) => {
+    const config = context.procedure.meta?.rateLimit;
+    if (!config) return;
+    const now = Date.now();
+    let open = windows.get(context.procedure);
+    if (!open || now - open.start >= config.windowMs) {
+      windows.set(context.procedure, (open = { start: now, counts: new Map() }));
+    }
+    const key = context.session?.state.id ?? context.client.meta.remoteAddress;
+    const used = (open.counts.get(key) ?? 0) + 1;
+    open.counts.set(key, used);
+    if (used > config.limit) {
+      const error = new Error('Rate limit exceeded');
+      error.code = 429;
+      error.expose = true;
+      throw error;
+    }
+  };
+};
+
 // A 256 MiB attachment put on a dialer and uploaded to its host over `dial`, both over stores that keep no bytes
 // (tests/utils/hollow-store.js) and the host's storing slowly: kept — the host commits a stream only if it is the
 // digest's bytes — with the dialer's read held to what the host stored and the process holding a fraction of it.
@@ -663,25 +687,8 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
     // wrpc ships no limiter. The recipe in docs/guide/server.md is one
     // router-level `onRequest` hook that reads `context.procedure.meta.rateLimit`
     // — what `unit({ meta })` put on every syncom procedure — and answers 429;
-    // a bucket per client and per procedure, so hello and changes keep their own.
-    const buckets = new WeakMap();
-    const rateLimitFromMeta = (context) => {
-      const config = context.procedure.meta?.rateLimit;
-      if (!config) return;
-      let perClient = buckets.get(context.client);
-      if (!perClient) buckets.set(context.client, (perClient = new Map()));
-      let bucket = perClient.get(context.procedure);
-      const now = Date.now();
-      if (!bucket || now - bucket.start >= config.windowMs) {
-        perClient.set(context.procedure, (bucket = { start: now, used: 0 }));
-      }
-      if (++bucket.used > config.limit) {
-        const error = new Error('Rate limit exceeded');
-        error.code = 429;
-        error.expose = true;
-        throw error;
-      }
-    };
+    // a window per procedure, so hello and changes keep their own.
+    const rateLimitFromMeta = rateLimitRecipe();
     const hub = await openTemp(t2);
     const router = wrpc.defineRouter(
       { syncom: hub.sync.unit({ access: 'public', meta: { rateLimit: { limit: 5, windowMs: 500 } } }) },
@@ -717,6 +724,32 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
     await settle([hub, c], { timeout: 10_000 });
     assert.strictEqual((await hub.list()).length, 7);
     assert.strictEqual(errors.length, 1, 'the resend fit the window');
+  });
+
+  it('should hold plain HTTP calls to the rate limit too, each of them a client of its own', async (t2) => {
+    const hub = await openTemp(t2);
+    await hub.insert({ $type: 'Task', n: 1 });
+    const meta = { rateLimit: { limit: 5, windowMs: 60_000 } };
+    const router = wrpc.defineRouter(
+      { syncom: hub.sync.unit({ access: 'public', query: true, meta }) },
+      { hooks: { onRequest: rateLimitRecipe() } },
+    );
+    const server = new wrpc.Server({ router, host: '127.0.0.1', port: 0, protocol: 'http', logger: false });
+    await server.listen();
+    t2.after(() => server.close().catch(() => {}));
+    const url = `http://127.0.0.1:${server.address().port}${server.rpc.basePath}`;
+    const client = await wrpc.WrpcClient.connect(url, { transport: 'http', logger: false });
+    t2.after(() => client.close());
+    const codes = [];
+    for (let i = 0; i < 8; i++) {
+      try {
+        const { count } = await client.call('syncom/count', { hello: { node: 'reports' }, entity: 'Task' });
+        codes.push(count);
+      } catch (error) {
+        codes.push(error.code);
+      }
+    }
+    assert.deepStrictEqual(codes, [1, 1, 1, 1, 1, 429, 429, 429]);
   });
 });
 

@@ -146,19 +146,22 @@ const mirror = server.sync.unit({ access: 'public', authorize, allow: { push: fa
 assert.equal(typeof mirror.push.handler, 'function');
 
 // #region hook
-// A bucket per client and per procedure; the limit rides on the unit's procedures.
-const buckets = new WeakMap();
+// A window per procedure, a count per user in it; the limit rides on the unit's procedures. Over HTTP every
+// request is a client of its own, so the count is the user's, or the address's where nobody signed in.
+const windows = new Map();
 const rateLimit = (context) => {
   const config = context.procedure.meta?.rateLimit;
   if (!config) return;
-  let perClient = buckets.get(context.client);
-  if (!perClient) buckets.set(context.client, (perClient = new Map()));
-  let bucket = perClient.get(context.procedure);
   const now = Date.now();
-  if (!bucket || now - bucket.start >= config.windowMs) {
-    perClient.set(context.procedure, (bucket = { start: now, used: 0 }));
+  let open = windows.get(context.procedure);
+  if (!open || now - open.start >= config.windowMs) {
+    // A new window drops the old counts, so the table never outgrows one window.
+    windows.set(context.procedure, (open = { start: now, counts: new Map() }));
   }
-  if (++bucket.used > config.limit) {
+  const key = context.session?.state.id ?? context.client.meta.remoteAddress;
+  const used = (open.counts.get(key) ?? 0) + 1;
+  open.counts.set(key, used);
+  if (used > config.limit) {
     const error = new Error('Rate limit exceeded');
     error.code = 429;
     error.expose = true;
@@ -178,11 +181,13 @@ const limited = defineRouter(
 );
 // #endregion hook
 assert.ok(limited);
-const fakeClient = {};
 const fakeProcedure = { meta: { rateLimit: { limit: 2, windowMs: 1000 } } };
-rateLimit({ client: fakeClient, procedure: fakeProcedure });
-rateLimit({ client: fakeClient, procedure: fakeProcedure });
-assert.throws(() => rateLimit({ client: fakeClient, procedure: fakeProcedure }), { code: 429 });
+// Two requests of one address, each a client of its own, as HTTP makes them; then another address.
+const request = (remoteAddress) => ({ client: { meta: { remoteAddress } }, procedure: fakeProcedure });
+rateLimit(request('10.0.0.1'));
+rateLimit(request('10.0.0.1'));
+assert.throws(() => rateLimit(request('10.0.0.1')), { code: 429 });
+rateLimit(request('10.0.0.2'));
 
 const hosted = server.sync.hosted();
 assert.equal(hosted.length, 1);

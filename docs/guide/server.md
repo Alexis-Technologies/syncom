@@ -150,8 +150,11 @@ hook reads as `context.procedure.meta`.
 <<< @/examples/server.mjs#hook
 
 The hook runs before access checks and the handler, on every transport the router serves, with a
-bucket per procedure, so `hello` and `changes` keep their own budgets. A push refused with 429 reaches
-the dialer as an error with that code; it keeps its cursor and pushes the rest later. The `Server`'s
+window per procedure, so `hello` and `changes` keep their own budgets. Count by the user, or by the
+address where nobody signed in, and never by `context.client`: over plain HTTP every request is a client
+of its own, and a socket empties its count by reconnecting. Behind a proxy the address is the proxy's.
+The counts are one process's. A push refused with 429 reaches the dialer as an error with that code; it
+keeps its cursor and pushes the rest later. The `Server`'s
 own options (`maxCalls`, `maxSubscriptions`, `maxBatch`, `maxMessage`) bound the wire below all of this.
 
 ## Ask peers to prove their key

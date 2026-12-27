@@ -2776,6 +2776,11 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **The rate-limit recipe of the server guide counts over plain HTTP too.** It kept its counts by
+  `context.client`, and over HTTP every request is a client of its own: of 20 calls under a limit of 5 a WebSocket
+  had 15 refused and HTTP none, where the guide said "on every transport". It counts by the session's user now, or by
+  the address where nobody signed in, in a window per procedure whose table goes with it (`docs/examples/server.mjs`).
+
 - **A follower of several writers opens with a schema (code review №12, cluster 16, found in a real browser).** Each
   instance of `writers: 'many'` keeps its schema's version file (`schema.json`) under its slot, so a follower — which
   holds no slot and reads the database's root — found none and wrote one, and its open failed with
@@ -5206,7 +5211,7 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   that a loop replacing an array method skips the holes of a caller's array as the method did is followed where the
   lean-core release made those loops (see Fixed). 1.2.0 makes every error class `(message, options = {})` (see
   Changed (breaking)). 1.3 to 1.5 are about wrpc 4, Kerberos 5, migronaut 3 and worker threads: the rules `src/` was
-  reviewed against did not change.
+  reviewed against did not change, and the rate-limit recipe of the server guide is theirs (see Fixed).
 - **The lint is alexiskills' reference**: `correctness` and `suspicious` as errors, `eqeqeq` with `null` included,
   `func-style`, `max-depth` 4, `no-nested-ternary`, `no-console`, the unicorn rules and `max-lines-per-function` in
   `src/`; an unused disable comment is an error. `no-underscore-dangle` and `unicorn/prefer-add-event-listener` are
