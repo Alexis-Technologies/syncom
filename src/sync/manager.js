@@ -43,7 +43,7 @@ const { NodeRegistry } = require('./registry.js');
 const { NodeBindings } = require('./nodes.js');
 const { Revocations } = require('./revocations.js');
 const { BlobTransfers } = require('./blobs/transfers.js');
-const { SharedHub, normalizeShared } = require('./shared.js');
+const { SharedHub, normalizeShared } = require('./hubs/shared.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { manyWritersSaying } = require('../many-writers.js');
 const { isWellFormed, VERDICT, isPlainObject, isStreamName } = require('../shape.js');
@@ -224,7 +224,7 @@ class SyncManager extends Emitter {
   #hooks;
   #maxOutbox = DEFAULT_MAX_OUTBOX;
   #maxPageBytes = DEFAULT_MAX_PAGE_BYTES;
-  // The log shared with the other hubs (src/sync/shared.js), or null.
+  // The log shared with the other hubs (src/sync/hubs/shared.js), or null.
   #sharedOptions = null;
   #shared = null;
   // Who waits for a state of the peers (`awaitInSync`, `awaitInitialReplication`, `awaitDocumentPushed`): each a
@@ -243,7 +243,7 @@ class SyncManager extends Emitter {
   // The scopes taken back from the nodes (src/sync/revocations.js), and over a shared log told to every hub.
   #revocations;
   // The host's rule on what a peer may write (`sync.authorizeWrite`): every unit's unless it names its own, and the
-  // writer's over what a follower forwarded to the inbox (src/sync/shared.js).
+  // writer's over what a follower forwarded to the inbox (src/sync/hubs/shared.js).
   #authorizeWrite = null;
 
   constructor(storage, options = {}) {
@@ -647,12 +647,14 @@ class SyncManager extends Emitter {
     return news;
   }
 
-  /** A revocation another hub of the shared log made (src/sync/shared.js): folded here, never appended again. */
+  /** A revocation another hub of the shared log made (src/sync/hubs/shared.js): folded here, never appended again. */
   async adoptRevocation(node, scopes) {
-    if (this.#takeBack(node, scopes) === 0) return;
-    this.#otel.recordRevoke('shared');
-    this.#storage.logger.info({ event: 'sync.revoke', node, scopes, via: 'shared' });
-    notify(this, this.#storage.logger, 'revoke', { node, scopes, via: 'shared' });
+    if (this.#takeBack(node, scopes) > 0) {
+      this.#otel.recordRevoke('shared');
+      this.#storage.logger.info({ event: 'sync.revoke', node, scopes, via: 'shared' });
+      notify(this, this.#storage.logger, 'revoke', { node, scopes, via: 'shared' });
+    }
+    // No news here, and yet perhaps not on the medium: it failed the time before.
     if (!this.#storage.readOnly) await this.#revocations.save(node);
   }
 
@@ -698,7 +700,27 @@ class SyncManager extends Emitter {
     throw new SyncomError(message, { code: 'ALX_ERR_READ_ONLY', path, lease: this.#storage.stats().lock !== null });
   }
 
-  /** Whose a node is as another hub of the shared log says it (src/sync/shared.js): a hub that writes keeps it too. */
+  /**
+   * What this hub keeps of the nodes — what was taken back from them, whose they are — in pages of `size` rows, for a
+   * hub that asks (src/sync/hubs/shared.js): `{ tables: { revoked, nodes }, isLast }`, one page at least.
+   */
+  async *tables(size) {
+    let tables = { revoked: [], nodes: [] };
+    let count = 0;
+    const kept = { revoked: this.#revocations, nodes: this.#bindings };
+    for (const name of Object.keys(kept)) {
+      for await (const row of kept[name].rows()) {
+        tables[name].push(row);
+        if (++count < size) continue;
+        yield { tables, isLast: false };
+        tables = { revoked: [], nodes: [] };
+        count = 0;
+      }
+    }
+    yield { tables, isLast: true };
+  }
+
+  /** Whose a node is as another hub of the shared log says it (src/sync/hubs/shared.js): a hub that writes keeps it too. */
   async adoptBinding(row) {
     if (!this.#storage.readOnly) this.#endOthers(row.node, await this.#bindings.adopt(row));
   }
@@ -716,7 +738,7 @@ class SyncManager extends Emitter {
 
   /**
    * Bytes a follower of this database kept in the engine's store — a peer's upload, told through the shared log's
-   * inbox (src/sync/shared.js): sent on to the hosts this hub dials, which waited for them.
+   * inbox (src/sync/hubs/shared.js): sent on to the hosts this hub dials, which waited for them.
    */
   adoptBlob(digest) {
     if (isDigest(digest)) this.#transfers.blobLanded(digest);
@@ -1705,21 +1727,25 @@ class SyncManager extends Emitter {
     }
     // A host with fewer kinds holds the record without those fields: made of its, this node's would lose them.
     const isWhole = this.#kindsLacked(peer).length === 0;
-    const told = await this.#undoRefused(heard, records, { isWhole, isTold, via: peer.ref, url });
-    for (let i = 0; i < told.length; i++) {
-      if (told[i].isOwn || !isTold) this.#fail(peer, writeRefused(url, told[i]));
+    const { news, failure } = await this.#undoRefused(heard, records, { isWhole, isTold, via: peer.ref, url });
+    for (let i = 0; i < news.length; i++) {
+      if (news[i].isOwn || !isTold) this.#fail(peer, writeRefused(url, news[i]));
     }
+    // The page comes again: passed over, nobody would say it a second time. (An answer to a push is said by the feed.)
+    if (isTold && failure !== null) throw failure;
   }
 
-  /** What another hub of the shared log undid, or refused of a client's (src/sync/shared.js): undone here too. */
+  /** What another hub of the shared log undid, or refused of a client's (src/sync/hubs/shared.js): undone here too. */
   async adoptRefused({ node, refused, records }) {
     if (this.#storage.readOnly) return;
     const via = { url: null, node, shared: true };
-    const told = await this.#undoRefused(refused, records, { isWhole: true, isTold: true, via, url: null });
-    for (let i = 0; i < told.length; i++) {
-      if (!told[i].isOwn) continue;
-      notify(this, this.#storage.logger, 'error', writeRefused(`The hub ${node}`, told[i]));
+    const options = { isWhole: true, isTold: true, via, url: null };
+    const { news, failure } = await this.#undoRefused(refused, records, options);
+    for (let i = 0; i < news.length; i++) {
+      if (news[i].isOwn) notify(this, this.#storage.logger, 'error', writeRefused(`The hub ${node}`, news[i]));
     }
+    // The entry is taken again (src/sync/hubs/shared.js).
+    if (failure !== null) throw failure;
   }
 
   // The refused ops this node has applied, taken out of its records: applied nowhere behind the host that refused them,
@@ -1727,7 +1753,8 @@ class SyncManager extends Emitter {
   // do). What the host accepted since stands, and so does what this node wrote since. A record that did not come — it
   // is not this node's to read — leaves the op standing here, and so does a purge refused: what it took is gone. Who
   // had the op from this node hears of it by its feed. Answers each op that was news: `{ refusal, op, record, isOwn,
-  // isUndone }`.
+  // isUndone }`, and the failure of a medium that did not take one, null for none: what is to be told again of it is
+  // no news yet.
   // One at a time: the answer to a push and the feed say the same of one op at once, and the second is to find it undone.
   #undoRefused(refused, records, options) {
     const run = this.#undoing.then(() => this.#undoAll(refused, records, options));
@@ -1762,11 +1789,20 @@ class SyncManager extends Emitter {
       if (op?.type === 'purge') undoing.hasPurge = true;
     }
     const undone = new Set();
+    const failed = new Set();
+    let failure = null;
     for (const pair of bySid) {
       const sid = pair[0];
       const { refs, fields, hasPurge } = pair[1];
       const record = isWhole ? given.get(sid) : undefined;
-      if (!hasPurge && (await this.#undo(sid, refs, { record, fields, via }, url))) undone.add(sid);
+      if (hasPurge) continue;
+      try {
+        if (await this.#storage[SOURCE].undo(sid, refs, { record, fields, via })) undone.add(sid);
+      } catch (error) {
+        this.#storage.logger.warn({ event: 'sync.undo.failed', url, sid, err: error });
+        failure = error;
+        if (isTold) failed.add(sid);
+      }
     }
     const passing = [];
     const news = [];
@@ -1776,16 +1812,16 @@ class SyncManager extends Emitter {
         told[i].isUndone = true;
         passing.push(refusal);
         news.push(told[i]);
-      } else if (this.#isNews(refusal)) news.push(told[i]);
+      } else if (!failed.has(refusal.sid) && this.#isNews(refusal)) news.push(told[i]);
     }
-    if (undone.size === 0) return news;
+    if (undone.size === 0) return { news, failure };
     // Who took them from this node: by its feeds, or by the shared log's where it hosts over one.
     const wakers = [...this.#wakers];
     for (let i = 0; i < wakers.length; i++) wakers[i]();
     if (this.#shared !== null && via.shared !== true) {
       await this.#shared.tellRefused(passing, await this.#storage[SOURCE].recordsOf(undone, null));
     }
-    return news;
+    return { news, failure };
   }
 
   // An op refused that stands here is refused again by every word of it — the answer, the feed, the feed resumed: told
@@ -1796,16 +1832,6 @@ class SyncManager extends Emitter {
     this.#standing.add(ref);
     if (this.#standing.size > STANDING_KEPT) this.#standing.delete(this.#standing.values().next().value);
     return true;
-  }
-
-  async #undo(sid, refs, options, url) {
-    const storage = this.#storage;
-    try {
-      return await storage[SOURCE].undo(sid, refs, options);
-    } catch (error) {
-      storage.logger.warn({ event: 'sync.undo.failed', url, sid, err: error });
-      return false;
-    }
   }
 
   // The kinds this node runs that the host does not.
@@ -2397,13 +2423,13 @@ class SyncManager extends Emitter {
     this.#checkWrites('revoke');
     const taken = scopes.slice();
     this.#takeBack(node, taken);
-    // Over a shared log every hub takes the scopes back: the revocation goes to the topic, folded by each.
-    if (this.#shared !== null) this.#shared.revoke(node, taken);
     this.#otel.recordRevoke('local');
     this.#storage.logger.info({ event: 'sync.revoke', node, scopes: taken, via: 'local' });
     notify(this, this.#storage.logger, 'revoke', { node, scopes: taken.slice() });
+    // Over a shared log every hub takes the scopes back: said to them whatever this one's medium does, and as safe.
+    const told = this.#shared === null ? null : this.#shared.revoke(node, taken);
     try {
-      await this.#revocations.save(node);
+      await Promise.all([this.#revocations.save(node), told]);
     } catch (error) {
       this.#storage.logger.warn({ event: 'sync.revoked.failed', node, err: error });
       const message = `What was taken back from ${node} is not on the medium: a restart would grant it again`;

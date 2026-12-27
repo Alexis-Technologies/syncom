@@ -254,6 +254,8 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     // `api-1` again (a pod back under another name, a pool that shrank).
     log.fail('syncom', 50);
     const sid = await a.insert({ by: 'a', n: 1 });
+    // And what it had to say beside its ops.
+    await a.sync.revoke('phone', ['x']);
     await waitUntil(async () => (await b.get(sid)) !== null);
     await a.close().catch(() => {});
     // The broker is back: the countdown spent by one append that fails and lays nothing.
@@ -262,6 +264,7 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     // B leads the maintenance now: it takes api-1's slot for the while, appends its tail, lets the slot go.
     await waitUntil(async () => (await client.get(sid))?.n === 1);
     assert.deepStrictEqual(await client.get(sid), { by: 'a', n: 1 });
+    await waitUntil(() => log.entries('syncom').some((entry) => entry.value.includes('"revoke"')));
     // The slot's watermark moved: a hub opened under api-1 later appends nothing of it again.
     const relayed = log.entries('syncom').length;
     const again = await open(writers('api-1'));

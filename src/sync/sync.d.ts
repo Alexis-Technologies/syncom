@@ -517,6 +517,10 @@ export interface SharedStats {
   covered: number;
   /** An append failed: nothing more goes out until the recovery appends what the log holds above `appended`. */
   behind: boolean;
+  /** What this hub has to say to the others beside its ops — scopes taken back, whose a node is, what a host refused — and the topic did not take yet: on disk, said again until it does. */
+  words: number;
+  /** This hub has no place in the topic, asked the others what they keep of the nodes, and has no answer yet (3 s at most): it may grant what another took back. Send it clients once it is false. */
+  asking: boolean;
   /** A topic whose entry a rule refused three times (a hook that throws, a bug): nothing past it is taken until `stop()` and `start()`. */
   stuck: { topic: boolean; inbox: boolean };
   /** A topic whose entry the engine refused: tried again, backed off, until it lands (`ALX_ERR_SHARED_LOG_FAILED` `apply`, once per run). */

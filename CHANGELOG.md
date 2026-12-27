@@ -2838,6 +2838,15 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **What the hubs of a shared log say to each other could be lost for good.** Scopes taken back, whose a node is and what
+  a host refused were appended once: where the broker did not answer, a counter stayed 16 on one hub and 15 on the
+  others, a node released on one was refused on another, and a second `release()` said nothing. Each waits on disk now
+  until the topic took it, behind the ops and holding up none; a hub whose medium failed takes it again. A hub that joined
+  after the topic was trimmed granted what the others had taken back: it asks them now (`sync.shared().asking`, 3 s at
+  most). `sync.shared().words` is what waits; `ALX_ERR_SHARED_LOG_FAILED` has the reason `word`. And a refused op a
+  medium failed to undo stood at the node for good: its page comes again. SHARED-6, SYNC-49.
+  Budgets raised by measure: `/all` 273.3 (273.261 KB, 1619 B of it), `/sync` 62.9 (62.884 KB, 1468 B of it).
+
 - **A feed could outlive the access it was opened under.** A second `hello` of a node on its connection left the feed of
   the first with no session behind it, so `sync.revoke()` and `sync.reauthorize()` never reached it and it went on with
   the scopes taken back; and with `unit({ query: true })` a feed opened while a read that carried its hello was running

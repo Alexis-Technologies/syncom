@@ -47,6 +47,17 @@ class Revocations {
     return held.size - before;
   }
 
+  /** Every row there is that reads: `{ node, scopes }`. */
+  async *rows() {
+    for await (const text of this.#rows.all()) {
+      try {
+        yield { node: JSON.parse(text).node, scopes: [...scopesIn(text)] };
+      } catch (error) {
+        this.#storage.logger.warn({ event: 'sync.revoked.unreadable', err: error });
+      }
+    }
+  }
+
   /** What is held back from `node` here written to its row, beside what the row has. */
   save(node) {
     return this.#rows.alone(node, async () => {

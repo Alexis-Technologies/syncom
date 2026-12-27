@@ -322,7 +322,7 @@ fi }` — what is the op's own origin's named short (a run by its stamp, an elem
   newer one decides) — and marks the field `covered`; `changesOf` completes the rest from `delta` as a `reset` with a
   copy of the value, or an `unset`; `delete` and `purge` are one change each. Never diff two readings on the op path.
   Every announce hands them on: `change(op, via, { changes, seq })` (`seq` the op's log position — a relay's watermark
-  is kept by it, src/sync/shared.js), `commit.changes` and `commit.txn`, and ONE `transaction` event per turn (a commit,
+  is kept by it, src/sync/hubs/shared.js), `commit.changes` and `commit.txn`, and ONE `transaction` event per turn (a commit,
   a transaction, a peer's page, a joined snapshot) with the changes tagged by sid — built only while something listens.
 - **`observe` is a registry over the `transaction` event, not listeners.** `Observers` (src/observe.js; per sid, `{
 path, listener }`) is fed by ONE `transaction` listener attached at the first `observe()` (the event is built only
@@ -576,7 +576,7 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   reach it through `storage[DB]`. A new `fsi.`/`engine.` call on a module-level default is a bug. A batch of records is
   ONE write set (`EntryStore.writeMany`), atomic where the engine has transactions — the chain's block and tail ride in
   it as kv puts, the pieces a record drops with its row, the tags' copies ahead of the records; a lost lease swaps the stores and the log's medium for the read-only ones
-  (`OpLog.readOnly`) and every landing after it is held; a follower opens only over a `shared` engine, never dials and hosts over a shared log alone (`sync.sharedLog`, src/sync/shared.js: its feed from the log, its pushes forwarded to the inbox, a peer's upload kept in the engine's blobs store) (`chain.block(data)` → `{ hash, puts }`, then `chain.committed(hash)`); `addBlock` is for a chain of its own.
+  (`OpLog.readOnly`) and every landing after it is held; a follower opens only over a `shared` engine, never dials and hosts over a shared log alone (`sync.sharedLog`, src/sync/hubs/shared.js: its feed from the log, its pushes forwarded to the inbox, a peer's upload kept in the engine's blobs store) (`chain.block(data)` → `{ hash, puts }`, then `chain.committed(hash)`); `addBlock` is for a chain of its own.
 - **Hooks run inside the operation; events never do.** `src/hooks.js` (it
   requires errors.js only — it ships to the browser) is the whole mechanism. Database hooks
   go through `#hook()` inside the mutation queue, and `#run` refuses a write

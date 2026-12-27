@@ -1384,7 +1384,15 @@ positions a snapshot: the id its append answered is the first page's
 every hub to fold (`sync.revoke`), `{ v: 1, node, binding: { node, principal,
 at, released } }` whose a node is (`unit({ nodes: 'bind' })`): two such rows of
 one node merge to the last `released` of both and, of the bindings made after
-it, the earliest — the same on every hub in whatever order it hears them. `{ v: 1, node, refused, records }` is what a
+it, the earliest — the same on every hub in whatever order it hears them. A hub with no place in the topic — new to it, or away for longer than it
+keeps — asks the others what they keep of the nodes, since what said it may be
+gone from there: `{ v: 1, node, ask: true }`, answered after a pause at random
+in pages `{ v: 1, node, to, tables: { revoked: [{ node, scopes }…], nodes:
+[{ node, principal, at, released }…] }, last }`, `to` the hub that asked, by one
+that holds it all (`last` with its last page) and in part by those that ask
+themselves. A hub keeps what it says beside its ops on disk until the topic took
+it, so an entry of these may come twice, and means the same.
+`{ v: 1, node, refused, records }` is what a
 host refused this hub and it undid, or what a writer refused of an inbox entry,
 as the answer to a [`push`](#push) has them: every hub undoes it, and tells the
 clients it feeds. `{ v: 1, node, dropped: [[key, seq]…], inbox }` names what a
@@ -1413,7 +1421,7 @@ true }` and relays it to the topic, where every hub applies it with `via`
 `{ url: null, node: <the appending hub>, shared: true }` and appends it no
 further.
 
-What a hub does with the log (`src/sync/shared.js`):
+What a hub does with the log (`src/sync/hubs/shared.js`):
 
 - **The relay.** Every op the hub accepts — its own writes, a client's push,
   a joined snapshot — is appended to the topic, a batch an entry, except what

@@ -79,7 +79,11 @@ class NodeBindings {
   release(node) {
     return this.#rows.alone(node, async () => {
       const held = await this.#read(node);
-      if (held.principal === null) return false;
+      if (held.principal === null) {
+        // Said again to the hubs that may not have heard.
+        if (held.released > 0) this.#tell({ node, ...held });
+        return false;
+      }
       const row = nobodys(Number.isFinite(held.at) ? held.at : Date.now());
       await this.#rows.write(node, row);
       this.#storage.logger.info({ event: 'sync.node.released', node });
@@ -99,6 +103,14 @@ class NodeBindings {
       if (!isSameRow(row, held)) await this.#rows.write(node, row);
       return row.principal;
     });
+  }
+
+  /** Every row there is that reads: `{ node, principal, at, released }`. */
+  async *rows() {
+    for await (const text of this.#rows.all()) {
+      const row = rowOf(text);
+      if (row.principal !== '') yield { node: JSON.parse(text).node, ...row };
+    }
   }
 
   async #read(node) {

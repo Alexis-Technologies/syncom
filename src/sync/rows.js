@@ -32,6 +32,15 @@ class NodeRows {
     return this.#kv.get(hashText(node));
   }
 
+  /** Every row there is, as it is written, in no order. */
+  async *all() {
+    const keys = await this.#kv.list();
+    for (let i = 0; i < keys.length; i++) {
+      const text = await this.#kv.get(keys[i]);
+      if (text !== null) yield text;
+    }
+  }
+
   write(node, row) {
     return this.#kv.put(hashText(node), JSON.stringify({ v: FORMAT, node, ...row }), { atomic: true });
   }

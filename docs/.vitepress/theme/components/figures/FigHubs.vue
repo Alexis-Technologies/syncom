@@ -5,7 +5,7 @@
 // appending what it accepts to one broker topic and applying from it what it lacks, so a client's
 // cursor is a topic position and the client resumes on any hub.
 // Depicts: src/sync/manager.js (#fanOut, #scheduleFlush, #receive), src/sync/hosting.js (changes,
-// sharedChanges), src/apply.js (admit: duplicates), src/sync/shared.js (SharedHub: relay, consumer).
+// sharedChanges), src/apply.js (admit: duplicates), src/sync/hubs/shared.js (SharedHub: relay, consumer).
 import SyncFigure from './SyncFigure.vue';
 
 const steps = [

@@ -918,7 +918,7 @@ const ENTRIES = [
   // 160.5 with a purge's ids scrubbed together through the log and the tags (review №6, E5.5). 161, raised by name.
   // 161.3 with the events, the guards and the bounds of E6 (review №6, E6). 161.5, raised by name.
   // 162.3 with the blocks recording their work (review №6, E7). 162.5, raised by name.
-  // 165.9 with the shared log (src/sync/shared.js: the relay, the consumer, a read-only hub's shadow vector and its
+  // 165.9 with the shared log (src/sync/hubs/shared.js: the relay, the consumer, a read-only hub's shadow vector and its
   // forwarded pushes; the feed and the positioned snapshot in hosting.js; sync-parity plan, S0; 2026-11-04). 166.5,
   // raised by name.
   // 167.1 with one-way links, a host's `allow`, the idle page and the awaits, register conflicts (sync-parity plan,
@@ -1309,7 +1309,9 @@ const ENTRIES = [
   // 271 with one hello on a connection (2026-12-27) (270.961 KB measured, 71 B of it). 271, raised by measure.
   // 271.7 with what is taken back staying taken (2026-12-27) (271.679 KB measured, 735 B of it). 271.7, raised by
   // measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 271.7 },
+  // 273.3 with what the hubs say kept until it is heard (2026-12-27) (273.261 KB measured, 1619 B of it). 273.3,
+  // raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 273.3 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1623,7 +1625,7 @@ const ENTRIES = [
   // 22.5 with the review's sync fixes: proof for own streams, the hash chain's heads, presence refusals reported,
   // a bootstrap's pages checked (ALX_ERR_BAD_PAGE, maxPageBytes; 2026-10-27). 23, raised by name.
   // 23.0 with sets shared between versions (the core's ops.js it bundles). 23.5, raised by name.
-  // 25.4 with the shared log (src/sync/shared.js), one-way links, the awaits, a host's rules — authorizeWrite,
+  // 25.4 with the shared log (src/sync/hubs/shared.js), one-way links, the awaits, a host's rules — authorizeWrite,
   // prove, revoke, query/count — and the dialer's beforeSend and revert (sync-parity plan, S0–S1; 2026-11-06).
   // 25.5, raised by name.
   // 26.4 with the host's `blob` procedure and the dialer's `fetchBlob` (sync-parity plan, S4). 27, raised by name.
@@ -1844,7 +1846,9 @@ const ENTRIES = [
   // 60.7 with one hello on a connection (2026-12-27) (60.683 KB measured, 129 B of it). 60.7, raised by measure.
   // 61.5 with what is taken back staying taken (2026-12-27) (61.450 KB measured, 786 B of it). 61.5, raised by
   // measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 61.5 },
+  // 62.9 with what the hubs say kept until it is heard (2026-12-27) (62.884 KB measured, 1468 B of it). 62.9, raised
+  // by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 62.9 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in

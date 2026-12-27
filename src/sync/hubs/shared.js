@@ -43,20 +43,21 @@
 // (`by`), so a hub passes its own without parsing them. The cursor, the inbox
 // cursor and the relay's watermark are one kv text (`shared/cursor.json`),
 // written coalesced; a read-only hub writes none and reads the topic whole.
-// Requires wire.js, protocol.js, shared-log.js, vector.js, shape.js, scope.js, errors.js, hooks.js, random.js, symbols.js
+// Requires wire.js, protocol.js, shared-log.js, words.js, vector.js, shape.js, scope.js, errors.js, hooks.js, random.js, symbols.js
 // and sleep.js only.
 
-const { packOps, unpackOps } = require('./wire.js');
-const { DEFAULT_PAGE_SIZE, untoldOf, refusedFor } = require('./protocol.js');
+const { packOps, unpackOps } = require('../wire.js');
+const { DEFAULT_PAGE_SIZE, untoldOf, refusedFor } = require('../protocol.js');
 const { isSharedLog } = require('./shared-log.js');
-const { idle } = require('../sleep.js');
-const { vectorAdvance, opKey, parseEventId, vectorMerge, seqAt } = require('../vector.js');
-const { asJson, isPlainObject, isStreamName, isWellFormed } = require('../shape.js');
-const { SyncomError, ArgumentError } = require('../errors.js');
-const { notify } = require('../hooks.js');
-const { GLOBAL_SCOPE } = require('../scope.js');
-const { randomText } = require('../random.js');
-const { SOURCE } = require('../symbols.js');
+const { idle } = require('../../sleep.js');
+const { vectorAdvance, opKey, parseEventId, vectorMerge, seqAt } = require('../../vector.js');
+const { asJson, isPlainObject, isStreamName, isWellFormed } = require('../../shape.js');
+const { SyncomError, ArgumentError } = require('../../errors.js');
+const { notify } = require('../../hooks.js');
+const { GLOBAL_SCOPE } = require('../../scope.js');
+const { randomText } = require('../../random.js');
+const { WordQueue } = require('./words.js');
+const { SOURCE } = require('../../symbols.js');
 
 const DEFAULT_TOPIC = 'syncom';
 // The kv namespace and key of the cursor.
@@ -100,6 +101,11 @@ const DEFAULT_STOP_WAIT = 5000;
 // answered "not yet" for every miss until they are past their time (`lost`), since "not named" is final at a dialer
 // and the bytes of a register the writer was about to land would never go up.
 const MAX_EXPECTED = 1024;
+// A hub that starts with no place in the topic asks the others for what they keep of the nodes — what was taken back,
+// whose they are: how long it waits before it takes it that nobody is there to say, and what each of the others waits,
+// at random within it, so that one of them answers.
+const ASK_WAIT = 3000;
+const ANSWER_SPREAD = 500;
 const NOOP = () => {};
 
 const token = () => `${Date.now().toString(36)}${randomText(8)}`;
@@ -140,6 +146,9 @@ const inboxText = (ops, { node, scopes, isRelay, principal, author }) => {
 const refusedText = (node, refused, records) => JSON.stringify({ v: ENTRY_VERSION, node, refused, records });
 // Whose a node is, told by the hub that bound or released it (src/sync/nodes.js): its row.
 const bindingText = (node, binding) => JSON.stringify({ v: ENTRY_VERSION, node, binding });
+// What a hub new to the topic asks, and an answer to it: `tables` as a hub's manager reads them out, `isLast` its end.
+const askText = (node) => JSON.stringify({ v: ENTRY_VERSION, node, ask: true });
+const tablesText = (node, to, tables, isLast) => JSON.stringify({ v: ENTRY_VERSION, node, to, tables, last: isLast });
 const markText = (node) => JSON.stringify({ v: ENTRY_VERSION, node, mark: true });
 // What a writer did not take of an inbox entry — `[[key, seq]…]`, each op's stream key and seq — for the followers
 // to let go of the hold they keep for it.
@@ -208,7 +217,9 @@ const bindingOf = (said) => {
  * (`{ node, scopes }`, `ops` empty) for scopes a hub took back from a node,
  * with `landed` (digests, `ops` empty) for bytes a read-only hub kept, with
  * `binding` (`ops` empty) for whose a node is, with `refused` and `records`
- * (`ops` empty) for what a host refused; an inbox entry with `relay`,
+ * (`ops` empty) for what a host refused, with `ask` for a hub that asks for
+ * what the others keep of the nodes and `to`, `tables` and `isLast` for an
+ * answer to it (`ops` empty); an inbox entry with `relay`,
  * `principal` and `actor` as the hub that forwarded it knows its pusher —
  * null for a marker, undefined for a text that is no entry of ours.
  */
@@ -230,6 +241,21 @@ const parseEntry = (text) => {
     return revoke === null ? undefined : { node: value.node, ops: [], scopes: null, revoke };
   }
   if (Array.isArray(value.landed)) return { node: value.node, ops: [], scopes: null, landed: value.landed };
+  if (value.ask === true) return { node: value.node, ops: [], scopes: null, ask: true };
+  if (isPlainObject(value.tables)) {
+    const { to, tables } = value;
+    const revoked = [];
+    const nodes = [];
+    for (const row of objectsOf(tables.revoked)) {
+      const revoke = revokeOf(row);
+      if (revoke !== null) revoked.push(revoke);
+    }
+    for (const row of objectsOf(tables.nodes)) {
+      const binding = bindingOf(row);
+      if (binding !== null) nodes.push(binding);
+    }
+    return { node: value.node, ops: [], scopes: null, to, tables: { revoked, nodes }, isLast: value.last === true };
+  }
   if (value.binding !== undefined) {
     const binding = bindingOf(value.binding);
     return binding === null ? undefined : { node: value.node, ops: [], scopes: null, binding };
@@ -249,6 +275,12 @@ const parseEntry = (text) => {
   if (isPlainObject(value.principal)) entry.principal = value.principal;
   if (value.actor === null || typeof value.actor === 'string') entry.actor = value.actor;
   return entry;
+};
+
+// What an entry says beside ops that a hub takes as it takes one: `parsed` itself, null for any other.
+const wordOf = (parsed) => {
+  const { revoke, binding, refused, tables } = parsed;
+  return revoke !== undefined || binding !== undefined || refused !== undefined || tables !== undefined ? parsed : null;
 };
 
 // A failure of the shared log as the manager reports it: `reason` names the half.
@@ -303,6 +335,15 @@ class SharedHub {
   #backoff = 0;
   #recoverTimer = null;
   #hasTold = false;
+  // What this hub has to say beside its ops, on disk until the topic took it (src/sync/hubs/words.js), and the pause before
+  // what it refused is said again.
+  #words;
+  #wordTimer = null;
+  #wordBackoff = 0;
+  // A hub new to the topic, that asked what the others keep of the nodes and has no answer yet: the timer that ends it.
+  #asking = null;
+  // The hubs whose asking this one is about to answer: a signal each, cut by another's answer.
+  #answering = new Map();
   // The consumer: a loop per topic read, the cursors, their save, the ids passed lately and who waits for one.
   #isRunning = false;
   #stopping = null;
@@ -362,6 +403,7 @@ class SharedHub {
     this.#inbox = inbox;
     this.#stopWait = stopWait;
     this.#kv = kv;
+    this.#words = new WordQueue(kv, storage.logger);
     this.#pageSize = pageSize;
     // Nothing is in flight at the open: what the log holds is what the records show.
     this.#relayed = { ...storage.vector };
@@ -418,6 +460,7 @@ class SharedHub {
     // its state, a hub stopped with ops waiting appends them, a hub whose last run ended behind catches up.
     if (!readOnly) {
       this.#isBehind = true;
+      if (this.#cursor.topic === null) this.#ask();
       this.#recover();
     }
     this.#loops = [this.#consume('topic', this.#topic)];
@@ -439,6 +482,9 @@ class SharedHub {
       this.#launching = null;
     }
     this.#controller.abort();
+    this.#answered();
+    clearTimeout(this.#wordTimer);
+    this.#wordBackoff = 0;
     if (this.#recoverTimer !== null) {
       clearTimeout(this.#recoverTimer);
       this.#recoverTimer = null;
@@ -476,6 +522,8 @@ class SharedHub {
       appended: this.#watermark(),
       covered: this.#covered.size,
       behind: this.#isBehind,
+      words: this.#words.size,
+      asking: this.#asking !== null,
       stuck: { ...this.#stuck },
       retrying: { ...this.#retrying },
       shadow: this.#shadow !== null,
@@ -495,12 +543,21 @@ class SharedHub {
     } catch (error) {
       this.#logger.warn({ event: 'shared.cursor.unreadable', topic: this.#topic, err: error });
     }
+    if (!this.#storage.readOnly) await this.#loadWords();
     if (!isPlainObject(parsed) || this.#storage.readOnly) return;
     this.#cursor.topic = this.#log.parseId(parsed.topic);
     this.#cursor.inbox = this.#log.parseId(parsed.inbox);
     // The watermark is a position of this log: another epoch's (the log began anew) is none.
     const appended = parseEventId(parsed.appended);
     this.#appendedSeq = appended !== null && appended.epoch === this.#storage.log.epoch ? appended.seq : 0;
+  }
+
+  async #loadWords() {
+    try {
+      await this.#words.load();
+    } catch (error) {
+      this.#logger.warn({ event: 'shared.words.unreadable', topic: this.#topic, err: error });
+    }
   }
 
   // The watermark as an event id of this log, null while nothing is known to be in the topic.
@@ -693,9 +750,48 @@ class SharedHub {
       this.#stats.relayed += ops.length;
       if (this.#otel.enabled) this.#otel.recordShared('relayed', ops.length);
       this.#reached(last);
+      await this.#sayWords();
     } catch (error) {
       this.#fallBehind(error);
     }
+  }
+
+  // A word of this hub's for the others, said as soon as the topic takes it: resolves once it is on disk.
+  #say(text) {
+    const kept = this.#words.add(text);
+    this.#sayLater();
+    return kept;
+  }
+
+  // On the chain of the appends, behind every op offered before: a hub that heard an op refused before it had the op
+  // would take the op after.
+  #sayLater() {
+    this.#appending = this.#appending.then(() => this.#sayWords()).catch(NOOP);
+  }
+
+  // The words the topic did not take yet. While the relay is behind they wait for its recovery, which ends with them;
+  // one the topic refuses is tried again after a pause of its own, and holds up no op.
+  async #sayWords() {
+    if (!this.#isRunning || this.#isBehind || this.#storage.readOnly) return;
+    clearTimeout(this.#wordTimer);
+    const headers = { by: this.#token };
+    const failure = await this.#words.say((text) => {
+      if (!this.#isRunning) throw failed('stopped', 'The shared log was stopped', { topic: this.#topic });
+      return this.#log.append(this.#topic, text, { headers });
+    });
+    if (failure === null) {
+      this.#wordBackoff = 0;
+      return;
+    }
+    if (!this.#isRunning) return;
+    if (this.#wordBackoff === 0) {
+      this.#logger.warn({ event: 'shared.word.failed', topic: this.#topic, words: this.#words.size, err: failure });
+      const message = `The shared log ${this.#topic} did not take what this hub has to say to the others (${this.#words.size}): said again until it does`;
+      notify(this.#manager, this.#logger, 'error', failed('word', message, { topic: this.#topic, cause: failure }));
+    }
+    this.#wordBackoff = this.#wordBackoff === 0 ? BACKOFF : Math.min(this.#wordBackoff * 2, MAX_BACKOFF);
+    this.#wordTimer = setTimeout(() => this.#sayLater(), this.#wordBackoff * (0.75 + Math.random() / 2));
+    this.#wordTimer.unref?.();
   }
 
   /**
@@ -717,21 +813,31 @@ class SharedHub {
     const from = appended !== null && appended.epoch === log.epoch ? log.formatId(appended.seq) : null;
     // A watermark the slot's log no longer reaches: what it retains goes, as a start of its own hub would send it.
     const entries = log.since(from) ?? log.since(log.formatId(log.floor - 1)) ?? [];
-    if (entries.length === 0) return 0;
+    const words = new WordQueue(kv, this.#logger);
+    await words.load();
+    if (entries.length === 0 && words.size === 0) return 0;
     const ops = [];
     let last = 0;
     for (let i = 0; i < entries.length; i++) {
       ops.push(entries[i].op);
       if (entries[i].seq > last) last = entries[i].seq;
     }
-    const run = this.#appending.then(() => this.#appendPages(ops, node));
+    const run = this.#appending.then(() => this.#appendPages(ops, node)).then(() => this.#sayOf(words));
     this.#appending = run.catch(NOOP);
     await run;
+    if (ops.length === 0) return 0;
     const cursor = isPlainObject(saved) ? saved : { topic: null, inbox: null };
     await kv.put(SHARED, CURSOR, JSON.stringify({ ...cursor, appended: log.formatId(last) }), { atomic: true });
     this.#stats.relayed += ops.length;
     if (this.#otel.enabled) this.#otel.recordShared('relayed', ops.length);
     return ops.length;
+  }
+
+  // What a slot nobody holds had to say, as its own hub would have.
+  async #sayOf(words) {
+    const headers = { by: this.#token };
+    const failure = await words.say((text) => this.#log.append(this.#topic, text, { headers }));
+    if (failure !== null) throw failure;
   }
 
   // The consumer
@@ -778,6 +884,8 @@ class SharedHub {
     this.#logger.warn({ event: 'shared.cursor.lost', topic, cursor, err: error });
     const message = `The shared log ${topic} no longer has ${cursor}: read from its oldest entry; what fell between is not here`;
     notify(this.#manager, this.#logger, 'error', failed('gone', message, { topic, cursor, cause: error }));
+    // What was said of the nodes meanwhile among it.
+    if (name === 'topic') this.#ask();
   }
 
   // One entry: this hub's own passed, a marker passed, the rest applied — or,
@@ -813,14 +921,9 @@ class SharedHub {
         if (parsed.dropped !== undefined) {
           // A writer let a follower know what it did not take of an inbox entry: the holds let go.
           if (this.#storage.readOnly) this.#release(parsed.dropped);
-        } else if (parsed.revoke !== undefined) {
-          // Another hub took scopes back from a node: every hub of the log does.
-          await this.#adoptRevocation(topic, entry.id, parsed.revoke);
-        } else if (parsed.binding !== undefined) {
-          // Whose a node is, as another hub bound it: kept by every hub with a medium of its own.
-          await this.#adoptBinding(topic, entry.id, parsed.binding);
-        } else if (parsed.refused !== undefined) {
-          await this.#adoptRefused(topic, entry.id, parsed);
+        } else if (parsed.ask === true) this.#answer(parsed.node);
+        else if (wordOf(parsed) !== null) {
+          if (!(await this.#adopt(name, topic, entry, parsed))) return false;
         } else if (this.#storage.readOnly || this.#isMany) {
           if (name === 'inbox') return false;
           await this.#shadowAdvance(parsed.ops, parsed.node);
@@ -843,32 +946,70 @@ class SharedHub {
     return true;
   }
 
-  async #adoptRevocation(topic, id, { node, scopes }) {
-    if (typeof this.#manager.adoptRevocation !== 'function') return;
-    try {
-      await this.#manager.adoptRevocation(node, scopes);
-    } catch (error) {
-      this.#logger.warn({ event: 'sync.revoked.failed', topic, id, node, err: error });
-    }
+  // What another hub said, taken as an op of its is: again until it lands, never passed over — its cursor past it, this
+  // hub would grant what that one took back, or hold a write everybody else was told is refused.
+  #adopt(name, topic, entry, parsed) {
+    const { revoke, binding, tables } = parsed;
+    const manager = this.#manager;
+    return this.#land(name, topic, entry, async () => {
+      if (revoke !== undefined) await manager.adoptRevocation(revoke.node, revoke.scopes);
+      else if (binding !== undefined) await manager.adoptBinding(binding);
+      else if (tables === undefined) await manager.adoptRefused(parsed);
+      else await this.#adoptTables(parsed);
+    });
   }
 
-  // Best effort, as a revocation's append is: a medium that does not take it leaves this hub to bind the node itself.
-  async #adoptBinding(topic, id, binding) {
-    if (typeof this.#manager.adoptBinding !== 'function') return;
-    try {
-      await this.#manager.adoptBinding(binding);
-    } catch (error) {
-      this.#logger.warn({ event: 'shared.binding.failed', topic, id, err: error });
-    }
+  // A page of what another hub keeps of the nodes, in answer to a hub that asked: this one, or one this one was about to
+  // answer itself and need not, once it was told all.
+  async #adoptTables({ to, tables, isLast }) {
+    if (isLast) this.#answering.get(to)?.abort();
+    if (to !== this.#storage.nodeId || this.#asking === null) return;
+    const { revoked, nodes } = tables;
+    for (let i = 0; i < revoked.length; i++) await this.#manager.adoptRevocation(revoked[i].node, revoked[i].scopes);
+    for (let i = 0; i < nodes.length; i++) await this.#manager.adoptBinding(nodes[i]);
+    if (isLast) this.#answered();
   }
 
-  // An op another hub undid, applied here from the topic before: undone here too, by the record that hub has.
-  async #adoptRefused(topic, id, parsed) {
-    if (typeof this.#manager.adoptRefused !== 'function') return;
-    try {
-      await this.#manager.adoptRefused(parsed);
-    } catch (error) {
-      this.#logger.warn({ event: 'shared.refused.failed', topic, id, err: error });
+  // A hub that has no place in the topic — new to it, or away for longer than it keeps — asks the others what they keep
+  // of the nodes: the entries that said so may be gone. Several writers share one medium, and have it there.
+  #ask() {
+    if (this.#isMany || this.#storage.readOnly || this.#asking !== null) return;
+    this.#asking = setTimeout(() => {
+      this.#logger.info({ event: 'shared.ask.unanswered', topic: this.#topic });
+      this.#answered();
+    }, ASK_WAIT);
+    this.#asking.unref?.();
+    this.#say(askText(this.#storage.nodeId)).catch(NOOP);
+  }
+
+  #answered() {
+    clearTimeout(this.#asking);
+    this.#asking = null;
+  }
+
+  // Another hub asked: told what this one keeps, unless a third told all first.
+  #answer(to) {
+    if (this.#storage.readOnly || to === this.#storage.nodeId) return;
+    this.#answering.get(to)?.abort();
+    const cut = new AbortController();
+    this.#answering.set(to, cut);
+    const signal = AbortSignal.any([cut.signal, this.#controller.signal]);
+    this.#answerLater(to, signal)
+      .catch((error) => this.#logger.warn({ event: 'shared.answer.failed', topic: this.#topic, to, err: error }))
+      .finally(() => {
+        if (this.#answering.get(to) === cut) this.#answering.delete(to);
+      });
+  }
+
+  async #answerLater(to, signal) {
+    await idle(Math.random() * ANSWER_SPREAD, signal);
+    if (signal.aborted) return;
+    const { nodeId } = this.#storage;
+    // One that asks itself tells what it has, and that it is not all.
+    const isWhole = this.#asking === null;
+    for await (const { tables, isLast } of this.#manager.tables(this.#pageSize)) {
+      const isEmpty = tables.revoked.length + tables.nodes.length === 0;
+      if (isWhole || !isEmpty) await this.#say(tablesText(nodeId, to, tables, isLast && isWhole));
     }
   }
 
@@ -898,25 +1039,34 @@ class SharedHub {
     // Who is behind the client, and whose name its ops may carry, are the word of the hub that knows its users.
     if (isInbox && parsed.principal !== undefined) via.principal = parsed.principal;
     if (isInbox && parsed.actor !== undefined) options.author = { origin: parsed.node, actor: parsed.actor };
+    const work = async () => {
+      const result = await this.#storage.applyRemote(parsed.ops, options);
+      this.#stats.applied += result.applied;
+      if (this.#otel.enabled) {
+        this.#otel.recordShared('applied', result.applied);
+        this.#otel.recordSharedLag(Math.max(0, Date.now() - newestTs(parsed.ops)));
+      }
+      if (isInbox) await this.#judged(topic, entry, parsed, result);
+      else if (result.gapped !== undefined) this.#gapped(topic, entry, result.gapped);
+    };
+    return this.#land(name, topic, entry, work, () => this.#shadowAdvance(parsed.ops, parsed.node));
+  }
+
+  // `work` done over an entry, again until it is: false where the loop ends with it. `shadow`: what is left to do of it
+  // once this hub cannot write.
+  async #land(name, topic, entry, work, shadow = null) {
     let backoff = 0;
     for (let attempt = 1; ; attempt++) {
       try {
-        const result = await this.#storage.applyRemote(parsed.ops, options);
-        this.#stats.applied += result.applied;
+        await work();
         this.#retrying[name] = false;
-        if (this.#otel.enabled) {
-          this.#otel.recordShared('applied', result.applied);
-          this.#otel.recordSharedLag(Math.max(0, Date.now() - newestTs(parsed.ops)));
-        }
-        if (isInbox) await this.#judged(topic, entry, parsed, result);
-        else if (result.gapped !== undefined) this.#gapped(topic, entry, result.gapped);
         return true;
       } catch (error) {
         if (!this.#isRunning) return false;
         if (this.#storage.readOnly) {
           // The lease went while the entry was applied: from here on the topic is shadowed, the inbox left.
           if (name === 'inbox') return false;
-          await this.#shadowAdvance(parsed.ops, parsed.node);
+          await shadow?.();
           return true;
         }
         // Closed under the apply: the loop ends with the hub.
@@ -1207,36 +1357,31 @@ class SharedHub {
     return marked;
   }
 
-  /**
-   * A revocation this hub made (`sync.revoke`), appended to the topic for every other hub to fold — a hub takes
-   * the scopes back from the node wherever it is greeted. Best effort: told where the append fails, the other hubs
-   * grant what this one took back until one of them revokes too.
-   */
+  /** Scopes taken back from a node on this hub, said to every other: resolves once the word is on disk. */
   revoke(node, scopes) {
-    const text = revokeText(this.#storage.nodeId, node, scopes.slice());
-    this.#log
-      .append(this.#topic, text, { headers: { by: this.#token } })
-      .catch((error) => this.#logger.warn({ event: 'shared.revoke.failed', topic: this.#topic, node, err: error }));
+    return this.#say(revokeText(this.#storage.nodeId, node, scopes.slice()));
   }
 
   /**
-   * Ops a host refused, undone here, or refused here of a client's push another hub forwarded: appended for every hub to
-   * undo and to tell the peers it feeds. Best effort: told where the append fails, they keep what was refused.
+   * Ops a host refused, undone here, or refused here of a client's push another hub forwarded: said to every hub, to
+   * undo and to tell the peers it feeds.
    */
   async tellRefused(refused, records) {
-    try {
-      const text = refusedText(this.#storage.nodeId, refused, records);
-      await this.#log.append(this.#topic, text, { headers: { by: this.#token } });
-    } catch (error) {
-      this.#logger.warn({ event: 'shared.refused.failed', topic: this.#topic, err: error });
-    }
+    await this.#kept(refusedText(this.#storage.nodeId, refused, records));
   }
 
-  /** Whose a node is, bound or released on this hub, appended for the others: best effort, as a revocation. */
-  tellBinding(row) {
-    this.#log
-      .append(this.#topic, bindingText(this.#storage.nodeId, row), { headers: { by: this.#token } })
-      .catch((error) => this.#logger.warn({ event: 'shared.binding.failed', topic: this.#topic, err: error }));
+  /** Whose a node is, bound or released on this hub, said to the others. */
+  async tellBinding(row) {
+    await this.#kept(bindingText(this.#storage.nodeId, row));
+  }
+
+  // A word nobody waits on the medium for: where it did not take it, the word is said from memory.
+  async #kept(text) {
+    try {
+      await this.#say(text);
+    } catch (error) {
+      this.#logger.warn({ event: 'shared.word.unkept', topic: this.#topic, err: error });
+    }
   }
 
   /**

@@ -127,7 +127,7 @@ sweeps):
 | `local` | `<key>` per local document |
 | `pipeline` | `<name>` per pipeline checkpoint |
 | `tombstones` | `<sid>` per folded tombstone |
-| `shared` | `cursor.json`, a hub's cursor in a shared log |
+| `shared` | `cursor.json`, a hub's cursor in a shared log; `word.<16 digits>`, an entry it has to say there beside its ops, removed once the topic took it |
 | `connector` | `<name>` per connector checkpoint |
 | `uniques` | `keys.json`, the core's marker of the unique keys the storage reserves (`[entity, key]` pairs); under the files engine a key's [reservations](#uniques) too, a file each named by 64 hex digits, which `kv.list('uniques')` lists beside it. Never copied: the target of a copy reserves again at its open |
 | `locks` | the [named locks](#named-locks) held here, a lock its holder's and never copied: `<name>` the lock, `<name>~takeover~<id>` the claim on one incarnation of it while one opener takes it over, `<name>~<id>~beat` its holder's beat, `<name>~gen` the count of its grants |

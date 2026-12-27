@@ -1,5 +1,5 @@
 /**
- * The shared log (src/sync/shared.js) over the memory shared log of the tests:
+ * The shared log (src/sync/hubs/shared.js) over the memory shared log of the tests:
  * what the relay costs a hub per write (an op offered, appended to the topic
  * with its position, the watermark moved), how long an op takes to reach a
  * second hub through the topic, and what a snapshot positioned at a marker

@@ -26,6 +26,7 @@ src/sync/reads.js         the thin client's reads: query/count (normalizeQuery, 
 src/sync/chunks.js        bytes over a link's stream — a snapshot page's, a blob's: streams (a host's client that carries binary streams); pump (a read written a chunk at a time, each when the
                           transport took the one before; pumpLater, a tick on) and drain (a stream handed on as it comes) for a blob neither end holds; sendAll and collect for bytes held whole — no
                           requires
+src/sync/hubs/            the hubs over one shared log — shared.js, shared-log.js, words.js: a zone, its own CLAUDE.md
 src/sync/blobs/           a blob's bytes between two nodes — host.js, transfers.js, uploads.js, direct.js: a zone, its own CLAUDE.md
 src/sync/protocol.js      PROTOCOL, DEFAULT_PAGE_SIZE, scopedVector, schemaOf, kindsOf, proveMessage, untoldOf, refusedFor — what both halves of the sync protocol agree on — requires scope.js,
                           grants.js, vector.js only
@@ -33,11 +34,6 @@ src/sync/wire.js          packOps / unpackOps and the type codes — the ops as 
 src/sync/link.js          isSyncLink — the link contract check; the root barrel and the wrpc adapter take it from here — no requires
 src/sync/outbound.js      outbound(log, { exclude, vector, scopes, own }) — the ops a receiver lacks, the first retained seq per own stream; a push and a branch merge both pick with it — requires
                           scope.js, vector.js only
-src/sync/shared-log.js    isSharedLog — the shared-log contract (wrpc BrokerLog shape: append/read/parseId); the root barrel exports it — no requires
-src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`): the relay (what this hub accepts → the topic, a batch an entry), the consumer (the topic and the inbox → applyRemote; a
-                          read-only hub shadows the vector), the marker a snapshot is positioned at, a read-only hub's forwarded push, what its pages named (expect/expects) and the bytes a follower
-                          kept (landed → the inbox); normalizeShared, parseEntry — requires wire.js, protocol.js, shared-log.js, vector.js, shape.js, scope.js, errors.js, hooks.js, random.js,
-                          symbols.js, sleep.js only
 ```
 
 ## Rules
@@ -125,59 +121,8 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   read), once per lull, before the wait — which is the dialer's `caughtUp` (`awaitInSync`); a feed over a shared log
   sends it after `IDLE_AFTER` ms of nothing. A page that failed on the dialer bumps `peer.feed` at once (`#pageFailed`),
   stuck or not, so an idle page queued behind it never moves the cursor past it.
-- **The shared log is a bus, never a second log.** Several writers host over it alone (`unit()` without one is
-  ALX_ERR_MANY_WRITERS `hosting`: a slot's log is one instance's writes). What a hub appends to the topic
-  (src/sync/shared.js) is what its own log already holds — every op it accepted, per `#fanOut`, except what came FROM
-  the topic (`via.shared`) — and what it applies from the topic goes through `applyRemote` like a push (`via`/`peer` the
-  appending hub, `bound` the inbox entry's scopes; `adoptFrom` as the rule of a word above says). The topic's ids are
-  the positions a client resumes by, so a hub over a shared log answers `epoch: shared:<topic>` at hello, serves
-  `changes` from the topic alone (one page per entry, labelled with the entry's id — never split: a resume would skip
-  the rest; through `SharedHub.read()`: the consumer's one read of the log serves every feed from the ring of the
-  entries it passed last, `RING`, woken as it passes — a feed whose cursor is behind the ring, ahead of the consumer or
-  on a stopped hub reads the log its own way until an entry the ring holds comes by), tells a subscription with no
-  cursor to bootstrap, and positions a snapshot's first page at a marker it appended (`mark()`: the tick's batch flushed
-  first and the marker chained behind every append, refused `behind` while the relay is) and its consumer PASSED — the
-  consumer applies every entry before the marker first, so nothing lands between the pages and the cursor — with the
-  vector its reads reflect (`#relayed`: moved by every op offered, never `log.vector`, whose reserved positions are not
-  on any page; `vector()` answers it at hello too). A read-only hub (`storage.readOnly`: a follower, a lost lease)
-  applies nothing and relays nothing: it shadows the vector from the topic read whole (`vector()`), answers it at hello,
-  verifies a push as a writer would (the seam's `checkOps`: forged and unsigned ops stop there, counted and announced),
-  holds it to the shadow AND to what it forwarded before (`#forwarded`, by stream key, `FORWARD_TTL`) and forwards the
-  page to the inbox — the shadow moves on topic entries alone (`#shadowAdvance`, which lets a hold go as it passes it),
-  never on a forward, so a writer's refusal is never acked for good — serves no snapshot (403 `READ_ONLY`: the shadow
-  runs ahead of its engine, a page could lack what the vector claims; a fresh client bootstraps from a hub that writes)
-  and stops reading the inbox (the next writer takes it from the saved cursor, which only a writer saves). The writer
-  rules the inbox as it rules a push — `#apply` passes the manager's `authorizeWrite` (`sync.authorizeWrite`, every
-  unit's default) as `authorize`, a refusal — the rule's, or a record out of the client's scopes — logged as a withheld
-  scrub and relayed — tells each kind of refusal (`refused`, `via: 'inbox'`), and names what it did not take at all (not
-  in its vector after the apply: a gap, an equivocation, forged) in a `dropped` topic entry (`#judged`), which a
-  follower reads to let its holds go (`#release`). The relay's WATERMARK (`#appendedSeq`, saved as `appended`) is the
-  last log position every op at or below which is in the topic: every op is offered with its position (the `change`
-  event's `seq`), a batch that landed covers its positions (`#cover`), an op read from the topic covers its own, and the
-  watermark moves only over a contiguous run of them (`#advance`) — never to `lastEventId`, which runs ahead of ops
-  still landing (a batch that failed behind one that landed was lost that way). A failure is told once and recovered
-  from (`ALX_ERR_SHARED_LOG_FAILED`, `reason`): the relay falls `behind` and re-appends `log.since(watermark)` — every
-  start does the same, so a stop with ops waiting loses none — and moves the watermark to the last of them (`#reached`;
-  duplicates in the topic are every consumer's to drop); a watermark the log compacted past is told once (`lost`) and
-  moved to the floor, what the log retains going to the topic; `stop()` waits `stopWait` for an append in flight, then
-  lets go of it; a cursor gone reads from the oldest; a hole the log yields (`value: null` — a number whose entry never
-  came) is told (`hole`) and passed, `stats().holes` counting; an entry the engine refuses (the medium down, a lease
-  late, the log's group refused) is tried again, backed off to `MAX_BACKOFF`, told once per run (`apply`,
-  `stats().retrying`), until it lands, and one a rule refuses (`ALX_ERR_HOOK_FAILED`, a `TypeError`) three times leaves
-  its topic `stuck` — never skipped, a skipped entry is a gap for good. A writer trims the inbox past its cursor every
-  `INBOX_TRIM_EVERY` entries passed (`log.trimBefore`, where the log has it): what it landed is no one else's to read,
-  and a second writer over the same inbox reads what it missed from the topic. The loops begin a turn after `start()`
-  (setImmediate), so a listener attached right after the open hears the first read's failure. A read's 410/400 means the
-  position is not the log's — the codes wrpc's brokers and `mongoSharedLog` answer; a log of another shape must answer
-  them too. `relayOf({ node, log, kv })` appends ANOTHER slot's tail — a slot no instance holds — under its node and
-  moves its watermark (src/database.js `#relaySlot`, the maintenance leader's), on this hub's chain. Under several
-  writers (`writers: 'many'`, `#isMany`) every hub writes, and what another instance appended is in the records they
-  share: the topic is SHADOWED as a read-only hub's is, never applied, no inbox is read, and `vector()` answers this
-  hub's relayed vector joined with the shadow. A pipeline there follows the topic through the hub (`manager[TOPIC]()` →
-  the storage's seam `topic()`): `turns(after, signal)` is `#feed`, an entry as its id, its appender and the sids its
-  ops name (a null position reads from the oldest entry; one the log no longer has is `gone`), `ts` its newest op's
-  stamp, and `cursor` what the consumer passed last. The cursors and the watermark are saved once a second at most
-  (`SAVE_EVERY`) and at a stop: once an entry, every instance wrote at every write of any.
+- **The hubs of a shared log are a zone of their own.** The relay, the consumer, the read-only hub and what they say to
+  each other: src/sync/hubs/, the rules in [src/sync/hubs/CLAUDE.md](./hubs/CLAUDE.md) — never repeated here.
 - **A rule never withholds an op; it scrubs it.** `beforeSend` on the dialer (`#outgoing`, a copy of the op) and
   `authorizeWrite` on the host (`refused` in src/apply.js, before `beforeApply`; the manager's rule —
   `sync.authorizeWrite` — is every unit's unless it names its own, and the writer's over the inbox) both end in
