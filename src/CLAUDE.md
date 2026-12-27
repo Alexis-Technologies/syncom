@@ -105,7 +105,7 @@ src/bootstrap.js          snapshot pages out, merge pages in, adoptVector — th
 src/errors.js             SyncomError (`(message, { code, cause, ...fields })`: a field never its own name, code or stack, never `__proto__`), ValidationError and describeIssues (its message), isQuotaError, the TypeError family re-exported — requires argument-errors.js only
 src/argument-errors.js    ArgumentError, ArgumentRangeError (ALX_ERR_INVALID_ARGUMENT), DataError (`(message, { code, details })`, a DataErrorCode): what a module that throws nothing else requires — no requires
 src/wire-error.js         packError/unpackError — an error as JSON between two sides of this package (the tabs' channel, the remote engine) — requires errors.js only
-src/ops.js                the record-level model: applyOp / mergeEntry / isAlive
+src/ops.js                the record-level model: applyOp / mergeEntry / isAlive; keepScope, the scope a tombstone was buried in
 src/vector.js             clocks, version vectors, event ids
 src/word.js               what a peer's word on a state it joined tells and on what proof (the rule in src/sync/CLAUDE.md): newsOf, sayingOf,
                           takenOf, tellWords — requires vector.js, scope.js, header.js, shape.js, crypto/digest.js, errors.js only
@@ -436,8 +436,7 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
 - **Data crosses the boundary as JSON copies.** `src/commit.js` copies
   `payload.data` and `src/bootstrap.js` a record's `data`/`meta` (`asJson`)
   before anything keeps a reference; `#read` and `Cursor.fetch()` hand out
-  copies. `getCachedData()` and `snapshot()` are the
-  raw objects on purpose. Do not return `entry.data` from a public method.
+  copies. `getCachedData()` and `snapshot()` are the raw objects on purpose. Do not return `entry.data` from a public method.
 - **Stamps come from `#clock.now()` after the clock has observed everything
   the node holds for the record.** `prepareOp` in `src/commit.js` does that
   (`latestClock` over the entry's meta), `mergeOne` in `src/bootstrap.js`
@@ -481,6 +480,7 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   held from it; an unsigned op without `prev` is a hand-made one, taken. A ALX_ERR_REWOUND proof's op becomes the
   stream's head (`log.adoptHeads`). A new path that mints an op of this node's own goes through `link` before it signs,
   or its next op names the wrong predecessor.
+- **A tombstone's scope is on its entry, never read from its data** (empty: a scope function reads `'*'` off it, and every tenant's tombstones went to all). `scope` — beside `type` in the stored record, on a snapshot's record, in a dump — is the op's that buried it: every place that makes an entry of an op calls `keepScope(core, entry, base, op)` right behind `keepRev`, and never `core.scopeOf(sid, entry.data)` of an entry that may be dead.
 - **`merge` adds numbers.** `merge({ hits: 10 }, { hits: 1 })` is `11`. This is the counter CRDT and it is deliberate —
   but it means a `diff` of numeric fields is not a plain patch. Do not "correct" it, and do not write docs or examples
   that assume replacement. Database does NOT replicate through `merge`; the op model in `src/ops.js` is what converges.

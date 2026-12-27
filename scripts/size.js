@@ -404,7 +404,9 @@ const ENTRIES = [
   // by measure.
   // 111.45 with a Web Lock taken by another context told as lost (code review №12, cluster 15) (111.421 KB measured,
   // 35 B of it). 111.45, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 111.45 },
+  // 111.8 with a tombstone's scope kept on its entry and handed on with a snapshot (2026-12-27) (111.758 KB measured,
+  // 345 B of it). 111.8, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 111.8 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -1273,7 +1275,9 @@ const ENTRIES = [
   // raised by measure.
   // 261.25 with a Web Lock taken by another context told as lost (code review №12, cluster 15) (261.208 KB measured,
   // 70 B of it). 261.25, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 261.25 },
+  // 261.6 with a tombstone's scope kept on its entry and handed on with a snapshot (2026-12-27) (261.572 KB measured,
+  // 353 B of it). 261.6, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 261.6 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -2006,7 +2010,9 @@ const ENTRIES = [
     // 47.5 with several writers under load: a hot record holds up nothing else, SQLite lets the timers run, two
     // builds share their rows (code review №12, cluster 11) (47.462 KB measured, 137 B of it). 47.5, raised by
     // measure.
-    budget: 47.5,
+    // 47.6 with a tombstone's scope kept on its entry and handed on with a snapshot (2026-12-27) (47.553 KB measured,
+    // 262 B of it). 47.6, raised by measure.
+    budget: 47.6,
   },
   // Local documents: a store over the `local` kv namespace, the plugin — measured with the kv namespace and the
   // contained event it shares with the core (collections plan, C4.1). 2.3 measured; 2.5.

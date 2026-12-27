@@ -35,7 +35,7 @@ const patchMethods = require('./patches.js');
 const blame = require('./blame.js');
 const { applyBatch, checkPage } = require('./apply.js');
 const { snapshotPage, mergeBatch, adopt, readingOf } = require('./bootstrap.js');
-const { applyOp, isAlive, kindOf, kindsOf } = require('./ops.js');
+const { applyOp, isAlive, keepScope, kindOf, kindsOf } = require('./ops.js');
 const { keepRev } = require('./local-id.js');
 const { Clock } = require('./vector.js');
 const { notify, runHook, normalizeHooks } = require('./hooks.js');
@@ -2413,7 +2413,7 @@ class Database extends Emitter {
       }
       if (current?.encrypted) continue;
       const { entry, changed } = applyOp(current, op, this.#limits);
-      if (changed) touched.set(op.sid, keepRev({ ...entry, seq }, current));
+      if (changed) touched.set(op.sid, keepScope(this.#core, keepRev({ ...entry, seq }, current), current, op));
     }
     return touched;
   }
@@ -3535,7 +3535,8 @@ class Database extends Emitter {
       const logged = this.#log.entriesOf(sid);
       for (let k = 0; k < logged.length; k++) {
         if (logged[k].seq < fromSeq || logged[k].seq > toSeq || logged[k].skipped) continue;
-        entry = keepRev(applyOp(entry, logged[k].op, this.#limits).entry, entry);
+        const { op } = logged[k];
+        entry = keepScope(this.#core, keepRev(applyOp(entry, op, this.#limits).entry, entry), entry, op);
       }
       touched.set(sid, entry);
     }
@@ -4393,8 +4394,9 @@ class Database extends Emitter {
     }
     let entry = null;
     for (let i = start; i < entries.length; i++) {
-      this.#clock.observe(entries[i].op.ts);
-      ({ entry } = applyOp(entry, entries[i].op, this.#limits));
+      const { op } = entries[i];
+      this.#clock.observe(op.ts);
+      entry = keepScope(this.#core, applyOp(entry, op, this.#limits).entry, entry, op);
     }
     this.#entries.forget(sid);
     // Through the landing chain, like every file write: never beside a deferred flush of the same record.

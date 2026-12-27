@@ -975,10 +975,14 @@ one client and nothing can come first).
 
 ```
 → { cursor: null | lastSid, scopes? }
-← { records: [{ sid, data, meta }…], cursor: null | lastSid, eventId, vector?, proofs? }
+← { records: [{ sid, data, meta, scope? }…], cursor: null | lastSid, eventId, vector?, proofs? }
 ```
 
-Records in sid order, tombstones included, each with its `meta`; `cursor`
+Records in sid order, tombstones included, each with its `meta`. A tombstone's
+data is empty, so it names its `scope`: the one the record was in when it was
+deleted or purged, on the page of a peer of that scope alone, and the scope of
+the `merge` op whoever joins it makes. One that nothing says a scope of (made
+before the host had a `sync.scope`) is on a page for every scope only. `cursor`
 is the last sid of the page and `null` when the page is the last; `vector`
 rides on the first page only. Over a [shared log](#the-shared-log) the
 first page's `eventId` is the id of a marker the host appended — behind

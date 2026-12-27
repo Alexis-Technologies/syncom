@@ -86,6 +86,26 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     await assert.rejects(open({ writers: { mode: 'many', slots: 1 } }), { code: 'ALX_ERR_LOCKED' });
   });
 
+  it('should keep the scope of a tombstone where every instance reads it: heard, and at the next open', async (t) => {
+    const scope = (id, data) => data.tenant ?? '*';
+    const { open } = cluster(t, { defer: 0, lock: { poll: 20 }, sync: { scope } });
+    const a = await open();
+    const b = await open();
+    const ours = await a.insert({ tenant: 'A', n: 1 });
+    const theirs = await a.insert({ tenant: 'B', n: 1 });
+    await a.delete(ours);
+    await a.delete(theirs);
+    await waitUntil(async () => (await b.snapshot()).records.length === 2 && (await b.list()).length === 0);
+    const third = await open();
+    for (const db of [a, b, third]) {
+      const { records } = await db.snapshot({ scopes: ['B'] });
+      assert.deepStrictEqual(
+        records.map((record) => [record.sid, record.scope]),
+        [[theirs, 'B']],
+      );
+    }
+  });
+
   it('should refuse a push on a hub that follows several writers: no instance of them reads the inbox', async (t) => {
     const log = createMemorySharedLog();
     const { open } = cluster(t, { defer: 0, lock: { poll: 20 }, sync: { sharedLog: log } });

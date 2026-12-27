@@ -10,7 +10,7 @@
 // what Storage lends its write paths — see Storage#open.
 
 const { assignData } = require('./lazy.js');
-const { applyOp, isAlive, latestClock, settleMeta, kindsOf } = require('./ops.js');
+const { applyOp, isAlive, keepScope, latestClock, settleMeta, kindsOf } = require('./ops.js');
 const { keepRev } = require('./local-id.js');
 const { versionOf, isNewer, isHeld, isTooNew, heldOver } = require('./hold.js');
 const { opKey } = require('./vector.js');
@@ -587,8 +587,9 @@ const judgedOf = (batch, op, current) => {
 
 // The state an op of the batch leaves what it is judged by in, where anything was judged.
 const moved = (batch, op) => {
-  const state = batch.states?.get(op.sid);
-  if (state !== undefined) batch.states.set(op.sid, applyOp(state, op, batch.core.limits).entry);
+  const { core, states } = batch;
+  const state = states?.get(op.sid);
+  if (state !== undefined) states.set(op.sid, keepScope(core, applyOp(state, op, core.limits).entry, state, op));
 };
 
 // Logged and relayed, flagged with the version it waits for, applied nowhere until then.
@@ -672,7 +673,7 @@ const applyOne = async (batch, op) => {
   // something listens (the local path never loses — a write is stamped above what the node holds).
   const lost = core.listening('conflict') ? [] : null;
   const { entry, changed, delta, rejected, changes } = applyOp(current, op, core.limits, lost);
-  keepRev(entry, current);
+  keepScope(core, keepRev(entry, current), current, op);
   if (lost !== null && lost.length > 0) reportLost(batch, op, entry, lost);
   if (rejected.length > 0) {
     if (onlyKinds(rejected)) refuseKind(batch, op, rejected);

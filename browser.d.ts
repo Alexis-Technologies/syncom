@@ -150,6 +150,7 @@ export type {
   OpLogConstructor,
   Logger,
   SnapshotPage,
+  SnapshotRecord,
   ApplyRemoteResult,
   SyncomErrorCode,
   DataErrorCode,

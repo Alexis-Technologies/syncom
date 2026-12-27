@@ -2776,6 +2776,14 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A snapshot tells a peer of its own scopes' tombstones alone.** A tombstone's data is empty, so the scope function
+  read every one as global: a client of scope `B` was handed the sid, the stamps and the author of every record deleted
+  in `A`, and a hub that joined the page said them again as global `merge` ops, to all of its peers. The entry of a
+  tombstone keeps the scope of the op that buried it (`keepScope`, src/ops.js; `scope` of the stored record, beside its
+  `type`), a page names it, a dump carries it, and a purge of a deleted record goes where the record was. SYNC-34.
+  Budgets raised by measure: the main entry 111.8 (111.758 KB, 345 B of it), `/all` 261.6 (261.572 KB, 353 B),
+  `/versions` 47.6 (47.553 KB, 262 B).
+
 - **The rate-limit recipe of the server guide counts over plain HTTP too.** It kept its counts by
   `context.client`, and over HTTP every request is a client of its own: of 20 calls under a limit of 5 a WebSocket
   had 15 refused and HTTP none, where the guide said "on every transport". It counts by the session's user now, or by

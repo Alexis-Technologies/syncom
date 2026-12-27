@@ -2792,8 +2792,14 @@ export interface SyncLinkWritable {
   terminate(): void;
 }
 
+/** A record of a snapshot page; a tombstone's `scope` is the one the record was in (its data is empty). */
+export interface SnapshotRecord extends Entry {
+  sid: string;
+  scope?: string;
+}
+
 export interface SnapshotPage {
-  records: Array<Entry & { sid: string }>;
+  records: SnapshotRecord[];
   cursor: string | null;
   eventId: string;
   vector: VersionVector;
@@ -3541,7 +3547,7 @@ export interface Database {
     scopes?: readonly string[] | null;
   }): Promise<SnapshotPage>;
   mergeSnapshot(
-    records: readonly (Entry & { sid: string })[],
+    records: readonly SnapshotRecord[],
     options?: { via?: PeerRef | null; from?: string },
   ): Promise<void>;
   close(): Promise<void>;

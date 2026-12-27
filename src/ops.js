@@ -113,6 +113,7 @@
 // hold one meta.
 
 const { compareClock, maxClock, floorOf, opKey } = require('./vector.js');
+const { GLOBAL_SCOPE } = require('./scope.js');
 const { deepEqual, OP_TYPES, asJson, isPlainObject, own, hasAny } = require('./shape.js');
 // The wire's packing is src/sync/wire.js's; re-exported for the readers of this module.
 const { packOps, unpackOps } = require('./sync/wire.js');
@@ -1270,6 +1271,17 @@ const isAlive = (entry) => {
   return !meta.purged && !meta.deleted;
 };
 
+/**
+ * The scope of a tombstone, kept on its entry (`scope`). Its data is empty, so no scope function can read where the
+ * record was: the op that buried it says, and an op of a record already dead moves it nowhere. Beside `data` and
+ * `meta`, never in them — under which scope a node files a tombstone is no part of what converges — and gone with the
+ * write that revives the record. `base` is the entry `op` was applied to, `entry` what came of it, handed back.
+ */
+const keepScope = (core, entry, base, op) => {
+  if (core.scoped && !isAlive(entry)) entry.scope = base?.scope ?? op.scope ?? GLOBAL_SCOPE;
+  return entry;
+};
+
 // The other side's slots of one set element joined into `slots`: per origin, the higher of each count.
 const joinSlots = (slots, theirs) => {
   for (const origin of Object.keys(theirs)) {
@@ -1484,6 +1496,7 @@ module.exports = {
   latestHeld,
   applyOp,
   isAlive,
+  keepScope,
   mergeEntry,
   observedTags,
   kindOf,

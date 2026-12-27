@@ -8,6 +8,8 @@ export interface DumpRecord {
   sid: string;
   data: RecordData;
   meta?: Entry['meta'];
+  /** A tombstone's: the scope the record was in, as a snapshot names it. */
+  scope?: string;
   /** Whether the record is dead — a tombstone, a purge — by its meta; an insert deletes it. */
   deleted?: boolean;
 }

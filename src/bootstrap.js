@@ -10,7 +10,16 @@
 // Storage#open.
 
 const { assignData } = require('./lazy.js');
-const { applyOp, isAlive, latestClock, latestHeld, mergeEntry, normalizeMeta, settleMeta } = require('./ops.js');
+const {
+  applyOp,
+  isAlive,
+  keepScope,
+  latestClock,
+  latestHeld,
+  mergeEntry,
+  normalizeMeta,
+  settleMeta,
+} = require('./ops.js');
 const { keepRev } = require('./local-id.js');
 const { ENTRIES } = require('./symbols.js');
 const { seqAt, opKey } = require('./vector.js');
@@ -36,6 +45,23 @@ const upperBound = (sorted, value) => {
     else high = mid;
   }
   return low;
+};
+
+// Whether a record goes on a page for `scopes`: a live one as the scope function reads it, a tombstone — whose data is
+// empty — by the scope it was buried in (src/ops.js `keepScope`), and one nothing says a scope of (made before this
+// database had a scope function) on a page for every scope alone. A scope function that throws on a record leaves
+// that record out — never the page, which would fail every snapshot of this node while the record is there.
+const isOnPage = (core, sid, entry, scopes) => {
+  if (scopes === null) return true;
+  if (core.scoped && !isAlive(entry)) {
+    return entry.scope === undefined ? scopes.includes(GLOBAL_SCOPE) : isInScope(entry.scope, scopes);
+  }
+  try {
+    return isInScope(core.scopeOf(sid, entry.data), scopes);
+  } catch (error) {
+    core.logger.warn({ event: 'snapshot.skipped', sid, reason: 'scope', err: error });
+    return false;
+  }
 };
 
 // One page, over the catalog, which knows every entry with a file — live
@@ -72,21 +98,11 @@ const pageOf = async (core, { cursor = null, limit = DEFAULT_LIMIT, scopes = nul
     if (entry?.encrypted) continue;
     if (isWaiting) entry = heldOver(core, sid, entry);
     if (!entry) continue;
-    // A page for every scope reads no record's scope; one for some does, and a
-    // scope function that throws on a record leaves that record out — never
-    // the page, which would fail every snapshot of this node while the record
-    // is there.
-    if (scopes !== null) {
-      let scope = '';
-      try {
-        scope = core.scopeOf(sid, entry.data);
-      } catch (error) {
-        core.logger.warn({ event: 'snapshot.skipped', sid, reason: 'scope', err: error });
-        continue;
-      }
-      if (!isInScope(scope, scopes)) continue;
-    }
-    records.push({ sid, data: entry.data, meta: entry.meta });
+    if (!isOnPage(core, sid, entry, scopes)) continue;
+    const record = { sid, data: entry.data, meta: entry.meta };
+    // A tombstone's scope goes with it: whoever joins this page tells its own peers by it.
+    if (entry.scope !== undefined) record.scope = entry.scope;
+    records.push(record);
     if (records.length >= limit) return { records, cursor: last, eventId: log.lastEventId, vector: log.vector };
   }
   return { records, cursor: null, eventId: log.lastEventId, vector: log.vector };
@@ -104,6 +120,17 @@ const snapshotPage = (core, options = {}, held = undefined) => {
     () => pageOf(core, options, held),
     (page) => ({ 'syncom.records': page.records.length, 'syncom.done': page.cursor === null }),
   );
+};
+
+// The scope of a snapshot's record on this node: a live one's as the scope function reads it; a tombstone's as this
+// node filed it, else as it was where this node still holds the record alive, else as the page says — undefined where
+// nothing does.
+const scopeOfRecord = (core, record, data, meta, current) => {
+  if (!core.scoped) return GLOBAL_SCOPE;
+  if (isAlive({ meta: meta ?? {} })) return core.scopeOf(record.sid, data ?? current?.data ?? {});
+  if (current?.scope !== undefined) return current.scope;
+  if (current && isAlive(current)) return core.scopeOf(record.sid, current.data);
+  return record.scope === GLOBAL_SCOPE || isStreamName(record.scope) ? record.scope : undefined;
 };
 
 // One snapshot record as a merge op of this node's own: run through the
@@ -153,18 +180,20 @@ const mergeOne = async (batch, record) => {
   if (!isHeld && (await core.hook('beforeWrite', context)) !== undefined) {
     throw new ArgumentError('beforeWrite may only replace data for write and set');
   }
-  const scope = core.scopeOf(sid, data ?? current?.data ?? {});
+  const scope = scopeOfRecord(core, record, data, meta, base);
   core.observe(latestHeld(current?.meta), sid);
   // The meta normalized for the skew check above is the one asked here and
   // joined below (src/ops.js normalizeMeta keeps it per object): one walk.
   core.observe(latestClock(meta, false, core.limits), sid);
   const op = { origin: core.nodeId, seq: 0, ts: core.clock.now(), type: 'merge', sid };
-  if (scope !== GLOBAL_SCOPE) op.scope = scope;
+  if (scope !== undefined && scope !== GLOBAL_SCOPE) op.scope = scope;
   if (from) op.from = from;
   if (data !== undefined) op.data = data;
   if (meta !== undefined) op.meta = meta;
   const { entry, changed, delta, rejected, changes } = applyOp(base, op, core.limits);
   keepRev(entry, base);
+  // Of a scope nothing says, it stays so here: never filed as a global one.
+  if (scope !== undefined) keepScope(core, entry, base, op);
   // A block of a kind no plugin here knows is left out of what this node
   // holds: told once per record, since the field is gone for its peers too.
   for (const refusal of rejected) {
