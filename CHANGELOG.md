@@ -333,6 +333,13 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **`sync.reauthorize(where)`: rights that changed, said at once.** The unit's `scopes` is asked again after
+  `revalidate` ms, a minute; an application that takes a role away says so now, and from there on nothing goes to the
+  sessions `where({ node, principal })` picks by the answer before: a feed at rest ends, the rooms are left, the node
+  forgets what its user may have no more. A hello under way is asked anew. On this hub; for every server and thread of
+  an application say it by wrpc's `server.rpc.recheck({ subject })`, which each hub hears. SYNC-45. Budgets raised by
+  measure: `/all` 267.9 (267.883 KB, 246 B of it), `/sync` 59.15 (59.120 KB, 257 B).
+
 - **A follower of a database several instances write (code review №12, cluster 12; the owner's decisions 14 and
   17).** `createDatabase({ readOnly: true })` over a database marked several instances' — or beside `writers: 'many'` —
   follows them: no slot and no place in their pool, over any engine they share (SQLite's file too), the catalog's rows

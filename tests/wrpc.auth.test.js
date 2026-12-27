@@ -5,6 +5,9 @@
 // real wrpc end to end; the in-process link's identities are tests/sync.sessions.test.js.
 
 const { describe, it } = require('node:test');
+const { once } = require('node:events');
+const net = require('node:net');
+const path = require('node:path');
 const assert = require('node:assert/strict');
 const { createDatabase, memoryEngine } = require('../src/all/all.js');
 const { createWrpcLink } = require('../src/wrpc/wrpc.js');
@@ -24,13 +27,14 @@ const optional = (name) => {
 const wrpc = optional('@alexify/wrpc');
 const { bearerTransport } = (wrpc && optional('@alexify/wrpc/auth')) ?? {};
 const { MemoryBackplane } = (wrpc && optional('@alexify/wrpc/scaling')) ?? {};
+const { createWorkers } = (wrpc && optional('@alexify/wrpc/worker')) ?? {};
 
 const scope = (id, data) => data.team ?? '*';
 
-const open = async (t, path, sync = {}, options = {}) => {
+const open = async (t, name, sync = {}, options = {}) => {
   const db = await createDatabase({
     engine: memoryEngine(),
-    path,
+    path: name,
     logger: false,
     ...options,
     sync: { scope, ...sync },
@@ -81,10 +85,23 @@ const connect = async (t, url, credential, options = {}) => {
   return client;
 };
 
+// Ports nobody listens on: each thread is told its own.
+const freePorts = async (count) => {
+  const servers = [];
+  for (let i = 0; i < count; i++) {
+    const server = net.createServer().listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    servers.push(server);
+  }
+  const ports = servers.map((server) => server.address().port);
+  for (const server of servers) server.close();
+  return ports;
+};
+
 // A node that dials `url` as whoever `credential` says.
-const dialer = async (t, path, url, credential, { scopes, options, ...sync } = {}) => {
+const dialer = async (t, name, url, credential, { scopes, options, ...sync } = {}) => {
   const clients = [];
-  const db = await open(t, path, {
+  const db = await open(t, name, {
     autoStart: false,
     connect: async () => {
       const client = await connect(t, url, credential, options);
@@ -245,6 +262,42 @@ describe('A user behind a node, over wrpc', { skip: wrpc ? false : '@alexify/wrp
       ann.errors.some((error) => error.code === 403),
       false,
     );
+  });
+
+  it('should hold a hub in one thread to what is said of a user in another: scopes taken, then signed out', async (t) => {
+    const store = new wrpc.MemorySessionStore();
+    await store.set('ann-1', { id: 'ann', scopes: ['design', 'ops'] }, { subject: 'ann' });
+    await store.set('root-1', { id: 'root', scopes: [] }, { subject: 'root' });
+    const ports = await freePorts(2);
+    const web = {
+      file: path.join(__dirname, 'utils', 'auth-thread.js'),
+      size: 2,
+      listen: { ports, host: '127.0.0.1' },
+    };
+    const threads = createWorkers({ web }, { sessions: store, logger: false });
+    t.after(() => threads.close());
+    await threads.start();
+    const [near, far] = ports.map((port) => `ws://127.0.0.1:${port}/api`);
+    const here = await connect(t, near, { token: 'root-1' });
+    const there = await connect(t, far, { token: 'root-1' });
+    const ann = await dialer(t, 'ann', near, { token: 'ann-1' }, { scopes: ['design', 'ops'] });
+    const plan = await here.call('admin/insert', { team: 'design', n: 1 });
+    await waitUntil(() => ann.db.hasRecord(plan));
+    // The team left, said in the other thread: what the node had of it goes, and it is sent no more of it.
+    await there.call('admin/change', { token: 'ann-1', state: { id: 'ann', scopes: ['ops'] } });
+    await there.call('admin/recheck', { subject: 'ann' });
+    await waitUntil(() => !ann.db.hasRecord(plan));
+    const lost = await here.call('admin/insert', { team: 'design', n: 2 });
+    const kept = await here.call('admin/insert', { team: 'ops', n: 2 });
+    await waitUntil(() => ann.db.hasRecord(kept));
+    assert.strictEqual(ann.db.hasRecord(lost), false);
+    assert.deepStrictEqual(await here.call('admin/hosted', {}), [['ann']]);
+    assert.deepStrictEqual(await there.call('admin/hosted', {}), []);
+    // Signed out everywhere, there too.
+    await there.call('admin/revoke', { subject: 'ann' });
+    await waitUntil(async () => (await here.call('admin/hosted', {})).length === 0);
+    const after = await here.call('admin/insert', { team: 'ops', n: 3 });
+    await assert.rejects(() => waitUntil(() => ann.db.hasRecord(after), { timeout: 200 }));
   });
 
   it('should refuse at hello a user who may have nothing, and grant another what it may of what it asked for', async (t) => {

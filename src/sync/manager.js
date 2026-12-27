@@ -200,6 +200,8 @@ class SyncManager extends Emitter {
   // the latter saved to `revoked.json` of the root kv namespace (coalesced: one save in flight, the next after it)
   // and, over a shared log, appended to the topic for every hub to fold.
   #sessions = new Map();
+  // How often somebody said that what users may have changed (`reauthorize`): a hello being answered is asked anew.
+  #rights = { changes: 0 };
   // Whose the nodes greeted here are, where a host knows its users (src/sync/nodes.js).
   #bindings;
   #revocations = new Map();
@@ -681,6 +683,30 @@ class SyncManager extends Emitter {
       this.#storage.logger.info({ event: 'sync.revoke', node, scopes: taken, via: 'shared' });
       notify(this, this.#storage.logger, 'revoke', { node, scopes: taken, via: 'shared' });
     }
+  }
+
+  /**
+   * Hosting side: what users may have changed — a role taken, a team left: the unit's `scopes` is asked again now for
+   * the sessions `where({ node, principal })` picks (every one without it), and from here on nothing goes by the
+   * answer before. What a user may have no more is over at once: its feeds, its rooms, its peer told. On this hub: the
+   * servers of an application are told by the transport (wrpc's `recheck`). Answers how many sessions were asked.
+   */
+  reauthorize(where = null) {
+    if (where !== null && typeof where !== 'function') {
+      throw new ArgumentError('reauthorize(where): a function ({ node, principal }) => boolean');
+    }
+    // Every one picked before one is asked: a `where` that throws changed nothing.
+    const picked = [];
+    for (const held of this.#sessions.values()) {
+      for (const session of held) {
+        const { node, principal } = session.state;
+        if (where === null || where({ node, principal }) === true) picked.push(session);
+      }
+    }
+    this.#rights.changes++;
+    let asked = 0;
+    for (let i = 0; i < picked.length; i++) if (picked[i].touch()) asked++;
+    return asked;
   }
 
   /**
@@ -2238,6 +2264,7 @@ class SyncManager extends Emitter {
       shared: this.#shared,
       sessions: this.#sessions,
       bindings: this.#bindings,
+      rights: this.#rights,
       revoked: this.#revocations,
       scopeOf: (sid, data) =>
         typeof this.#options.scope === 'function' ? this.#options.scope(sid, data) : GLOBAL_SCOPE,

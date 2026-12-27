@@ -223,9 +223,16 @@ const greet = async (host, context, args, keep) => {
   // may be large and is kept with the hello for as long as the session lasts.
   const principal = principalOf(context);
   const { vector: claimed, ...said } = args;
-  let scopes = grantedOf(asked, await allowedTo(host, principal, said));
-  // And whose node it says it is. Under `prove` a node is bound once its key is shown, not at its name.
-  await claimNode(host, args.node, principal, keep && !host.prove);
+  const { rights } = host;
+  let scopes = asked;
+  let asOf = rights.changes;
+  do {
+    asOf = rights.changes;
+    scopes = grantedOf(asked, await allowedTo(host, principal, said));
+    // And whose node it says it is. Under `prove` a node is bound once its key is shown, not at its name.
+    await claimNode(host, args.node, principal, keep && !host.prove);
+    // Rights that changed while either was answered (`sync.reauthorize`): no session was there yet to be told.
+  } while (asOf !== rights.changes);
   const schema = schemaOf(args.schema);
   const kinds = kindsOf(args.kinds);
   // Scopes taken back from this node (`sync.revoke`): never granted again, and named in the answer.
@@ -810,6 +817,7 @@ const createUnit = (
     isScoped = false,
     landed = null,
     bindings = null,
+    rights = { changes: 0 },
   },
 ) => {
   const {
@@ -928,6 +936,7 @@ const createUnit = (
     revalidate,
     nodes,
     bindings,
+    rights,
     actor: actor === false ? null : actor,
     authorizeWrite,
     prove: proving,

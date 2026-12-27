@@ -233,7 +233,8 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   `#subscribe` compares).
 - **Who the caller is, is the transport's; what the user may have, the unit's `scopes`** (src/sync/rights.js). syncom keeps
   no token, no session and no expiry: it reads `context.principal`. The answer is a right as of when it was given: past
-  `revalidate`, or once wrpc looked at the user anew (`touch`), it is asked again BEFORE the next thing is taken or sent —
+  `revalidate`, or once wrpc looked at the user anew or the application said so (`touch`; `reauthorize`, which a hello
+  still being answered hears by the count in `rights`: no session is there to be picked), it is asked again BEFORE the next thing is taken or sent —
   `peerOf` at every door, `settleRights` as the last await before a feed's `yield`, a hook awaited in between or not — and
   a page waits while the answer is on its way too (`isDue`: `asking`). A function that THROWS takes nothing away and lets
   nothing through (503 `UNDECIDED`, the feed's position unmoved): never treat it as no, or a database down for a minute has

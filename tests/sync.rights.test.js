@@ -284,6 +284,69 @@ describe('What a user may have', () => {
     await assert.rejects(() => link.call('syncom/snapshot', { scopes: ['b'] }), refusalOf(403, 'SCOPES'));
   });
 
+  it('should ask again at once for the sessions a word is said of, a feed at rest among them, and for no other', async (t) => {
+    const { host, link, rights, follow, told, unit } = await greeted(t);
+    const feed = follow();
+    await waitUntil(() => feed.isIdle);
+    const other = new MemoryLink(unit, { principal: { id: 'eve' } });
+    await other.call('syncom/hello', { node: 'tablet', version: 1, scopes: ['a', 'b'], scoped: true });
+    rights.answer = () => ['a'];
+    const asked = rights.asked;
+    const seen = [];
+    const where = ({ node, principal }) => {
+      seen.push([node, principal.id]);
+      return principal.id === 'ann';
+    };
+    assert.strictEqual(host.sync.reauthorize(where), 1);
+    assert.deepStrictEqual(seen.toSorted(), [
+      ['phone', 'ann'],
+      ['tablet', 'eve'],
+    ]);
+    // From here on nothing goes by the answer before, whoever asks first.
+    await assert.rejects(() => link.call('syncom/snapshot', { scopes: ['b'] }), refusalOf(403, 'SCOPES'));
+    assert.deepStrictEqual(told, [{ scopes: ['b'], durable: false }]);
+    await waitUntil(() => feed.ended === 'end');
+    assert.strictEqual(rights.asked, asked + 1);
+    assert.strictEqual(rights.last[0].id, 'ann');
+    await other.call('syncom/snapshot', { scopes: ['b'] });
+    assert.strictEqual(host.sync.reauthorize(), 2);
+    await assert.rejects(() => other.call('syncom/snapshot', { scopes: ['b'] }), refusalOf(403, 'SCOPES'));
+  });
+
+  it('should answer a hello by the rights as they are, where they changed while it was answered', async (t) => {
+    const host = await open(t);
+    const answers = [Promise.withResolvers(), Promise.withResolvers()];
+    let asked = 0;
+    const link = new MemoryLink(host.sync.unit({ access: 'public', scopes: () => answers[asked++].promise }));
+    const hello = link.call('syncom/hello', { node: 'phone', version: 1, scopes: ['a', 'b'], scoped: true });
+    await turns();
+    // Nobody has a session yet: nobody is picked, and the answer under way is of before.
+    assert.strictEqual(host.sync.reauthorize(), 0);
+    answers[0].resolve(['a', 'b']);
+    await turns();
+    assert.strictEqual(asked, 2);
+    answers[1].resolve(['a']);
+    assert.deepStrictEqual((await hello).granted, ['a']);
+  });
+
+  it('should ask nobody where there is nothing to ask, and change nothing by a word that throws', async (t) => {
+    const { host, rights } = await greeted(t);
+    await new MemoryLink(host.sync.unit({ access: 'public', scopes: '*' })).call('syncom/hello', {
+      node: 'open',
+      version: 1,
+      scoped: true,
+    });
+    const asked = rights.asked;
+    const failing = ({ node }) => {
+      if (node === 'open') throw new Error('no');
+      return true;
+    };
+    assert.throws(() => host.sync.reauthorize(failing), /no/);
+    assert.throws(() => host.sync.reauthorize('ann'), { code: 'ALX_ERR_INVALID_ARGUMENT' });
+    assert.strictEqual(rights.asked, asked);
+    assert.strictEqual(host.sync.reauthorize(), 1, 'an open host has no function to ask');
+  });
+
   it('should send nothing of a scope taken back while a hook on the page was awaited', async (t) => {
     const gate = Promise.withResolvers();
     let isArmed = false;

@@ -430,6 +430,12 @@ export interface SyncManager {
    */
   revoke(node: string, scopes: string[]): void;
   /**
+   * Hosting side: what users may have changed: the unit's `scopes` is asked again now for the sessions `where` picks
+   * (every one without it), and nothing more goes by the answer before. Answers how many were asked. On this hub: the
+   * servers of an application hear of a user by wrpc's `server.rpc.recheck({ subject })`.
+   */
+  reauthorize(where?: (session: { node: string; principal: Principal | null }) => boolean): number;
+  /**
    * Hosting side: a node nobody's again (`unit({ nodes: 'bind' })`): the next user that greets as it has it. Resolves to
    * whether it was somebody's.
    */

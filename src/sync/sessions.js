@@ -248,6 +248,12 @@ class Session {
     this.watch = watch;
   }
 
+  /** What its user may have may have changed (`sync.reauthorize`): asked now. Whether there is anybody to ask. */
+  touch() {
+    touch(this.#host, this.state);
+    return this.#host.scopes !== null;
+  }
+
   /** Scopes taken back from the node for good (`sync.revoke`): the peer told at once. */
   revoke(scopes) {
     const taken = new Set(scopes);

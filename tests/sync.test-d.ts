@@ -129,6 +129,9 @@ expectType<SyncUnit>(sync.unit({ nodes: 'prove', actor: (principal) => principal
 expectType<SyncUnit>(sync.unit({ nodes: 'app', actor: false }));
 expectError(sync.unit({ nodes: 'mine' }));
 expectType<Promise<boolean>>(sync.release('phone'));
+expectType<number>(sync.reauthorize());
+expectType<number>(sync.reauthorize(({ node, principal }) => node === 'phone' || principal?.id === 'ann'));
+expectError(sync.reauthorize('ann'));
 expectError(sync.unit({ scopes: 'design' }));
 expectError(sync.unit({ scopes: () => true }));
 expectError(sync.unit({ authorize: () => true }));
