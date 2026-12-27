@@ -1261,6 +1261,24 @@ const changesOf = (entry, delta, changes, plugins) => {
   return changes;
 };
 
+/**
+ * What `entry` reads otherwise than `previous` (null for no record) — `{ delta, changes }`, in the terms of a joined
+ * state: a field that reads another way as a `reset` with its value or an `unset`, a record gone as one `delete`.
+ */
+const changesOver = (previous, entry, plugins) => {
+  const delta = {};
+  if (!isAlive(entry)) return { delta, changes: previous === null ? [] : [{ action: 'delete' }] };
+  joinedDelta(previous, entry, delta);
+  for (const field of Object.keys(delta)) {
+    if (previous !== null && Object.hasOwn(previous.data, field) && deepEqual(previous.data[field], delta[field])) {
+      delete delta[field];
+    }
+  }
+  const changes = [];
+  changes.covered = new Set();
+  return { delta, changes: changesOf(entry, delta, changes, plugins) };
+};
+
 // Alive unless purged or deleted. Delete wins: a tombstone stands until a
 // whole-record write stamped above it lifts it (the `write` path) — a field
 // op above it lands in the meta and keeps nothing alive, so whether a record
@@ -1495,6 +1513,7 @@ module.exports = {
   latestClock,
   latestHeld,
   applyOp,
+  changesOver,
   isAlive,
   keepScope,
   mergeEntry,

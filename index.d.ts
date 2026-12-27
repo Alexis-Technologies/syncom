@@ -2853,19 +2853,25 @@ export interface ApplyRemoteResult {
    * logged nor relayed.
    */
   equivocations: number;
-  /** Ops a host's `authorizeWrite` refused — scrubbed and skipped here, named for the pusher with the record as it is; there only when something was. */
+  /** Ops refused — scrubbed and skipped here, named for the pusher; there only when something was. */
   refused?: Array<{
+    /** The vector key `seq` counts in. */
+    stream: string;
     origin: string;
     seq: number;
     scope: string | null;
     sid: string;
-    actor: string | null;
-    /** `authorizeWrite` said no, the op names another author than its user, the record is outside the pusher's scopes, or the op's schema version too far ahead (`schema.aheadMax`). */
+    /**
+     * `authorizeWrite` said no, the op names another author than its user, the record is outside the pusher's scopes or
+     * in another than the op says, or the op's schema version is too far ahead (`schema.aheadMax`).
+     */
     reason: 'rule' | 'actor' | 'scope' | 'ahead';
-    /** The record as it is here (`null` for none), and its fields that are no registers: for `'rule'` and `'actor'`, and for a `'scope'` the pusher may read. */
-    current?: RecordData | null;
-    kinds?: Record<string, string>;
   }>;
+  /**
+   * The records of the `refused` the pusher may read, each once, as they are with the page landed: what it undoes the
+   * refused ops by. `data` and `meta` null for one this node holds nothing of.
+   */
+  records?: Array<SnapshotRecord | { sid: string; data: null; meta: null }>;
   /** The streams of the `gaps`, by key: what this node holds of each and the first seq that came past it; there only when something was. */
   gapped?: Record<string, { held: number; offered: number }>;
   /** The streams moved by the word of `adoptFrom` on what a state it joined covers, by key; there only when something was. */

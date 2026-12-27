@@ -57,14 +57,14 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   `applyRemote` refuses an op whose RECORD — before the op and after it, as
   this node's `sync.scope` reads it — is outside it (`outOfScope`): logged and relayed as a withheld scrub
   (`refuse` in src/apply.js, as a rule's refusal is — the header alone, applied nowhere, a purge included), so its
-  stream goes on, and named in the answer's `refused` with `reason: 'scope'` and NO `current` — the record is one
-  the pusher may not read; the dialer reports it (`ALX_ERR_WRITE_REFUSED`) and reverts nothing. Relaying it with its payload
+  stream goes on, and named in the answer's `refused` with `reason: 'scope'` and NO record — it is one
+  the pusher may not read; the dialer reports it (`ALX_ERR_WRITE_REFUSED`) and undoes nothing. Relaying it with its payload
   would hand the write to every peer of the declared scope. So the declared scope must be one the record is in, from a peer
   granted `'*'` too (`strayOf`, `saysItsScope`): what the op leaves reads as it, or — for an op that moves the record
   nowhere — the log has the record there before (`wasIn`). Never plain equality: an edit made while somebody else moved
   the record would be refused at the nodes that heard of the move and taken at the others, and a counter parted for good
-  (the seeded test of counters across scopes). Such a refusal carries `current` where the pusher may read the record, and
-  the dialer reverts to it — whole where the scopes differ (`#revert`). A node without a scope function mints everything
+  (the seeded test of counters across scopes). Such a refusal carries the record where the pusher may read it, and
+  the dialer undoes the op by it. A node without a scope function mints everything
   global: a scoped host refuses its hello (400 `UNSCOPED`, `greet`) unless it only pulls (`pushesBarred`). A local op takes the scope of
   the record as it leaves it (`scopeData` in `src/commit.js`, re-read after
   validation), never of a `set`'s delta alone. `applyRemote`'s `scopes`
@@ -193,17 +193,12 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   `withholdOp` (src/header.js): the header with `scrubbed: true` and `withheld: true` (slot 20 `2`) goes on — logged
   skipped and scrubbed, relayed, applied nowhere, a PURGE INCLUDED, where a purge's own scrub (slot 20 `1`) still
   purges where it lands — so no stream has a gap and a refused purge purges nothing behind the host. The host names
-  what it refused in the push's answer (`refused`, `reason: 'rule'` with the record as it holds it; `'scope'` without
-  it) and the dialer sets itself straight (`#refused`: the fields the op touched — `touchedBy`: a set's keys, an
-  unset's names, a kind's op's `key`, the whole record for a write, a delete, a merge or an op the log compacted —
-  brought to the host's through the seam's `revert(sid, current, fields, { actor: 'revert', kinds })` — a field AND
-  every path under it, an op at the field laying a floor the paths are made again above (`#revert`) — which diffs the
-  reading by kind (`diffViews`: a counter by an inc, a set by adds and removes, a text by its splices) so what the
-  host accepted since stands — `kinds`, the refusal's, says which of the host's fields are no registers (`refuse` in
-  src/apply.js: a reading does not tell a counter's sum from a number), and a field of another kind here is unset and
-  made again as the host's: left a counter over the host's register, or a register over its set, it would take none of
-  what the host's kind makes next; `forget` where the host holds nothing; a revert refused is reported, never reverted
-  again — the answer's `actor` tells one, the log compacted or not; a purge refused is reported alone). A sealed
+  what it refused in the push's answer (`refused`) and hands over the records (`records`, `recordsOf` in
+  src/bootstrap.js: as the page left them, never one outside the grant), and the dialer UNDOES its own (`#refused` →
+  the seam's `undo`, src/remake.js): the op withheld in its log, the record the host's with what this log has past the
+  host's vector over it. Never by an op: an `inc` of the other sign, text typed anew are applied at the host too, over a
+  record that never had what they take back — 26 of 50 cases parted for good, and after a refused `set()` every text
+  stood twice on every node. A purge refused stands: what it took is gone. A sealed
   record at the host is skipped before the rule is asked: it has no meta to try an op over. A `beforeSend` rules a
   hosted page too (`manager.sendable(ops, ref)` in `changes` and `sharedChanges`), never a snapshot page or a query
   row (records: the scopes'). An op flagged `scrubbed` that carries a payload is scrubbed before it is logged
@@ -250,8 +245,7 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   good. A host says so at hello (`relays: false`) and the dialer keeps them (`#unrelayed` tells it, or a hub that dials
   another as a user would lose its clients' work in silence). `unit({ relays })` is the way for a hub.
 - **An op's author is held to its user last** (`isMisattributed`, src/apply.js): after the scope and the rule, over the
-  shared log's inbox by the name the hub that knows the user sent along. `actor: 'revert'` passes: refused, the dialer's
-  own way back would be.
+  shared log's inbox by the name the hub that knows the user sent along.
 - **A dialer asks for what it was registered with and lives by what it was granted** (`scopesOf`: `node.granted ?? node.scopes`):
   pushes, reads and retention go by the grant, the hello asks for the rest again. What it had and has no more is lost as a
   revoke's is (`#lose`), but on its first hello: what it wrote before is its own.

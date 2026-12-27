@@ -683,29 +683,30 @@ that answers 428 to five fresh hellos in a row is reported once as
 
 ```
 → { ops: [packed…] }
-← { vector, applied, skipped, duplicates, gaps, malformed, unsigned, forged, outOfScope, equivocations, refused, gapped }
+← { vector, applied, skipped, duplicates, gaps, malformed, unsigned, forged, outOfScope, equivocations, refused?, records?, gapped? }
 ```
 
-`refused` names the ops the host refused and took — `{ origin, seq, scope,
-sid, actor, reason, current?, kinds? }`, `actor` the op's own (null for none) and
-`reason` why: `'rule'` for its `authorizeWrite`, with `current` the record as
-the host holds it (null for none) and `kinds`, `{ field: kind }` for its fields
-that are no registers (absent where every field is one: a reading does not
-tell a counter's sum from a number); `'scope'` for a record the host reads as
-outside the pusher's scopes, without `current` (handing the record over would
-be a read outside the grant); `'ahead'` for an op of a schema version more than
-the host's `schema.aheadMax` ahead of the one it runs, under `ahead: 'hold'`,
-without `current` too; `'actor'` for an op of the pusher's own that names
-another author than the user behind it (`unit({ actor })`), with `current` as a
-rule's refusal has it. Each is logged there as a withheld scrub
-(skipped, scrubbed, slot 20 `2`) and relayed as a no-op, so the stream has no
-gap. The pusher reports each (`ALX_ERR_WRITE_REFUSED`, with the `reason`) and sets
-itself straight after a rule's refusal, or an author's, of its own op: the fields the op
-touched brought back to `current` through the kinds' own ops — each made the
-kind `kinds` says, a field of another kind here unset and made again — or the
-record forgotten where the host holds nothing; an op whose `actor` is `revert` is
-reported and reverted no further. A refusal of scope or of a version is
-reported alone.
+`refused` names the ops the host refused and took — `{ stream, origin, seq,
+scope, sid, reason }`, `stream` the vector key `seq` counts in and `reason`
+why: `'rule'` for its `authorizeWrite`; `'actor'` for an op of the pusher's own
+that names another author than the user behind it (`unit({ actor })`);
+`'scope'` for a record the host reads as outside the pusher's scopes, or that is
+in another scope than the op says; `'ahead'` for an op of a schema version more
+than the host's `schema.aheadMax` ahead of the one it runs, under `ahead:
+'hold'`. Each is logged there as a withheld scrub (skipped, scrubbed, slot 20
+`2`) and relayed as a no-op, so the stream has no gap.
+
+`records` are those records as the host holds them once the whole page has
+landed — `{ sid, data, meta, scope? }` as in a [snapshot](#snapshot), `data` and
+`meta` null for one it holds nothing of — each once: for every refusal of a rule
+or of an author, and one of a scope where the pusher may read the record (never
+one outside the grant), but for a sealed one. The pusher reports each refusal
+(`ALX_ERR_WRITE_REFUSED`, with the `reason`) and undoes its own whose record
+came: the record becomes the host's, with the ops of this node's log past the
+host's vector applied over it, but for the refused ones, which its log keeps as
+the host's does — the header alone, withheld. No op is made of it: one that took
+the refused op back would be applied by the host too, to a record that never had
+it.
 
 `vector` carries the keys the page touched, and those a relay's `advance` in it
 moved, not the host's whole vector.

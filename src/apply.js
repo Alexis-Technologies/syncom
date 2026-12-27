@@ -10,7 +10,7 @@
 // what Storage lends its write paths — see Storage#open.
 
 const { assignData } = require('./lazy.js');
-const { applyOp, isAlive, keepScope, latestClock, settleMeta, kindsOf } = require('./ops.js');
+const { applyOp, isAlive, keepScope, latestClock, settleMeta } = require('./ops.js');
 const { keepRev } = require('./local-id.js');
 const { versionOf, isNewer, isHeld, isTooNew, heldOver } = require('./hold.js');
 const { opKey } = require('./vector.js');
@@ -18,6 +18,7 @@ const { sayingOf, takenOf, tellWords } = require('./word.js');
 const { headerText, scrubOp, withholdOp } = require('./header.js');
 const { hashText } = require('./crypto/digest.js');
 const { link, scopeData } = require('./commit.js');
+const { recordsOf } = require('./bootstrap.js');
 const { ENTRIES } = require('./symbols.js');
 const { GLOBAL_SCOPE, isInScope } = require('./scope.js');
 const { traced, now } = require('./telemetry/writer.js');
@@ -74,6 +75,7 @@ const openBatch = (core, options = {}) => {
     authorize,
     author,
     refused: null,
+    shown: null,
     // The scopes its records were in, by sid: the batch's own ops, and the log's (`wasIn`).
     filed: null,
     logged: new Map(),
@@ -593,40 +595,22 @@ const visibleOf = (entry) => (entry && isAlive(entry) ? entry.data : null);
 // Refused on a host — by its rule (`reason: 'rule'`), as by another author than its user (`'actor'`), as outside the
 // pusher's scopes or misplaced (`'scope'`), or of a schema version too far ahead of the host's (`'ahead'`): the op
 // logged as a withheld scrub — skipped, its payload gone, applied nowhere it is relayed, a purge included — so its
-// stream goes on, and named in the answer for the pusher. The actor rides along: a revert the rule refuses too is
-// told by it, never reverted again (the pusher's log may have compacted the op by then). `current` — the record as
-// it is here — for a rule's refusal and an op misplaced: a record outside the grant is one the pusher may not read.
-// With it `kinds`, its fields that are no registers: a reading does not tell a counter's sum from a number, and the
-// pusher's revert makes each field what it is here.
-const refuse = (batch, op, reason, current) => {
+// stream goes on, and named in the answer for the pusher, who takes it out of what it holds. `isReadable`: its
+// record goes with the answer, as it is once the whole page has landed — a rule's refusal, and an op misplaced; a
+// record outside the grant is one the pusher may not read.
+const refuse = (batch, op, reason, isReadable = false) => {
   withholdOp(op);
   (batch.stripped ??= new Set()).add(op);
   skip(batch, op);
-  const actor = typeof op.actor === 'string' ? op.actor : null;
-  const refusal = { origin: op.origin, seq: op.seq, scope: op.scope ?? null, sid: op.sid, actor, reason };
-  if (current !== undefined) {
-    refusal.current = visibleOf(current);
-    if (refusal.current !== null) {
-      const kinds = kindsOf(current, batch.core.plugins);
-      for (const field of Object.keys(kinds)) {
-        if (kinds[field] !== 'register') (refusal.kinds ??= {})[field] = kinds[field];
-      }
-    }
-  }
-  (batch.refused ??= []).push(refusal);
+  const { origin, seq, sid } = op;
+  (batch.refused ??= []).push({ stream: opKey(op), origin, seq, scope: op.scope ?? null, sid, reason });
+  if (isReadable) (batch.shown ??= new Set()).add(sid);
 };
-
-// What a revert is made under (src/sync/manager.js `#refused`): the dialer setting itself straight, nobody's work.
-const REVERT = 'revert';
 
 // Whether an op of the pusher's own (`author.origin`) names another author than the user behind it. One that names
 // nobody says nothing wrong; the ops of others a relay hands on carry claims this host cannot check.
 const isMisattributed = ({ author }, op) =>
-  author !== null &&
-  op.origin === author.origin &&
-  op.actor !== undefined &&
-  op.actor !== REVERT &&
-  op.actor !== author.actor;
+  author !== null && op.origin === author.origin && op.actor !== undefined && op.actor !== author.actor;
 
 // `authorizeWrite` said no: refused, reported with the record as it is here.
 const refused = async (batch, op, current) => {
@@ -635,7 +619,7 @@ const refused = async (batch, op, current) => {
   const verdict = await batch.authorize({ op, peer: batch.peer, current: visibleOf(current), after: visibleOf(after) });
   if (verdict !== false) return false;
   core.otel.recordRejected('rule');
-  refuse(batch, op, 'rule', current);
+  refuse(batch, op, 'rule', true);
   return true;
 };
 
@@ -693,7 +677,7 @@ const applyOne = async (batch, op) => {
       // One the pusher may read is named with the record as it is here, for it to come back to; nothing is told of one
       // outside its grant, and a record this host does not hold is no reason for the pusher to forget its own.
       const isShown = stray === MISPLACED && isAlive(judged) && !judged.encrypted;
-      return void refuse(batch, op, 'scope', isShown ? judged : undefined);
+      return void refuse(batch, op, 'scope', isShown);
     }
   }
   // A header alone is logged and relayed as one (skipped, scrubbed), applied nowhere, a gap for no one.
@@ -735,7 +719,7 @@ const applyOne = async (batch, op) => {
   // Last, that it is by whom it says: a name another user's work would pass under.
   if (isMisattributed(batch, op)) {
     core.otel.recordRejected('actor');
-    return void refuse(batch, op, 'actor', judgedOf(batch, op, current));
+    return void refuse(batch, op, 'actor', true);
   }
   if (isAhead && core.ahead === 'hold') return hold(batch, op);
   // A `false` from beforeApply skips the op HERE only. A throw aborts the
@@ -918,6 +902,8 @@ const applyRemote = async (core, ops, options) => {
   // The streams moved by the word of the one this node reads: there only where any was.
   if (batch.adopted !== null) result.adopted = batch.adopted;
   await persist(batch);
+  // And the records as the page left them, for the pusher to stand on without what was refused (src/remake.js).
+  if (batch.shown !== null) result.records = await recordsOf(core, batch.shown, batch.bound);
   await announce(batch, result);
   return result;
 };

@@ -101,7 +101,8 @@ src/collection.js         Collection — an entity's records, `db.<Entity>`; pub
 src/commit.js             the one local write path: prepare → validate → issue (in the queue) → land → announce (outside it, in log order) (`storage[COMMIT]`); `commitAtOnce`, the same write made at once on an idle queue (LOG-9), and `transact`
 src/apply.js              a peer's batch: admit → apply one by one → persist → announce (`storage.applyRemote`)
 src/hold.js               what is of a newer schema version and held (`ahead: 'hold'`, the rule in src/schema/CLAUDE.md): versionOf an op, isNewer, isHeld, isWaiting, heldOver (a record as it will be), heldSids — requires ops.js, log.js and shape.js only
-src/bootstrap.js          snapshot pages out, merge pages in, adoptVector — the bootstrap write path; readingOf, a dump's record as it would read here
+src/bootstrap.js          snapshot pages out, merge pages in, adoptVector — the bootstrap write path; recordsOf, entryOfRecord — a record handed over and taken outside a page; readingOf, a dump's record as it would read here
+src/remake.js             remade, a record as if some ops of it had never been (what a host refused): the host's with this log's ops past its vector over it, or the log alone (foldedFromLog, `repair`'s too) — requires ops.js, log.js and vector.js only
 src/errors.js             SyncomError (`(message, { code, cause, ...fields })`: a field never its own name, code or stack, never `__proto__`), ValidationError and describeIssues (its message), isQuotaError, the TypeError family re-exported — requires argument-errors.js only
 src/argument-errors.js    ArgumentError, ArgumentRangeError (ALX_ERR_INVALID_ARGUMENT), DataError (`(message, { code, details })`, a DataErrorCode): what a module that throws nothing else requires — no requires
 src/wire-error.js         packError/unpackError — an error as JSON between two sides of this package (the tabs' channel, the remote engine) — requires errors.js only
@@ -325,11 +326,11 @@ fi }` — what is the op's own origin's named short (a run by its stamp, an elem
   a transaction, a peer's page, a joined snapshot) with the changes tagged by sid — built only while something listens.
 - **`observe` is a registry over the `transaction` event, not listeners.** `Observers` (src/observe.js; per sid, `{
 path, listener }`) is fed by ONE `transaction` listener attached at the first `observe()` (the event is built only
-  with a listener, so observers cost nothing before); `touches` decides a path's share (the field, under it, a prefix of
-  it, the whole record); a listener is contained like an event listener. `toDelta` in src/text/deltas.js composes
+  with a listener, so observers cost nothing before); `touches` decides a path's share (the field, under it, a prefix
+  of it, the whole record); a listener is contained like an event listener. `toDelta` in src/text/deltas.js composes
   changes with a small Quill `compose` (retain / insert / delete, attributes; an embed slot as `{ insert: { embed } }`,
-  and an `embed` attribute over a slot the turn inserted replaces its marker — never an attribute on the insert, which a
-  reader takes for a mark); `applyDelta` is ONE transaction through `core.transact` (lent for the plugins' methods: a
+  and an `embed` attribute over a slot the turn inserted replaces its marker — never an attribute on the insert, which
+  a reader takes for a mark); `applyDelta` is ONE transaction through `core.transact` (lent for the plugins' methods: a
   transaction from outside the queue) — never a commit per op.
 - **A payload the engine does not admit is never silent.** `applyOp` reports `reason: 'malformed'` in `rejected`
   (`malformed()` in `src/ops.js`): on the local path `refuse()` in `src/commit.js` throws a `TypeError` — the arguments
@@ -433,10 +434,9 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
 - **A log file is whole or it is nothing**: its text has one writer and one reader, both the files engine's
   ([src/files/CLAUDE.md](./files/CLAUDE.md), the rule of the same name). Here: `retention: 'all'` is `{ ops: Infinity }`
   (`retainedOps` Infinity), normalized in the OpLog constructor and nowhere else.
-- **Data crosses the boundary as JSON copies.** `src/commit.js` copies
-  `payload.data` and `src/bootstrap.js` a record's `data`/`meta` (`asJson`)
-  before anything keeps a reference; `#read` and `Cursor.fetch()` hand out
-  copies. `getCachedData()` and `snapshot()` are the raw objects on purpose. Do not return `entry.data` from a public method.
+- **Data crosses the boundary as JSON copies.** `src/commit.js` copies `payload.data` and `src/bootstrap.js` a record's
+  `data`/`meta` (`asJson`) before anything keeps a reference; `#read` and `Cursor.fetch()` hand out copies.
+  `getCachedData()` and `snapshot()` are the raw objects on purpose. Do not return `entry.data` from a public method.
 - **Stamps come from `#clock.now()` after the clock has observed everything
   the node holds for the record.** `prepareOp` in `src/commit.js` does that
   (`latestClock` over the entry's meta), `mergeOne` in `src/bootstrap.js`
@@ -484,13 +484,13 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
 - **`merge` adds numbers.** `merge({ hits: 10 }, { hits: 1 })` is `11`. This is the counter CRDT and it is deliberate —
   but it means a `diff` of numeric fields is not a plain patch. Do not "correct" it, and do not write docs or examples
   that assume replacement. Database does NOT replicate through `merge`; the op model in `src/ops.js` is what converges.
-- **Arguments are checked once, in `src/args.js`.** `spliceArgs`, `treeArgs`, `markArgs`, `setElements`, `jsonValue` and
-  `isNodeId` serve the public methods of `Database` AND `realize()` in `src/patch.js` (no requires — the undo subpath
-  ships with it; `tree.js` takes `isNodeId` from it), so a patch never reaches the engine with a shape a call could not
-  have. `prepareOp` refuses a sequence or tree op on a field of another kind (`kindClash`) before a stamp is minted or
-  an index read — no placeholder payloads for `applyOp` to refuse later — and `applyPatches` rehearses every op over a
-  scratch record (`rehearse` in `src/commit.js`) before the first append: a restore lands whole or not at all.
-  `copyPayload` copies `data`, `value`, `content` AND `removals` — nothing of a caller's is kept by reference.
+- **Arguments are checked once, in `src/args.js`.** `spliceArgs`, `treeArgs`, `markArgs`, `setElements`, `jsonValue`
+  and `isNodeId` serve the public methods of `Database` AND `realize()` in `src/patch.js` (no requires — the undo
+  subpath ships with it; `tree.js` takes `isNodeId` from it), so a patch never reaches the engine with a shape a call
+  could not have. `prepareOp` refuses a sequence or tree op on a field of another kind (`kindClash`) before a stamp is
+  minted or an index read — no placeholder payloads for `applyOp` to refuse later — and `applyPatches` rehearses every
+  op over a scratch record (`rehearse` in `src/commit.js`) before the first append: a restore lands whole or not at
+  all. `copyPayload` copies `data`, `value`, `content` AND `removals` — nothing of a caller's is kept by reference.
 - **`repair(sid)` replays the log, it does not guess.** `Database.#repair` starts at the first whole-record op the log
   retains for the sid (`WHOLE`: `write`/`merge`/`delete`, or a `purge` even scrubbed), folds the rest with `applyOp`,
   and writes through `#persistBatch` like a replay — one chain block, the catalog put by `EntryStore.write`. No such op
@@ -529,8 +529,8 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   landings) — nothing persisted, a reopen rebuilds. A write from inside a hook or a transaction's `fn` through the
   database is ALX_ERR_IN_TRANSACTION (`taskScope`, src/utils.js: the frame inactive once `fn` settled). The `[SOURCE]` seam is
   write-capable for the blocks — `foldMany`/`forgetMany` (cleanup), `purgeMany` (a collection's purge), `transact`
-  (a cursor's writes), `guard` (a local write), `revert` (the sync manager's: a host's reading laid back through the
-  kinds' patches) — every member a `#run` of the queue or a refusal of it; a new member goes through the queue the
+  (a cursor's writes), `guard` (a local write), `undo` (the sync manager's: a record without the ops of it a host
+  refused, src/remake.js) — every member a `#run` of the queue or a refusal of it; a new member goes through the queue the
   same way. `refresh(sids)` reads records again behind what was heard (`#heard`), `topic()` hands the sync plugin's hub (several writers' pipeline). `closing(fn)` is what `close()` awaits AHEAD of the links, the seal and the engine (a connector's cancel: its checkpoint written while there is an engine) — never the `close` event, told last and never waited for. One member is outside it, as a blob is outside every write set: `blobStore()`, the engine's own blobs
   store a sync host keeps a peer's upload in (src/sync/blobs/host.js `blobPut`) — a follower's too, past the read-only
   wrapper, since its engine is `shared` and the store is its writer's; undefined where the engine keeps none, NULL

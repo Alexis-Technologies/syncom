@@ -150,11 +150,26 @@ const standing = (kept, heldOf) => {
 // Why a host refuses an op: its rule, and what it says nothing of the record with.
 const REFUSALS = new Set(['rule', 'scope', 'ahead', 'actor']);
 
-// What a refusal's report says this node did about it.
-const refusalNote = (revert, current, reason) => {
-  if (revert) return current === null || current === undefined ? '; forgotten here' : '; reverted to what it holds';
+// What became here of an op a host refused, for its error: taken out of the record (`isUndone`; the host holds none of
+// it: gone here too), or standing still.
+const refusalNote = (isUndone, record, reason) => {
+  if (isUndone) return record.data === null && record.meta === null ? '; forgotten here' : '; undone here';
   if (reason === 'ahead') return ': of a schema version too far ahead of the one it runs';
-  return reason === 'scope' ? ': the record is outside this node’s scopes there' : '';
+  return reason === 'scope' ? ': the record is outside this node’s scopes there' : '; it stands here';
+};
+
+// The records a refusal came with, by sid.
+const recordsBySid = (records) => {
+  const given = new Map();
+  if (!Array.isArray(records)) return given;
+  for (let i = 0; i < records.length; i++) if (isPlainObject(records[i])) given.set(records[i].sid, records[i]);
+  return given;
+};
+
+// What reads at a host of a record it handed over: its data, or null for one it holds nothing alive of.
+const readingAt = (record) => {
+  const { data = null, meta } = record ?? {};
+  return isPlainObject(data) && isPlainObject(meta) && !meta.deleted && !meta.purged ? data : null;
 };
 
 class SyncManager extends Emitter {
@@ -1658,7 +1673,9 @@ class SyncManager extends Emitter {
         beyond = Object.assign(this.#beyond(answer.gapped), beyond);
         isWhole = false;
       }
-      if (Array.isArray(answer?.refused) && answer.refused.length > 0) await this.#refused(peer, answer.refused);
+      if (Array.isArray(answer?.refused) && answer.refused.length > 0) {
+        await this.#refused(peer, answer.refused, answer.records);
+      }
       this.#transfers.pushed(peer, noted, answer);
       sent += page.length;
     }
@@ -1713,49 +1730,71 @@ class SyncManager extends Emitter {
     return out;
   }
 
-  // Ops the host refused — its `authorizeWrite` (`reason: 'rule'`), a record outside this node's scopes there
-  // (`'scope'`), a schema version it will not wait for (`'ahead'`): each reported (ALX_ERR_WRITE_REFUSED), and one of this node's own the rule refused reverted — the
-  // fields the op touched brought to what the host holds of them (new ops stamped above the refused one, `actor:
-  // 'revert'`, through the kinds' patches, so every node comes to the host's state and what the host accepted since
-  // stands), or the record forgotten here where the host holds nothing (no op: there is nothing to bring the others
-  // to). An op misplaced — the record was moved to another scope there meanwhile — is reverted the same way, the host
-  // naming the record where this node may read it. A revert the host refuses too is reported, never reverted again — the answer names the op's actor, so a log
-  // that compacted the op tells it the same. A purge refused is reported alone: nothing can be written over a purge
-  // here; so is an op on a record outside this node's scopes, or of a version, which comes without the record.
-  async #refused(peer, refused) {
-    const storage = this.#storage;
+  // Ops the host refused — its `authorizeWrite` (`reason: 'rule'`), another author than the user behind this node
+  // (`'actor'`), a record outside this node's scopes there or in another now (`'scope'`), a schema version it will not
+  // wait for (`'ahead'`): each reported (ALX_ERR_WRITE_REFUSED) with the op as it was. One of this node's own whose
+  // record the host hands over is undone first: applied nowhere behind the host, it is taken out of this node's record
+  // and withheld in its log as it is in theirs, and no op is made of it (src/remake.js says why none would do). What
+  // the host accepted since stands, and so does what this node wrote since. A record that did not come — it is not
+  // this node's to read — leaves the op standing here, and so does a purge refused: what it took is gone.
+  async #refused(peer, refused, records) {
+    const { nodeId, log } = this.#storage;
+    const given = recordsBySid(records);
+    const told = [];
+    const bySid = new Map();
     for (let i = 0; i < refused.length; i++) {
-      const { origin, seq, scope, sid, current, actor, kinds } = refused[i];
-      const reason = REFUSALS.has(refused[i].reason) ? refused[i].reason : 'rule';
-      const isOwn = origin === storage.nodeId && typeof sid === 'string';
-      const held = isOwn
-        ? storage.log.entryOf(typeof scope === 'string' ? `${origin}@${scope}` : origin, seq)
-        : undefined;
-      // What the op touched: the fields of a set or an unset, the field of a kind's op, the whole record for a
-      // write, a delete or a merge; the whole record where the log no longer holds the op.
-      const touched = held === undefined ? null : touchedBy(held.op);
-      // Only with the record as the host holds it beside the refusal, null included: without it there is nothing to go by.
-      const revert = isOwn && current !== undefined && actor !== 'revert' && held?.op.type !== 'purge';
-      const what = refusalNote(revert, current, reason);
-      const message = `${peer.node.url} refused ${origin}:${seq} on ${sid}${what}`;
-      const fields = {
-        origin,
-        seq,
-        sid,
-        current: current ?? null,
-        own: isOwn,
-        touched,
-        reason,
-      };
-      this.#fail(peer, new SyncomError(message, { code: 'ALX_ERR_WRITE_REFUSED', ...fields }));
-      if (!revert) continue;
-      try {
-        const options = { actor: 'revert', kinds: isPlainObject(kinds) ? kinds : {} };
-        await storage[SOURCE].revert(sid, current ?? null, touched, options);
-      } catch (error) {
-        storage.logger.warn({ event: 'sync.revert.failed', url: peer.node.url, sid, err: error });
-      }
+      const { stream, origin, seq, sid } = refused[i];
+      const held = typeof stream === 'string' && Number.isSafeInteger(seq) ? log.entryOf(stream, seq) : undefined;
+      const op = held?.op.sid === sid ? { ...held.op } : null;
+      told.push({ refusal: refused[i], op });
+      if (origin !== nodeId || !given.has(sid)) continue;
+      const touched = op === null ? null : touchedBy(op);
+      let undoing = bySid.get(sid);
+      if (undoing === undefined) bySid.set(sid, (undoing = { refs: [], fields: [], hasPurge: false }));
+      undoing.refs.push({ stream, seq });
+      // The fields they touched, together: every one once one of them touched the record whole.
+      undoing.fields = touched === null || undoing.fields === null ? null : undoing.fields.concat(touched);
+      if (op?.type === 'purge') undoing.hasPurge = true;
     }
+    const undone = new Set();
+    for (const pair of bySid) if (await this.#undone(peer, pair[0], pair[1], given.get(pair[0]))) undone.add(pair[0]);
+    for (let i = 0; i < told.length; i++) {
+      const { refusal, op } = told[i];
+      const { origin, seq, sid } = refusal;
+      const reason = REFUSALS.has(refusal.reason) ? refusal.reason : 'rule';
+      const isOwn = origin === nodeId;
+      const record = given.get(sid);
+      const what = refusalNote(isOwn && undone.has(sid), record, reason);
+      const message = `${peer.node.url} refused ${origin}:${seq} on ${sid}${what}`;
+      const fields = { origin, seq, sid, op, current: readingAt(record), own: isOwn, undone: isOwn && undone.has(sid) };
+      fields.touched = op === null ? null : touchedBy(op);
+      fields.reason = reason;
+      this.#fail(peer, new SyncomError(message, { code: 'ALX_ERR_WRITE_REFUSED', ...fields }));
+    }
+  }
+
+  // The refused ops of one record undone here, over the host's record; false where they stand.
+  async #undone(peer, sid, { refs, fields, hasPurge }, record) {
+    if (hasPurge) return false;
+    const storage = this.#storage;
+    // A host with fewer kinds holds the record without those fields: made of its, this node's would lose them.
+    const isWhole = this.#kindsLacked(peer).length === 0;
+    const options = { record: isWhole ? record : undefined, vector: peer.remote.vector, fields, via: peer.ref };
+    try {
+      return await storage[SOURCE].undo(sid, refs, options);
+    } catch (error) {
+      storage.logger.warn({ event: 'sync.undo.failed', url: peer.node.url, sid, err: error });
+      return false;
+    }
+  }
+
+  // The kinds this node runs that the host does not.
+  #kindsLacked(peer) {
+    const held = new Set(peer.remote.kinds);
+    const { kinds } = this.#storage;
+    const missing = [];
+    for (let i = 0; i < kinds.length; i++) if (!held.has(kinds[i])) missing.push(kinds[i]);
+    return missing;
   }
 
   // A fresh handshake, the feed subscribed again after it.
@@ -1942,12 +1981,7 @@ class SyncManager extends Emitter {
       // snapshot without those fields, and the joined vector would say the
       // ops behind them were seen: refused, reported, the feed left to
       // resume.
-      const held = new Set(peer.remote.kinds);
-      const kinds = this.#storage.kinds;
-      const missing = [];
-      for (let i = 0; i < kinds.length; i++) {
-        if (!held.has(kinds[i])) missing.push(kinds[i]);
-      }
+      const missing = this.#kindsLacked(peer);
       if (missing.length > 0) {
         const message = `${peer.node.url} cannot hold the ${missing.join(', ')} kind${missing.length > 1 ? 's' : ''}; not bootstrapping from it`;
         this.#otel.recordBootstrap('refused');

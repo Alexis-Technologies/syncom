@@ -122,6 +122,46 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     for (const unit of units) await greet(unit, owner);
   });
 
+  it('should undo a refused write in the record several instances share, and keep what another of them wrote of it', async (t) => {
+    const host = await createDatabase({ engine: memoryEngine(), path: 'center', logger: false, defer: 0 });
+    t.after(() => host.close());
+    const unit = host.sync.unit({ access: 'public', authorizeWrite: ({ op }) => op.actor !== 'no' });
+    const { open } = cluster(t, {
+      defer: 0,
+      lock: { poll: 20 },
+      sync: { autoStart: false, connect: async () => new MemoryLink(unit) },
+    });
+    const a = await open();
+    const b = await open();
+    const refused = [];
+    a.sync.on('error', (error) => refused.push(error));
+    await a.set('k', { title: 'T', n: 1 });
+    await a.inc('k', 'hits', 5);
+    await a.add('k', 'tags', ['x']);
+    await a.sync.addNode({ url: 'mem://center' });
+    await a.sync.start();
+    await a.sync.awaitInSync();
+    // B's are in the shared record and in no log of A's; nobody pushed them yet.
+    await waitUntil(async () => (await b.get('k'))?.hits === 5);
+    await b.inc('k', 'hits', 10);
+    await b.add('k', 'tags', ['y']);
+    await b.update('k', { by: 'b' });
+    await waitUntil(async () => (await a.get('k')).by === 'b');
+    await a.transact(
+      async (tx) => {
+        await tx.inc('k', 'hits', 1);
+        await tx.update('k', { title: 'X' });
+        await tx.add('k', 'tags', ['z']);
+      },
+      { actor: 'no' },
+    );
+    await waitUntil(() => refused.length === 3);
+    const kept = { title: 'T', n: 1, hits: 15, tags: ['x', 'y'], by: 'b' };
+    assert.deepStrictEqual(await a.get('k'), kept);
+    await waitUntil(async () => (await b.get('k')).title === 'T');
+    assert.deepStrictEqual(await b.get('k'), kept);
+  });
+
   it('should refuse a push on a hub that follows several writers: no instance of them reads the inbox', async (t) => {
     const log = createMemorySharedLog();
     const { open } = cluster(t, { defer: 0, lock: { poll: 20 }, sync: { sharedLog: log } });

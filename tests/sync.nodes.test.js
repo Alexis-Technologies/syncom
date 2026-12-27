@@ -310,13 +310,14 @@ describe('Whose name an op carries', () => {
     const { host, answer, isTaken } = await pushed(t, {}, 'bob');
     assert.strictEqual(isTaken, false);
     assert.deepStrictEqual(
-      answer.refused.map(({ reason, current }) => [reason, current]),
-      [['actor', null]],
+      answer.refused.map(({ reason, sid }) => [reason, sid]),
+      [['actor', 'r']],
     );
+    assert.deepStrictEqual(answer.records, [{ sid: 'r', data: null, meta: null }]);
     assert.deepStrictEqual([answer.gaps, answer.vector.phone], [0, 1]);
     assert.strictEqual(host.log.entriesOf('r')[0].op.withheld, true);
-    // The revert a dialer makes of a refused op is nobody's work.
-    assert.strictEqual((await pushed(t, {}, 'revert')).isTaken, true);
+    // No name is free: what a dialer takes back it takes back with no op.
+    assert.strictEqual((await pushed(t, {}, 'revert')).isTaken, false);
   });
 
   it('should be read off the principal as the unit says, or left alone', async (t) => {

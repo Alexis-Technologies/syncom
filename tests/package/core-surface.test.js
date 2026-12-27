@@ -128,7 +128,6 @@ const SOURCE_MEMBERS = [
   'purgeMany',
   'reading',
   'refresh',
-  'revert',
   'row',
   'scan',
   'sealed',
@@ -138,6 +137,7 @@ const SOURCE_MEMBERS = [
   'subscribe',
   'topic',
   'transact',
+  'undo',
   'wordOf',
 ];
 

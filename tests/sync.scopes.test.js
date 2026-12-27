@@ -368,7 +368,7 @@ describe('The scope an op declares', () => {
     assert.strictEqual(heard.has(mine), false);
     // The host's own record beside the refusal where the peer may read it, so that it comes back to it; none where the
     // host holds none: the peer's record is told of, never forgotten for it.
-    assert.deepStrictEqual(answers[1].refused[0].current, { tenant: 'A', n: 1 });
+    assert.deepStrictEqual(answers[1].records[0].data, { tenant: 'A', n: 1 });
     assert.strictEqual(Object.hasOwn(answers[0].refused[0], 'current'), false);
   });
 

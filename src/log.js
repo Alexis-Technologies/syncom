@@ -1093,9 +1093,17 @@ class OpLog {
     });
   }
 
+  /**
+   * The ops of `sid` that `named` has (`<stream>:<seq>`) taken back: withheld as a host's refusal leaves them — the
+   * header alone, applied nowhere — and skipped here, by every replay, fold and feed of this log from now on.
+   */
+  withhold(sid, named) {
+    return this.#serialize(() => this.#scrub([sid], true, named));
+  }
+
   // `skip`: the entries are flagged `skipped` too — never applied here again, by a replay or a fold
   // (`forget(sid)`: the record is gone from this node, its ops stay in the stream as headers).
-  async #scrub(sids, skip = false) {
+  async #scrub(sids, skip = false, named = null) {
     // Every entry of each sid (from the index, not a walk), for the files to
     // rewrite; the ones still holding a payload, for the count. A rewrite
     // that failed last time left the files behind memory: the sid stays
@@ -1115,9 +1123,10 @@ class OpLog {
       const isTorn = this.#torn.has(sid);
       for (const seq of seqs) {
         const entry = this.#entryAt(seq);
-        if (!entry) continue;
+        if (!entry || (named !== null && !named.has(`${opKey(entry.op)}:${entry.op.seq}`))) continue;
         const isSkipping = skip && entry.skipped !== true;
         if (isSkipping) entry.skipped = true;
+        if (named !== null) entry.op.withheld = true;
         if (!entry.scrubbed) {
           scrubOp(entry.op);
           entry.scrubbed = true;

@@ -64,6 +64,33 @@ const isOnPage = (core, sid, entry, scopes) => {
   }
 };
 
+// A record as it goes to a peer. A tombstone's scope goes with it: whoever joins it tells its own peers by it.
+const recordFrom = (sid, { data, meta, scope }) =>
+  scope === undefined ? { sid, data, meta } : { sid, data, meta, scope };
+
+/**
+ * The records `sids` as a peer of `scopes` is handed them beside what was refused of its page: as a snapshot has them,
+ * copies, `data` and `meta` null for one this node holds nothing of. One it may not read, a sealed one and one that
+ * cannot be read are left out.
+ */
+const recordsOf = async (core, sids, scopes) => {
+  const records = [];
+  for (const sid of sids) {
+    let entry = null;
+    try {
+      entry = await core.current(sid);
+    } catch (error) {
+      core.logger.warn({ event: 'snapshot.skipped', sid, err: error });
+      continue;
+    }
+    if (entry?.encrypted) continue;
+    if (core.ahead === 'hold') entry = heldOver(core, sid, entry);
+    if (entry && !isOnPage(core, sid, entry, scopes)) continue;
+    records.push(entry ? asJson(recordFrom(sid, entry)) : { sid, data: null, meta: null });
+  }
+  return records;
+};
+
 // One page, over the catalog, which knows every entry with a file — live
 // records, tombstones, sealed ones — in sid order: no directory listing per
 // page, no load of what the row already says is sealed. `cursor` is the
@@ -99,10 +126,7 @@ const pageOf = async (core, { cursor = null, limit = DEFAULT_LIMIT, scopes = nul
     if (isWaiting) entry = heldOver(core, sid, entry);
     if (!entry) continue;
     if (!isOnPage(core, sid, entry, scopes)) continue;
-    const record = { sid, data: entry.data, meta: entry.meta };
-    // A tombstone's scope goes with it: whoever joins this page tells its own peers by it.
-    if (entry.scope !== undefined) record.scope = entry.scope;
-    records.push(record);
+    records.push(recordFrom(sid, entry));
     if (records.length >= limit) return { records, cursor: last, eventId: log.lastEventId, vector: log.vector };
   }
   return { records, cursor: null, eventId: log.lastEventId, vector: log.vector };
@@ -133,6 +157,46 @@ const scopeOfRecord = (core, record, data, meta, current) => {
   return record.scope === GLOBAL_SCOPE || isStreamName(record.scope) ? record.scope : undefined;
 };
 
+// A peer's record as a copy this node may join — `{ data, meta }` — or null, told: nested past what an op may carry (the
+// merge op made of it would be malformed at every peer: a gap in this node's own stream for good), or stamped beyond the
+// skew allowed, refused as an op's is in applyRemote: a snapshot is the other way a clock reaches this node.
+const joinable = (core, record, horizon) => {
+  const isShaped =
+    isPlainObject(record) &&
+    isRecordSid(record.sid) &&
+    nestsWithin(record.data, MAX_WIRE_DEPTH) &&
+    nestsWithin(record.meta, MAX_WIRE_DEPTH);
+  if (!isShaped) {
+    const sid = isPlainObject(record) ? record.sid : typeof record;
+    core.logger.warn({ event: 'sync.record.malformed', sid });
+    return null;
+  }
+  const data = asJson(record.data);
+  const meta = settleMeta(asJson(record.meta));
+  const latest = latestClock(meta, false, core.limits);
+  if (latest === null || latest[0] <= horizon) return { data, meta };
+  const ahead = latest[0] - horizon;
+  core.logger.warn({ event: 'sync.record.skew', sid: record.sid, ts: latest[0], ahead });
+  return null;
+};
+
+/**
+ * A host's record of `sid` as an entry of this node's shape: null where the host holds none, undefined where it cannot
+ * stand for this node's — malformed, or of a newer schema version than this node applies.
+ */
+const entryOfRecord = (core, record) => {
+  if (isPlainObject(record) && record.data === null && record.meta === null) return null;
+  const taken = joinable(core, record, Date.now() + core.maxSkew);
+  if (taken === null || (isNewer(core, { type: 'merge', ...taken }) && core.ahead === 'hold')) return undefined;
+  const { sid } = record;
+  core.observe(latestClock(taken.meta, false, core.limits), sid);
+  const op = { origin: core.nodeId, seq: 0, ts: core.clock.now(), type: 'merge', sid, ...taken };
+  const { entry } = applyOp(null, op, core.limits);
+  const scope = scopeOfRecord(core, record, taken.data, taken.meta, null);
+  if (scope === undefined) return entry;
+  return keepScope(core, entry, null, { ...op, scope });
+};
+
 // One snapshot record as a merge op of this node's own: run through the
 // write hooks, stamped above everything this node holds for it and above
 // the joined meta. A record that is refused or changes nothing leaves no op.
@@ -142,29 +206,11 @@ const scopeOfRecord = (core, record, data, meta, current) => {
 const mergeOne = async (batch, record) => {
   const { core, via, from } = batch;
   const { otel } = core;
-  // Nested past what an op may carry, the merge op made of it would be
-  // malformed at every peer: a gap in this node's own stream for good.
-  const shaped =
-    isPlainObject(record) &&
-    isRecordSid(record.sid) &&
-    nestsWithin(record.data, MAX_WIRE_DEPTH) &&
-    nestsWithin(record.meta, MAX_WIRE_DEPTH);
-  if (!shaped) {
-    return void core.logger.warn({
-      event: 'sync.record.malformed',
-      sid: isPlainObject(record) ? record.sid : typeof record,
-    });
-  }
-  const { sid } = record;
-  // A stamp beyond the skew allowed is refused here as an op's is in
-  // applyRemote: a snapshot is the other way a clock reaches this node.
   const startedMs = otel.enabled ? now() : 0;
-  const data = asJson(record.data);
-  const meta = settleMeta(asJson(record.meta));
-  const latest = latestClock(meta, false, core.limits);
-  if (latest !== null && latest[0] > batch.horizon) {
-    return void core.logger.warn({ event: 'sync.record.skew', sid, ts: latest[0], ahead: latest[0] - batch.horizon });
-  }
+  const taken = joinable(core, record, batch.horizon);
+  if (taken === null) return;
+  const { sid } = record;
+  const { data, meta } = taken;
   const current = batch.touched.get(sid) ?? (await core.current(sid));
   if (current?.encrypted) {
     // Sealed here for this node alone: a peer's state of it is not taken.
@@ -420,4 +466,4 @@ const readingOf = (core, { sid, data, meta }, version) => {
   return core.view(sid, entry);
 };
 
-module.exports = { snapshotPage, mergeBatch, adopt, readingOf };
+module.exports = { recordsOf, snapshotPage, entryOfRecord, mergeBatch, adopt, readingOf };

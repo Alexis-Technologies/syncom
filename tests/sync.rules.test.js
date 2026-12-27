@@ -37,7 +37,7 @@ describe('Rules on the host and on the dialer', () => {
     return storage;
   };
 
-  it('should log an op authorizeWrite refused as a scrub, relay it as a no-op to the nodes behind the host, and revert the pusher to what the host holds (WRITE_REFUSED)', async (t2) => {
+  it('should log an op authorizeWrite refused as a scrub, relay it as a no-op to the nodes behind the host, and undo it at the pusher (WRITE_REFUSED)', async (t2) => {
     let admin = null;
     const authorizeWrite = ({ op, peer, current, after }) => {
       // Only the admin deletes; nobody writes a `locked` field; a new record needs a title.
@@ -122,7 +122,7 @@ describe('Rules on the host and on the dialer', () => {
     );
   });
 
-  it('should touch in a revert the fields the refused op touched and nothing else: what the host accepted since stands', async (t2) => {
+  it('should undo the refused op and nothing else: what the host accepted since stands', async (t2) => {
     // Nobody writes `locked`.
     const authorizeWrite = ({ op }) => !(op.type === 'set' && Object.hasOwn(op.data ?? {}, 'locked'));
     const mesh = await createMesh(
@@ -169,7 +169,7 @@ describe('Rules on the host and on the dialer', () => {
     );
   });
 
-  it('should revert a refused write of a whole field to the paths the host holds under it, on every node, and keep a path written under it since', async (t2) => {
+  it('should undo a refused write of a whole field to the paths the host holds under it, on every node, and keep a path written under it since', async (t2) => {
     // Nobody writes `profile` or `profile/address` whole — their parts are written apart — and nobody writes under
     // `locked`.
     const isRefused = (field) => field === 'profile' || field === 'profile/address' || field.startsWith('locked/');
@@ -204,18 +204,8 @@ describe('Rules on the host and on the dialer', () => {
     assert.deepStrictEqual(await h.get(id), held);
     assert.deepStrictEqual(await a.get(id), held);
     assert.deepStrictEqual(await b.get(id), held);
-    // The field's unset is stamped ahead of the paths made again under it: one transaction, in that order.
-    const revert = a.log.entriesOf(id).filter((entry) => entry.op.actor === 'revert');
-    assert.deepStrictEqual(
-      revert.map((entry) => [entry.op.type, entry.op.type === 'unset' ? entry.op.value : Object.keys(entry.op.data)]),
-      [
-        ['unset', ['profile']],
-        ['set', ['profile/city']],
-        ['set', ['profile/zip']],
-        ['set', ['profile/address/street']],
-      ],
-    );
-    assert.ok(revert[0].op.ts < revert[1].op.ts, 'the floor below what is made above it');
+    // No op says so: an unset of the field and the paths made again above it would be applied at the host too.
+    assert.strictEqual(a.log.entriesOf(id).at(-1).op.withheld, true);
     // A field that is a path itself, written whole over the paths under it: the same, a level down.
     await a.update(id, { 'profile/address': { street: 'Sadova' } });
     await waitUntil(() => refusals().length === 2);
@@ -227,9 +217,8 @@ describe('Rules on the host and on the dialer', () => {
     await b.update(id, { 'profile/zip': '02000' });
     await settle([h, a, b]);
     assert.deepStrictEqual((await a.get(id)).profile, { ...held.profile, zip: '02000' });
-    // Paths written under the field after the refused op, and taken by the host, stay on every node — a new one,
-    // and one the host held otherwise when it refused: the revert makes them again above the floor it lays, with
-    // the host's other paths.
+    // Paths written under the field after the refused op, and taken by the host, stay on every node: a new one, and
+    // one the host held otherwise.
     await Promise.all([
       a.update(id, { profile: { city: 'Odesa' } }),
       a.update(id, { 'profile/note': 'hi', 'profile/zip': '03000' }),
@@ -256,10 +245,10 @@ describe('Rules on the host and on the dialer', () => {
     );
     assert.deepStrictEqual(await h.get(locked), { name: 'Grace', locked: { at: 1 } });
     assert.deepStrictEqual(await a.get(locked), { name: 'Grace', locked: { at: 1 } });
-    assert.strictEqual(refusals().length, 5, 'no revert of a revert');
+    assert.strictEqual(refusals().length, 5, 'nothing was made that could be refused again');
   });
 
-  it('should revert a refused write of _attachments whole to the entries the host holds, and of a whole field to the counters and sets under it, each of its kind', async (t2) => {
+  it('should undo a refused write of _attachments whole to the entries the host holds, and of a whole field to the counters and sets under it, each of its kind', async (t2) => {
     const plugins = [attachments()];
     const authorizeWrite = ({ op }) =>
       !(op.type === 'set' && (Object.hasOwn(op.data ?? {}, '_attachments') || Object.hasOwn(op.data ?? {}, 'stats')));
@@ -308,13 +297,10 @@ describe('Rules on the host and on the dialer', () => {
     assert.strictEqual(refusals().length, 2);
   });
 
-  it('should make the paths under a refused field again only where the revert lays a floor at it, and lay the floor before them', async (t2) => {
-    // Nobody writes `stats` or `card` whole — but a revert may put `card` back as the host holds it.
+  it('should count once what was written under a refused field since, the field as the host holds it', async (t2) => {
+    // Nobody writes `stats` or `card` whole.
     const authorizeWrite = ({ op }) =>
-      !(
-        op.type === 'set' &&
-        (Object.hasOwn(op.data ?? {}, 'stats') || (Object.hasOwn(op.data ?? {}, 'card') && op.actor !== 'revert'))
-      );
+      op.type !== 'set' || !(Object.hasOwn(op.data ?? {}, 'stats') || Object.hasOwn(op.data ?? {}, 'card'));
     const mesh = await createMesh(t2, ['H', 'A'], [['A', 'H']], createStorage, {
       unit: { access: 'public', scopes: '*', authorizeWrite },
     });
@@ -325,29 +311,22 @@ describe('Rules on the host and on the dialer', () => {
     const refusals = () => errors.filter((error) => error.code === 'ALX_ERR_WRITE_REFUSED');
     const id = await h.insert({ stats: { since: 2020 }, card: { color: 'red' } });
     await settle([h, a]);
-    // `stats` written whole as the host holds it already, a counter under it counted since: the field gets no op,
-    // so the counter is no more made again than its value is — it counts once.
+    // `stats` written whole as the host holds it already, a counter under it counted since: it counts once.
     await Promise.all([a.update(id, { stats: { since: 2020 } }), a.inc(id, 'stats/hits', 1)]);
     await waitUntil(() => refusals().length === 1);
     await settle([h, a]);
     assert.deepStrictEqual((await h.get(id)).stats, { since: 2020, hits: 1 });
     assert.deepStrictEqual((await a.get(id)).stats, { since: 2020, hits: 1 });
-    // `card` written whole, put back as the host holds it, and a path written under it since: the register goes
-    // back first and the path is made again above it, on both nodes.
+    // `card` written whole and a path written under it since: the register is the host's, the path stands.
     await Promise.all([a.update(id, { card: { color: 'blue' } }), a.update(id, { 'card/size': 'L' })]);
     await waitUntil(() => refusals().length === 2);
     await settle([h, a]);
     assert.deepStrictEqual((await h.get(id)).card, { color: 'red', size: 'L' });
     assert.deepStrictEqual((await a.get(id)).card, { color: 'red', size: 'L' });
-    const revert = a.log.entriesOf(id).filter((entry) => entry.op.actor === 'revert');
-    assert.deepStrictEqual(
-      revert.map((entry) => Object.keys(entry.op.data)),
-      [['card'], ['card/size']],
-    );
-    assert.strictEqual(refusals().length, 2, 'no revert of a revert');
+    assert.strictEqual(refusals().length, 2);
   });
 
-  it('should name the fields a refused migration removed and wrote: the revert touches those and nothing else', async (t2) => {
+  it('should name the fields a refused migration removed and wrote: those are undone and nothing else', async (t2) => {
     // The host is of the older version and takes no migration of its records.
     const authorizeWrite = ({ op }) => op.type !== 'version';
     const rename = { 2: { Task: { up: ({ title, ...rest }) => ({ ...rest, name: title }) } } };
@@ -380,7 +359,7 @@ describe('Rules on the host and on the dialer', () => {
     );
   });
 
-  it('should revert a refused op on a counter, a set or a text through the kinds’ patches, not a register write', async (t2) => {
+  it('should undo a refused op on a counter, a set or a text with no op of its own', async (t2) => {
     let admin = null;
     // Only the admin counts hits, tags or writes the body.
     const authorizeWrite = ({ op, peer }) =>
@@ -411,8 +390,7 @@ describe('Rules on the host and on the dialer', () => {
     await b.updateText(id, 'body', 'hello');
     await settle([h, a, b]);
     assert.deepStrictEqual(await a.get(id), { title: 'counted', hits: 5, tags: ['x'], body: 'hello' });
-    // A's inc, add and splice: each refused, each reverted by its kind — the counter by an inc, the set by a
-    // remove, the text by a splice — so A reads as the host again and nothing is ALX_ERR_FIELD_KIND.
+    // A's inc, add and splice: each refused, each taken out of the record, so A reads as the host again.
     await a.inc(id, 'hits', 1);
     await a.add(id, 'tags', ['y']);
     await a.updateText(id, 'body', 'hello!');
@@ -422,11 +400,15 @@ describe('Rules on the host and on the dialer', () => {
     await settle([h, a, b]);
     assert.deepStrictEqual(await a.get(id), { title: 'counted', hits: 5, tags: ['x'], body: 'hello' });
     assert.deepStrictEqual(await h.get(id), { title: 'counted', hits: 5, tags: ['x'], body: 'hello' });
-    const reverts = a.log.entriesOf(id).filter((entry) => entry.op.actor === 'revert');
+    const mine = a.log.entriesOf(id).filter((entry) => entry.op.origin === a.nodeId);
     assert.deepStrictEqual(
-      reverts.map((entry) => entry.op.type).sort(),
-      ['inc', 'remove', 'splice'],
-      'the kinds’ own ops, never a register write',
+      mine.map(({ op, skipped }) => [op.type, op.withheld, skipped]),
+      [
+        ['inc', true, true],
+        ['add', true, true],
+        ['splice', true, true],
+      ],
+      'the refused ops, their headers alone, and no other',
     );
     assert.strictEqual(failed.length, 0);
     // A field the host never had: the counter A made is unset again.
@@ -438,7 +420,7 @@ describe('Rules on the host and on the dialer', () => {
     assert.deepStrictEqual(await a.get(id), { title: 'counted', hits: 5, tags: ['x'], body: 'hello' });
   });
 
-  it('should revert a refused change of a field’s kind to the kind the host holds: a register again, a counter, a set — and what the host’s kind makes next lands', async (t2) => {
+  it('should undo a refused change of a field’s kind to the kind the host holds: a register again, a counter, a set — and what the host’s kind makes next lands', async (t2) => {
     let admin = null;
     // Only the admin writes this record at all.
     const authorizeWrite = ({ peer }) => peer?.node === admin;
@@ -446,9 +428,9 @@ describe('Rules on the host and on the dialer', () => {
       ['A', 'H'],
       ['B', 'H'],
     ];
-    // A's logger: a revert that fails is a warning there (`sync.revert.failed`).
+    // A's logger: an undo that fails is a warning there (`sync.undo.failed`).
     const failed = [];
-    const warn = (entry) => entry.event === 'sync.revert.failed' && failed.push(entry.err.message);
+    const warn = (entry) => entry.event === 'sync.undo.failed' && failed.push(entry.err.message);
     const logger = { warn, error: () => {}, info: () => {}, debug: () => {} };
     const mesh = await createMesh(t2, ['H', 'A', 'B'], edges, createStorage, {
       unit: { access: 'public', scopes: '*', authorizeWrite },
@@ -508,8 +490,8 @@ describe('Rules on the host and on the dialer', () => {
     assert.deepStrictEqual(await a.get(id), next);
   });
 
-  it('should tell a revert refused by its actor in the answer, never reverted again, the log compacted or not', async (t2) => {
-    // Nobody but the admin writes `n` at all — a revert of it included.
+  it('should undo a refused op under a rule that would refuse any op that says so, telling of it once', async (t2) => {
+    // Nobody but the admin writes `n` at all.
     let admin = null;
     const authorizeWrite = ({ op, peer }) =>
       peer?.node === admin || !(op.type === 'set' && Object.hasOwn(op.data ?? {}, 'n'));
@@ -534,18 +516,13 @@ describe('Rules on the host and on the dialer', () => {
     const id = await b.insert({ title: 't', n: 1 });
     await settle([h, a, b]);
     await a.update(id, { n: 2 });
-    await waitUntil(() => errors.filter((error) => error.code === 'ALX_ERR_WRITE_REFUSED').length >= 2, {
-      timeout: 5000,
-    });
+    const refusals = () => errors.filter((error) => error.code === 'ALX_ERR_WRITE_REFUSED');
+    await waitUntil(() => refusals().length > 0);
     await settle([h, a, b]);
     await sleep(50);
-    const refusals = errors.filter((error) => error.code === 'ALX_ERR_WRITE_REFUSED');
-    assert.strictEqual(refusals.length, 2, 'the op, then its revert — and nothing after');
-    assert.deepStrictEqual(await h.get(id), { title: 't', n: 1 });
-    assert.deepStrictEqual(await a.get(id), { title: 't', n: 1 }, 'the revert landed here (A reads as the host)');
-    // The answer told the actor: the revert's refusal is not reverted, whatever the log holds of it.
-    const reverts = a.log.entriesOf(id).filter((entry) => entry.op.actor === 'revert');
-    assert.strictEqual(reverts.length, 1);
+    assert.strictEqual(refusals().length, 1);
+    assert.deepStrictEqual([refusals()[0].undone, refusals()[0].op.data], [true, { n: 2 }]);
+    for (const db of [h, a, b]) assert.deepStrictEqual(await db.get(id), { title: 't', n: 1 });
   });
 
   it('should log an op on a sealed record skipped under authorizeWrite, the rule not asked, nothing thrown', async (t2) => {
@@ -578,7 +555,7 @@ describe('Rules on the host and on the dialer', () => {
     assert.strictEqual(errors.length, 0);
   });
 
-  it('should fail the page when authorizeWrite throws; a refusal of a relayed op is reported, not reverted', async (t2) => {
+  it('should fail the page when authorizeWrite throws; a refusal of a relayed op is named with the record as the page leaves it', async (t2) => {
     const host = await createStorage(t2, 'H');
     const unit = host.sync.unit({
       access: 'public',
@@ -596,8 +573,9 @@ describe('Rules on the host and on the dialer', () => {
     assert.strictEqual(answer.applied, 3, 'the refused op is accepted (logged, skipped): the stream moves on');
     assert.strictEqual(answer.skipped, 1);
     assert.deepStrictEqual(answer.refused, [
-      { origin: 'other', seq: 2, scope: null, sid: 'no', current: null, actor: null, reason: 'rule' },
+      { stream: 'other', origin: 'other', seq: 2, scope: null, sid: 'no', reason: 'rule' },
     ]);
+    assert.deepStrictEqual(answer.records, [{ sid: 'no', data: null, meta: null }]);
     assert.deepStrictEqual(answer.vector, { other: 3 });
     assert.deepStrictEqual(await host.get('yes'), { n: 1 });
     assert.strictEqual(await host.get('no'), null);

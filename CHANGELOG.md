@@ -2826,6 +2826,18 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A write a host refused parted the nodes for good, and could double a text on all of them.** The dialer took a
+  refused op back with ops of its own — an `inc` of the other sign, a cut text typed anew — and the host applied those
+  too, to a record that never had what they undid: a counter of 5 read 4 at the host and 5 at the client, a refused
+  `set()` left every text and list of the record twice on every node, and what a client pushed to a list after a
+  refused `push` never showed at the host. The op is undone now, not answered: the push's answer hands over the record
+  as the host holds it (`records`), the client applies over it what it wrote and the host has not seen, and its log
+  keeps the refused op as the host's does, the header alone. Every kind of field comes out the same on every node,
+  metadata too. `ALX_ERR_WRITE_REFUSED` carries the `op` as it was and whether it was `undone`; `refused[]` names the
+  `stream` and carries no `current`, `kinds` or `actor`. SYNC-48. Budgets raised by measure: the main entry 113.35
+  (113.310 KB, 943 B of it), `/all` 269.3 (269.278 KB, 1317 B), `/sync` 59.55 (59.538 KB, 297 B), `/versions` 48.05
+  (48.030 KB, 470 B).
+
 - **A host that refuses for a while, and a client that retries.** wrpc's `retry` asks a feed again since 4.2, and
   syncom's calls went through it as they were. A push refused with 503 for good was asked for ever and nobody told; a
   write a tab forwarded to its leader went to the next one word for word, and an `inc` counted twice. `push`, `blob`,
