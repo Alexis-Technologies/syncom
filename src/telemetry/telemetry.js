@@ -131,8 +131,21 @@ const GAUGES = Object.freeze([
   ['syncom.schema.waiting', 'waiting', 'Ops held for a newer schema version, kept in the log until this node runs it'],
   ['syncom.uploads.pending', 'uploads', 'Attachments whose bytes a dialed host still waits for, over every node'],
   ['syncom.blob.sessions', 'sessions', 'Write sessions held open for a blob crossing a link: kept by a host, fetched'],
+  [
+    'syncom.sessions.undecided',
+    'undecided',
+    'Sessions of a host nobody can tell the rights of now: nothing goes by them',
+  ],
+  ['syncom.shared.words', 'words', 'What a hub has to say to the others beside its ops and the topic did not take yet'],
 ]);
-const GAUGE_UNITS = Object.freeze({ log: '{entry}', catalog: '{entry}', uploads: '{blob}', sessions: '{session}' });
+const GAUGE_UNITS = Object.freeze({
+  log: '{entry}',
+  catalog: '{entry}',
+  uploads: '{blob}',
+  sessions: '{session}',
+  undecided: '{session}',
+  words: '{word}',
+});
 
 // Label sets for the fixed-attribute samples, built once: they ride on every
 // write when metrics are on.
@@ -251,7 +264,7 @@ const INSTRUMENTS = [
     'counter',
     'syncom.hello.refused',
     '{call}',
-    'Calls a hosted unit refused before the handler, by code (400, 403, 409, 428)',
+    'Calls a hosted unit refused before the handler, by code (400, 403, 409, 428, 429, 500, 503)',
   ],
   [
     'presenceRefused',
@@ -352,6 +365,20 @@ const INSTRUMENTS = [
     'syncom.revoke',
     '{revoke}',
     'Scopes taken back from a node, by via: local (sync.revoke here), shared (folded from the shared log)',
+  ],
+  [
+    'sessionChanges',
+    'counter',
+    'syncom.session.changes',
+    '{change}',
+    'Sessions of a host cut short, by reason: narrowed (its user may have less), refused (its user may have nothing), identity (signed out, or another user), claimed (the node is another user’s)',
+  ],
+  [
+    'asks',
+    'histogram',
+    'syncom.scopes.duration',
+    'ms',
+    'An answer of the unit’s scopes function, its turn waited for, by result: ok, refused, undecided',
   ],
   [
     'reads',
@@ -703,6 +730,14 @@ const createTelemetry = (telemetry, { name: dbName = null, slot = null } = {}) =
 
     recordRevoke(via) {
       add(instruments.revokes, 1, { 'syncom.via': via });
+    },
+
+    recordSession(reason) {
+      add(instruments.sessionChanges, 1, { 'syncom.reason': reason });
+    },
+
+    recordAsk(result, elapsed) {
+      record(instruments.asks, elapsed, { 'syncom.result': result });
     },
 
     recordRead(procedure, result, rows) {

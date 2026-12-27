@@ -377,6 +377,17 @@ export interface SyncEvents {
   connect: (event: { url: string }) => void;
   /** Hosting side: a peer greeted this node: what it was granted, and who is behind it where the transport knows. */
   hello: (event: { node: string; scopes: string[]; schema: SchemaInfo | null; principal?: Principal }) => void;
+  /**
+   * Hosting side: a session cut short — its user may have less (`'narrowed'`: `scopes` are what went) or nothing here
+   * (`'refused'`), signed out or gave way to another on the connection (`'identity'`), or the node is another user's
+   * (`'claimed'`). A socket that closes is none of these.
+   */
+  session: (event: {
+    node: string;
+    reason: 'narrowed' | 'refused' | 'identity' | 'claimed';
+    scopes: string[];
+    principal?: Principal;
+  }) => void;
   /** Hosting side: `revoke(node, scopes)` took scopes back from a peer. */
   revoke: (event: { node: string; scopes: string[] }) => void;
 }
@@ -428,7 +439,7 @@ export interface SyncManager {
   /** Hosting side: every peer with a live `changes` feed here. */
   hosted(): HostedPeer[];
   /** Hosting side: every peer greeted here with a live session, how many connections hold one — what a `revoke` reaches — and the ids of the users behind them, where the transport knows. */
-  sessions(): Array<{ node: string; connections: number; principals?: string[] }>;
+  sessions(): Array<{ node: string; connections: number; principals?: string[]; undecided?: number }>;
   /**
    * Resolves once every enabled node is in sync with this one: each link up and greeted, nothing left to push to it
    * and its feed read to its end (the host's idle page); `signal` cuts the wait short.

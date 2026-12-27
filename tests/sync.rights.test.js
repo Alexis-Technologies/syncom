@@ -219,7 +219,12 @@ describe('What a user may have', () => {
     assert.strictEqual(feed.sids.length, 1);
     assert.strictEqual(feed.ended, null, 'it waits, it does not end');
     assert.strictEqual(await host.get('x'), null);
-    assert.strictEqual(entries.filter((entry) => entry.event === 'sync.scopes.failed').length, 1, 'said once');
+    // One line in ten seconds at most, however many ask: one for each time it was asked here.
+    const failed = entries.filter((entry) => entry.event === 'sync.scopes.failed');
+    assert.deepStrictEqual(
+      failed.map((entry) => entry.failures),
+      Array(asked + 5).fill(1),
+    );
     rights.answer = () => ['a', 'b'];
     t.mock.timers.tick(40_000);
     await turns();
@@ -482,6 +487,56 @@ describe('What a user may have', () => {
     t.mock.timers.setTime(1_600_000_000_000);
     await link.call('syncom/snapshot', {});
     assert.strictEqual(rights.asked, 2);
+  });
+
+  it('should be told of on the host as it is taken: a session narrowed, refused, over with its user, and whose rights nobody can tell', async (t) => {
+    const lines = [];
+    const at = (level) => (line) => void (line.event.startsWith('sync.s') && lines.push([level, line]));
+    const logger = { debug() {}, info: at('info'), warn: at('warn'), error: at('error') };
+    const host = await open(t, { logger });
+    const events = [];
+    host.sync.on('session', (event) => events.push(event));
+    const { link, rights } = await greeted(t, { host });
+    rights.answer = () => ['b'];
+    host.sync.reauthorize();
+    await waitUntil(() => events.length === 1);
+    rights.answer = () => {
+      throw new Error('down');
+    };
+    host.sync.reauthorize();
+    await waitUntil(() => host.sync.sessions()[0].undecided === 1);
+    host.sync.reauthorize();
+    await turns();
+    rights.answer = () => ['b'];
+    host.sync.reauthorize();
+    await waitUntil(() => host.sync.sessions()[0].undecided === undefined);
+    link.identify(null);
+    const { link: other, rights: others } = await greeted(t, { host });
+    others.answer = () => null;
+    host.sync.reauthorize();
+    await waitUntil(() => events.length === 3);
+    other.disconnect();
+    link.disconnect();
+    const cut = [
+      { node: 'phone', reason: 'narrowed', scopes: ['a'] },
+      { node: 'phone', reason: 'identity', scopes: ['b'] },
+      { node: 'phone', reason: 'refused', scopes: ['a', 'b'] },
+    ];
+    assert.deepStrictEqual(
+      events,
+      cut.map((event) => ({ ...event, principal: ANN })),
+    );
+    const told = lines.filter(([, line]) => line.event === 'sync.session.cut');
+    assert.deepStrictEqual(
+      told.map(([level, { node, reason, scopes, principal }]) => [level, { node, reason, scopes, principal }]),
+      cut.map((event) => ['info', { ...event, principal: 'ann' }]),
+    );
+    const failed = lines.filter(([, line]) => line.event === 'sync.scopes.failed');
+    assert.deepStrictEqual(
+      failed.map(([level, line]) => [level, line.failures]),
+      [['warn', 1]],
+      'one line for them all',
+    );
   });
 
   it('should ask nobody where there is nothing to ask, and change nothing by a word that throws', async (t) => {

@@ -14,10 +14,10 @@ src/sync/rules.js         what the procedures stand on: a refusal on the wire (c
                           normalizeLimits, unitDirect), the push limits (limit), the scopes a read covers (grant), what a peer's key is to sign (challengeOf) — requires hooks.js, scope.js, grants.js,
                           blobs/response.js and argument-errors.js only
 src/sync/rights.js        what a user may have here, `unit({ scopes })` asked at hello and again: allowedTo (the function's answer as a list, 403, or 503 UNDECIDED), grantedOf (of what the node
-                          asked), isDue/renew/touch, settleRights (what a feed does before a page goes) — requires rules.js, scope.js, grants.js, shape.js and sleep.js only
+                          asked), isDue/renew/touch, settleRights (what a feed does before a page goes) — requires rules.js, scope.js, grants.js, shape.js, sleep.js and telemetry/writer.js only
 src/sync/sessions.js      what a host keeps for a greeted peer and for how long: stateOf (what a hello leaves), Session (revoke, replace, end, close), enter (a hello taken: the watch of who said it,
                           the rooms), peerOf (the peer of a call: greeted by whoever calls, its rights due asked again, proven under `prove`: checkProven), claimNode, endOf, prove, handPresence —
-                          requires rules.js, rights.js, protocol.js, grants.js, symbols.js and argument-errors.js only
+                          requires rules.js, rights.js, protocol.js, grants.js, hooks.js, symbols.js and argument-errors.js only
 src/sync/nodes.js         NodeBindings — whose a node is (`nodes/<hash>`): ownerOf, claim, release, adopt (another hub's row, merged) — requires rows.js, shape.js only
 src/sync/revocations.js   Revocations — what was taken back from a node (`revoked/<hash>`): of, hold (at once, here), save — requires rows.js, shape.js only
 src/sync/rows.js          NodeRows — a row a node in a kv namespace, read from the medium, changed by one at a time — requires engine.js, symbols.js, crypto/digest.js only

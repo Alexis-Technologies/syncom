@@ -418,7 +418,9 @@ const ENTRIES = [
   // by measure.
   // 114.6 with a change of rights that costs its own sessions (2026-12-27) (114.587 KB measured, 230 B of it). 114.6,
   // raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 114.6 },
+  // 114.65 with a host that says what becomes of its sessions (2026-12-27) (114.605 KB measured, 19 B of it). 114.65,
+  // raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 114.65 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -1320,7 +1322,9 @@ const ENTRIES = [
   // by measure.
   // 275.3 with a change of rights that costs its own sessions (2026-12-27) (275.267 KB measured, 707 B of it). 275.3,
   // raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 275.3 },
+  // 275.9 with a host that says what becomes of its sessions (2026-12-27) (275.894 KB measured, 639 B of it). 275.9,
+  // raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 275.9 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1864,7 +1868,9 @@ const ENTRIES = [
   // by measure.
   // 64.4 with a change of rights that costs its own sessions (2026-12-27) (64.371 KB measured, 461 B of it). 64.4,
   // raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 64.4 },
+  // 64.75 with a host that says what becomes of its sessions (2026-12-27) (64.721 KB measured, 357 B of it). 64.75,
+  // raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 64.75 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1910,6 +1916,8 @@ const ENTRIES = [
   // 4.8 with ten instruments more — the shared log's ops, entries and lag, the revokes, the reads and their rows, the blobs
   // and their bytes, the tabs' calls and failovers — and a refusal's reason (review №7, E9; 2026-11-07). 5, raised by name.
   {
+    // 6.35 with a host that says what becomes of its sessions (2026-12-27) (6.324 KB measured, 297 B of it). 6.35,
+    // raised by measure.
     label: 'telemetry — browser (@alexify/syncom/telemetry)',
     entry: 'src/telemetry/telemetry.js',
     platform: 'browser',
@@ -1931,7 +1939,7 @@ const ENTRIES = [
     // B of it). 5.95, raised by measure.
     // 6.05 with who holds a lock, and what the instances count, said where it was dropped (code review №12, cluster
     // 9) (6.034 KB measured, 94 B of it). 6.05, raised by measure.
-    budget: 6.05,
+    budget: 6.35,
   },
   // Queries: the predicate, the planner and the cursor, measured ALONE with
   // the catalog's value keys it shares with the core.
@@ -2002,6 +2010,8 @@ const ENTRIES = [
     // measure.
     // 48.95 with a change of rights that costs its own sessions (2026-12-27) (48.948 KB measured, 275 B of it). 48.95,
     // raised by measure.
+    // 49 with a host that says what becomes of its sessions (2026-12-27) (48.970 KB measured, 22 B of it). 49, raised
+    // by measure.
     label: 'versions — browser (@alexify/syncom/versions)',
     entry: 'src/versions/versions.js',
     platform: 'browser',
@@ -2092,7 +2102,7 @@ const ENTRIES = [
     // 262 B of it). 47.6, raised by measure.
     // 48.05 with a refused op undone (2026-12-27) (48.030 KB measured, 470 B of it). 48.05, raised by measure.
     // 48.45 with what a host refused, told on (2026-12-27) (48.407 KB measured, 386 B of it). 48.45, raised by measure.
-    budget: 48.95,
+    budget: 49,
   },
   // Local documents: a store over the `local` kv namespace, the plugin — measured with the kv namespace and the
   // contained event it shares with the core (collections plan, C4.1). 2.3 measured; 2.5.

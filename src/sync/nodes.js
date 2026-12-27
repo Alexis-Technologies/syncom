@@ -106,7 +106,7 @@ class NodeBindings {
       const row = { principal, at: Math.max(Date.now(), held.released + 1), released: held.released };
       await this.#rows.write(node, row);
       await this.#written(null, principal);
-      this.#storage.logger.info({ event: 'sync.node.bound', node });
+      this.#storage.logger.info({ event: 'sync.node.bound', node, principal });
       this.#tell({ node, ...row });
       return true;
     });
@@ -124,7 +124,7 @@ class NodeBindings {
       const row = nobodys(Number.isFinite(held.at) ? held.at : Date.now());
       await this.#rows.write(node, row);
       await this.#written(held.principal, null);
-      this.#storage.logger.info({ event: 'sync.node.released', node });
+      this.#storage.logger.info({ event: 'sync.node.released', node, principal: held.principal });
       this.#tell({ node, ...row });
       return true;
     });

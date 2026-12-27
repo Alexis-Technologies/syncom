@@ -6,7 +6,7 @@
 // identity it was given to — a logout, a token run out, another user's sign-in on the connection: what wrpc's
 // `context.watch()` tells — and with the next hello; and it narrows where scopes are taken back (`sync.revoke`). With
 // a scope goes its room, and the peer's state in it, of which the others are told. Requires rules.js, rights.js,
-// protocol.js, grants.js, symbols.js and argument-errors.js only.
+// protocol.js, grants.js, hooks.js, symbols.js and argument-errors.js only.
 
 const { coded, refuse, refuseCall } = require('./rules.js');
 const { principalOf, idOf, isDue, renew, touch } = require('./rights.js');
@@ -14,6 +14,7 @@ const { proveMessage } = require('./protocol.js');
 const { isException, lessOf } = require('../grants.js');
 const { SIGNER } = require('../symbols.js');
 const { ArgumentError } = require('../argument-errors.js');
+const { notify } = require('../hooks.js');
 
 const PRESENCE = 'syncom/presence';
 const roomOf = (scope) => `syncom:${scope}`;
@@ -326,6 +327,18 @@ class Session {
   /** The user behind it may have `gone` no more, as far as anybody knows now: the peer greets again to hear what it has. */
   narrow(kept, gone) {
     this.#shrink(kept, gone, { scopes: gone, durable: false });
+    this.#tell('narrowed', gone);
+  }
+
+  // What became of it, told on the host: its rights taken in silence, nobody could say why a peer stopped.
+  #tell(reason, scopes) {
+    const { node, principal, principalId } = this.state;
+    const { manager, logger, otel } = this.#host;
+    otel.recordSession(reason);
+    logger.info({ event: 'sync.session.cut', node, principal: principalId, reason, scopes });
+    const event = { node, reason, scopes };
+    if (principal !== null) event.principal = principal;
+    notify(manager, logger, 'session', event);
   }
 
   // The grant narrowed: the feeds of the older one end, the rooms are left, the peer is told `said`.
@@ -342,8 +355,12 @@ class Session {
     }
   }
 
-  /** The identity it was given to is over, on a connection that stands: nothing of the hello is left on it. */
-  end() {
+  /**
+   * The identity it was given to is over, on a connection that stands: nothing of the hello is left on it. `reason`:
+   * `'identity'` (signed out, a token run out, another user on the connection), `'refused'` (its user may have nothing
+   * here), `'claimed'` (the node is another user's).
+   */
+  end(reason = 'identity') {
     const { client, state } = this;
     if (state.isOver) return;
     this.#over();
@@ -353,6 +370,7 @@ class Session {
     // first, the peer would never hear why it hears of nobody.
     if (!this.followsRooms) leaveRooms(client, state.scopes);
     forgetPresence(this.#host, this, state.scopes);
+    this.#tell(reason, state.scopes);
   }
 
   // Its feeds end, one that waits for its rights among them.

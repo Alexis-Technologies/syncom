@@ -349,6 +349,17 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **A host says what becomes of its sessions.** A user's rights narrowed or ended left no trace at the host: no line, no
+  event, no count. The manager's `session` event tells one cut short (`reason`: `'narrowed'`, `'refused'`,
+  `'identity'`, `'claimed'`), the log a line with the user's id (`sync.session.cut`), and `syncom.session.changes` counts
+  them. `syncom.scopes.duration` times the unit's `scopes`; `syncom.sessions.undecided`, and `undecided` in
+  `sync.sessions()`, are the sessions nobody can tell the rights of; `syncom.shared.words` is what a hub could not say
+  to the others yet. A function that fails is one line in ten seconds (`failures`), not one a session. The lines of a
+  node bound or released name its user. SYNC-55.
+  Budgets raised by measure: the main entry 114.65 (114.605 KB, 19 B of it), `/all` 275.9 (275.894 KB, 639 B of it),
+  `/sync` 64.75 (64.721 KB, 357 B of it), `/telemetry` 6.35 (6.324 KB, 297 B of it), `/versions` 49 (48.970 KB, 22 B
+  of it).
+
 - **`sync.reauthorize(where)`: rights that changed, said at once.** The unit's `scopes` is asked again after
   `revalidate` ms, a minute; an application that takes a role away says so now, and from there on nothing goes to the
   sessions `where({ node, principal })` picks by the answer before: a feed at rest ends, the rooms are left, the node

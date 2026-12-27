@@ -7,13 +7,14 @@
 // what the user may have no more goes (`Session.narrow`, src/sync/sessions.js). A function that cannot say — it threw —
 // takes nothing away and lets nothing through: a call is 503, a feed waits and asks again. Whether the user is who it
 // says, and may call at all, is the transport's to know (wrpc's `auth`). Requires rules.js, scope.js, grants.js,
-// shape.js and sleep.js only.
+// shape.js, sleep.js and telemetry/writer.js only.
 
 const { coded, refuse } = require('./rules.js');
 const { GLOBAL_SCOPE, isInScope } = require('../scope.js');
 const { isException } = require('../grants.js');
 const { isStreamName } = require('../shape.js');
 const { idle } = require('../sleep.js');
+const { now } = require('../telemetry/writer.js');
 
 // A session whose user's rights nobody could tell is asked about again after this long, doubling up to the second.
 const PAUSE = 1000;
@@ -25,6 +26,8 @@ const ASK_TIMEOUT = 30_000;
 // An answer is asked again after `revalidate` or up to this much of it sooner, at random: the sessions greeted together,
 // as a host came up, are not asked about together for good.
 const SPREAD = 0.1;
+// A store of rights that is down fails every session's ask: said this often, and not for each.
+const SAID_EVERY = 10_000;
 // How often one hello, or one look at a session, asks while the rights it asks about are said to change.
 const MAX_ASKS = 5;
 
@@ -84,21 +87,24 @@ const undecided = (host) => {
 
 /**
  * The scopes `principal` may have, by the unit's function. An error of the function's with a status of its own is its
- * answer, thrown as it came; no list is 403; any other error is 503 `UNDECIDED`, wrpc's own word beside it — logged
- * once for a session (`state`) until its rights are told again, however often it asks.
+ * answer, thrown as it came; no list is 403; any other error is 503 `UNDECIDED`, wrpc's own word beside it.
  */
 const allowedTo = async (host, principal, hello, state = null) => {
   if (host.scopes === null) return [GLOBAL_SCOPE];
+  const startedMs = host.otel.enabled ? now() : 0;
+  const took = (result) => host.otel.enabled && host.otel.recordAsk(result, now() - startedMs);
   let answer = null;
   try {
     answer = await host.asks.run(async () => host.scopes(principal, hello));
   } catch (error) {
+    took(isStatus(error) ? 'refused' : 'undecided');
     if (isStatus(error)) throw error;
-    if (state?.isUndecided !== true) host.logger.warn({ event: 'sync.scopes.failed', node: hello.node, err: error });
+    host.asks.failed(host.logger, hello.node, error);
     if (state !== null) state.isUndecided = true;
     throw undecided(host);
   }
   const allowed = listOf(answer);
+  took(allowed === null ? 'refused' : 'ok');
   if (allowed === null) throw refuse(host, 'Not authorized to sync', 403, 'UNAUTHORIZED', hello.node);
   return allowed;
 };
@@ -113,9 +119,9 @@ const standsUntil = (host) => {
 const isDue = (host, state) => {
   if (host.scopes === null || state.hello === null) return false;
   if (state.isStale || state.asking !== null) return true;
-  const now = Date.now();
+  const at = Date.now();
   // A clock set back would have an answer stand for as much longer.
-  return now >= state.dueAt || now < state.askedAt;
+  return at >= state.dueAt || at < state.askedAt;
 };
 
 // Asked, and asked again where a word came meanwhile that the answer may be of before — MAX_ASKS times, past which
@@ -149,7 +155,7 @@ const ask = async (host, state) => {
     // Its answer, and no: nothing of the hello stands. (A feed says the same: `endOf`.)
     if (!isUndecided(error)) {
       state.refusal = error;
-      state.session.end();
+      state.session.end('refused');
       throw error;
     }
     // Jittered (±25 %): sessions that wait for one store do not ask it in step.
@@ -210,6 +216,19 @@ const settleRights = async (host, state, signal) => {
 class Asks {
   #open = 0;
   #waiting = [];
+  // The failures since the line that said of one, and when that was.
+  #failures = 0;
+  #saidAt = -Infinity;
+
+  /** An ask failed: a line of the log for it, with how many failed since the last, one in SAID_EVERY at most. */
+  failed(logger, node, error) {
+    this.#failures++;
+    const at = Date.now();
+    if (at >= this.#saidAt && at - this.#saidAt < SAID_EVERY) return;
+    logger.warn({ event: 'sync.scopes.failed', node, failures: this.#failures, err: error });
+    this.#failures = 0;
+    this.#saidAt = at;
+  }
 
   async run(work) {
     if (this.#open < ASKS_AT_ONCE) this.#open++;

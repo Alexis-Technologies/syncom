@@ -69,6 +69,8 @@ expectType<SyncUnit>(sync.unit({ limits: { bytesPerBlob: 1 << 20 } }));
 expectType<SyncProcedure>(sync.unit().blobPut);
 expectError(sync.unit({ limits: { bytesPerBlob: 'big' } }));
 expectType<SyncUnit>(sync.unit({ limits: { blobsAtOnce: 16, blobsPerPeer: 4 } }));
+expectType<SyncUnit>(sync.unit({ limits: { nodesPerUser: 256 }, forward: ({ id }) => ({ name: id }) }));
+expectError(sync.unit({ forward: ['roles'] }));
 expectError(sync.unit({ limits: { blobsAtOnce: 'many' } }));
 expectError(sync.unit({ allow: { blob: 'maybe' } }));
 sync.unit({ direct: true });
@@ -181,7 +183,17 @@ storage.sync.on('error', (error) => {
 expectType<boolean>(storage.sync.peers()[0].behind);
 
 expectType<HostedPeer[]>(storage.sync.hosted());
-expectType<Array<{ node: string; connections: number; principals?: string[] }>>(storage.sync.sessions());
+expectType<Array<{ node: string; connections: number; principals?: string[]; undecided?: number }>>(
+  storage.sync.sessions(),
+);
+expectType<Promise<void>>(storage.sync.revoke('node-id', ['a']));
+expectType<number | undefined>(storage.sync.shared()?.words);
+expectType<boolean | undefined>(storage.sync.shared()?.asking);
+storage.sync.on('session', ({ node, reason, scopes }) => {
+  expectType<string>(node);
+  expectType<'narrowed' | 'refused' | 'identity' | 'claimed'>(reason);
+  expectType<string[]>(scopes);
+});
 expectType<SyncProcedure>(storage.sync.unit().blob);
 expectType<string | null>(storage.sync.hosted()[0].cursor);
 expectType<number | null | string>(storage.sync.peers()[0].lastError!.code);

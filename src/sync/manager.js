@@ -295,7 +295,12 @@ class SyncManager extends Emitter {
     // What this node still owes the hosts it dials, and the write sessions it holds open for a blob on its way — an
     // upload a unit is keeping, a blob being fetched into the store — for the gauges (the writer reads the keys it
     // knows and no other).
-    this.#otel.gauges(() => ({ uploads: this.#transfers.pending, sessions: this.#keeping.open }));
+    this.#otel.gauges(() => ({
+      uploads: this.#transfers.pending,
+      sessions: this.#keeping.open,
+      undecided: this.#undecided(),
+      words: this.#shared?.stats().words ?? 0,
+    }));
     return this.#init();
   }
 
@@ -741,7 +746,7 @@ class SyncManager extends Emitter {
     const sessions = [...(this.#sessions.get(node) ?? [])];
     for (let i = 0; i < sessions.length; i++) {
       const { principalId } = sessions[i].state;
-      if (principalId !== null && principalId !== owner) sessions[i].end();
+      if (principalId !== null && principalId !== owner) sessions[i].end('claimed');
     }
   }
 
@@ -753,6 +758,13 @@ class SyncManager extends Emitter {
     if (isDigest(digest)) this.#transfers.blobLanded(digest);
   }
 
+  // The sessions nobody can tell the rights of now: nothing goes by them until somebody can.
+  #undecided() {
+    let count = 0;
+    for (const held of this.#sessions.values()) for (const { state } of held) if (state.isUndecided) count++;
+    return count;
+  }
+
   /** Hosting side: the peers greeted here with a live session, and how many connections each holds. */
   sessions() {
     const out = [];
@@ -761,9 +773,15 @@ class SyncManager extends Emitter {
       const held = pair[1];
       // Whose they are: the ids of the principals behind them, where the transport knows its callers.
       const principals = new Set();
-      for (const { state } of held) if (state.principalId !== null) principals.add(state.principalId);
+      let undecided = 0;
+      for (const { state } of held) {
+        if (state.principalId !== null) principals.add(state.principalId);
+        if (state.isUndecided) undecided++;
+      }
       const session = { node, connections: held.size };
       if (principals.size > 0) session.principals = [...principals];
+      // Of these connections, the ones nobody can tell the rights of now.
+      if (undecided > 0) session.undecided = undecided;
       out.push(session);
     }
     return out;
