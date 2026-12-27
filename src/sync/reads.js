@@ -4,9 +4,10 @@
 // scopes, never a sealed record) — over the rules of src/sync/rules.js and the `[CURSOR]`/`[SOURCE]` seams; what a
 // thin client's call carries as its hello is taken as a hello is and left on the client no longer than the call
 // (`greeted`, `ungreet`). An attachment's bytes (`blob`) are src/sync/blobs/host.js. Requires rules.js,
-// safe-regex.js, scope.js, shape.js, symbols.js and argument-errors.js only.
+// sessions.js, safe-regex.js, scope.js, shape.js, symbols.js and argument-errors.js only.
 
-const { refuseCall, peerOf, grant } = require('./rules.js');
+const { refuseCall, grant } = require('./rules.js');
+const { peerOf } = require('./sessions.js');
 const { safeRegex, boundRegex } = require('../query/safe-regex.js');
 const { isInScope } = require('../scope.js');
 const { isPlainObject } = require('../shape.js');
@@ -124,7 +125,7 @@ const cursorOf = (host, args, procedure, state) => {
 
 // The peer of a read: greeted before, or — a thin client over a stateless transport, where one request is one
 // client and no hello can come first — greeting with the call itself, `args.hello` the hello's own arguments, taken
-// as a hello is (authorize, the scopes, the revocations) and kept nowhere: `ephemeral` says so, and the read takes
+// as a hello is (the scopes its user may have, the revocations) and kept nowhere: `ephemeral` says so, and the read takes
 // the state off the client when it is done (a persistent socket greeted by a read would otherwise push and
 // subscribe on a state no session knows of, which no revoke could reach).
 const greeted = async (host, context, args, procedure) => {
@@ -133,7 +134,7 @@ const greeted = async (host, context, args, procedure) => {
     await host.greet(context, args.hello, false);
     isEphemeral = true;
   }
-  return { state: peerOf(host, context, procedure), ephemeral: isEphemeral };
+  return { state: await peerOf(host, context, procedure), ephemeral: isEphemeral };
 };
 
 // What a read greeted for the call alone leaves: nothing.
@@ -227,12 +228,5 @@ const count = (host) => async (context, args) => {
     ungreet(context, ephemeral);
   }
 };
-
-/**
- * The unit `manager.unit(options)` returns. `access` defaults to wrpc's own
- * default, 'session'; `authorize(context, hello)` gates a peer by whatever
- * the transport presented. `drift(schema, peer)` is the manager's report of
- * a schema that disagrees with this node's.
- */
 
 module.exports = { normalizeQuery, query, count };

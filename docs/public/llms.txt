@@ -73,7 +73,7 @@ is no conflict handler. One API in Node.js and the browser.
 
 - [Sync engine](https://syncomjs.vercel.app/guide/replication): How syncom keeps nodes in sync, offline included. Every write is an op in a log, nodes host or dial, and fields merge without a conflict handler.
 - [Partial sync](https://syncomjs.vercel.app/guide/partial-sync): Give each node only the records it may see with scopes, let the host decide what a node may claim, sync one way, and take access back with revoke.
-- [Server replication](https://syncomjs.vercel.app/guide/replication-server): Replicate with another syncom node acting as the server. Mount its sync unit on a wrpc router, dial it with a token, set write rules, and let any node host.
+- [Server replication](https://syncomjs.vercel.app/guide/replication-server): Replicate with another syncom node acting as the server. Mount its sync unit on a wrpc router, sign its users in, set write rules, and let any node host.
 - [WebSocket](https://syncomjs.vercel.app/guide/replication-websocket): Replicate over wrpc on a WebSocket. Dial with createWrpcLink, let wrpc reconnect and resume, fall back to Server-Sent Events, and read from scripts over HTTP.
 - [WebRTC P2P](https://syncomjs.vercel.app/guide/replication-webrtc): Sync browsers directly over wrpc's WebRTC links, with signaling on your hub, a browser node that hosts, and a mesh of everyone in a room.
 - [NATS and brokers](https://syncomjs.vercel.app/guide/replication-nats): Share one log between syncom hubs over NATS JetStream, Redis Streams, Kafka or AMQP, so a client resumes on any hub behind a load balancer.

@@ -35,7 +35,7 @@ describe('Hosting scopes', () => {
     const host = await openTemp(t2, { sync: { scope } });
     const refused = [];
     host.sync.on('refused', (event) => refused.push(event));
-    const unit = host.sync.unit({ access: 'public' });
+    const unit = host.sync.unit({ access: 'public', scopes: '*' });
     const link = new MemoryLink(unit);
     await link.call('syncom/hello', { node: 'tenant-a', version: 1, scopes: ['A'], scoped: true });
     const answer = await link.call('syncom/push', {
@@ -64,7 +64,7 @@ describe('Hosting scopes', () => {
     await host.insert({ $type: 'A', n: 1 });
     await host.insert({ $type: 'B', n: 2 });
     await host.insert({ n: 3 });
-    const unit = host.sync.unit({ access: 'public' });
+    const unit = host.sync.unit({ access: 'public', scopes: '*' });
     const link = new MemoryLink(unit);
     await link.call('syncom/hello', { node: 'tenant-a', version: 1, scopes: ['A'], scoped: true });
     const types = (page) => page.records.map((r) => r.data.$type ?? '*').sort();
@@ -103,7 +103,7 @@ describe('Hosting scopes', () => {
 
   it("should move a feed past other scopes' ops without sending a page", async (t2) => {
     const host = await openTemp(t2, { sync: { autoStart: false, scope } });
-    const unit = host.sync.unit({ access: 'public' });
+    const unit = host.sync.unit({ access: 'public', scopes: '*' });
     const link = new MemoryLink(unit);
     await link.call('syncom/hello', { node: 'tenant-a', version: 1, scopes: ['A'], scoped: true });
     const pages = [];
@@ -186,7 +186,7 @@ describe('Scopes bound the records an op writes', () => {
     const refused = [];
     host.sync.on('refused', (event) => refused.push(event));
     const doc = await host.insert({ $type: 'Doc', title: 'secret' });
-    const unit = host.sync.unit({ access: 'public' });
+    const unit = host.sync.unit({ access: 'public', scopes: '*' });
     const link = new MemoryLink(unit);
     await link.call('syncom/hello', { node: 'tenant-o', version: 1, scopes: ['Other'], scoped: true });
     const push = (op) => link.call('syncom/push', { ops: packOps([op]) });
@@ -232,7 +232,7 @@ describe('Scopes bound the records an op writes', () => {
   it('should bind an op held for a newer schema version too', async (t2) => {
     const host = await openTemp(t2, { sync: { scope }, schema: { version: 1, ahead: 'hold', entities: {} } });
     const doc = await host.insert({ $type: 'Doc', title: 'secret' });
-    const unit = host.sync.unit({ access: 'public' });
+    const unit = host.sync.unit({ access: 'public', scopes: '*' });
     const link = new MemoryLink(unit);
     await link.call('syncom/hello', { node: 'tenant-o', version: 1, scopes: ['Other'], scoped: true });
     const op = remoteOp('o1', 1, 'set', doc, { data: { title: 'later' }, v: 9 });
@@ -244,7 +244,7 @@ describe('Scopes bound the records an op writes', () => {
   it('should bind a peer granted everything, and the dialing side, by nothing', async (t2) => {
     const host = await openTemp(t2, { sync: { scope } });
     const doc = await host.insert({ $type: 'Doc', title: 'v1' });
-    const unit = host.sync.unit({ access: 'public' });
+    const unit = host.sync.unit({ access: 'public', scopes: '*' });
     const admin = new MemoryLink(unit);
     await admin.call('syncom/hello', { node: 'admin', version: 1, scoped: true });
     const ops = packOps([remoteOp('a1', 1, 'set', doc, { data: { title: 'v2' }, scope: 'Doc' })]);
@@ -261,7 +261,7 @@ describe('Scopes bound the records an op writes', () => {
       return data.$type ?? '*';
     };
     const host = await openTemp(t2, { sync: { scope: picky } });
-    const unit = host.sync.unit({ access: 'public' });
+    const unit = host.sync.unit({ access: 'public', scopes: '*' });
     const link = new MemoryLink(unit);
     await link.call('syncom/hello', { node: 'tenant-o', version: 1, scopes: ['Other'], scoped: true });
     const op = remoteOp('o1', 1, 'write', 'r1', { data: { boom: true } });
@@ -342,7 +342,7 @@ describe('The scope an op declares', () => {
 
   it('should refuse an op that says another scope than its record is in, from a peer granted everything too', async (t2) => {
     const host = await openTemp(t2, { sync: { scope: tenant } });
-    const unit = host.sync.unit({ access: 'public' });
+    const unit = host.sync.unit({ access: 'public', scopes: '*' });
     const mine = await host.insert({ tenant: 'A', n: 1 });
     const a = await greeted(unit, 'client-a', ['A']);
     const every = await greeted(unit, 'client-all', ['*']);
@@ -374,7 +374,7 @@ describe('The scope an op declares', () => {
 
   it('should take an op that moves a record between granted scopes, takes it out of one, or ends it', async (t2) => {
     const host = await openTemp(t2, { sync: { scope: tenant } });
-    const unit = host.sync.unit({ access: 'public' });
+    const unit = host.sync.unit({ access: 'public', scopes: '*' });
     const { db, errors } = await dialer(t2, unit, { node: { scopes: ['A', 'B'] } });
     const moved = await db.insert({ tenant: 'A', n: 1 });
     await db.update(moved, { tenant: 'B' });
@@ -400,7 +400,7 @@ describe('The scope an op declares', () => {
 
   it('should take an edit made of a record the host deleted meanwhile, in the scope it was in, and no other', async (t2) => {
     const host = await openTemp(t2, { sync: { scope: tenant } });
-    const unit = host.sync.unit({ access: 'public' });
+    const unit = host.sync.unit({ access: 'public', scopes: '*' });
     const sid = await host.insert({ tenant: 'A', n: 1 });
     await host.delete(sid);
     const link = await greeted(unit, 'client', ['A', 'B']);
@@ -416,7 +416,7 @@ describe('The scope an op declares', () => {
   // A record of A the client holds, moved to B on the host while the link is down, and edited by the client meanwhile.
   const movedMeanwhile = async (t, options = {}) => {
     const host = await openTemp(t, { defer: 0, ...options, sync: { scope: tenant, ...options.sync } });
-    const unit = host.sync.unit({ access: 'public' });
+    const unit = host.sync.unit({ access: 'public', scopes: '*' });
     const { db, links, errors } = await dialer(t, unit, { node: { scopes: ['A', 'B'] } });
     const sid = await db.insert({ tenant: 'A', title: 'first', n: 1 });
     await db.inc(sid, 'hits', 5);
@@ -459,7 +459,7 @@ describe('The scope an op declares', () => {
 
   it('should take what a client withheld as the header it is: nothing in it to hold to a scope', async (t2) => {
     const host = await openTemp(t2, { sync: { scope: tenant } });
-    const unit = host.sync.unit({ access: 'public' });
+    const unit = host.sync.unit({ access: 'public', scopes: '*' });
     const hooks = { beforeSend: ({ op }) => op.data?.draft !== true };
     const { db, errors } = await dialer(t2, unit, { node: { scopes: ['A'] }, sync: { hooks } });
     const draft = await db.insert({ tenant: 'A', draft: true });
@@ -473,7 +473,7 @@ describe('The scope an op declares', () => {
 
   it('should refuse at hello a client that scopes nothing, where the host does: 400 UNSCOPED, for good', async (t2) => {
     const host = await openTemp(t2, { sync: { scope: tenant } });
-    const unit = host.sync.unit({ access: 'public' });
+    const unit = host.sync.unit({ access: 'public', scopes: '*' });
     const { db, links, errors } = await dialer(t2, unit, { sync: { scope: undefined } });
     const sid = await db.insert({ tenant: 'A', secret: 1 });
     await db.sync.start();
@@ -485,13 +485,13 @@ describe('The scope an op declares', () => {
     assert.strictEqual(await host.get(sid), null);
     // A host that scopes nothing asks nothing of its clients.
     const open = await openTemp(t2);
-    const link = new MemoryLink(open.sync.unit({ access: 'public' }));
+    const link = new MemoryLink(open.sync.unit({ access: 'public', scopes: '*' }));
     await link.call('syncom/hello', { node: 'plain', version: 1 });
   });
 
   it('should let a client that scopes nothing read, where it says it only pulls: its pushes are refused', async (t2) => {
     const host = await openTemp(t2, { sync: { scope: tenant } });
-    const unit = host.sync.unit({ access: 'public' });
+    const unit = host.sync.unit({ access: 'public', scopes: '*' });
     const mine = await host.insert({ tenant: 'A', n: 1 });
     const { db, errors } = await dialer(t2, unit, {
       node: { direction: 'pull', scopes: ['A'] },

@@ -53,7 +53,7 @@ const createServer = () => {
 /**
  * The mesh: a database per name through `createStorage(name, options)` — `options` carries `sync.connect` to the
  * links, `autoStart: false`, what `nodes[name]` says for that one and `sync` for every one — each hosting a unit
- * (`unit`, public by default), every edge an `addNode('mem://<to>')` with the dialer's `scopes`, then every manager
+ * (`unit`, open to everybody by default), every edge an `addNode('mem://<to>')` with the dialer's `scopes`, then every manager
  * started. `link` is every link's hazards (latency, drop, duplicate).
  */
 const createMesh = async (names, edges, options = {}) => {
@@ -78,7 +78,7 @@ const createMesh = async (names, edges, options = {}) => {
     const own = nodes?.[name];
     const storage = await createStorage(name, { ...own, sync: { connect, autoStart: false, ...sync, ...own?.sync } });
     storages.set(name, storage);
-    units.set(name, storage.sync.unit(unit ?? { access: 'public' }));
+    units.set(name, storage.sync.unit(unit ?? { access: 'public', scopes: '*' }));
   }
   for (let i = 0; i < edges.length; i++) {
     const edge = edges[i];

@@ -75,7 +75,7 @@ its own. Turn on `query` in the server's unit (the host step above does) and cal
 <<< @/examples/replication-websocket.mjs#thin
 
 Over plain HTTP each request is a client of its own, so the call carries its hello, and the server admits
-the caller as it would admit a node (`authorize`, scopes, revocations) and keeps nothing of it. The query
+the caller as it would admit a node (its user, scopes, revocations) and keeps nothing of it. The query
 is a [Mango query](./query) over one collection, with `order` and `limit`, and returns at most
 `limits.rowsPerQuery` rows (500 by default). A `$regex` from the wire is refused unless the unit allows it
 with `query: { regex: 'safe' }`. A thin client has no live results: ask again, or dial over SSE and read
@@ -141,7 +141,7 @@ not need a wrpc codec: ops already travel as compact positional arrays.
 RxDB's WebSocket plugin starts a server from an RxDB database and replicates with it collection by
 collection, with no authentication, as a server-to-server tool. In syncom the WebSocket is wrpc's: one
 connection carries every collection, reconnecting and resuming are the transport's, the same server also
-answers SSE and plain HTTP, and the node behind it admits clients with `authorize` and holds them to
+answers SSE and plain HTTP and knows who its users are, and the node behind it holds each of them to
 scopes and write rules, so it is meant for clients as much as for servers.
 
 <FromRxdb page="replication-websocket" :rows="['websocket', 'http', 'reconnect', 'resume', 'remoteQuery', 'customTransport']" />

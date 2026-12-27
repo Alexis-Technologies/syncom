@@ -811,7 +811,10 @@ const runSyncEngineTests = (assert, createStorage) => {
     assert.deepStrictEqual(await a.get('skewed'), { v: 'B' }, 'a local write outranks the joined state');
     // A snapshot merged into B is in B's log, so a peer of B gets it too.
     const c = await createStorage(t2, 'C', {
-      sync: { connect: () => new (require('../utils/memory-link.js').MemoryLink)(b.sync.unit({ access: 'public' })) },
+      sync: {
+        connect: () =>
+          new (require('../utils/memory-link.js').MemoryLink)(b.sync.unit({ access: 'public', scopes: '*' })),
+      },
     });
     await c.sync.addNode({ url: 'mem://B' });
     await settle([a, b, c]);
@@ -965,19 +968,19 @@ const runSyncEngineTests = (assert, createStorage) => {
   it('should have the hosting unit refuse what it must', async (t2) => {
     const mesh = await createMesh(t2, ['A'], [], createStorage);
     const a = mesh.get('A');
-    const unit = a.sync.unit({ authorize: (context, hello) => hello.token === 'ok' });
+    const unit = a.sync.unit({ scopes: (principal, hello) => (hello.node === 'stranger' ? null : ['*']) });
     const { MemoryLink } = require('../utils/memory-link.js');
     const link = new MemoryLink(unit);
     await assert.rejects(() => link.call('syncom/push', { ops: [] }), /hello first/);
-    await assert.rejects(() => link.call('syncom/hello', { node: a.nodeId, token: 'ok' }), /itself/);
-    await assert.rejects(() => link.call('syncom/hello', { node: 'peer', token: 'no' }), /Not authorized/);
-    await assert.rejects(() => link.call('syncom/hello', { node: 'peer', token: 'ok', version: 99 }), /protocol/);
+    await assert.rejects(() => link.call('syncom/hello', { node: a.nodeId }), /itself/);
+    await assert.rejects(() => link.call('syncom/hello', { node: 'stranger' }), /Not authorized/);
+    await assert.rejects(() => link.call('syncom/hello', { node: 'peer', version: 99 }), /protocol/);
     await assert.rejects(() => link.call('syncom/hello', {}), /node id/);
-    const hello = await link.call('syncom/hello', { node: 'peer', token: 'ok', version: 1 });
+    const hello = await link.call('syncom/hello', { node: 'peer', version: 1 });
     assert.strictEqual(hello.node, a.nodeId);
     assert.strictEqual(hello.epoch, a.log.epoch);
     assert.strictEqual(unit.hello.access, 'session', 'the default access is wrpc’s default');
-    assert.strictEqual(a.sync.unit({ access: 'public' }).push.access, 'public');
+    assert.strictEqual(a.sync.unit({ access: 'public', scopes: '*' }).push.access, 'public');
     const solo = await createStorage(t2, 'solo');
     await assert.rejects(() => solo.sync.start(), /connect/);
   });

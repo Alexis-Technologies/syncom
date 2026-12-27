@@ -16,11 +16,12 @@ import type {
   VersionVector,
   SyncOp,
   PeerRef,
+  Principal,
   RecordData,
   AttachmentPublicQuery,
 } from '../../index.js';
 
-export type { Plugin, Database, SyncOptions, SyncLink, Node, SchemaInfo, VersionVector };
+export type { Plugin, Database, SyncOptions, SyncLink, Node, Principal, SchemaInfo, VersionVector };
 
 /** What the plugin adds to a storage: the manager at `storage.sync`. */
 export interface SyncApi {
@@ -92,6 +93,8 @@ export interface PeerView {
     push: Record<string, { held: number; offered: number }>;
   };
   direction: 'both' | 'pull' | 'push';
+  /** The scopes its last hello granted, where they are less than this node asks for; null where it has them all. */
+  granted: string[] | null;
   /** The host's feed read to its end since the last page with ops (its idle page) — what `awaitInSync()` waits for. */
   caughtUp: boolean;
   /**
@@ -101,31 +104,39 @@ export interface PeerView {
   bootstrapping: boolean;
 }
 
+/** What a node says of itself at hello, as `unit({ scopes })` is handed it: everything but its vector. */
+export interface PeerHello {
+  node: string;
+  version?: number;
+  scopes?: string[];
+  schema?: SchemaInfo | null;
+  kinds?: string[];
+  /** Whether the caller has a `sync.scope` of its own: without one a host that scopes its records refuses it (400 `UNSCOPED`), but for a reader. */
+  scoped?: boolean;
+  /** What its link carries (`addNode({ direction })`); under `'pull'` its pushes and its uploads are refused. */
+  direction?: 'both' | 'pull' | 'push';
+}
+
+/** The scopes a user may have; what is no list allows nothing. */
+export type ScopesAllowed = readonly string[] | null | undefined | false;
+
 export interface SyncUnitOptions {
   /** wrpc's access level for the four procedures (default `'session'`). */
   access?: string;
   /** Presence on this host: how long a state is kept for newcomers (`timeout`, 30 000 ms), updates per second per peer (`rate`, 20), states per scope (`max`, 1 024). */
   presence?: { timeout?: number; rate?: number; max?: number };
   /**
-   * Gates a peer by whatever the transport presented, and by what hello says.
-   * The `scopes` hello carries are what the peer may then write (`push`) and
-   * read (`snapshot`, `changes`) here.
+   * What a user may have here: the scopes it may read and write, `'*'` among them for every one, and `[]` for the
+   * global records alone. `principal` is who calls as the transport knows it (wrpc's `context.principal` under `auth`;
+   * null where nobody signs in), `hello` what its node said of itself. A node is granted what it asked for of the list,
+   * all of the list where it asked for everything. Asked again while the session lasts (`revalidate`); what is no list
+   * is 403, a function that throws takes nothing away and lets nothing through until it answers (503 `UNDECIDED`), one
+   * that throws an error with a status of its own (`code` 400 to 599) has answered. `'*'` in place of the function:
+   * everybody may have everything. Required where the database scopes its records (`sync.scope`).
    */
-  authorize?: (
-    context: unknown,
-    hello: {
-      node: string;
-      version?: number;
-      vector?: VersionVector;
-      scopes?: string[];
-      token?: string;
-      schema?: SchemaInfo | null;
-      /** Whether the caller has a `sync.scope` of its own: without one a host that scopes its records refuses it (400 `UNSCOPED`), but for a reader. */
-      scoped?: boolean;
-      /** What its link carries (`addNode({ direction })`); under `'pull'` its pushes and its uploads are refused. */
-      direction?: 'both' | 'pull' | 'push';
-    },
-  ) => boolean | Promise<boolean>;
+  scopes?: '*' | ((principal: Principal | null, hello: PeerHello) => ScopesAllowed | Promise<ScopesAllowed>);
+  /** How long an answer of `scopes` stands, in ms, before it is asked again ahead of the next thing taken or sent: 60 000; 0 for never. */
+  revalidate?: number;
   /** How a `changes` value is labelled with its position (wrpc's tracked shape by default). */
   tracked?: (id: string, data: unknown) => unknown;
   pageSize?: number;
@@ -320,8 +331,11 @@ export interface SyncEvents {
       | 'PRESENCE_SCOPE'
       | 'PRESENCE_FORGED'
       | 'PRESENCE_UNSIGNED'
-      | 'PRESENCE_UNPROVEN';
+      | 'PRESENCE_UNPROVEN'
+      | 'PRESENCE_UNDECIDED';
     count: number;
+    /** Who was behind the node, where the transport knows its callers. */
+    principal?: Principal;
   }) => void;
   /**
    * A failure on the way to a peer; `url` names it. A page of the feed that
@@ -337,8 +351,8 @@ export interface SyncEvents {
   node: (event: { url: string; action: 'add' | 'remove' | 'enable' | 'disable' }) => void;
   /** A link was accepted, before hello. */
   connect: (event: { url: string }) => void;
-  /** Hosting side: a peer greeted this node and was authorized. */
-  hello: (event: { node: string; scopes: string[]; schema: SchemaInfo | null }) => void;
+  /** Hosting side: a peer greeted this node: what it was granted, and who is behind it where the transport knows. */
+  hello: (event: { node: string; scopes: string[]; schema: SchemaInfo | null; principal?: Principal }) => void;
   /** Hosting side: `revoke(node, scopes)` took scopes back from a peer. */
   revoke: (event: { node: string; scopes: string[] }) => void;
 }
@@ -390,8 +404,8 @@ export interface SyncManager {
   peers(): PeerView[];
   /** Hosting side: every peer with a live `changes` feed here. */
   hosted(): HostedPeer[];
-  /** Hosting side: every peer greeted here with a live session, and how many connections hold one — what a `revoke` reaches. */
-  sessions(): Array<{ node: string; connections: number }>;
+  /** Hosting side: every peer greeted here with a live session, how many connections hold one — what a `revoke` reaches — and the ids of the users behind them, where the transport knows. */
+  sessions(): Array<{ node: string; connections: number; principals?: string[] }>;
   /**
    * Resolves once every enabled node is in sync with this one: each link up and greeted, nothing left to push to it
    * and its feed read to its end (the host's idle page); `signal` cuts the wait short.

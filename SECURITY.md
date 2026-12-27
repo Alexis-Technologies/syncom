@@ -21,16 +21,16 @@ Three parties, three levels of trust:
   the private key, the tokens. Nothing protects the storage from the process
   that opened it; the chain (the `chain` plugin) makes tampering *evident*,
   not impossible.
-- **An authorized peer** — one that passed the unit's `access`, your
-  `authorize(context, hello)` and the transport's own authentication — may
-  write and read every record **in the scopes its hello named**, and nothing
+- **An authorized peer** — one that passed the transport's own authentication
+  (wrpc's `auth`) and the unit's `access` — may write and read every record
+  **in the scopes its hello named and its user may have** (your
+  `scopes(principal, hello)`, asked again while it is connected), and nothing
   outside them. With the `signing` plugin every op is signed by its origin's
   Ed25519 key, and a node's id is that key, so an op's header (`actor` among
   it) and content are bound to the key that made them through any relay; a
   node without the plugin signs nothing and checks nothing, and its id is
   what `getSid` mints. What is still a claim: that
-  `actor` names a user (hold it to what `authorize` established, in
-  `beforeApply`); that the node greeting is the holder of the key it names
+  `actor` names a user (hold it to `peer.principal`, in `authorizeWrite`); that the node greeting is the holder of the key it names
   (unless the host asks for proof with `sync.unit({ prove: true })`, on by default under
   `signatures: 'require'`: the hello then carries a challenge the node signs before anything is handed
   to it; without it a node that is not the key's holder sees its pushes fail as `forged`);
@@ -79,8 +79,8 @@ These are the areas where a report matters most, roughly in order:
 - **Replication** (`src/sync/`, `src/apply.js`, `src/word.js`, `src/ops.js`,
   `src/log.js`). A peer is
   trusted with everything its scopes cover: anything that passes `hello`
-  (the unit's `access`, your `authorize(context, hello)`, the transport's own
-  authentication) can write any record in those scopes. The host holds it to
+  (the transport's own authentication, the unit's `access`, your
+  `scopes(principal, hello)`) can write any record in those scopes. The host holds it to
   them — in `push`, `snapshot` and `changes` — and checks every op's shape
   (`origin`, `seq`, `ts`, `type`, `scope`, the record's sid, the signature
   fields) before reading it, then its signature (`src/signing/sign.js`: the header

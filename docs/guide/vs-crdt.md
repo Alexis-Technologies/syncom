@@ -711,7 +711,7 @@ The closest counterpart of each building block, in each library. The Yjs column 
 253. Messages are JSON values over call and subscribe, not raw bytes; WebRTC goes through wrpc's peer links. No BroadcastChannel adapter.
 254. Providers are not cloned; many third-party ones exist.
 255. No official WebRTC adapter in the clones.
-256. The host checks <code>authorize</code>, scopes, push limits, op shape, skew and signatures, and runs its own validators and hooks.
+256. The host checks what the user may have (<code>scopes</code>), push limits, op shape, skew and signatures, and runs its own validators and hooks.
 257. Not cloned, so described from the README only; the threat model calls server-side update filtering an antipattern. Third-party: Hocuspocus, y-sweet, y-redis.
 258. The public <code>wss://sync.automerge.org</code> is not meant for production; Keyhive (alpha) adds an access policy for Subduction servers.
 259. It validates only what its <code>authenticate</code> hook checks; persistence goes through <code>onLoadDocument</code>/<code>onSaveDocument</code>. Not in the clones.

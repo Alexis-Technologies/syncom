@@ -21,17 +21,19 @@ run every plugin its peers write with (see [Limitations](#limitations)).
 
 <<< @/examples/server.mjs#open
 
-### Decide who may connect
+### Know who connects
 
-`authorize(context, hello)` runs every time a dialing node says hello, which it does on every
-connection and after every reconnect. `hello.token`
-is the token the dialer registered with `addNode({ url, token })`, and `hello.scopes` the
-[scopes](./partial-sync) it asks to be held to. Return `false` and the hello is refused with 403.
+Who a caller is, and whether it may call at all, is wrpc's to decide. Give its server your session store and
+how a request carries its token; your sign-in writes a session per device.
 
-<<< @/examples/server.mjs#authorize
+<<< @/examples/server.mjs#sessions
 
-`context` is wrpc's: if you keep wrpc's default access level (`'session'`) and sign clients in through
-wrpc's own authentication, `context.session` is available here too, and the token becomes optional.
+If your tokens are JWTs, wrpc judges them with a function of yours instead of a store (its
+[authentication guide](https://wrpc.vercel.app/guide/auth) shows both). When a session ends, because the user
+signed out or the token ran out, the node's feed ends with it.
+
+Every signed-in user of this host may have every record. To give each user only some of them, scope the
+records and pass `scopes` to the unit: [Partial sync](./partial-sync) shows how.
 
 ### Decide what a peer may write
 
@@ -66,13 +68,13 @@ default), so keep `opsPerPush` at or above it, or no page ever gets through.
 
 <<< @/examples/server.mjs#mount
 
-`access: 'public'` lets any connection reach the procedures and leaves the gate to `authorize`.
-`query: true` adds the reads of the last section.
+`auth: true` has wrpc check every call against the caller's session. `query: true` adds the reads of the
+last section.
 
 ### Dial it
 
-A client registers the host once, with its token. The registry is kept on disk, so the next start
-dials it again by itself.
+A client registers the host once. The registry is kept on disk, so the next start dials it again by itself.
+The token goes with the wrpc client, and `retry` has the client ask again while the host cannot answer.
 
 <<< @/examples/server.mjs#dial
 
@@ -81,7 +83,7 @@ dials it again by itself.
 ## Watch who is connected
 
 The host's manager reports the hosting side through events and two views: `hello` when a peer was
-authorized, `refused` when a push carried ops it would not take (`reason` is `'scope'`, `'rule'`,
+greeted, `refused` when a push carried ops it would not take (`reason` is `'scope'`, `'rule'`,
 `'forged'`, `'unsigned'` or `'equivocation'`).
 
 <<< @/examples/server.mjs#observe
@@ -114,7 +116,7 @@ alone.
 A client that keeps no database, such as a report script, a server-rendered page or a service in
 another language, can read the host through `syncom/query` and `syncom/count` once the unit serves
 them (`query: true`). Over plain HTTP every request is its own wrpc client, so no hello can come
-first: the call carries it, and the host checks it as it checks any hello, with `authorize` and the
+first: the call carries it, and the host checks it as it checks any hello, with the user's
 scopes, and keeps nothing of it.
 
 <<< @/examples/server.mjs#thin
@@ -191,7 +193,7 @@ refusal codes are in [Wire format](../reference/wire#the-procedures).
 
 RxServer adds an endpoint per collection to a server you start separately; syncom mounts one unit per
 database on a router you already have, and the same unit serves replication, thin-client reads and
-attachments. RxDB's auth handler maps to `authorize`, its query modifier to [scopes](./partial-sync),
+attachments. RxDB's auth handler maps to wrpc's `auth`, its query modifier to [scopes](./partial-sync),
 its change validator to `authorizeWrite`, and its REST query endpoint to `syncom/query`. Both refuse
 `$regex` from clients by default. RxServer can hide server-only fields from clients; syncom has no
 field-level equivalent. The syncom server code is part of the MIT package.

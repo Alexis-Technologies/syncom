@@ -65,17 +65,23 @@ assert.equal(await board.Task.get(task.sid), null);
 
 // #region host
 // server.mjs: the node the others dial, here the `board` database opened above
-import { Server, defineRouter } from '@alexify/wrpc';
+import { MemorySessionStore, Server, defineRouter } from '@alexify/wrpc';
+import { bearerTransport } from '@alexify/wrpc/auth';
 
-const router = defineRouter({
-  // `syncom` is the name the other side calls: syncom/hello, syncom/push, syncom/changes…
-  syncom: board.sync.unit({
-    access: 'public', // let any connection greet the unit…
-    authorize: (context, hello) => hello.token === 'board-secret', // …and admit only nodes with the token
-  }),
+// Who holds which token: your sign-in writes these rows, here there is one.
+const store = new MemorySessionStore();
+await store.set('board-secret', { id: 'ada' });
+
+// `syncom` is the name the other side calls: syncom/hello, syncom/push, syncom/changes…
+const router = defineRouter({ syncom: board.sync.unit() });
+const server = new Server({
+  router,
+  sessions: { store, transport: bearerTransport() },
+  auth: true, // every call is a signed-in user's, or refused with 401
+  host: '0.0.0.0', // every network interface: the WebSocket endpoint is ws://<this host>:8000/api
+  port: 8000,
+  protocol: 'http',
 });
-// 0.0.0.0 listens on every network interface; the WebSocket endpoint is ws://<this host>:8000/api
-const server = new Server({ router, host: '0.0.0.0', port: 8000, protocol: 'http' });
 await server.listen();
 // #endregion host
 
@@ -84,15 +90,19 @@ await server.listen();
 import { WrpcClient } from '@alexify/wrpc';
 import { createWrpcLink } from '@alexify/syncom/wrpc';
 
+const signedIn = {
+  headers: { authorization: 'Bearer board-secret' }, // the token your sign-in handed this device
+  retry: { attempts: Infinity }, // a server away for a moment is asked again
+};
 const laptop = await createDatabase({
   path: 'laptop',
   schema: { entities: { Task: { index: ['done'] } } },
   sync: {
-    connect: async (node) => createWrpcLink(await WrpcClient.connect(node.url)),
+    connect: async (node) => createWrpcLink(await WrpcClient.connect(node.url, signedIn)),
   },
 });
 // the server's address on your network, e.g. ws://192.168.1.20:8000/api
-await laptop.sync.addNode({ url: 'ws://127.0.0.1:8000/api', token: 'board-secret' });
+await laptop.sync.addNode({ url: 'ws://127.0.0.1:8000/api' });
 await laptop.sync.awaitInSync();
 
 console.log((await laptop.Task.select({}).fetch()).length); // 3: every task the server has

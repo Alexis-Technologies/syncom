@@ -57,6 +57,19 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed (breaking)
 
+- **A host asks what the USER may have: `unit({ scopes })` in place of `unit({ authorize })`.** `authorize(context,
+  hello)` said yes or no to a node once, at hello, and the scopes were whatever the node had named. `scopes(principal,
+  hello)` answers with the scopes the user behind the node may have — `principal` as the transport knows its caller,
+  wrpc's `auth` — and the node is granted what it asked for of them (`granted` in hello's answer, in `peers()` and
+  `listNodes()`). It is asked again before the next thing is taken or sent once the answer is `revalidate` ms old (60
+  000) or wrpc looked at the user anew, `recheck()` among it; what the user lost goes at once, and comes back with the
+  next hello that grants it. While the function throws nothing goes either way and nothing is lost (503 `UNDECIDED`).
+  Whether a caller may call at all is wrpc's `auth` to say. A database with a `sync.scope` is not hosted without
+  `scopes`; `scopes: '*'` says that everybody may have everything. `unit()` refuses an option it does not know, so an
+  `authorize` left behind is an error and no open door. `peer.principal` names the user in `authorizeWrite`,
+  `beforeSend`, the `hello` and `refused` events; `ALX_ERR_REVOKED` and `onRevoke` say `durable`. SYNC-38 to SYNC-41.
+  Budgets raised by measure: `/all` 265.35 (265.314 KB, 2077 B of it), `/sync` 55.6 (55.579 KB, 1961 B).
+
 - **A host's refusal names its check in `details.check`, not in `reason`.** The dialer never saw `reason`: wrpc carries
   an error's code, message and `details` alone. `error.details.check` is what an application reads where it read
   `error.reason` (over the in-process link, the one place it was there), `error.details.detail` what a snapshot refused

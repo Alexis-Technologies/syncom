@@ -165,7 +165,7 @@ await peers.close();
 // A host that refuses every peer: the laptop's sync manager hears 403.
 const closed = await createMesh(['server', 'laptop'], [['laptop', 'server']], {
   createStorage: (name, options) => createDatabase({ ...options, path: name, engine: memoryEngine(), logger: false }),
-  unit: { access: 'public', authorize: () => false },
+  unit: { access: 'public', scopes: () => null },
 });
 const laptop = closed.get('laptop');
 const failures = [];

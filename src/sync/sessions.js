@@ -5,10 +5,11 @@
 // watch of whoever said it, its presence in the memory of those rooms. A session goes with its socket, with the
 // identity it was given to — a logout, a token run out, another user's sign-in on the connection: what wrpc's
 // `context.watch()` tells — and with the next hello; and it narrows where scopes are taken back (`sync.revoke`). With
-// a scope goes its room, and the peer's state in it, of which the others are told. Requires rules.js, protocol.js and
-// symbols.js only.
+// a scope goes its room, and the peer's state in it, of which the others are told. Requires rules.js, rights.js,
+// protocol.js and symbols.js only.
 
-const { refuse, refuseCall, peerOf } = require('./rules.js');
+const { refuse, refuseCall } = require('./rules.js');
+const { principalOf, idOf, isDue, renew, touch } = require('./rights.js');
 const { proveMessage } = require('./protocol.js');
 const { SIGNER } = require('../symbols.js');
 
@@ -81,13 +82,47 @@ const wake = (host) => {
   for (let i = 0; i < wakers.length; i++) wakers[i]();
 };
 
+const helloFirst = (host, node) => refuse(host, 'Say hello first', 428, 'HELLO_FIRST', node);
+
+/** What a feed whose hello is over ends with: its user's rights refused for good, or a word to greet again. */
+const endOf = (host, state) => state.refusal ?? helloFirst(host, state.node);
+
+/**
+ * The peer of a call: greeted on this connection by whoever calls now — another user's sign-in is no hello of its own
+ * — with its rights asked again where they are due, and, under `prove`, its key shown before anything is taken or
+ * handed (`procedure`: the call's name, null for the proof itself).
+ */
+const peerOf = async (host, context, procedure = null) => {
+  const state = context?.client?.data?.syncom;
+  if (!state) throw helloFirst(host);
+  const principal = principalOf(context);
+  if (idOf(principal) !== state.principalId) {
+    state.session?.end();
+    throw helloFirst(host, state.node);
+  }
+  if (principal !== null) state.identify(principal);
+  if (isDue(host, state)) {
+    await renew(host, state);
+    if (state.isOver) throw endOf(host, state);
+  }
+  if (procedure !== null && host.prove && state.proven !== true) {
+    throw refuseCall(host, procedure, 'Prove the key first (syncom/prove)', 403, 'UNPROVEN', state.node);
+  }
+  return state;
+};
+
 // A hello taken on a connection that stays: what the transport is to hold for it first — a watch of who said it, the
 // rooms — since that may be refused (wrpc: 429, past what a connection may hold), and the hello before it on the
 // connection then stands as it was; only then its session, the one before let go of.
 const enter = (host, context, state) => {
   const { client } = context;
   const previous = client.data.syncom?.session ?? null;
-  const watch = typeof context.watch === 'function' ? context.watch() : null;
+  // Every look at the identity that passed is heard: the same user, its rights perhaps not the same.
+  const admitted = (principal) => {
+    if (principal !== null && principal !== undefined) state.identify(principal);
+    touch(host, state);
+  };
+  const watch = typeof context.watch === 'function' ? context.watch(admitted) : null;
   try {
     // Under `prove` the rooms wait for the proof: nothing is handed before the key is shown.
     if (!host.prove) joinRooms(context, state.scopes);
@@ -118,7 +153,7 @@ const enter = (host, context, state) => {
 
 // `prove`: the challenge hello handed this peer, signed under its key — the key that is its node id.
 const prove = (host) => async (context, args) => {
-  const state = peerOf(host, context);
+  const state = await peerOf(host, context);
   const sig = args?.sig;
   if (state.challenge === null || typeof sig !== 'string') {
     throw refuseCall(host, 'prove', 'Nothing to prove, or no signature', 400, 'BAD_PROOF', state.node);
@@ -134,7 +169,7 @@ const prove = (host) => async (context, args) => {
     throw refuseCall(host, 'prove', 'The signature does not prove the key', 403, 'BAD_PROOF', state.node);
   }
   // The identity over while the signature was read: the hello went with it.
-  if (state.isOver) throw helloFirst(host, state.node);
+  if (state.isOver) throw endOf(host, state);
   // Proven: the rooms joined and the presence handed now, what hello withheld.
   if (state.keep === true) joinRooms(context, state.scopes);
   state.proven = true;
@@ -166,9 +201,6 @@ const handPresence = (host, context, scopes) => {
   }
 };
 
-// A feed of a hello that is over, on a connection that stands: the peer greets again.
-const helloFirst = (host, node) => refuse(host, 'Say hello first', 428, 'HELLO_FIRST', node);
-
 // The session of a hello, by node: what `sync.revoke(node, scopes)` reaches.
 class Session {
   #host;
@@ -182,28 +214,40 @@ class Session {
     this.watch = watch;
   }
 
-  /** Scopes taken back: the grant narrowed, the feeds of the older one ended, the peer told at once. */
+  /** Scopes taken back from the node for good (`sync.revoke`): the peer told at once. */
   revoke(scopes) {
-    const { client, server, state } = this;
     const taken = new Set(scopes);
     const kept = [];
     const gone = [];
-    for (let i = 0; i < state.scopes.length; i++) {
-      (taken.has(state.scopes[i]) ? gone : kept).push(state.scopes[i]);
-    }
+    const held = this.state.scopes;
+    for (let i = 0; i < held.length; i++) (taken.has(held[i]) ? gone : kept).push(held[i]);
+    this.#shrink(kept, gone, { scopes: scopes.slice() });
+  }
+
+  /** The user behind it may have `gone` no more, as far as anybody knows now: the peer greets again to hear what it has. */
+  narrow(kept, gone) {
+    this.#shrink(kept, gone, { scopes: gone, durable: false });
+    wake(this.#host);
+  }
+
+  // The grant narrowed: the feeds of the older one end at their next look, the rooms are left, the peer is told `said`.
+  #shrink(kept, gone, said) {
+    const { client, server, state } = this;
     state.scopes = kept;
     state.generation++;
     leaveRooms(client, gone);
     forgetPresence(this.#host, this, gone);
     if (typeof server?.sendTo === 'function' && client.id !== undefined) {
-      server.sendTo(client.id, 'syncom/revoke', { scopes: scopes.slice() });
+      server.sendTo(client.id, 'syncom/revoke', said);
     }
   }
 
   /** The identity it was given to is over, on a connection that stands: nothing of the hello is left on it. */
   end() {
     const { client, state } = this;
+    if (state.isOver) return;
     state.isOver = true;
+    for (const waiting of state.waiting) waiting.abort();
     if (client.data?.syncom === state) delete client.data.syncom;
     this.close();
     // Rooms the transport joined for the identity are its to leave, and to tell the peer of (`rooms-left`): left here
@@ -241,4 +285,4 @@ class Session {
   }
 }
 
-module.exports = { enter, prove, handPresence, helloFirst };
+module.exports = { endOf, peerOf, enter, prove, handPresence };

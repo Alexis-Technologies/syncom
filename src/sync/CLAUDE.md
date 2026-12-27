@@ -10,14 +10,17 @@ src/sync/manager.js       SyncManager — the dialing side; `unit()` delegates t
 src/sync/registry.js      NodeRegistry — the dialed nodes on disk (remote/<url>.json), saves coalesced per node — no requires
 src/sync/hosting.js       createUnit — the hosting side: hello/greet, push, snapshot, the two feeds (changes, sharedChanges), the
                           presence event and the unit itself; the rules and the reads below, `blob` and `blobPut` in blobs/host.js
-src/sync/rules.js         what the procedures stand on: a refusal on the wire (coded, refuse, refuseCall), the peer of a call (peerOf: greeted,
-                          proven under `prove`), the refusals told (announceRefused, refuseOps), the unit's options (normalizeAllow,
+src/sync/rules.js         what the procedures stand on: a refusal on the wire (coded, refuse, refuseCall), the refusals told (announceRefused, refuseOps), the unit's options (normalizeAllow,
                           normalizeLimits, unitDirect), the push limits (limit), the scopes a read covers (grant), what a peer's key is to
                           sign (challengeOf) — requires hooks.js, scope.js, blobs/response.js and argument-errors.js only
+src/sync/rights.js        what a user may have here, `unit({ scopes })` asked at hello and again: allowedTo (the function's answer as a list,
+                          403, or 503 UNDECIDED), grantedOf (of what the node asked), isDue/renew/touch, settleRights (what a feed does
+                          before a page goes) — requires rules.js, scope.js, shape.js and sleep.js only
 src/sync/sessions.js      what a host keeps for a greeted peer and for how long: Session (revoke, replace, end, close), enter (a hello taken:
-                          the watch of who said it, the rooms), prove, handPresence — requires rules.js, protocol.js and symbols.js only
+                          the watch of who said it, the rooms), peerOf (the peer of a call: greeted by whoever calls, its rights due asked again, proven
+                          under `prove`), endOf, prove, handPresence — requires rules.js, rights.js, protocol.js and symbols.js only
 src/sync/reads.js         the thin client's reads: query/count (normalizeQuery, the $regex gate regexRefusal, cursorOf, the scoped walk
-                          walkScoped, greeted/ungreet for a hello carried by the call) — requires rules.js, safe-regex.js, scope.js,
+                          walkScoped, greeted/ungreet for a hello carried by the call) — requires rules.js, sessions.js, safe-regex.js, scope.js,
                           shape.js, symbols.js and argument-errors.js only
 src/sync/chunks.js        bytes over a link's stream — a snapshot page's, a blob's: streams (a host's client that carries binary
                           streams); pump (a read written a chunk at a time, each when the transport took the one before; pumpLater,
@@ -226,6 +229,18 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   would lay the record back — and the log's entries scrubbed and flagged skipped in the same turn of the queue; never
   an op, the host would refuse it) and subscribes again (a feed's end never takes a newer handle off the peer:
   `#subscribe` compares).
+- **Who the caller is, is the transport's; what the user may have, the unit's `scopes`** (src/sync/rights.js). syncom keeps
+  no token, no session and no expiry: it reads `context.principal`. The answer is a right as of when it was given: past
+  `revalidate`, or once wrpc looked at the user anew (`touch`), it is asked again BEFORE the next thing is taken or sent —
+  `peerOf` at every door, `settleRights` as the last await before a feed's `yield`, a hook awaited in between or not — and
+  a page waits while the answer is on its way too (`isDue`: `asking`). A function that THROWS takes nothing away and lets
+  nothing through (503 `UNDECIDED`, the feed's position unmoved): never treat it as no, or a database down for a minute has
+  every client forget its records. An answer narrows a session, never widens it: a feed that took a scope up halfway would
+  begin its streams in the middle — the next hello grants more, and the dialer bootstraps (`#granted`). `principal` is a live
+  object (under wrpc the session's own state): its `id` is what is kept of it, and it never crosses the wire.
+- **A dialer asks for what it was registered with and lives by what it was granted** (`scopesOf`: `node.granted ?? node.scopes`):
+  pushes, reads and retention go by the grant, the hello asks for the rest again. What it had and has no more is lost as a
+  revoke's is (`#lose`), but on its first hello: what it wrote before is its own.
 - **What a hello is given lasts as long as the scope and the identity it was given for** (src/sync/sessions.js). The rooms
   are joined through wrpc's `context.join` and the state watched through `context.watch`: `client.join` is for good, and a
   user signed out went on hearing the room. The transport's holds are taken FIRST — it may refuse them (429) — and the hello

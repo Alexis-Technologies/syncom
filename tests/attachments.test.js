@@ -446,10 +446,10 @@ describe('Attachments', () => {
     assert.strictEqual(await c.attachments.has(id, 'photo.bin'), true);
     // A host that serves no blobs refuses the call (403 NOT_SERVED); a digest that is none, 400; one it lacks, 404.
     const { MemoryLink } = require('./utils/memory-link.js');
-    const closed = new MemoryLink(a.sync.unit({ access: 'public', allow: { blob: false } }));
+    const closed = new MemoryLink(a.sync.unit({ access: 'public', scopes: '*', allow: { blob: false } }));
     await closed.call('syncom/hello', { node: 'probe-1', version: 1 });
     await assert.rejects(() => closed.call('syncom/blob', { digest: entry.digest }), refusalOf(403, 'NOT_SERVED'));
-    const open = new MemoryLink(a.sync.unit({ access: 'public' }));
+    const open = new MemoryLink(a.sync.unit({ access: 'public', scopes: '*' }));
     await open.call('syncom/hello', { node: 'probe-2', version: 1 });
     await assert.rejects(() => open.call('syncom/blob', { digest: 'xyz' }), refusalOf(400, 'BAD_DIGEST'));
     await assert.rejects(() => open.call('syncom/blob', { digest: 'f'.repeat(64) }), refusalOf(404, 'BLOB_NOT_FOUND'));
@@ -459,7 +459,7 @@ describe('Attachments', () => {
     const answer = await open.call('syncom/blob', { digest: entry.digest, sid: id, name: 'photo.bin' });
     assert.strictEqual(answer.digest, entry.digest);
     assert.strictEqual(answer.size, 5000);
-    const any = new MemoryLink(a.sync.unit({ access: 'public', allow: { blob: 'any' } }));
+    const any = new MemoryLink(a.sync.unit({ access: 'public', scopes: '*', allow: { blob: 'any' } }));
     await any.call('syncom/hello', { node: 'probe-3', version: 1 });
     assert.strictEqual((await any.call('syncom/blob', { digest: entry.digest })).size, 5000);
     // A peer answering the wrong bytes under the digest is not believed. A blob is never written over: what a
@@ -550,7 +550,7 @@ describe('Attachments', () => {
     await waitUntil(() => r2.attachments.has(kept, 'kept.txt'));
     // A host whose limit refuses the bytes: the push stands, the upload is reported (ALX_ERR_BLOB_UPLOAD_FAILED).
     const strict = await createMesh(t2, ['S', 'C'], [['C', 'S']], createStorage, {
-      unit: { access: 'public', limits: { bytesPerBlob: 10 } },
+      unit: { access: 'public', scopes: '*', limits: { bytesPerBlob: 10 } },
     });
     const [s, c] = ['S', 'C'].map((name) => strict.get(name));
     const errors = [];
@@ -584,7 +584,7 @@ describe('Attachments', () => {
   it('should keep what waits to go up across a restart: a dialer closed before its bytes went up uploads them at the next hello, with no new write', async (t2) => {
     const { MemoryLink } = require('./utils/memory-link.js');
     const host = await createStorage(t2, 'H');
-    const unit = host.sync.unit({ access: 'public' });
+    const unit = host.sync.unit({ access: 'public', scopes: '*' });
     // A text link that takes no message past 4 KiB: the push lands, and the bytes — base64 in one call — take the
     // link down with them.
     let dial = null;
@@ -633,7 +633,7 @@ describe('Attachments', () => {
   it('should not ask again after a restart for an upload refused for good; one whose record names it no more is refused once (404) and gone; the queue keeps every entry, the oldest first, and a node removed takes its entries', async (t2) => {
     const { MemoryLink } = require('./utils/memory-link.js');
     const strict = await createStorage(t2, 'S');
-    const unit = strict.sync.unit({ access: 'public', limits: { bytesPerBlob: 10 } });
+    const unit = strict.sync.unit({ access: 'public', scopes: '*', limits: { bytesPerBlob: 10 } });
     let dial = null;
     const open = () =>
       createStorage(t2, 'C', { sync: { connect: () => (dial = new MemoryLink(unit)), autoStart: false } });
@@ -730,7 +730,7 @@ describe('Attachments', () => {
   it('should send up every attachment made offline, however many, at one small write of the queue an entry', async (t2) => {
     const { MemoryLink } = require('./utils/memory-link.js');
     const host = await createStorage(t2, 'H');
-    const unit = host.sync.unit({ access: 'public' });
+    const unit = host.sync.unit({ access: 'public', scopes: '*' });
     // An engine that counts what the queue writes: the `uploads` namespace, a key an entry.
     const plain = syncom.memoryEngine();
     const written = { puts: 0, removes: 0, bytes: 0, largest: 0 };
@@ -790,7 +790,7 @@ describe('Attachments', () => {
     const { MemoryLink } = require('./utils/memory-link.js');
     const { hashText } = require('../src/crypto/digest.js');
     const host = await createStorage(t2, 'H');
-    const unit = host.sync.unit({ access: 'public' });
+    const unit = host.sync.unit({ access: 'public', scopes: '*' });
     const warnings = [];
     const logger = { warn: (event) => warnings.push(event), error: () => {}, info: () => {}, debug: () => {} };
     let dial = null;
@@ -880,7 +880,7 @@ describe('Attachments', () => {
     // U is a host the writer dials. W and F are one database over one engine — the writer and a follower beside
     // it — sharing a log; a load balancer hands a fresh client to W (a follower serves no snapshot), then to F.
     const u = await createStorage(t2, 'U');
-    const upstream = u.sync.unit({ access: 'public' });
+    const upstream = u.sync.unit({ access: 'public', scopes: '*' });
     const w = await createStorage(t2, 'HUB', {
       sync: { sharedLog: log, connect: () => new MemoryLink(upstream), autoStart: false },
     });
@@ -892,8 +892,8 @@ describe('Attachments', () => {
     const f = await createStorage(t2, 'HUB', { readOnly: true, logger, sync: { sharedLog: log } });
     assert.strictEqual(f.readOnly, true);
     const units = new Map([
-      ['W', w.sync.unit({ access: 'public' })],
-      ['F', f.sync.unit({ access: 'public' })],
+      ['W', w.sync.unit({ access: 'public', scopes: '*' })],
+      ['F', f.sync.unit({ access: 'public', scopes: '*' })],
     ]);
     units.set('LB', units.get('W'));
     let dial = null;
@@ -1066,7 +1066,7 @@ describe('Attachments', () => {
     const register = { digest, type: 'text/plain', length: bytes.length };
     const id = await host.insert({ $type: 'A', [`${FIELD}/f`]: register });
     const open = async (scopes, options = {}) => {
-      const link = new MemoryLink(host.sync.unit({ access: 'public', ...options }));
+      const link = new MemoryLink(host.sync.unit({ access: 'public', scopes: '*', ...options }));
       await link.call('syncom/hello', { node: `peer-${scopes.join('-')}`, version: 1, scopes, scoped: true });
       return (args) => link.call('syncom/blobPut', args);
     };
@@ -1138,7 +1138,7 @@ describe('Attachments', () => {
     same(await host[DB].blobs.get(digest), bytes);
     assert.deepStrictEqual(await put({ digest, sid: id, name: 'f', size }), { digest, have: true });
     // Before hello there is no peer to take bytes from.
-    const stranger = new MemoryLink(host.sync.unit({ access: 'public' }));
+    const stranger = new MemoryLink(host.sync.unit({ access: 'public', scopes: '*' }));
     await assert.rejects(stranger.call('syncom/blobPut', { digest, sid: id, name: 'f' }), { code: 428 });
     // A host over an engine without a blobs store keeps none.
     const plain = syncom.memoryEngine();
@@ -1153,7 +1153,7 @@ describe('Attachments', () => {
     });
     const bare = await syncom.createDatabase({ engine: without, path: 'bare', logger: false });
     t2.after(() => bare.close().catch(() => {}));
-    const none = new MemoryLink(bare.sync.unit({ access: 'public' }));
+    const none = new MemoryLink(bare.sync.unit({ access: 'public', scopes: '*' }));
     await none.call('syncom/hello', { node: 'peer', version: 1 });
     await assert.rejects(none.call('syncom/blobPut', { digest, sid: id, name: 'f' }), refusalOf(403, 'NOT_SERVED'));
   });
@@ -1204,7 +1204,7 @@ describe('Attachments', () => {
     const { MemoryLink } = require('./utils/memory-link.js');
     const hazards = { streams: true, maxMessage: 8 * 1024 };
     const s = await createStorage(t2, 'S');
-    const unit = s.sync.unit({ access: 'public' });
+    const unit = s.sync.unit({ access: 'public', scopes: '*' });
     let dial = null;
     const c = await createStorage(t2, 'C', {
       sync: { connect: () => (dial = new MemoryLink(unit, hazards)), autoStart: false },
@@ -1230,7 +1230,7 @@ describe('Attachments', () => {
 
     // What a host answers for a streamed blob is held to the size it says: more, less or none is no blob.
     const t1 = await createStorage(t2, 'T');
-    const served = t1.sync.unit({ access: 'public' });
+    const served = t1.sync.unit({ access: 'public', scopes: '*' });
     let answer = (page) => page;
     const tampering = () => {
       const tampered = new MemoryLink(served, { streams: true });
@@ -1282,7 +1282,7 @@ describe('Attachments', () => {
     const register = { digest, type: 'text/plain', length: bytes.length };
     const id = await host.insert({ $type: 'A', [`${FIELD}/f`]: register });
     const open = async (scopes, options = {}, hazards = { streams: true }) => {
-      const link = new MemoryLink(host.sync.unit({ access: 'public', ...options }), hazards);
+      const link = new MemoryLink(host.sync.unit({ access: 'public', scopes: '*', ...options }), hazards);
       await link.call('syncom/hello', { node: `peer-${scopes.join('-')}`, version: 1, scopes, scoped: true });
       return link;
     };

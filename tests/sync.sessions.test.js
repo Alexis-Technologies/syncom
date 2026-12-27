@@ -33,7 +33,7 @@ const open = async (t, options = {}) => {
 // hears of the rooms kept in `heard`, and `says(state)` its own presence update.
 const hosting = async (t, unitOptions = {}) => {
   const host = await open(t);
-  const unit = host.sync.unit({ access: 'public', ...unitOptions });
+  const unit = host.sync.unit({ access: 'public', scopes: '*', ...unitOptions });
   const server = createServer();
   const dial = (principal) => new MemoryLink(unit, { server, principal });
   const greet = async (node, scopes, { principal, link = dial(principal) } = {}) => {
@@ -94,7 +94,7 @@ describe('A peer and its presence', () => {
     await quiet();
     assert.strictEqual(toldOf(bob.heard, 'ada', 'design').isGone, false);
     assert.deepStrictEqual(host.sync.sessions(), [
-      { node: 'ada', connections: 1 },
+      { node: 'ada', connections: 1, principals: ['ann'] },
       { node: 'bob', connections: 1 },
     ]);
   });
@@ -113,7 +113,7 @@ describe('A peer and its presence', () => {
     assert.deepStrictEqual(ended, [401]);
     assert.strictEqual(toldOf(bob.heard, 'ada', 'design').isGone, true);
     assert.strictEqual(host.sync.hosted().length, 0);
-    assert.deepStrictEqual(host.sync.sessions(), [{ node: 'bob', connections: 1 }]);
+    assert.deepStrictEqual(host.sync.sessions(), [{ node: 'bob', connections: 1, principals: ['bob'] }]);
     const count = ada.heard.length;
     bob.says({ at: 2 });
     await quiet();
@@ -187,7 +187,7 @@ describe('A peer and its presence', () => {
     const { host, unit, server } = await hosting(t);
     const link = new MemoryLink(unit, { server });
     await link.call('syncom/hello', { node: 'ada', version: 1, scopes: ['design'], scoped: true });
-    const proving = host.sync.unit({ access: 'public', prove: true });
+    const proving = host.sync.unit({ access: 'public', scopes: '*', prove: true });
     const other = new MemoryLink(proving, { server });
     await other.call('syncom/hello', { node: 'ada', version: 1, scopes: ['design'], scoped: true });
     assert.deepStrictEqual([...other.client.rooms], [], 'no room before the key is shown');

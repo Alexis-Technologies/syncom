@@ -25,7 +25,7 @@ const openTemp = async (t, options = {}) => {
 describe('SyncManager edges', () => {
   it('should disconnect and reconnect with enableNode, and push on demand with sync(url)', async (t2) => {
     const host = await openTemp(t2);
-    const unit = host.sync.unit({ access: 'public' });
+    const unit = host.sync.unit({ access: 'public', scopes: '*' });
     const links = [];
     const dialer = await openTemp(t2, {
       sync: {
@@ -66,7 +66,7 @@ describe('SyncManager edges', () => {
 
   it('should end the feeds a node hosts when it closes, never leave a dialer parked on a closed database', async (t2) => {
     const host = await openTemp(t2);
-    const unit = host.sync.unit({ access: 'public' });
+    const unit = host.sync.unit({ access: 'public', scopes: '*' });
     const dialer = await openTemp(t2, { sync: { autoStart: false, connect: () => new MemoryLink(unit) } });
     await dialer.sync.addNode({ url: 'mem://host' });
     await dialer.sync.start();
@@ -76,7 +76,7 @@ describe('SyncManager edges', () => {
     await waitUntil(() => host.sync.hosted().length === 0, { timeout: 3000 });
     // stop() alone leaves the hosting as it is: only a close ends it.
     const other = await openTemp(t2);
-    const served = other.sync.unit({ access: 'public' });
+    const served = other.sync.unit({ access: 'public', scopes: '*' });
     const again = await openTemp(t2, { sync: { autoStart: false, connect: () => new MemoryLink(served) } });
     await again.sync.addNode({ url: 'mem://other' });
     await again.sync.start();
@@ -87,7 +87,7 @@ describe('SyncManager edges', () => {
 
   it('should keep replicating after the application takes its listeners off with a bare off() or clear()', async (t2) => {
     const host = await openTemp(t2);
-    const unit = host.sync.unit({ access: 'public' });
+    const unit = host.sync.unit({ access: 'public', scopes: '*' });
     const dialer = await openTemp(t2, { sync: { autoStart: false, connect: () => new MemoryLink(unit) } });
     await dialer.sync.addNode({ url: 'mem://host' });
     await dialer.sync.start();
@@ -153,7 +153,7 @@ describe('SyncManager edges', () => {
 
   it('should dial again at the next sync() after a dial that failed', async (t2) => {
     const host = await openTemp(t2);
-    const unit = host.sync.unit({ access: 'public' });
+    const unit = host.sync.unit({ access: 'public', scopes: '*' });
     let down = true;
     const dialer = await openTemp(t2, {
       sync: {
@@ -182,7 +182,7 @@ describe('SyncManager edges', () => {
 
   it('should hang up when a host that already dials us answers duplicate', async (t2) => {
     const host = await openTemp(t2);
-    const unit = host.sync.unit({ access: 'public' });
+    const unit = host.sync.unit({ access: 'public', scopes: '*' });
     class Duplicate extends MemoryLink {
       async call(method, args) {
         if (method === 'syncom/hello') return { node: 'other', duplicate: true };
@@ -217,7 +217,7 @@ describe('SyncManager edges', () => {
   it('should need a link that can read streams for a streamed snapshot', async (t2) => {
     const host = await openTemp(t2, { sync: { log: { rollAfter: 2 }, retention: { ops: 4 } } });
     for (let i = 0; i < 8; i++) await host.insert({ i });
-    const unit = host.sync.unit({ access: 'public' });
+    const unit = host.sync.unit({ access: 'public', scopes: '*' });
     // A link whose "client" claims binary support but that cannot stream.
     class Binary extends MemoryLink {
       constructor(u) {
@@ -239,7 +239,7 @@ describe('SyncManager edges', () => {
   it('should stop a bootstrap with BAD_PAGE on a page without records, a cursor that does not move on, a stream past maxPageBytes', async (t2) => {
     const host = await openTemp(t2, { sync: { log: { rollAfter: 2 }, retention: { ops: 4 } } });
     for (let i = 0; i < 8; i++) await host.insert({ i });
-    const unit = host.sync.unit({ access: 'public', pageSize: 2 });
+    const unit = host.sync.unit({ access: 'public', scopes: '*', pageSize: 2 });
     const reasons = async (Link, sync = {}) => {
       const errors = [];
       const dialer = await openTemp(t2, { sync: { autoStart: false, connect: () => new Link(unit), ...sync } });
@@ -288,7 +288,7 @@ describe('SyncManager edges', () => {
 
   it('should report a push that fails mid-flight and recompute it from the vector', async (t2) => {
     const host = await openTemp(t2);
-    const unit = host.sync.unit({ access: 'public' });
+    const unit = host.sync.unit({ access: 'public', scopes: '*' });
     let failing = false;
     class Flaky extends MemoryLink {
       async call(method, args) {
@@ -322,7 +322,7 @@ describe('SyncManager edges', () => {
     const host = await openTemp(t2, { sync: { scope, log: { rollAfter: 2 }, retention: { ops: 4 } } });
     const doc = await host.insert({ $type: 'Doc', n: 1 });
     for (let i = 0; i < 8; i++) await host.insert({ $type: 'Other', i });
-    const unit = host.sync.unit({ access: 'public' });
+    const unit = host.sync.unit({ access: 'public', scopes: '*' });
     const dialer = await openTemp(t2, { sync: { scope, autoStart: false, connect: () => new MemoryLink(unit) } });
     await dialer.sync.addNode({ url: 'mem://host', scopes: ['Doc'] });
     const bootstraps = [];
@@ -340,7 +340,7 @@ describe('SyncManager edges', () => {
   it('should report a peer bootstrapping while its snapshot is joined, and not once the bootstrap is told', async (t2) => {
     const host = await openTemp(t2, { sync: { log: { rollAfter: 2 }, retention: { ops: 4 } } });
     for (let i = 0; i < 8; i++) await host.insert({ i });
-    const unit = host.sync.unit({ access: 'public' });
+    const unit = host.sync.unit({ access: 'public', scopes: '*' });
     const during = [];
     const dialer = await openTemp(t2, {
       sync: {
@@ -361,7 +361,7 @@ describe('SyncManager edges', () => {
 
   it('should report a subscription error that is not "hello first"', async (t2) => {
     const host = await openTemp(t2);
-    const unit = host.sync.unit({ access: 'public' });
+    const unit = host.sync.unit({ access: 'public', scopes: '*' });
     const link = new MemoryLink(unit);
     const errors = [];
     const dialer = await openTemp(t2, { sync: { autoStart: false, connect: () => link } });
@@ -386,7 +386,7 @@ describe('SyncManager: events are contained', () => {
   it('should open its feed itself after a reconnect: the one before the drop is let go of, whatever the link restores', async (t2) => {
     const host = await openTemp(t2);
     let link = null;
-    const unit = host.sync.unit({ access: 'public' });
+    const unit = host.sync.unit({ access: 'public', scopes: '*' });
     const connect = async () => (link = new MemoryLink(unit));
     const node = await openTemp(t2, { sync: { autoStart: false, connect } });
     await node.sync.addNode({ url: 'mem://host' });
@@ -409,7 +409,7 @@ describe('SyncManager: events are contained', () => {
     const entries = [];
     const logger = { warn: (entry) => entries.push(entry), info() {}, debug() {}, error() {} };
     const host = await openTemp(t2, { logger });
-    const unit = host.sync.unit({ access: 'public' });
+    const unit = host.sync.unit({ access: 'public', scopes: '*' });
     const dialer = await openTemp(t2, { logger, sync: { autoStart: false, connect: () => new MemoryLink(unit) } });
     for (const event of ['peer', 'sync', 'bootstrap', 'error']) {
       dialer.sync.on(event, () => {

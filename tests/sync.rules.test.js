@@ -55,7 +55,7 @@ describe('Rules on the host and on the dialer', () => {
       ],
       createStorage,
       {
-        unit: { access: 'public', authorizeWrite },
+        unit: { access: 'public', scopes: '*', authorizeWrite },
       },
     );
     const [h, a, b] = ['H', 'A', 'B'].map((name) => mesh.get(name));
@@ -134,7 +134,7 @@ describe('Rules on the host and on the dialer', () => {
       ],
       createStorage,
       {
-        unit: { access: 'public', authorizeWrite },
+        unit: { access: 'public', scopes: '*', authorizeWrite },
       },
     );
     const [h, a, b] = ['H', 'A', 'B'].map((name) => mesh.get(name));
@@ -182,7 +182,7 @@ describe('Rules on the host and on the dialer', () => {
         ['B', 'H'],
       ],
       createStorage,
-      { unit: { access: 'public', authorizeWrite } },
+      { unit: { access: 'public', scopes: '*', authorizeWrite } },
     );
     const [h, a, b] = ['H', 'A', 'B'].map((name) => mesh.get(name));
     await a.sync.awaitInitialReplication();
@@ -264,7 +264,7 @@ describe('Rules on the host and on the dialer', () => {
     const authorizeWrite = ({ op }) =>
       !(op.type === 'set' && (Object.hasOwn(op.data ?? {}, '_attachments') || Object.hasOwn(op.data ?? {}, 'stats')));
     const mesh = await createMesh(t2, ['H', 'A'], [['A', 'H']], createStorage, {
-      unit: { access: 'public', authorizeWrite },
+      unit: { access: 'public', scopes: '*', authorizeWrite },
       nodes: { H: { plugins }, A: { plugins } },
     });
     const [h, a] = ['H', 'A'].map((name) => mesh.get(name));
@@ -316,7 +316,7 @@ describe('Rules on the host and on the dialer', () => {
         (Object.hasOwn(op.data ?? {}, 'stats') || (Object.hasOwn(op.data ?? {}, 'card') && op.actor !== 'revert'))
       );
     const mesh = await createMesh(t2, ['H', 'A'], [['A', 'H']], createStorage, {
-      unit: { access: 'public', authorizeWrite },
+      unit: { access: 'public', scopes: '*', authorizeWrite },
     });
     const [h, a] = ['H', 'A'].map((name) => mesh.get(name));
     await a.sync.awaitInitialReplication();
@@ -352,7 +352,7 @@ describe('Rules on the host and on the dialer', () => {
     const authorizeWrite = ({ op }) => op.type !== 'version';
     const rename = { 2: { Task: { up: ({ title, ...rest }) => ({ ...rest, name: title }) } } };
     const mesh = await createMesh(t2, ['H', 'A'], [['A', 'H']], createStorage, {
-      unit: { access: 'public', authorizeWrite },
+      unit: { access: 'public', scopes: '*', authorizeWrite },
       nodes: {
         H: { schema: { entities: { Task: {} } } },
         A: { schema: { version: 2, entities: { Task: {} }, migrations: rename } },
@@ -394,7 +394,7 @@ describe('Rules on the host and on the dialer', () => {
       ],
       createStorage,
       {
-        unit: { access: 'public', authorizeWrite },
+        unit: { access: 'public', scopes: '*', authorizeWrite },
       },
     );
     const [h, a, b] = ['H', 'A', 'B'].map((name) => mesh.get(name));
@@ -451,7 +451,7 @@ describe('Rules on the host and on the dialer', () => {
     const warn = (entry) => entry.event === 'sync.revert.failed' && failed.push(entry.err.message);
     const logger = { warn, error: () => {}, info: () => {}, debug: () => {} };
     const mesh = await createMesh(t2, ['H', 'A', 'B'], edges, createStorage, {
-      unit: { access: 'public', authorizeWrite },
+      unit: { access: 'public', scopes: '*', authorizeWrite },
       nodes: { A: { logger } },
     });
     const [h, a, b] = ['H', 'A', 'B'].map((name) => mesh.get(name));
@@ -522,7 +522,7 @@ describe('Rules on the host and on the dialer', () => {
       ],
       createStorage,
       {
-        unit: { access: 'public', authorizeWrite },
+        unit: { access: 'public', scopes: '*', authorizeWrite },
       },
     );
     const [h, a, b] = ['H', 'A', 'B'].map((name) => mesh.get(name));
@@ -555,7 +555,7 @@ describe('Rules on the host and on the dialer', () => {
       return true;
     };
     const mesh = await createMesh(t2, ['H', 'A'], [['A', 'H']], createStorage, {
-      unit: { access: 'public', authorizeWrite },
+      unit: { access: 'public', scopes: '*', authorizeWrite },
     });
     const [h, a] = ['H', 'A'].map((name) => mesh.get(name));
     await a.sync.awaitInitialReplication();
@@ -582,6 +582,7 @@ describe('Rules on the host and on the dialer', () => {
     const host = await createStorage(t2, 'H');
     const unit = host.sync.unit({
       access: 'public',
+      scopes: '*',
       authorizeWrite: ({ op }) => {
         if (op.sid === 'boom') throw new Error('rule broke');
         return op.sid !== 'no';
@@ -665,7 +666,7 @@ describe('Rules on the host and on the dialer', () => {
         ['B', 'H'],
       ],
       createStorage,
-      { unit: { access: 'public', authorizeWrite } },
+      { unit: { access: 'public', scopes: '*', authorizeWrite } },
     );
     const [h, a, b] = ['H', 'A', 'B'].map((name) => mesh.get(name));
     const errors = [];
@@ -745,7 +746,7 @@ describe('Rules on the host and on the dialer', () => {
 
   it('should hand a challenge under prove at a require host and refuse push, snapshot and changes until it is signed under the peer’s key (UNPROVEN), a wrong signature is BAD_PROOF; the dialer proves on its own', async (t2) => {
     const host = await createStorage(t2, 'H', { sync: { signatures: 'require' } });
-    const unit = host.sync.unit({ access: 'public' });
+    const unit = host.sync.unit({ access: 'public', scopes: '*' });
     const peer = await createSigner();
     const link = new MemoryLink(unit);
     const hello = await link.call('syncom/hello', { node: peer.id, version: 1 });
@@ -792,7 +793,7 @@ describe('Rules on the host and on the dialer', () => {
     assert.deepStrictEqual(await s.get(id), { n: 2 });
     // `prove: true` on a verify host asks the same; without the signing plugin it cannot be asked.
     const verifying = await createStorage(t2, 'V');
-    const asking = new MemoryLink(verifying.sync.unit({ access: 'public', prove: true }));
+    const asking = new MemoryLink(verifying.sync.unit({ access: 'public', scopes: '*', prove: true }));
     const greeted = await asking.call('syncom/hello', { node: peer.id, version: 1 });
     assert.match(greeted.challenge, /^[A-Za-z0-9_-]{43}$/);
     assert.throws(() => verifying.sync.unit({ prove: 'yes' }), { name: 'ArgumentError' });
@@ -807,7 +808,7 @@ describe('Rules on the host and on the dialer', () => {
 
   it('should send nothing to a host that asks for proof before the proof: a push that comes meanwhile waits for it', async (t2) => {
     const host = await createStorage(t2, 'H');
-    const unit = host.sync.unit({ access: 'public', prove: true });
+    const unit = host.sync.unit({ access: 'public', scopes: '*', prove: true });
     // The proof is held at the host until the dialer has written; every push says whether it came after the proof.
     let release = null;
     const held = new Promise((resolve) => {
@@ -916,7 +917,7 @@ describe('Rules on the host and on the dialer', () => {
     assert.deepStrictEqual(await k.get(b1), { $type: 'B', n: 1 });
     h.sync.revoke(k.nodeId, ['B']);
     await waitUntil(() => keeping.length === 1);
-    assert.deepStrictEqual(keeping[0], { url: 'mem://H', node: h.nodeId, scopes: ['B'] });
+    assert.deepStrictEqual(keeping[0], { url: 'mem://H', node: h.nodeId, scopes: ['B'], durable: true });
     await sleep(30);
     assert.deepStrictEqual(await k.get(b1), { $type: 'B', n: 1 }, 'kept: the hook said nothing of forgetting');
     assert.deepStrictEqual(k.sync.listNodes()[0].scopes, ['A']);
@@ -990,14 +991,14 @@ describe('Rules on the host and on the dialer', () => {
     for (let i = 1; i <= 6; i++) {
       await host.insert({ $type: 'Task', status: i % 2 ? 'open' : 'done', priority: i, tenant: i <= 3 ? 'A' : 'B' });
     }
-    const off = new MemoryLink(host.sync.unit({ access: 'public' }));
+    const off = new MemoryLink(host.sync.unit({ access: 'public', scopes: '*' }));
     await off.call('syncom/hello', { node: 'thin', version: 1, direction: 'pull' });
     assert.strictEqual(off.call.length, 2);
     await assert.rejects(
       () => off.call('syncom/query', { entity: 'Task' }),
       (error) => error.code === 404,
     );
-    const unit = host.sync.unit({ access: 'public', query: true, limits: { rowsPerQuery: 4 } });
+    const unit = host.sync.unit({ access: 'public', scopes: '*', query: true, limits: { rowsPerQuery: 4 } });
     const link = new MemoryLink(unit);
     await link.call('syncom/hello', { node: 'thin', version: 1, direction: 'pull' });
     const { rows } = await link.call('syncom/query', {
@@ -1024,10 +1025,10 @@ describe('Rules on the host and on the dialer', () => {
     });
     assert.deepStrictEqual(await link.call('syncom/count', { entity: 'Task' }), { count: 6, capped: false });
     // A scoped peer reads its scope's rows alone — by the host's scope function over the row.
-    const scoped = new MemoryLink(host.sync.unit({ access: 'public', query: true }));
+    const scoped = new MemoryLink(host.sync.unit({ access: 'public', scopes: '*', query: true }));
     await scoped.call('syncom/hello', { node: 'tenant', version: 1, scopes: ['Task'], scoped: true });
     assert.strictEqual((await scoped.call('syncom/query', { entity: 'Task' })).rows.length, 6);
-    const elsewhere = new MemoryLink(host.sync.unit({ access: 'public', query: true }));
+    const elsewhere = new MemoryLink(host.sync.unit({ access: 'public', scopes: '*', query: true }));
     await elsewhere.call('syncom/hello', { node: 'other', version: 1, scopes: ['Other'], scoped: true });
     assert.deepStrictEqual(await elsewhere.call('syncom/query', { entity: 'Task' }), { rows: [], capped: false });
     assert.deepStrictEqual(await elsewhere.call('syncom/count', { entity: 'Task' }), { count: 0, capped: false });
@@ -1039,7 +1040,7 @@ describe('Rules on the host and on the dialer', () => {
     assert.throws(() => host.sync.unit({ query: 'yes' }), { name: 'ArgumentError' });
     assert.throws(() => host.sync.unit({ limits: { rowsPerQuery: 0 } }), { name: 'ArgumentError' });
     // Without the query plugin the host answers QUERY_DISABLED… through the same door: the unit has no procedures.
-    assert.strictEqual(host.sync.unit({ access: 'public' }).query, undefined);
+    assert.strictEqual(host.sync.unit({ access: 'public', scopes: '*' }).query, undefined);
   });
 
   it('should hand no sealed record to a peer through query and count: a collection with sealed records answers the plain ones alone, its count too', async (t2) => {
@@ -1049,7 +1050,7 @@ describe('Rules on the host and on the dialer', () => {
     const sealed = await host.insert({ $type: 'Note', tag: 'b', secret: 'SEALED' }, { encrypted: true });
     assert.strictEqual((await host.get(sealed)).secret, 'SEALED', 'the key holder reads it');
     assert.strictEqual(await host.Note.count({}), 2, 'the facade counts it');
-    const link = new MemoryLink(host.sync.unit({ access: 'public', query: true }));
+    const link = new MemoryLink(host.sync.unit({ access: 'public', scopes: '*', query: true }));
     await link.call('syncom/hello', { node: 'thin', version: 1, direction: 'pull' });
     const { rows } = await link.call('syncom/query', { entity: 'Note' });
     assert.deepStrictEqual(
@@ -1072,7 +1073,7 @@ describe('Rules on the host and on the dialer', () => {
       capped: false,
     });
     // A scoped peer the same.
-    const scoped = new MemoryLink(host.sync.unit({ access: 'public', query: true }));
+    const scoped = new MemoryLink(host.sync.unit({ access: 'public', scopes: '*', query: true }));
     await scoped.call('syncom/hello', { node: 'tenant', version: 1, scopes: ['Note'], scoped: true });
     assert.strictEqual((await scoped.call('syncom/query', { entity: 'Note' })).rows.length, 1);
     assert.deepStrictEqual(await scoped.call('syncom/count', { entity: 'Note' }), { count: 1, capped: false });
@@ -1083,7 +1084,7 @@ describe('Rules on the host and on the dialer', () => {
     await host.insert({ $type: 'Task', status: 'open', title: 'alpha' });
     await host.insert({ $type: 'Task', status: 'open', title: 'beta' });
     const linkTo = async (options) => {
-      const link = new MemoryLink(host.sync.unit({ access: 'public', ...options }));
+      const link = new MemoryLink(host.sync.unit({ access: 'public', scopes: '*', ...options }));
       await link.call('syncom/hello', { node: 'thin', version: 1 });
       return link;
     };
@@ -1139,7 +1140,7 @@ describe('Rules on the host and on the dialer', () => {
     const long = `${'x'.repeat(2000)}needle`;
     await host.insert({ $type: 'Doc', body: long });
     await host.insert({ $type: 'Doc', body: 'a needle near the start' });
-    const link = new MemoryLink(host.sync.unit({ access: 'public', query: { regex: 'safe' } }));
+    const link = new MemoryLink(host.sync.unit({ access: 'public', scopes: '*', query: { regex: 'safe' } }));
     await link.call('syncom/hello', { node: 'thin', version: 1 });
     const wire = await link.call('syncom/query', {
       entity: 'Doc',
@@ -1173,7 +1174,9 @@ describe('Rules on the host and on the dialer', () => {
     for (let i = 601; i <= 605; i++) await host.insert({ $type: 'Task', tenant: 'A', n: i });
     // A budget that reaches them: the walk goes past the first six hundred and answers A's five, a page of them
     // too; the budget bounds the rows READ, the window what goes out.
-    const link = new MemoryLink(host.sync.unit({ access: 'public', query: true, limits: { rowsPerQuery: 1000 } }));
+    const link = new MemoryLink(
+      host.sync.unit({ access: 'public', scopes: '*', query: true, limits: { rowsPerQuery: 1000 } }),
+    );
     await link.call('syncom/hello', { node: 'tenant-a', version: 1, scopes: ['A'], scoped: true });
     const all = await link.call('syncom/query', { entity: 'Task', order: ['n'], limit: 10 });
     assert.deepStrictEqual(
@@ -1190,7 +1193,7 @@ describe('Rules on the host and on the dialer', () => {
     assert.deepStrictEqual(await link.call('syncom/count', { entity: 'Task' }), { count: 5, capped: false });
     // The default budget (500) ends the walk before A's rows (read in the index's order): nothing comes, and
     // capped says so — never a silent zero.
-    const tight = new MemoryLink(host.sync.unit({ access: 'public', query: true }));
+    const tight = new MemoryLink(host.sync.unit({ access: 'public', scopes: '*', query: true }));
     await tight.call('syncom/hello', { node: 'tenant-a2', version: 1, scopes: ['A'], scoped: true });
     const cut = await tight.call('syncom/query', { entity: 'Task', order: ['n'], limit: 10 });
     assert.deepStrictEqual(cut, { rows: [], capped: true });
@@ -1200,7 +1203,9 @@ describe('Rules on the host and on the dialer', () => {
     });
     // A tenant whose rows come first: the walk stops once the window is full, never capped; a count reads to the
     // budget and says it was cut.
-    const b = new MemoryLink(host.sync.unit({ access: 'public', query: true, limits: { rowsPerQuery: 300 } }));
+    const b = new MemoryLink(
+      host.sync.unit({ access: 'public', scopes: '*', query: true, limits: { rowsPerQuery: 300 } }),
+    );
     await b.call('syncom/hello', { node: 'tenant-b', version: 1, scopes: ['B'], scoped: true });
     const firstB = await b.call('syncom/query', { entity: 'Task', order: ['n'], limit: 3 });
     assert.deepStrictEqual(
@@ -1216,7 +1221,7 @@ describe('Rules on the host and on the dialer', () => {
 
   it('should let go of a session when its client’s socket closes: connections gone leave no session to tell', async (t2) => {
     const host = await createStorage(t2, 'HS2', { sync: {} });
-    const unit = host.sync.unit({ access: 'public' });
+    const unit = host.sync.unit({ access: 'public', scopes: '*' });
     const links = [];
     for (let i = 0; i < 5; i++) {
       const link = new MemoryLink(unit);
@@ -1246,7 +1251,7 @@ describe('Rules on the host and on the dialer', () => {
   it('should leave nothing on the client from a hello carried by a read: the next changes or push is 428 HELLO_FIRST, so every live session is one revoke reaches', async (t2) => {
     const host = await createStorage(t2, 'HS3', { schema: { entities: { Task: {} } }, sync: {} });
     await host.insert({ $type: 'Task', n: 1 });
-    const link = new MemoryLink(host.sync.unit({ access: 'public', query: true }));
+    const link = new MemoryLink(host.sync.unit({ access: 'public', scopes: '*', query: true }));
     const hello = { node: 'thin', version: 1 };
     const { rows } = await link.call('syncom/query', { hello, entity: 'Task' });
     assert.strictEqual(rows.length, 1);
@@ -1271,7 +1276,7 @@ describe('Rules on the host and on the dialer', () => {
   it('should join an unproven hello to no room under prove and hand it no presence; its presence update is refused (unproven)', async (t2) => {
     // A verifying host asking for the proof (`prove: true`): the presence under test is unsigned, as it may be there.
     const host = await createStorage(t2, 'HP', { sync: {} });
-    const unit = host.sync.unit({ access: 'public', prove: true });
+    const unit = host.sync.unit({ access: 'public', scopes: '*', prove: true });
     const refused = [];
     host.sync.on('refused', (event) => refused.push(event.reason));
     const peer = await createSigner();
@@ -1308,7 +1313,7 @@ describe('Rules on the host and on the dialer', () => {
     const inA = await host.insert({ $type: 'A', [`${FIELD}/f`]: register });
     const inB = await host.insert({ $type: 'B', [`${FIELD}/f`]: register });
     const sealed = await host.insert({ $type: 'A', [`${FIELD}/f`]: register }, { encrypted: true });
-    const link = new MemoryLink(host.sync.unit({ access: 'public' }));
+    const link = new MemoryLink(host.sync.unit({ access: 'public', scopes: '*' }));
     await link.call('syncom/hello', { node: 'tenant-a', version: 1, scopes: ['A'], scoped: true });
     const notFound = (error) => isRefusal(error, 404, 'BLOB_NOT_FOUND');
     const served = await link.call('syncom/blob', { digest, sid: inA, name: 'f' });
@@ -1326,11 +1331,11 @@ describe('Rules on the host and on the dialer', () => {
     await host.forget(inA);
     await assert.rejects(() => link.call('syncom/blob', { digest, sid: inA, name: 'f' }), notFound, 'forgotten');
     // A grant of everything reads B's; `any` serves by digest alone; off refuses by code.
-    const all = new MemoryLink(host.sync.unit({ access: 'public' }));
+    const all = new MemoryLink(host.sync.unit({ access: 'public', scopes: '*' }));
     await all.call('syncom/hello', { node: 'all', version: 1, scoped: true });
     assert.strictEqual((await all.call('syncom/blob', { digest, sid: inB, name: 'f' })).size, 64);
     await assert.rejects(() => all.call('syncom/blob', { digest }), notFound);
-    const any = new MemoryLink(host.sync.unit({ access: 'public', allow: { blob: 'any' } }));
+    const any = new MemoryLink(host.sync.unit({ access: 'public', scopes: '*', allow: { blob: 'any' } }));
     await any.call('syncom/hello', { node: 'trusted', version: 1, scoped: true });
     assert.strictEqual((await any.call('syncom/blob', { digest })).size, 64);
     assert.throws(() => host.sync.unit({ allow: { blob: 'nope' } }), { name: 'ArgumentError' });
@@ -1349,7 +1354,7 @@ describe('Rules on the host and on the dialer', () => {
 
   it('should scrub an op flagged scrubbed that still carries a payload before it is logged or relayed', async (t2) => {
     const host = await createStorage(t2, 'HX', { sync: {} });
-    const link = new MemoryLink(host.sync.unit({ access: 'public' }));
+    const link = new MemoryLink(host.sync.unit({ access: 'public', scopes: '*' }));
     await link.call('syncom/hello', { node: 'probe', version: 1 });
     const op = {
       origin: 'probe',
@@ -1369,7 +1374,7 @@ describe('Rules on the host and on the dialer', () => {
     assert.strictEqual(held.op.data, undefined, 'the payload went with the flag');
     assert.strictEqual(held.op.scrubbed, true);
     // Relayed as a header: a peer behind the host reads no payload either.
-    const probe = new MemoryLink(host.sync.unit({ access: 'public' }));
+    const probe = new MemoryLink(host.sync.unit({ access: 'public', scopes: '*' }));
     await probe.call('syncom/hello', { node: 'behind', version: 1 });
     const pages = [];
     probe.subscribe('syncom/changes', {}, { lastEventId: host.log.formatId(0), onData: (value) => pages.push(value) });
@@ -1400,7 +1405,7 @@ describe('Rules on the host and on the dialer', () => {
     const { createMemorySharedLog } = require('./utils/shared-log.js');
     const shared = createMemorySharedLog();
     const hub = await createStorage(t2, 'HS', { sync: { sharedLog: shared, hooks: { beforeSend } } });
-    const unit = hub.sync.unit({ access: 'public' });
+    const unit = hub.sync.unit({ access: 'public', scopes: '*' });
     const client = await createStorage(t2, 'CS', { sync: { connect: () => new MemoryLink(unit) } });
     await client.sync.addNode({ url: 'mem://HS' });
     await client.sync.awaitInitialReplication();
@@ -1416,7 +1421,7 @@ describe('Rules on the host and on the dialer', () => {
     const tenantOf = (id, data) => data.tenant ?? '*';
     const host = await createStorage(t2, 'HI', { schema, sync: { scope: tenantOf } });
     for (let i = 1; i <= 700; i++) await host.insert({ $type: 'Task', tenant: i <= 650 ? 'B' : 'A', n: i });
-    const unit = host.sync.unit({ access: 'public', query: true, limits: { rowsPerQuery: Infinity } });
+    const unit = host.sync.unit({ access: 'public', scopes: '*', query: true, limits: { rowsPerQuery: Infinity } });
     const every = new MemoryLink(unit);
     await every.call('syncom/hello', { node: 'all', version: 1, scoped: true });
     const all = await every.call('syncom/query', { entity: 'Task' });

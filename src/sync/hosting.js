@@ -29,8 +29,8 @@ const { ArgumentError } = require('../argument-errors.js');
 const {
   refuse,
   refuseCall,
-  peerOf,
   pushesBarred,
+  tellRefused,
   announceRefused,
   refuseOps,
   normalizeAllow,
@@ -40,7 +40,8 @@ const {
   grant,
   challengeOf,
 } = require('./rules.js');
-const { enter, prove, handPresence, helloFirst } = require('./sessions.js');
+const { principalOf, idOf, grantedOf, allowedTo, settleRights } = require('./rights.js');
+const { peerOf, endOf, enter, prove, handPresence } = require('./sessions.js');
 const { normalizeQuery, query, count } = require('./reads.js');
 const { namedBlobs, blob, blobPut } = require('./blobs/host.js');
 const { isUpdate: isPresenceUpdate, isEntry: isPresenceEntry, sized } = require('../presence/presence.js');
@@ -84,6 +85,28 @@ const nextOrIdle = (pending, ms) =>
       },
     );
   });
+
+// How long an answer of the unit's `scopes` function stands before it is asked again.
+const REVALIDATE = 60_000;
+
+// What `unit()` takes: an option it does not know is refused — a rule under another name would be no rule.
+const UNIT_OPTIONS = new Set([
+  'access',
+  'scopes',
+  'revalidate',
+  'authorizeWrite',
+  'tracked',
+  'pageSize',
+  'pageBytes',
+  'meta',
+  'prove',
+  'query',
+  'presence',
+  'relays',
+  'limits',
+  'allow',
+  'direct',
+]);
 
 const NOOP = () => {};
 const encoder = new TextEncoder();
@@ -176,25 +199,27 @@ const greet = async (host, context, args, keep) => {
     const message = "This host scopes its records; hello needs sync.scope on the client, or direction 'pull'";
     throw refuse(host, message, 400, 'UNSCOPED', args.node);
   }
-  if (host.authorize && !(await host.authorize(context, args))) {
-    throw refuse(host, 'Not authorized to sync', 403, 'UNAUTHORIZED', args.node);
-  }
-  let scopes = [GLOBAL_SCOPE];
+  let asked = [GLOBAL_SCOPE];
   if (Array.isArray(args.scopes)) {
     // A scope is a stream name or the global one, each once, MAX_SCOPES at
     // most: every op of a feed is matched against them.
     if (args.scopes.length > MAX_SCOPES) {
       throw refuse(host, `hello asks for more than ${MAX_SCOPES} scopes`, 400, 'BAD_HELLO', args.node);
     }
-    scopes = [];
-    const asked = new Set();
+    asked = [];
+    const seen = new Set();
     for (let i = 0; i < args.scopes.length; i++) {
       const scope = args.scopes[i];
-      if (asked.has(scope) || (scope !== GLOBAL_SCOPE && !isStreamName(scope))) continue;
-      asked.add(scope);
-      scopes.push(scope);
+      if (seen.has(scope) || (scope !== GLOBAL_SCOPE && !isStreamName(scope))) continue;
+      seen.add(scope);
+      asked.push(scope);
     }
   }
+  // What the user may have of it: asked with who calls, and with what the node said of itself — but its vector, which
+  // may be large and is kept with the hello for as long as the session lasts.
+  const principal = principalOf(context);
+  const { vector: claimed, ...said } = args;
+  let scopes = grantedOf(asked, await allowedTo(host, principal, said));
   const schema = schemaOf(args.schema);
   const kinds = kindsOf(args.kinds);
   // Scopes taken back from this node (`sync.revoke`): never granted again, and named in the answer.
@@ -214,6 +239,23 @@ const greet = async (host, context, args, keep) => {
     const presenceBucket = context.client.data.syncom?.presenceBucket;
     const ref = { url: null, node: args.node };
     const state = {
+      // Who said it: the principal as the transport hands it — a live object, a session's own state under wrpc — and
+      // its id, what another caller on the connection is told from it by.
+      principal: null,
+      principalId: idOf(principal),
+      identify(caller) {
+        state.principal = caller;
+        ref.principal = caller;
+      },
+      // What the rights are asked again with, when the answer was given, and whether it may be of before a change
+      // (src/sync/rights.js); null for a hello a read carries, which lasts as long as the read.
+      hello: keep ? said : null,
+      askedAt: Date.now(),
+      isStale: false,
+      isUndecided: false,
+      asking: null,
+      waiting: new Set(),
+      refusal: null,
       node: args.node,
       scopes,
       schema,
@@ -233,10 +275,13 @@ const greet = async (host, context, args, keep) => {
       isOver: false,
     };
     state.keep = keep;
+    if (principal !== null) state.identify(principal);
     if (keep) enter(host, context, state);
     else context.client.data.syncom = state;
   }
-  notify(host.manager, host.logger, 'hello', { node: args.node, scopes, schema, kinds });
+  const greeting = { node: args.node, scopes, schema, kinds };
+  if (principal !== null) greeting.principal = principal;
+  notify(host.manager, host.logger, 'hello', greeting);
   host.drift(schema, { url: null, node: args.node });
   if (keep && !host.prove) handPresence(host, context, scopes);
   // Over a shared log the epoch is the log's, the same on every hub, so a
@@ -255,7 +300,10 @@ const greet = async (host, context, args, keep) => {
     // would lack those fields.
     kinds: storage.kinds,
   };
-  const proof = proofOf(storage, args.node, args.vector, answer.vector);
+  // Less than it asked for, said: what it holds of the rest, and pushes of it, is its own to think of.
+  const isWhole = asked.includes(GLOBAL_SCOPE) ? scopes.includes(GLOBAL_SCOPE) : scopes.length === asked.length;
+  if (!isWhole) answer.granted = scopes;
+  const proof = proofOf(storage, args.node, claimed, answer.vector);
   if (proof !== null) answer.proof = proof;
   if (challenge !== null) answer.challenge = challenge;
   if (revoked !== null && revoked.length > 0) answer.revoked = revoked;
@@ -282,7 +330,7 @@ const isRelay = (host, state) => host.relays !== null && state.proven === true &
 
 const push = (host) => async (context, args) => {
   const { storage, limits } = host;
-  const state = peerOf(host, context, 'push');
+  const state = await peerOf(host, context, 'push');
   const { node, scopes } = state;
   const barred = pushesBarred(host, state);
   if (barred !== null) throw refuseCall(host, 'push', barred, 403, 'READ_ONLY', node);
@@ -302,7 +350,7 @@ const push = (host) => async (context, args) => {
     if (isOpInScope(op, scopes)) granted.push(op);
     else outOfScope++;
   }
-  if (outOfScope > 0) refuseOps(host, node, 'scope', outOfScope);
+  if (outOfScope > 0) refuseOps(host, state, 'scope', outOfScope);
   // A hub that cannot write — a follower, a writer whose lease was lost —
   // lands nothing: over a shared log with an inbox it forwards the page for a
   // writer to land (held to the vector as the log moved it), else the client
@@ -323,8 +371,8 @@ const push = (host) => async (context, args) => {
       else if (verdicts[i] === VERDICT.FORGED) forged++;
       else unsigned++;
     }
-    if (forged > 0) refuseOps(host, node, 'forged', forged);
-    if (unsigned > 0) refuseOps(host, node, 'unsigned', unsigned);
+    if (forged > 0) refuseOps(host, state, 'forged', forged);
+    if (unsigned > 0) refuseOps(host, state, 'unsigned', unsigned);
     const result = await host.shared.forward(taking, node, scopes, isRelay(host, state));
     // The attachments the page names are the writer's to land yet: their bytes are "not yet" this hub's to take
     // (`blobPut`), rather than unnamed.
@@ -353,12 +401,12 @@ const push = (host) => async (context, args) => {
   const { adopted = null, ...result } = await storage.applyRemote(granted, options);
   for (const reason of ['rule', 'ahead']) {
     const refusals = refusedFor(result.refused, reason);
-    if (refusals > 0) refuseOps(host, node, reason, refusals);
+    if (refusals > 0) refuseOps(host, state, reason, refusals);
   }
-  if (result.outOfScope > 0) refuseOps(host, node, 'scope', result.outOfScope);
-  if (result.forged > 0) announceRefused(host, node, 'forged', result.forged);
-  if (result.unsigned > 0) announceRefused(host, node, 'unsigned', result.unsigned);
-  if (result.equivocations > 0) announceRefused(host, node, 'equivocation', result.equivocations);
+  if (result.outOfScope > 0) refuseOps(host, state, 'scope', result.outOfScope);
+  if (result.forged > 0) announceRefused(host, state, 'forged', result.forged);
+  if (result.unsigned > 0) announceRefused(host, state, 'unsigned', result.unsigned);
+  if (result.equivocations > 0) announceRefused(host, state, 'equivocation', result.equivocations);
   // The vector the dialer merges in: the keys this page touched, not the
   // whole thing — a hub's has a key per client and scope.
   const vector = {};
@@ -410,7 +458,7 @@ const positioned = async (host, node) => {
 };
 
 const snapshot = (host) => async (context, args) => {
-  const state = peerOf(host, context, 'snapshot');
+  const state = await peerOf(host, context, 'snapshot');
   if (!host.allow.snapshot) {
     throw refuseCall(host, 'snapshot', 'This host serves no snapshots', 403, 'NOT_SERVED', state.node);
   }
@@ -496,6 +544,9 @@ const sharedFeed = async function* (host, state, generation, feed, signal) {
         // which takes it itself (src/sync/shared.js #apply).
         const page = { ops: packOps(sent), eventId: cursor };
         if (parsed !== null && parsed !== undefined && parsed.node !== host.storage.nodeId) page.by = parsed.node;
+        // The last thing before a page goes: whether its reader may still have it. (A hook was awaited since.)
+        await settleRights(host, state, signal);
+        if (signal?.aborted || state.isOver || state.generation !== generation) return;
         yield host.track(cursor, page);
       }
       // The read ended without an abort — the log closed, a tail that ends: read again from the cursor.
@@ -526,7 +577,7 @@ const sharedFeed = async function* (host, state, generation, feed, signal) {
 // from the cursor, backed off.
 const sharedChanges = async function* (host, context, args, subscription) {
   const { feeds } = host;
-  const state = peerOf(host, context);
+  const state = await peerOf(host, context);
   const { node, scopes: granted, generation } = state;
   const { lastEventId, signal } = subscription;
   const scopes = grant(args?.scopes, granted);
@@ -538,7 +589,7 @@ const sharedChanges = async function* (host, context, args, subscription) {
   feeds.add(feed);
   try {
     yield* sharedFeed(host, state, generation, feed, signal);
-    if (state.isOver && !signal?.aborted) throw helloFirst(host, node);
+    if (state.isOver && !signal?.aborted) throw endOf(host, state);
   } finally {
     feeds.delete(feed);
   }
@@ -547,7 +598,7 @@ const sharedChanges = async function* (host, context, args, subscription) {
 const changes = (host) =>
   async function* (context, args, subscription = {}) {
     const { storage, feeds, wakers, pageSize } = host;
-    const state = peerOf(host, context, 'changes');
+    const state = await peerOf(host, context, 'changes');
     const { node, scopes: granted, generation } = state;
     if (!host.allow.changes) throw refuseCall(host, 'changes', 'This host serves no feed', 403, 'NOT_SERVED', node);
     if (host.shared !== null) return yield* sharedChanges(host, context, args, subscription);
@@ -565,7 +616,7 @@ const changes = (host) =>
         // feed again under the narrower grant, which is another generation of its session.
         // And when the storage closes: woken, the feed ends rather than wait on a database that writes no more.
         if (signal?.aborted || host.closing() || state.generation !== generation) return;
-        if (state.isOver) throw helloFirst(host, node);
+        if (state.isOver) throw endOf(host, state);
         const page = storage.log.read(cursor, { scopes, limit: pageSize });
         if (page === null) {
           // Cannot resume: another epoch, or compacted past the cursor.
@@ -604,6 +655,9 @@ const changes = (host) =>
         isIdle = false;
         // `beforeSend` rules a hosted page as it rules a push: an op it says no to goes as its header.
         const sent = ops.length === 0 ? ops : await host.manager.sendable(ops, state.ref);
+        // The last thing before a page goes: whether its reader may still have it. (A hook was awaited since.)
+        await settleRights(host, state, signal);
+        if (signal?.aborted || state.isOver || state.generation !== generation) continue;
         // Labelled even when every op was the peer's own echo: the position
         // still moves, and a resume must not replay it.
         yield host.track(cursor, { ops: packOps(sent), eventId: cursor });
@@ -629,6 +683,7 @@ const PRESENCE_REASONS = Object.freeze({
   PRESENCE_FORGED: 'forged',
   PRESENCE_UNSIGNED: 'unsigned',
   PRESENCE_UNPROVEN: 'unproven',
+  PRESENCE_UNDECIDED: 'undecided',
 });
 
 const presence = (host) => async (context, update) => {
@@ -638,9 +693,15 @@ const presence = (host) => async (context, update) => {
     const node = session?.node ?? null;
     host.otel.recordPresenceRefused(PRESENCE_REASONS[reason], 1);
     host.logger.warn({ event: 'sync.presence.refused', node, reason });
-    notify(host.manager, host.logger, 'refused', { node, reason, count: 1 });
+    tellRefused(host, session, reason, 1);
   };
   if (!session) return void no('HELLO');
+  try {
+    // As a call is: whoever said hello, with its rights asked again where they are due.
+    await peerOf(host, context);
+  } catch (error) {
+    return void no(error.details?.check === 'HELLO_FIRST' ? 'HELLO' : 'PRESENCE_UNDECIDED');
+  }
   // Under `prove` nothing is taken before the key is shown — a presence update neither.
   if (host.prove && session.proven !== true) return void no('PRESENCE_UNPROVEN');
   const { node, scopes } = session;
@@ -714,7 +775,9 @@ const createUnit = (
 ) => {
   const {
     access = 'session',
-    authorize = null,
+    // What a user may have: a function of who it is and what its node said, or `'*'` for everything, said out loud.
+    scopes,
+    revalidate = REVALIDATE,
     // The manager's rule (`sync.authorizeWrite`) unless the unit names its own.
     authorizeWrite = manager.authorizeWrite ?? null,
     tracked = null,
@@ -730,6 +793,23 @@ const createUnit = (
   if (typeof proving !== 'boolean') throw new ArgumentError('unit({ prove }): prove must be a boolean');
   if (proving && storage[SIGNER] === null) {
     throw new ArgumentError('unit({ prove }): a proof of key needs the signing plugin (@alexify/syncom/signing)');
+  }
+  for (const name of Object.keys(options)) {
+    if (!UNIT_OPTIONS.has(name)) throw new ArgumentError(`unit(): unknown option '${name}'`);
+  }
+  if (scopes !== undefined && scopes !== GLOBAL_SCOPE && typeof scopes !== 'function') {
+    throw new ArgumentError("unit({ scopes }): a function (principal, hello) => [scope…], or '*' for everything");
+  }
+  // Records with scopes and nobody asked who may have which: every node would have what it names.
+  if (isScoped && scopes === undefined) {
+    throw new ArgumentError(
+      "unit(): this database scopes its records (sync.scope) — scopes: (principal, hello) => [scope…] says who may have which, scopes: '*' that everybody may",
+    );
+  }
+  if (!Number.isFinite(revalidate) || revalidate < 0) {
+    throw new ArgumentError(
+      'unit({ revalidate }): ms between two looks at what a user may have, 0 for one at hello alone',
+    );
   }
   const presenceOptions = options.presence ?? {};
   if (typeof presenceOptions !== 'object' || presenceOptions === null) {
@@ -795,7 +875,8 @@ const createUnit = (
     // The transfers of a blob's bytes this unit carries now, in all and by node (`limits.blobsAtOnce`,
     // `limits.blobsPerPeer`: blobs/host.js `admitted`).
     transfers: { open: 0, byNode: new Map() },
-    authorize,
+    scopes: typeof scopes === 'function' ? scopes : null,
+    revalidate,
     authorizeWrite,
     prove: proving,
     relays,

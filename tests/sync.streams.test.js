@@ -277,11 +277,11 @@ describe('a word that was in the log before anybody was to take it', () => {
     const engines = { B: memoryEngine(), X: memoryEngine() };
     const a = await createStorage(t2, 'A', compacting);
     let unit = null;
-    const units = { 'mem://A': () => a.sync.unit({ access: 'public' }), 'mem://X': () => unit };
+    const units = { 'mem://A': () => a.sync.unit({ access: 'public', scopes: '*' }), 'mem://X': () => unit };
     const connect = (node) => new MemoryLink(units[node.url]());
     const open = async (relays) => {
       const x = await createStorage(t2, 'X', { engine: engines.X });
-      unit = x.sync.unit({ access: 'public', prove: true, relays });
+      unit = x.sync.unit({ access: 'public', scopes: '*', prove: true, relays });
       const b = await createStorage(t2, 'B', { engine: engines.B, sync: { connect, autoStart: false } });
       const errors = [];
       b.sync.on('error', (error) => errors.push(error.code));
@@ -326,7 +326,7 @@ describe('the word of a node that pushes', () => {
   };
 
   it('should not be taken by a host that does not name it, and the pusher should hear which streams were not', async (t2) => {
-    const { errors, get, late } = await bridged(t2, () => ({ access: 'public' }));
+    const { errors, get, late } = await bridged(t2, () => ({ access: 'public', scopes: '*' }));
     const gaps = () => errors.filter(([, code]) => code === 'ALX_ERR_GAP');
     await waitUntil(() => gaps().length > 0);
     assert.strictEqual(get('X').hasRecord(late), false);
@@ -352,7 +352,7 @@ describe('the word of a node that pushes', () => {
   });
 
   it('should be taken by a host that names it as a relay, once its key is proved', async (t2) => {
-    const unitOf = (node) => ({ access: 'public', prove: true, relays: [node] });
+    const unitOf = (node) => ({ access: 'public', scopes: '*', prove: true, relays: [node] });
     const { errors, get, late } = await bridged(t2, unitOf);
     await reaches(get('X'), late);
     assert.strictEqual(get('X').vector[get('A').nodeId], 7);
@@ -366,12 +366,12 @@ describe('the word of a node that pushes', () => {
     const follower = await createStorage(t2, 'HUB', { engine, readOnly: true, sync: { sharedLog: log } });
     const named = memoryEngine();
     const before = await createStorage(t2, 'B', { engine: named });
-    const unit = follower.sync.unit({ access: 'public', prove: true, relays: [before.nodeId] });
+    const unit = follower.sync.unit({ access: 'public', scopes: '*', prove: true, relays: [before.nodeId] });
     await before.close();
     const a = await createStorage(t2, 'A', compacting);
     const ids = await filled(a, 6);
     const links = {
-      'mem://A': () => new MemoryLink(a.sync.unit({ access: 'public' })),
+      'mem://A': () => new MemoryLink(a.sync.unit({ access: 'public', scopes: '*' })),
       'mem://F': () => new MemoryLink(unit),
     };
     const connect = (node) => links[node.url]();
@@ -396,12 +396,12 @@ describe('the word of a node that pushes', () => {
     const follower = await createStorage(t2, 'HUB', { engine, readOnly: true, sync: { sharedLog: log } });
     const named = memoryEngine();
     const before = await createStorage(t2, 'B', { engine: named });
-    const unit = follower.sync.unit({ access: 'public', prove: true, relays: [before.nodeId] });
+    const unit = follower.sync.unit({ access: 'public', scopes: '*', prove: true, relays: [before.nodeId] });
     await before.close();
     const a = await createStorage(t2, 'A', compacting);
     const ids = await filled(a, 6, ['blue', 'red']);
     const links = {
-      'mem://A': () => new MemoryLink(a.sync.unit({ access: 'public' })),
+      'mem://A': () => new MemoryLink(a.sync.unit({ access: 'public', scopes: '*' })),
       'mem://F': () => new MemoryLink(unit),
     };
     const b = await createStorage(t2, 'B', { engine: named, sync: { connect: (node) => links[node.url]() } });
@@ -410,7 +410,7 @@ describe('the word of a node that pushes', () => {
     await b.sync.addNode({ url: 'mem://F', direction: 'push', scopes: ['red'] });
     await waitUntil(() => writer.vector[`${a.nodeId}@red`] === 3);
     // B's state covers three ops of blue as well, which it does not write here: they are another client's to bring.
-    const link = new MemoryLink(follower.sync.unit({ access: 'public' }));
+    const link = new MemoryLink(follower.sync.unit({ access: 'public', scopes: '*' }));
     await link.call('syncom/hello', { node: 'C', version: 1, scopes: ['blue'], scoped: true });
     const blue = (seq) => {
       const data = { team: 'blue', n: seq };
@@ -425,10 +425,10 @@ describe('the word of a node that pushes', () => {
     const x = await createStorage(t2, 'X');
     for (const relays of [['b'], 'b', [7], ['b@c']]) {
       const prove = relays === 'b' || relays[0] !== 'b';
-      assert.throws(() => x.sync.unit({ access: 'public', prove, relays }), INVALID_ARGUMENT);
+      assert.throws(() => x.sync.unit({ access: 'public', scopes: '*', prove, relays }), INVALID_ARGUMENT);
     }
     // Greeted under a name of the list, and never proved: nothing is taken of it at all.
-    const link = new MemoryLink(x.sync.unit({ access: 'public', prove: true, relays: ['b'] }));
+    const link = new MemoryLink(x.sync.unit({ access: 'public', scopes: '*', prove: true, relays: ['b'] }));
     await link.call('syncom/hello', { node: 'b', version: 1, scoped: true });
     const ops = packOps([{ origin: 'b', seq: 1, ts: Date.now(), type: 'advance', from: 'A', vector: { victim: 9 } }]);
     await assert.rejects(link.call('syncom/push', { ops }), { code: 403 });
@@ -444,7 +444,7 @@ describe('a joined state and a host that has it', () => {
     const log = createMemorySharedLog();
     const hubs = [];
     for (const name of ['H', 'J']) hubs.push(await createStorage(t2, name, { sync: { sharedLog: log, ...sync } }));
-    const units = hubs.map((db) => db.sync.unit({ access: 'public' }));
+    const units = hubs.map((db) => db.sync.unit({ access: 'public', scopes: '*' }));
     const at = { hub: 1 };
     const connect = () => new MemoryLink(units[at.hub]);
     const clients = [];
@@ -490,11 +490,11 @@ describe('a joined state and a host that has it', () => {
     const a = await createStorage(t2, 'A', compacting);
     const ids = await filled(a, 6);
     const far = await createStorage(t2, 'FAR', {
-      sync: { connect: () => new MemoryLink(a.sync.unit({ access: 'public' })) },
+      sync: { connect: () => new MemoryLink(a.sync.unit({ access: 'public', scopes: '*' })) },
     });
     await far.sync.addNode({ url: 'mem://A' });
     await waitUntil(() => hasAll(far, ids));
-    const unit = far.sync.unit({ access: 'public' });
+    const unit = far.sync.unit({ access: 'public', scopes: '*' });
     const before = clients.map(words);
     await hubs[0].applyRemote(
       far.log.since().map(({ op }) => JSON.parse(JSON.stringify(op))),
@@ -556,7 +556,7 @@ describe('the vector a peer is told', () => {
     const { dial, get } = await meshOf(t2, ['A', 'B'], { A: compacting });
     await filled(get('A'), 30, ['red', 'blue', 'green', 'grey', 'gold']);
     await dial('B', 'A');
-    const link = new MemoryLink(get('B').sync.unit({ access: 'public' }));
+    const link = new MemoryLink(get('B').sync.unit({ access: 'public', scopes: '*' }));
     const { vector } = await link.call('syncom/hello', { node: 'P', version: 1, scopes: ['red'], scoped: true });
     assert.ok(Object.keys(vector).some((key) => keyScope(key) === 'red'));
     assert.deepStrictEqual(foreign(vector, ['red']), []);
@@ -572,8 +572,13 @@ describe('the vector a peer is told', () => {
 
   it('should say nothing to a host of the scopes its node does not ask that host for', async (t2) => {
     const heard = [];
-    const unit = { access: 'public', authorize: (context, hello) => heard.push(hello.vector) > 0 };
-    const { dial, get } = await meshOf(t2, ['A', 'P'], {}, { unit });
+    const { dial, get, mesh } = await meshOf(t2, ['A', 'P']);
+    const { hello } = mesh.units.get('A');
+    const { handler } = hello;
+    hello.handler = (context, args) => {
+      heard.push(args.vector);
+      return handler(context, args);
+    };
     await filled(get('P'), 6, ['red', 'blue']);
     await dial('P', 'A', { scopes: ['red'] });
     const own = get('P').nodeId;
@@ -592,12 +597,15 @@ describe('the vector a peer is told', () => {
     const { get, dial } = await meshOf(t2, ['A', 'P'], { P: { engine } });
     await filled(get('P'), 4, ['red', 'blue']);
     await dial('P', 'A', { scopes: ['red', 'blue'] });
-    const { vector } = await new MemoryLink(get('A').sync.unit({ access: 'public' })).call('syncom/hello', {
-      node: get('P').nodeId,
-      version: 1,
-      scopes: ['red'],
-      scoped: true,
-    });
+    const { vector } = await new MemoryLink(get('A').sync.unit({ access: 'public', scopes: '*' })).call(
+      'syncom/hello',
+      {
+        node: get('P').nodeId,
+        version: 1,
+        scopes: ['red'],
+        scoped: true,
+      },
+    );
     assert.strictEqual(vector[`${get('P').nodeId}@blue`], 2);
   });
 });
@@ -606,7 +614,7 @@ describe('a gap in a feed', () => {
   it('should stand in peers() until the stream goes on, through a restart too', async (t2) => {
     const engine = memoryEngine();
     const host = await createStorage(t2, 'H');
-    const connect = () => new MemoryLink(host.sync.unit({ access: 'public' }));
+    const connect = () => new MemoryLink(host.sync.unit({ access: 'public', scopes: '*' }));
     const op = (seq) => ({ origin: 'Z', seq, ts: Date.now() + seq, type: 'write', sid: `z${seq}`, data: { seq } });
     const client = await createStorage(t2, 'C', { engine, sync: { connect } });
     client.sync.on('error', () => {});

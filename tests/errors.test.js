@@ -237,7 +237,10 @@ describe('SyncomError', () => {
     const refusals = [];
     const logger = { debug() {}, info() {}, warn: (entry) => refusals.push(entry), error() {} };
     const other = await openTemp(t2, { logger, sync: { autoStart: false } });
-    const unit = other.sync.unit({ access: 'public', authorize: (context, hello) => hello.node !== 'banned' });
+    const unit = other.sync.unit({
+      access: 'public',
+      scopes: (principal, hello) => (hello.node === 'banned' ? null : ['*']),
+    });
     const link = new MemoryLink(unit);
     await assert.rejects(() => link.call('syncom/push', { ops: [] }), refusalOf(428, 'HELLO_FIRST'));
     await assert.rejects(() => link.call('syncom/hello', {}), refusalOf(400, 'BAD_HELLO'));

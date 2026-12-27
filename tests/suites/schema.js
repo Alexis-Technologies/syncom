@@ -686,12 +686,12 @@ const runSchemaTests = (assert, createStorage) => {
         local: b.schemaInfo.hash,
       },
     ]);
-    // The hosting side sees it in hello, and `authorize` may act on it.
+    // The hosting side sees it in hello, and `scopes` may act on it.
     const hellos = [];
     b.sync.on('hello', (event) => hellos.push(event));
     const strict = b.sync.unit({
       access: 'public',
-      authorize: (context, hello) => hello.schema?.version === 2,
+      scopes: (principal, hello) => (hello.schema?.version === 2 ? ['*'] : null),
     });
     await new MemoryLink(strict).call('syncom/hello', { node: 'x', version: 1, schema: { version: 2, hash: null } });
     assert.deepStrictEqual(hellos, [{ node: 'x', scopes: ['*'], schema: { version: 2, hash: null }, kinds: [] }]);
@@ -1708,6 +1708,7 @@ const runSchemaTests = (assert, createStorage) => {
       const host = await createStorage(t2, 'H', { schema: holding, sync: { scope } });
       const unit = host.sync.unit({
         access: 'public',
+        scopes: '*',
         authorizeWrite: ({ op, peer, current, after }) => {
           asked.push([op.seq, current?.owner ?? null, after?.owner ?? null]);
           return (current?.owner ?? peer.node) === peer.node;

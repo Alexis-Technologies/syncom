@@ -8,7 +8,7 @@ An attachment's bytes as they cross a link: the hosting side's two procedures, t
 src/sync/blobs/host.js    the hosting side: blob (the bytes, a signed URL or a link, served by the record that names the digest —
                           blobHeld, the one door) and blobPut (a stream kept through `keep`, base64, or the word that the bytes went
                           to a URL: uploaded); namedBlobs (the registers an op's data names), publishSoon; MAX_INLINE_BLOB —
-                          requires rules.js, chunks.js, scope.js, shape.js, symbols.js, pem.js, hasher.js, door.js,
+                          requires rules.js, sessions.js, chunks.js, scope.js, shape.js, symbols.js, pem.js, hasher.js, door.js,
                           response.js, public.js, register.js, stream.js and pipe.js only
 src/sync/blobs/transfers.js BlobTransfers — the dialing side, over the peers the manager lends: noteUploads, uploadSoon (#upload: a
                           probe, then #sendBytes — #putDirect, #streamUp or base64), blobLanded; fetchBlob, fetchBytes, blobLink

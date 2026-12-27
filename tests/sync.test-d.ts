@@ -118,8 +118,19 @@ expectType<string | null>(sync.listNodes()[0].cursor);
 expectType<SchemaInfo | null>(sync.listNodes()[0].remote!.schema);
 sync.on('hello', ({ schema }) => expectType<SchemaInfo | null>(schema));
 sync.on('peer', ({ schema }) => expectType<SchemaInfo | null | undefined>(schema));
-expectType<SyncUnit>(sync.unit({ authorize: (_context, hello) => hello.schema?.version === 2 }));
-expectType<SyncUnit>(sync.unit({ access: 'public', authorize: async () => true }));
+expectType<SyncUnit>(
+  sync.unit({ scopes: (principal, hello) => (hello.schema?.version === 2 ? [`${principal?.id}`] : null) }),
+);
+expectType<SyncUnit>(
+  sync.unit({ access: 'public', scopes: async (principal) => (principal === null ? false : ['*']) }),
+);
+expectType<SyncUnit>(sync.unit({ scopes: '*', revalidate: 0 }));
+expectError(sync.unit({ scopes: 'design' }));
+expectError(sync.unit({ scopes: () => true }));
+expectError(sync.unit({ authorize: () => true }));
+expectType<string[] | null>(sync.peers()[0].granted);
+expectType<string[] | undefined>(sync.listNodes()[0].granted);
+expectType<string[] | undefined>(sync.sessions()[0].principals);
 expectType<string>(sync.unit().hello.access);
 expectType<SyncUnit>(
   sync.unit({
@@ -142,6 +153,7 @@ storage.sync.on('refused', (event) => {
     | 'PRESENCE_FORGED'
     | 'PRESENCE_UNSIGNED'
     | 'PRESENCE_UNPROVEN'
+    | 'PRESENCE_UNDECIDED'
   >(event.reason);
   expectType<number>(event.count);
   expectType<string | null>(event.node);
@@ -159,7 +171,7 @@ storage.sync.on('error', (error) => {
 expectType<boolean>(storage.sync.peers()[0].behind);
 
 expectType<HostedPeer[]>(storage.sync.hosted());
-expectType<Array<{ node: string; connections: number }>>(storage.sync.sessions());
+expectType<Array<{ node: string; connections: number; principals?: string[] }>>(storage.sync.sessions());
 expectType<SyncProcedure>(storage.sync.unit().blob);
 expectType<string | null>(storage.sync.hosted()[0].cursor);
 expectType<number | null | string>(storage.sync.peers()[0].lastError!.code);

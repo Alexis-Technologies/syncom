@@ -1730,7 +1730,8 @@ export interface SyncHooks {
    * again under the new grant after this. Without the hook every record of those scopes is forgotten here
    * (`forget(sid)`: no op — the host would refuse one).
    */
-  onRevoke?: (context: { url: string; node: string | null; scopes: string[] }) => void | Promise<void>;
+  /** `durable`: the host took them back from this node for good; false, its user may have them no more for now. */
+  onRevoke?: (context: { url: string; node: string | null; scopes: string[]; durable: boolean }) => void | Promise<void>;
 }
 
 export interface SyncOptions {
@@ -2111,10 +2112,18 @@ export interface ApplyContext {
   current: Record<string, unknown> | null;
 }
 
+/** Who calls, as the transport that authenticates says it (wrpc's principal: a session's state, what an `authenticate` function answered). */
+export interface Principal {
+  id?: string;
+  [key: string]: any;
+}
+
 /** A peer, by url (null on the hosting side) and node id (null until its hello answered). */
 export interface PeerRef {
   url: string | null;
   node: string | null;
+  /** On the hosting side, who is behind the node where the transport knows its callers (wrpc's `context.principal`): never sent to a peer. */
+  principal?: Principal;
   /** The op came from the shared log: `node` is the hub that appended it. */
   shared?: true;
   /** The op came from the shared log's inbox — a read-only hub forwarded a client's push: `node` is that client. */
@@ -2652,7 +2661,10 @@ export interface StorageEntry {
 export interface Node {
   url: string;
   token?: string;
+  /** What it asks the host for. */
   scopes: string[];
+  /** What the last hello granted of it, where that is less: what this node has of the host until the next one. */
+  granted?: string[];
   /** What the link carries: pushes and subscribes (`'both'`), subscribes alone (`'pull'`), pushes alone (`'push'`). */
   direction?: 'both' | 'pull' | 'push';
   enabled: boolean;

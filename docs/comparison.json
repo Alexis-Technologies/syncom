@@ -415,7 +415,7 @@
         },
         "access": {
           "mark": "✅",
-          "text": "host scopes for reads and writes, `authorize`",
+          "text": "host scopes for reads and writes, per user",
           "source": "src/sync/hosting.js; docs/guide/replication-websocket.md"
         },
         "purge": {

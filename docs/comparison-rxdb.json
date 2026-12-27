@@ -2851,19 +2851,19 @@
         },
         "authn": {
           "mark": "✅",
-          "text": "`unit({ authorize })` gates `hello`; `access: 'session'` refuses everyone by default",
+          "text": "wrpc's `auth` knows the caller at every call, `unit({ scopes })` says what they may have; `access: 'session'` refuses everyone by default",
           "note": "`hello` does not prove the peer holds its key, and the dialer's `token` sits in plain text in `<path>/remote/`.",
           "source": "src/sync/hosting.js; src/sync/manager.js; docs/guide/replication-websocket.md"
         },
         "peerValidation": {
           "mark": "✅",
-          "text": "host `authorize`, `unit({ prove })` — a challenge at hello signed under the key that is the peer's id, 403 `UNPROVEN` until then; dialer `beforeConnect`, `beforeBootstrap`",
+          "text": "host `scopes(principal, hello)`, `unit({ prove })` — a challenge at hello signed under the key that is the peer's id, 403 `UNPROVEN` until then; dialer `beforeConnect`, `beforeBootstrap`",
           "source": "src/sync/hosting.js (prove); src/sync/manager.js (#prove); tests/sync.rules.test.js"
         },
         "access": {
           "mark": "✅",
           "text": "per-record scopes (`sync.scope`); a peer reads only the scopes `hello` granted",
-          "note": "The peer names its scopes, and naming none means everything: `authorize` must check `hello.scopes`.",
+          "note": "The peer names its scopes and is granted those its user may have (`unit({ scopes })`); a database with scopes is not hosted without that rule.",
           "source": "src/sync/hosting.js; src/apply.js (outOfBounds); docs/guide/replication.md"
         },
         "writeRules": {
@@ -2910,7 +2910,7 @@
         "audit": {
           "mark": "✅",
           "text": "every op names its origin key and an `actor`, kept in the log",
-          "note": "`actor` is the writer's signed claim; a host holds it to what `authorize` established in `beforeApply`.",
+          "note": "`actor` is the writer's signed claim; a host holds it to `peer.principal` in `authorizeWrite`.",
           "source": "src/commit.js:110-130; src/options.js:78-82; docs/guide/replication.md"
         },
         "proto": {

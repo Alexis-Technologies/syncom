@@ -1256,12 +1256,15 @@ describe('What the engine adds beyond the write path', () => {
     assert.ok(point(hooks, { 'syncom.hook': 'beforeWrite' }).value.sum >= 2);
     assert.strictEqual((await points('syncom.open.lock.wait'))[0].value.count, 1);
     // Refusals before the handler, by code.
-    const unit = storage.sync.unit({ access: 'public', authorize: (context, hello) => hello.token === 'ok' });
+    const unit = storage.sync.unit({
+      access: 'public',
+      scopes: (principal, hello) => (hello.node === 'p' ? null : ['*']),
+    });
     const link = new MemoryLink(unit);
     await assert.rejects(() => link.call('syncom/push', { ops: [] }), { code: 428 });
     await assert.rejects(() => link.call('syncom/hello', {}), { code: 400 });
-    await assert.rejects(() => link.call('syncom/hello', { node: 'p', token: 'no' }), { code: 403 });
-    await assert.rejects(() => link.call('syncom/hello', { node: storage.nodeId, token: 'ok' }), { code: 409 });
+    await assert.rejects(() => link.call('syncom/hello', { node: 'p' }), { code: 403 });
+    await assert.rejects(() => link.call('syncom/hello', { node: storage.nodeId }), { code: 409 });
     const refused = await points('syncom.hello.refused');
     for (const code of ['428', '400', '403', '409']) {
       assert.strictEqual(point(refused, { 'syncom.code': code }).value, 1, code);

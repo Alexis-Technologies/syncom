@@ -255,8 +255,8 @@ that throws is that op's `ALX_ERR_BAD_SIGNATURE`, never the page's failure.
 
 What a signature leaves open: `actor` is signed, so no relay changes it,
 but it is still the writer's claim about itself — a host that knows who a
-peer is (what `authorize` established) holds it to the claim in
-`beforeApply`. A snapshot carries records, not ops: a node that bootstraps
+peer is (`peer.principal`, the transport's word) holds it to the claim in
+`authorizeWrite`. A snapshot carries records, not ops: a node that bootstraps
 signs the joined state as `merge` and `advance` ops of its own, under its
 own key, so under `'require'` a bootstrap is the one way unverified state
 enters a node — from a host it chose, and `beforeBootstrap` let through.
@@ -550,7 +550,7 @@ lines and metrics name the check as `reason`.
 
 | Procedure | Direction | Purpose |
 | --- | --- | --- |
-| `hello` | dialer → host | Node ids, vectors, the log's epoch, schemas, kinds and the protocol version, both ways; the host's `authorize` |
+| `hello` | dialer → host | Node ids, vectors, the log's epoch, schemas, kinds and the protocol version, both ways; what of the scopes asked for the caller is granted |
 | `prove` | dialer → host | The challenge hello handed the dialer, signed under its key — first, where the host asks (`unit({ prove })`) |
 | `push` | dialer → host | Ops the host lacks, by its vector, a page at a time |
 | `changes` | host → dialer | A subscription: what lands in the host's log from the cursor on, live, an idle page once read to its end |
@@ -559,7 +559,8 @@ lines and metrics name the check as `reason`.
 | `query`, `count` | caller → host | A thin client's read of the host's records in its scopes (`unit({ query: true })`) |
 
 `push`, `snapshot`, `changes`, `query`, `count` and `blob` from a client
-that has not said hello on this connection are 428 `HELLO_FIRST` — every
+that has not said hello on this connection — or was said hello for by another
+user, who signed in on it since — are 428 `HELLO_FIRST` — every
 connection is a new client to a host, one wrpc made again too: the dialer
 greets again. A unit that does not serve
 a procedure (`unit({ allow })`) refuses it with 403: `READ_ONLY` for a push,
@@ -587,7 +588,7 @@ sequenceDiagram
 
 ```
 → { node, version: 1, vector, scopes, scoped, direction, token?, schema, kinds }
-← { node, vector, epoch, version: 1, schema, kinds, duplicate?, proof?, challenge?, revoked? }
+← { node, vector, epoch, version: 1, schema, kinds, duplicate?, proof?, challenge?, granted?, revoked? }
 ```
 
 `challenge` is there when the host asks for a proof of the key (`unit({ prove })`,
@@ -595,14 +596,19 @@ on by default under `signatures: 'require'`): 32 random bytes as base64url,
 to be signed under the caller's key and answered with `prove` before
 anything else is taken or handed. `revoked` names the scopes the host took
 back from this node (`sync.revoke`): asked for again, they are not granted.
+`granted` is the scopes the caller has of the host from here on, there only
+when they are less than it asked for: what the user behind it may have, as the
+host's `scopes(principal, hello)` says, of what the node asked. The dialer
+pushes and reads those alone, keeps asking for what it was registered with, lets
+go of the records of a scope it had before and has no more, and bootstraps where
+it was granted one it had not.
 
 `vector`, both ways, is the version vector as far as the two have to do with
 each other: the global streams, those of the scopes asked for — of those
 granted, in the answer — and the caller's own streams of every scope, which is
 how a rewound node finds out (`proof`). It names no other scope. `scopes` are
 the scopes the caller asks to be held to (`['*']` for all, and the vector is
-whole then); `token` its registered credential,
-for the host's `authorize`; `schema` `{ version, hash }` or `null`; `kinds`
+whole then); `token` its registered credential; `schema` `{ version, hash }` or `null`; `kinds`
 the names of the kind plugins it runs. `scoped` says the caller has a
 `sync.scope` of its own, `direction` what its link carries (`'both'`, `'pull'`,
 `'push'`): a host with a scope function takes no writes from a node without
@@ -640,7 +646,8 @@ op of it names as `prev`. The answer, from the run above:
 | 400 | `PROTOCOL` | `version` is not this host's |
 | 409 | `SELF` | The caller's node id is the host's — a copied directory |
 | 403 | `UNSIGNED` | The host requires signatures and the node id is no key |
-| 403 | `UNAUTHORIZED` | `authorize(context, hello)` said no |
+| 403 | `UNAUTHORIZED` | The host's `scopes(principal, hello)` answered no list: the caller may have nothing |
+| 503 | `UNDECIDED` | The function threw: nobody can tell now, `details.reason: 'undecided'` — ask again |
 | 400 | `BAD_HELLO` | More than 256 scopes asked for |
 | 400 | `UNSCOPED` | The host has a `sync.scope`, the caller none (`scoped` is not `true`), and it does not only pull |
 
@@ -652,7 +659,7 @@ one succeeds. An answer without
 a node id is the dialer's `ALX_ERR_BAD_HELLO`. `schema` both ways is `{ version, hash }`
 — the node's schema version and the hash of its snapshot (a hash past 128 characters is none) — or `null`; `kinds`
 is read as at most 64 names of 128 characters; the
-host's `authorize` sees the dialer's, the dialer keeps the host's as
+host's `scopes` function sees the dialer's, the dialer keeps the host's as
 `listNodes()[i].remote.schema`, and the `peer` and `hello` events carry it.
 The same version with another hash on the far side is **drift** (two builds
 of one schema that disagree): both sides emit `schema` `{ kind: 'drift',
@@ -978,8 +985,8 @@ the cursor refuses is 400 `BAD_QUERY`. A unit made without `query` mounts
 neither procedure — the transport answers that there is none — and the
 handler reached any other way answers 403 `QUERY_DISABLED`. A caller that said
 no hello is 428 `HELLO_FIRST` — unless the call carries one: `hello` is the
-[hello](#hello)'s own arguments, taken as a hello is (`authorize`, the scopes,
-the revocations; 403 `UNPROVEN` under `prove`) and kept nowhere — no room, no session, no presence
+[hello](#hello)'s own arguments, taken as a hello is (the scopes its user may
+have, the revocations; 403 `UNPROVEN` under `prove`) and kept nowhere — no room, no session, no presence
 — for a client over a stateless transport (plain HTTP, where one request is
 one client and nothing can come first).
 
@@ -1095,7 +1102,7 @@ feed with `bootstrap` too.
 ### The revoke event
 
 ```
-host → dialer   syncom/revoke { scopes: ['…'] }
+host → dialer   syncom/revoke { scopes: ['…'], durable?: false }
 ```
 
 `sync.revoke(node, scopes)` on the host: the peer's live feeds end, this
@@ -1109,6 +1116,11 @@ back. The dialer narrows its registry entry, reports `ALX_ERR_REVOKED`, runs
 `onRevoke` — without the hook it forgets every record of those scopes
 (`forget(sid)`: no op) — and opens its feed again, under an empty grant too
 (the global records alone) when the revoke took its last scope.
+
+With `durable: false` nothing was taken from the node: the user behind it may
+have those scopes no more as far as the host knows now (its `scopes` function,
+asked again), the feed of the older grant is over and the rooms are left. The
+dialer greets the host again and lives by what that hello grants (`granted`).
 
 ### The presence event
 
@@ -1577,11 +1589,11 @@ has no deadline of its own ignores `options`.
   bootstrap. Idempotent: run it again.
 - **Chains diverge.** Each node's audit chain is its own record of what it
   applied, in the order it applied it; it is not a consensus.
-- **Who may push rests on `authorize`**, the token and the transport (use
-  `wss://`). `op.actor` is a claim the writer made about itself, signed and
-  so unchanged in transit; a host that knows who a peer is can hold it to the
-  claim in `beforeApply` — `({ op, peer }) => op.actor === userOf(peer.node)`
-  — and skip the op otherwise.
+- **Who may push rests on the transport**, which says who calls (use
+  `wss://`), and on the unit's `scopes`, which says what they may have.
+  `op.actor` is a claim the writer made about itself, signed and so unchanged
+  in transit; a host whose transport knows its callers can hold it to the
+  claim in `authorizeWrite` — `({ op, peer }) => op.actor === peer.principal.id`.
 - **A held op lives in the log.** With `ahead: 'hold'` an op from a newer
   schema version — a `merge` by its record's `meta.v` — waits as a flagged
   entry, and the log keeps it, and every entry after it, past any retention

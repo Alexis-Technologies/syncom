@@ -129,6 +129,10 @@ const noteHeard = (heard, update) => {
   for (const node of update.gone ?? []) nodes.delete(node);
 };
 
+// The scopes a node has of its host: what it asked for, or the less its last hello was granted (`granted`: its user may
+// have no more there). What it asks for stays as it was registered — the next hello may be granted more.
+const scopesOf = (node) => node.granted ?? node.scopes;
+
 // The streams with a gap kept for `peers()`, a direction of a node.
 const MAX_GAPS = 64;
 
@@ -381,7 +385,7 @@ class SyncManager extends Emitter {
     const { op } = entry;
     if (op.origin !== this.#storage.nodeId) return false;
     for (const node of this.#nodes.values()) {
-      if (!node.enabled || directionOf(node) === 'pull' || !isOpInScope(op, node.scopes)) continue;
+      if (!node.enabled || directionOf(node) === 'pull' || !isOpInScope(op, scopesOf(node))) continue;
       if (op.from !== undefined && op.from === node.remote?.id) continue;
       if (!((node.acked?.[opKey(op)] ?? 0) >= op.seq)) return true;
     }
@@ -506,7 +510,7 @@ class SyncManager extends Emitter {
     const key = opKey(newest);
     return this.#await(() => {
       for (const node of this.#nodes.values()) {
-        if (!node.enabled || directionOf(node) === 'pull' || !isOpInScope(newest, node.scopes)) continue;
+        if (!node.enabled || directionOf(node) === 'pull' || !isOpInScope(newest, scopesOf(node))) continue;
         if (!((node.acked?.[key] ?? 0) >= newest.seq)) return false;
       }
       return true;
@@ -686,7 +690,12 @@ class SyncManager extends Emitter {
     for (const pair of this.#sessions) {
       const node = pair[0];
       const held = pair[1];
-      out.push({ node, connections: held.size });
+      // Whose they are: the ids of the principals behind them, where the transport knows its callers.
+      const principals = new Set();
+      for (const { state } of held) if (state.principalId !== null) principals.add(state.principalId);
+      const session = { node, connections: held.size };
+      if (principals.size > 0) session.principals = [...principals];
+      out.push(session);
     }
     return out;
   }
@@ -742,6 +751,8 @@ class SyncManager extends Emitter {
         lastError: peer.lastError,
         gaps: this.#gapsOf(peer),
         direction: directionOf(peer.node),
+        // The scopes its last hello granted, where they are less than this node asks for; null where it has them all.
+        granted: peer.node.granted ?? null,
         caughtUp: peer.caughtUp,
         bootstrapping: peer.bootstrapping,
       });
@@ -872,6 +883,8 @@ class SyncManager extends Emitter {
           'rooms-left': (left) => this.#leftRooms(peer, scopesOfRooms(left?.rooms)),
           // The host took scopes back: what it granted shrinks, what it held of them is forgotten here.
           'syncom/revoke': (event) => {
+            // For now, not for good: the user behind this node may have less than it did. What it has is a hello's to say.
+            if (event?.durable === false) return void this.#greetAgain(peer);
             this.#revoked(peer, event?.scopes).catch((error) => this.#fail(peer, error));
           },
           open: () => {
@@ -1129,10 +1142,12 @@ class SyncManager extends Emitter {
     peer.terminal = false;
     peer.direct = true;
     this.#transfers.recheck(peer);
+    const isKnown = node.remote !== null;
     node.remote = { id: answer.node, epoch: answer.epoch, schema };
     if (proof !== null) await proof;
     // Scopes the host took back since this node last greeted it.
     if (Array.isArray(answer.revoked) && answer.revoked.length > 0) await this.#revoked(peer, answer.revoked, false);
+    const isWider = await this.#granted(peer, answer.granted, isKnown);
     // Before anything is pushed: a rewound node moves its streams past what
     // the host holds, then takes the host's state back in a bootstrap.
     const rewound = await this.#rewind(peer, answer);
@@ -1167,8 +1182,9 @@ class SyncManager extends Emitter {
       return void this.#settle();
     }
     // The state the lost ops made is in the host's: joined back, and the
-    // bootstrap subscribes from where its first page was taken.
-    if (rewound) await this.#bootstrap(peer);
+    // bootstrap subscribes from where its first page was taken. So does a scope this node had not: the feed goes on from
+    // the cursor, and what the scope held before is behind it.
+    if (rewound || isWider) await this.#bootstrap(peer);
     if (resubscribe && !peer.subscription) this.#subscribe(peer);
   }
 
@@ -1242,6 +1258,31 @@ class SyncManager extends Emitter {
     await peer.link.call('syncom/prove', { sig });
   }
 
+  // What a hello granted (`answer.granted`: less than was asked, else nothing) against what this node had: what it has
+  // no more goes as it does with a revoke, but for the registry — the scopes stay asked for. A node its host greets for
+  // the first time loses nothing: what it wrote before is its own. True where it has a scope it had not.
+  async #granted(peer, granted, isKnown) {
+    const { node } = peer;
+    const had = scopesOf(node);
+    node.granted = undefined;
+    if (Array.isArray(granted)) {
+      node.granted = [];
+      for (let i = 0; i < granted.length; i++) if (typeof granted[i] === 'string') node.granted.push(granted[i]);
+    }
+    if (!isKnown) return false;
+    const has = scopesOf(node);
+    if (!has.includes(GLOBAL_SCOPE)) {
+      // Of everything, a list is left: which scopes those were is what the records held here say.
+      const before = had.includes(GLOBAL_SCOPE) ? await this.#scopesHeld() : had;
+      const lost = new Set();
+      for (const scope of before) if (!has.includes(scope)) lost.add(scope);
+      if (lost.size > 0) await this.#lose(peer, lost, { durable: false });
+    }
+    if (had.includes(GLOBAL_SCOPE)) return false;
+    for (let i = 0; i < has.length; i++) if (!had.includes(has[i])) return true;
+    return false;
+  }
+
   // The host took scopes back (`syncom/revoke`, or hello's `revoked`): the registry entry narrows and is saved,
   // `ALX_ERR_REVOKED` is reported, the `onRevoke` hook runs — without one, every record of those scopes is forgotten
   // here (never an op: the host would refuse it) — and the feed is opened again under the new grant.
@@ -1257,17 +1298,13 @@ class SyncManager extends Emitter {
       if (!taken.has(node.scopes[i])) kept.push(node.scopes[i]);
     }
     node.scopes = kept;
-    this.#leftRooms(peer, taken);
+    if (node.granted !== undefined) {
+      const left = [];
+      for (let i = 0; i < node.granted.length; i++) if (!taken.has(node.granted[i])) left.push(node.granted[i]);
+      node.granted = left;
+    }
     await this.#saveNode(node);
-    const revoked = [...taken];
-    const message = `${node.url} took back the scopes ${revoked.join(', ')}`;
-    this.#fail(
-      peer,
-      new SyncomError(message, { code: 'ALX_ERR_REVOKED', scopes: revoked, node: peer.remote?.id ?? null }),
-    );
-    if (this.#hooks.onRevoke !== null) {
-      await runHook(this.#hooks, 'onRevoke', { url: node.url, node: peer.remote?.id ?? null, scopes: revoked });
-    } else await this.#forgetScopes(taken);
+    await this.#lose(peer, taken, { durable: true });
     if (resubscribe && !peer.closed && peer.connected && directionOf(node) !== 'push') {
       peer.subscription?.unsubscribe?.();
       peer.subscription = null;
@@ -1275,8 +1312,36 @@ class SyncManager extends Emitter {
     }
   }
 
-  // Every record of the scopes taken back, forgotten here: read as a peer's record is scoped, one by one.
+  // Scopes this node has no more, for good (`durable`) or as far as its user goes: reported, and their records handed
+  // to the `onRevoke` hook — without one, forgotten.
+  async #lose(peer, taken, { durable }) {
+    this.#leftRooms(peer, taken);
+    const { url } = peer.node;
+    const node = peer.remote?.id ?? null;
+    const scopes = [...taken];
+    const message = `${url} ${durable ? 'took back' : 'grants this node’s user no more'} the scopes ${scopes.join(', ')}`;
+    this.#fail(peer, new SyncomError(message, { code: 'ALX_ERR_REVOKED', scopes, node, durable }));
+    if (this.#hooks.onRevoke === null) return void (await this.#forgetScopes(taken));
+    await runHook(this.#hooks, 'onRevoke', { url, node, scopes, durable });
+  }
+
+  // The scopes of the records held here, but for the global one.
+  async #scopesHeld() {
+    const held = new Set();
+    await this.#eachScoped((sid, scope) => void held.add(scope));
+    held.delete(GLOBAL_SCOPE);
+    return held;
+  }
+
+  // Every record of the scopes taken back, forgotten here.
   async #forgetScopes(taken) {
+    await this.#eachScoped(async (sid, scope) => {
+      if (taken.has(scope)) await this.#storage.forget(sid);
+    });
+  }
+
+  // `fn(sid, scope)` of every record held here, read as a peer's record is scoped, one by one.
+  async #eachScoped(fn) {
     const storage = this.#storage;
     const scopeOf = this.#options.scope;
     if (typeof scopeOf !== 'function') return;
@@ -1292,7 +1357,7 @@ class SyncManager extends Emitter {
         storage.logger.warn({ event: 'sync.revoke.unread', sid, err: error });
         continue;
       }
-      if (taken.has(scope)) await storage.forget(sid);
+      await fn(sid, scope);
     }
   }
 
@@ -1398,7 +1463,7 @@ class SyncManager extends Emitter {
     const { ops, first, covered } = outbound(this.#storage.log, {
       exclude: peer.remote.id,
       vector: peer.remote.vector,
-      scopes: peer.node.scopes,
+      scopes: scopesOf(peer.node),
       own: this.#storage.nodeId,
     });
     // A state the host has already is as good as pushed: nothing waits for it, this log's retention among them.
@@ -1594,6 +1659,19 @@ class SyncManager extends Emitter {
     this.#handshake(peer, { resubscribe: true }).catch((error) => this.#fail(peer, error));
   }
 
+  // What this node was granted is another thing now: the feed of the older grant let go of, and a hello said behind the
+  // one under way, which may have been answered before.
+  #greetAgain(peer) {
+    const again = () => {
+      if (peer.closed || !peer.connected) return;
+      peer.subscription?.unsubscribe?.();
+      peer.subscription = null;
+      this.#rehello(peer);
+    };
+    if (peer.handshaking) peer.handshaking.then(again, again);
+    else again();
+  }
+
   #subscribe(peer) {
     const { node, link } = peer;
     const feed = ++peer.feed;
@@ -1604,7 +1682,7 @@ class SyncManager extends Emitter {
     };
     handle = link.subscribe(
       'syncom/changes',
-      { scopes: node.scopes },
+      { scopes: scopesOf(node) },
       {
         lastEventId: node.cursor ?? undefined,
         // One page after another: a page that fails must stop the ones
@@ -1708,7 +1786,7 @@ class SyncManager extends Emitter {
     // vector (their merges came down the same feed); nothing else does.
     const result = await this.#storage.applyRemote(ops, {
       via: peer.ref,
-      scopes: peer.node.scopes,
+      scopes: scopesOf(peer.node),
       peer: { url: peer.node.url, node: peer.remote.id },
       // Over a shared log the hub that appended the page, which this host takes the word of as its own.
       adoptFrom: isStreamName(value.by) ? value.by : peer.remote.id,
@@ -1808,7 +1886,7 @@ class SyncManager extends Emitter {
     const bad = (reason, message) =>
       new SyncomError(`${node.url}: ${message}`, { code: 'ALX_ERR_BAD_PAGE', url: node.url, reason });
     do {
-      const page = await link.call('syncom/snapshot', { cursor, scopes: node.scopes });
+      const page = await link.call('syncom/snapshot', { cursor, scopes: scopesOf(node) });
       pages++;
       if (peer.closed) return { pages, records: total };
       if (page === null || typeof page !== 'object') throw bad('shape', 'a snapshot page that is no object');
@@ -1830,7 +1908,7 @@ class SyncManager extends Emitter {
     // offers those ops again. Later ops replay from the cursor.
     if (startVector) {
       const options = { via: peer.ref, from: peer.remote.id, proofs };
-      await this.#storage[SOURCE].adoptWord(scopedVector(startVector, node.scopes), options);
+      await this.#storage[SOURCE].adoptWord(scopedVector(startVector, scopesOf(node)), options);
     }
     if (peer.closed) return { pages, records: total };
     node.cursor = startEventId;
@@ -1937,7 +2015,7 @@ class SyncManager extends Emitter {
       if (peer.owedAt !== 0) this.#transfers.resume(peer);
       if (op.origin === peer.remote.id || op.from === peer.remote.id) continue;
       if ((peer.remote.vector[key] ?? 0) >= op.seq || peer.rewound?.has(key)) continue;
-      if (!isInScope(scope, peer.node.scopes)) continue;
+      if (!isInScope(scope, scopesOf(peer.node))) continue;
       if (peer.covered !== null && Object.hasOwn(peer.covered, key)) {
         // More of a state the host was not sent, since it has it. A word on what it holds is no news to it; anything
         // else is, and its stream goes from its start: by the vector, which picks it anew.
@@ -2054,9 +2132,9 @@ class SyncManager extends Emitter {
   /**
    * The router unit a wrpc server (or anything shaped like one) hosts:
    * `defineRouter({ syncom: storage.sync.unit({ access: 'public' }) })`.
-   * `access` defaults to wrpc's own default, 'session'; `authorize(context,
-   * hello)` gates a peer by whatever the transport presented. Built in
-   * src/sync/hosting.js from what both halves share.
+   * `access` defaults to wrpc's own default, 'session'; `scopes(principal,
+   * hello)` says what whoever calls may have. Built in src/sync/hosting.js
+   * from what both halves share.
    */
   /** The host's rule on what a peer may write (`createDatabase({ sync: { authorizeWrite } })`), or null. */
   get authorizeWrite() {

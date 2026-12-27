@@ -3,25 +3,31 @@
 import assert from 'node:assert/strict';
 import { settle, waitUntil } from '@alexify/syncom/testing';
 
-process.env.SYNC_TOKEN = 'board-secret';
 const schema = { entities: { Task: { index: ['done'] } } };
 
 // #region host
 // server.mjs
-import { Server, defineRouter } from '@alexify/wrpc';
+import { MemorySessionStore, Server, defineRouter } from '@alexify/wrpc';
+import { bearerTransport } from '@alexify/wrpc/auth';
 import { createDatabase } from '@alexify/syncom/all';
 
 const server = await createDatabase({ path: 'server', schema });
 
 const router = defineRouter({
-  syncom: server.sync.unit({
-    access: 'public',
-    authorize: (context, hello) => hello.token === process.env.SYNC_TOKEN,
-    // Devices may edit tasks but not delete them: the server's own code does that.
-    authorizeWrite: ({ op }) => op.type !== 'delete',
-  }),
+  // Devices may edit tasks but not delete them: the server's own code does that.
+  syncom: server.sync.unit({ authorizeWrite: ({ op }) => op.type !== 'delete' }),
 });
-const http = new Server({ router, host: '127.0.0.1', port: 8200, protocol: 'http' });
+// Your sign-in writes a session per device. In production keep them in a store every server shares.
+const store = new MemorySessionStore();
+await store.set('ada-laptop', { id: 'ada' });
+const http = new Server({
+  router,
+  sessions: { store, transport: bearerTransport() },
+  auth: true, // no session, no replication: 401 before syncom is asked anything
+  host: '127.0.0.1',
+  port: 8200,
+  protocol: 'http',
+});
 await http.listen();
 // #endregion host
 
@@ -30,15 +36,18 @@ await http.listen();
 import { WrpcClient } from '@alexify/wrpc';
 import { createWrpcLink } from '@alexify/syncom/wrpc';
 
+// A client signed in with `token`, that asks again while the server cannot answer.
+const signedIn = (token) => ({ headers: { authorization: `Bearer ${token}` }, retry: { attempts: Infinity } });
+
 const laptop = await createDatabase({
   path: 'laptop',
   schema,
   sync: {
-    connect: async (node) => createWrpcLink(await WrpcClient.connect(node.url)),
+    connect: async (node) => createWrpcLink(await WrpcClient.connect(node.url, signedIn('ada-laptop'))),
   },
 });
 if (laptop.sync.listNodes().length === 0) {
-  await laptop.sync.addNode({ url: 'ws://127.0.0.1:8200/api', token: process.env.SYNC_TOKEN });
+  await laptop.sync.addNode({ url: 'ws://127.0.0.1:8200/api' });
 }
 await laptop.sync.awaitInitialReplication();
 // #endregion dial
@@ -69,19 +78,20 @@ assert.notEqual(await server.Task.get(fromServer.sid), null);
 const stranger = await createDatabase({
   path: 'stranger',
   schema,
-  sync: { connect: async (node) => createWrpcLink(await WrpcClient.connect(node.url)) },
+  sync: { connect: async (node) => createWrpcLink(await WrpcClient.connect(node.url, signedIn('guess'))) },
 });
-stranger.sync.on('error', (error) => console.log(error.code, error.message)); // 403 Not authorized to sync
-await stranger.sync.addNode({ url: 'ws://127.0.0.1:8200/api', token: 'guess' });
+stranger.sync.on('error', (error) => console.log(error.code, error.message)); // 401 Unauthenticated
+await stranger.sync.addNode({ url: 'ws://127.0.0.1:8200/api' });
 // #endregion refused
 const refused = await stranger.sync.toPromise('error');
-assert.equal(refused.code, 403);
-await waitUntil(() => stranger.sync.peers()[0]?.lastError?.code === 403);
+assert.equal(refused.code, 401);
+assert.match(refused.message, /Unauthenticated/);
+await waitUntil(() => stranger.sync.peers()[0]?.lastError?.code === 401);
 assert.equal(await stranger.Task.get(fromServer.sid), null);
 await stranger.close();
 
 // #region hello-event
-server.sync.on('hello', ({ node, scopes }) => console.log('greeted', node, 'for', scopes));
+server.sync.on('hello', ({ node, principal }) => console.log('greeted', node, 'of', principal.id));
 console.log(server.sync.hosted()); // [ { node: <the laptop's id>, scopes: [ '*' ], since: …, cursor: … } ]
 // #endregion hello-event
 assert.equal(server.sync.hosted().length, 1);
@@ -92,7 +102,7 @@ await laptop.close();
 const again = await createDatabase({
   path: 'laptop',
   schema,
-  sync: { connect: async (node) => createWrpcLink(await WrpcClient.connect(node.url)) },
+  sync: { connect: async (node) => createWrpcLink(await WrpcClient.connect(node.url, signedIn('ada-laptop'))) },
 });
 console.log(again.sync.listNodes().map((node) => node.url)); // [ 'ws://127.0.0.1:8200/api' ]: kept on disk
 // #endregion restart

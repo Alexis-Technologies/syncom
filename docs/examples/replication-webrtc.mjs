@@ -33,15 +33,22 @@ const db = await createDatabase({
 });
 // #endregion peer
 
-// #region authorize
-// Under wrpc's default trust ('link') a peer's session names the peer the hub admitted.
-const authorize = (context, hello) =>
-  context.session?.data?.peer === hello.node && hello.scopes.every((board) => myBoards.includes(board));
-// #endregion authorize
+// #region scopes
+import { createAuthGate } from '@alexify/wrpc/auth/gate';
+
+// Who calls is the peer the hub admitted: its link names it, by the id it signed in with.
+const auth = createAuthGate(
+  { authenticate: (context, { principal }) => principal && { ...principal, id: principal.peer } },
+  { level: 'host' },
+);
+const teams = { design: ['ada', 'bob'] }; // your app's members of each board
+const scopes = (caller) => myBoards.filter((board) => teams[board]?.includes(caller.id));
+// #endregion scopes
 
 // #region start
 peer = new WrpcPeer({
-  router: defineRouter({ syncom: db.sync.unit({ access: 'session', authorize }) }),
+  router: defineRouter({ syncom: db.sync.unit({ scopes }) }),
+  host: { auth },
   signaler: wrpcSignaler(client, { identity: () => user.id }),
   iceServers,
 });
@@ -82,6 +89,6 @@ const dialer = await createDatabase({
 await dialer.sync.addNode({ url: 'webrtc:host' });
 
 // On the peer that hosts: a PeerHost over its end of the channel mounts the unit.
-const host = new PeerHost({ router: defineRouter({ syncom: db.sync.unit({ access: 'session', authorize }) }) });
+const host = new PeerHost({ router: defineRouter({ syncom: db.sync.unit({ scopes }) }), auth });
 host.attach(new RtcPeerTransport(theirChannel, { peer: 'dialer' }), { peer: 'dialer' });
 // #endregion raw-channel

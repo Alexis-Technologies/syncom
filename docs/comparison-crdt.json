@@ -1356,7 +1356,7 @@
         "server": {
           "mark": "✅",
           "text": "no separate server: any storage hosts with `sync.unit()` on wrpc",
-          "note": "The host checks `authorize`, scopes, push limits, op shape, skew and signatures, and runs its own validators and hooks.",
+          "note": "The host checks what the user may have (`scopes`), push limits, op shape, skew and signatures, and runs its own validators and hooks.",
           "source": "src/sync/hosting.js; docs/guide/replication.md:522-567"
         },
         "storage": {

@@ -10,6 +10,7 @@ const { createDatabase, memoryEngine } = require('../src/all/all.js');
 const { createWrpcLink } = require('../src/wrpc/wrpc.js');
 const { createPresence } = require('../src/presence/presence.js');
 const { waitUntil } = require('./utils/mesh.js');
+const { refusalOf } = require('./utils/refusal.js');
 
 const optional = (name) => {
   try {
@@ -47,9 +48,10 @@ const application = async (t, tokens) => {
     await store.set(token, { id }, { subject: id });
   }
   const backplane = new MemoryBackplane({ logger: false });
-  const serve = async (hub, { unit = {}, auth = { revalidate: 0 }, wrap = (mounted) => mounted } = {}) => {
+  const serve = async (hub, options = {}) => {
+    const { unit = { scopes: '*' }, units = {}, auth = { revalidate: 0 }, wrap = (mounted) => mounted } = options;
     const server = new wrpc.Server({
-      router: wrpc.defineRouter({ syncom: wrap(hub.sync.unit(unit)) }),
+      router: wrpc.defineRouter({ ...units, syncom: wrap(hub.sync.unit(unit)) }),
       host: '127.0.0.1',
       port: 0,
       protocol: 'http',
@@ -126,7 +128,7 @@ describe('A user behind a node, over wrpc', { skip: wrpc ? false : '@alexify/wrp
     await waitUntil(() => rooms[1].get(ann.db.nodeId) === undefined && rooms[2].get(ann.db.nodeId) === undefined);
     await waitUntil(() => rooms[0].get(near.db.nodeId) === undefined, { timeout: 5000 });
     assert.deepStrictEqual(rooms[0].local, { name: 'Ann' });
-    assert.deepStrictEqual(one.sync.sessions(), [{ node: near.db.nodeId, connections: 1 }]);
+    assert.deepStrictEqual(one.sync.sessions(), [{ node: near.db.nodeId, connections: 1, principals: ['bob'] }]);
     await waitUntil(() => one.sync.hosted().length === 1);
     const id = await one.insert({ team: 'design', after: true });
     await waitUntil(() => near.db.hasRecord(id));
@@ -197,6 +199,71 @@ describe('A user behind a node, over wrpc', { skip: wrpc ? false : '@alexify/wrp
     const client = await connect(t, url, { token: 'ann-1' });
     const hello = { node: 'ann-phone', version: 1, scopes: ['design'], scoped: true };
     for (let i = 0; i < 300; i++) await client.call('syncom/hello', hello);
-    assert.deepStrictEqual(hub.sync.sessions(), [{ node: 'ann-phone', connections: 1 }]);
+    assert.deepStrictEqual(hub.sync.sessions(), [{ node: 'ann-phone', connections: 1, principals: ['ann'] }]);
+  });
+
+  it('should answer nothing of a user’s hello to the next user on the connection', async (t) => {
+    const app = await application(t, ['ann-1', 'eve-1']);
+    const hub = await open(t, 'hub');
+    await hub.insert({ team: 'design', secret: 1 });
+    // An application's own sign-in: another user takes the connection over.
+    const account = {
+      signIn: { access: 'public', handler: (context, { token }) => context.client.restoreSession(token) },
+    };
+    const { url } = await app.serve(hub, { units: { account } });
+    const client = await connect(t, url, { token: 'ann-1' }, { credential: undefined });
+    await client.call('syncom/hello', { node: 'phone', version: 1, scopes: ['design'], scoped: true });
+    assert.strictEqual((await client.call('syncom/snapshot', { cursor: null })).cursor, null);
+    assert.strictEqual(await client.call('account/signIn', { token: 'eve-1' }), true);
+    await assert.rejects(() => client.call('syncom/snapshot', { cursor: null }), refusalOf(428, 'HELLO_FIRST'));
+    assert.deepStrictEqual(hub.sync.sessions(), []);
+  });
+
+  it('should keep the scopes a user has still where it lost one, and end everything only where the server’s own policy says so', async (t) => {
+    const app = await application(t, ['ann-1']);
+    const hub = await open(t, 'hub');
+    const member = new Map([['ann', new Set(['design', 'ops'])]]);
+    const unit = { scopes: (principal) => [...member.get(principal.id)] };
+    // The policy of the whole server reads `args.scopes` as an organization is named elsewhere; syncom's unit asks the
+    // user's scopes itself, and takes the other half of the policy alone.
+    const authorize = (context, principal, authz, args) =>
+      (args?.scopes ?? []).every((name) => member.get(principal.id).has(name));
+    const { url, rpc } = await app.serve(hub, {
+      unit,
+      auth: { revalidate: 0, authorize },
+      wrap: (mounted) => ({ ...mounted, auth: { authorize: false } }),
+    });
+    const ann = await dialer(t, 'ann', url, { token: 'ann-1' }, { scopes: ['design', 'ops'] });
+    await ann.db.sync.awaitInSync();
+    member.get('ann').delete('design');
+    await rpc.recheck({ subject: 'ann' });
+    const lost = await hub.insert({ team: 'design', n: 1 });
+    const kept = await hub.insert({ team: 'ops', n: 1 });
+    await waitUntil(() => ann.db.hasRecord(kept));
+    assert.strictEqual(ann.db.hasRecord(lost), false);
+    assert.strictEqual(
+      ann.errors.some((error) => error.code === 403),
+      false,
+    );
+  });
+
+  it('should refuse at hello a user who may have nothing, and grant another what it may of what it asked for', async (t) => {
+    const app = await application(t, ['ann-1', 'eve-1']);
+    const hub = await open(t, 'hub');
+    const seen = [];
+    const scopes = (principal, hello) => {
+      seen.push([principal.id, hello.scopes]);
+      return principal.id === 'ann' ? ['design'] : null;
+    };
+    const { url } = await app.serve(hub, { unit: { scopes } });
+    const hello = { node: 'phone', version: 1, scopes: ['design', 'ops'], scoped: true };
+    const ann = await connect(t, url, { token: 'ann-1' });
+    assert.deepStrictEqual((await ann.call('syncom/hello', hello)).granted, ['design']);
+    const eve = await connect(t, url, { token: 'eve-1' });
+    await assert.rejects(() => eve.call('syncom/hello', hello), refusalOf(403, 'UNAUTHORIZED'));
+    assert.deepStrictEqual(seen, [
+      ['ann', ['design', 'ops']],
+      ['eve', ['design', 'ops']],
+    ]);
   });
 });

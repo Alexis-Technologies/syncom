@@ -41,10 +41,11 @@ the database's unit, so start the sync manager by hand once both exist:
 
 ### Decide which peers may sync with you
 
-A browser that hosts admits peers with `authorize`, like a server does. Under wrpc's default trust mode,
-every peer link carries a session naming the peer id the hub admitted, which the peer cannot forge:
+A browser that hosts says what each caller may have with `scopes`, like a server does. Under wrpc's default trust
+mode every peer link names the peer id the hub admitted, which the peer cannot forge. wrpc's auth gate hands it to
+the unit as the user who calls:
 
-<<< @/examples/replication-webrtc.mjs#authorize
+<<< @/examples/replication-webrtc.mjs#scopes
 
 With the [signing](./signing) plugin on every peer, `unit({ prove: true })` also makes each peer prove it
 holds the key that is its node id before it can push or read.
@@ -114,8 +115,7 @@ for any policy above that.
 - **Trust is the hub's word.** Under `trust: 'link'` a peer is who the hub said it was; with
   `trust: 'assertion'` the hub signs a token per peer, bound to its connection's certificate
   ([wrpc: identity and trust](https://wrpc.vercel.app/guide/webrtc-trust)). Neither can be revoked except by
-  closing the link. With `trust: 'none'` there is no session, and a unit with `access: 'session'` refuses
-  every call.
+  closing the link. With `trust: 'none'` nobody is named, and the unit refuses every call.
 - **Not through a worker proxy.** A data channel cannot be reached through wrpc's worker proxy, so the
   tab that runs the database runs the peer.
 - **A hub is still needed.** Peers find each other through signaling, and a peer that is offline when

@@ -45,8 +45,8 @@ describe('A writer and a follower hub over one MongoDB database', () => {
     assert.strictEqual(follower.readOnly, true);
     assert.strictEqual(follower.nodeId, writer.nodeId, 'one database, one node');
     const units = new Map([
-      ['W', writer.sync.unit({ access: 'public' })],
-      ['F', follower.sync.unit({ access: 'public' })],
+      ['W', writer.sync.unit({ access: 'public', scopes: '*' })],
+      ['F', follower.sync.unit({ access: 'public', scopes: '*' })],
     ]);
     // The load balancer: a fresh client lands on the writer (a follower serves no snapshot), then on any hub.
     units.set('LB', units.get('W'));
@@ -168,8 +168,8 @@ describe('A writer and a follower hub over one MongoDB database', () => {
     });
     t2.after(() => follower.close().catch(() => {}));
     const units = new Map([
-      ['W', writer.sync.unit({ access: 'public' })],
-      ['F', follower.sync.unit({ access: 'public' })],
+      ['W', writer.sync.unit({ access: 'public', scopes: '*' })],
+      ['F', follower.sync.unit({ access: 'public', scopes: '*' })],
     ]);
     // The follower refuses the snapshot by code: its shadow of the vector runs ahead of its engine.
     const link = new MemoryLink(units.get('F'));
@@ -253,7 +253,7 @@ describe('A writer and a follower hub over one MongoDB database', () => {
     assert.strictEqual(follower.sync.shared().holes, 1);
     // The hubs go on: the entry past the hole is read and the follower's shadow moved by it.
     await waitUntil(() => follower.sync.shared().shadow === true && follower.sync.shared().entries >= 2);
-    const link = new MemoryLink(follower.sync.unit({ access: 'public' }));
+    const link = new MemoryLink(follower.sync.unit({ access: 'public', scopes: '*' }));
     const hello = await link.call('syncom/hello', { node: 'probe', version: 1 });
     assert.strictEqual(hello.vector[writer.nodeId], writer.vector[writer.nodeId]);
     assert.ok(a !== b);
@@ -295,7 +295,7 @@ describe('A writer and a follower hub over one MongoDB database', () => {
     });
     t2.after(() => follower.close().catch(() => {}));
     const probe = async (node = 'probe', hello = {}) => {
-      const link = new MemoryLink(follower.sync.unit({ access: 'public' }));
+      const link = new MemoryLink(follower.sync.unit({ access: 'public', scopes: '*' }));
       const answer = await link.call('syncom/hello', { node, version: 1, scoped: true, ...hello });
       return { link, answer };
     };
@@ -339,7 +339,7 @@ describe('A writer and a follower hub over one MongoDB database', () => {
     await waitUntil(async () => (await probe('late')).answer.vector.probe === 2, { timeout: 5000 });
     assert.strictEqual(follower.hasRecord('bad'), false);
     // The manager's rule is every unit's: a push to the writer itself is refused the same way.
-    const direct = new MemoryLink(writer.sync.unit({ access: 'public' }));
+    const direct = new MemoryLink(writer.sync.unit({ access: 'public', scopes: '*' }));
     await direct.call('syncom/hello', { node: 'direct', version: 1 });
     const own = await direct.call('syncom/push', {
       ops: packOps([{ ...op(1, 'bad2', { forbidden: true }), origin: 'direct' }]),
@@ -347,7 +347,7 @@ describe('A writer and a follower hub over one MongoDB database', () => {
     assert.strictEqual(own.refused.length, 1);
     assert.strictEqual(writer.hasRecord('bad2'), false);
     // A unit that names its own rule stands over the manager's.
-    const lax = new MemoryLink(writer.sync.unit({ access: 'public', authorizeWrite: () => true }));
+    const lax = new MemoryLink(writer.sync.unit({ access: 'public', scopes: '*', authorizeWrite: () => true }));
     await lax.call('syncom/hello', { node: 'lax', version: 1 });
     await lax.call('syncom/push', { ops: packOps([{ ...op(1, 'bad3', { forbidden: true }), origin: 'lax' }]) });
     assert.strictEqual(writer.hasRecord('bad3'), true);
@@ -363,7 +363,7 @@ describe('A writer and a follower hub over one MongoDB database', () => {
     follower.sync.on('refused', (event) => refused.push(event));
     const signer = await createSigner();
     // The proof of the key is another rule's (SEC-4): off here, so the signatures alone are under test.
-    const link = new MemoryLink(follower.sync.unit({ access: 'public', prove: false }));
+    const link = new MemoryLink(follower.sync.unit({ access: 'public', scopes: '*', prove: false }));
     await link.call('syncom/hello', { node: signer.id, version: 1 });
     const good = await signer.sign({ seq: 1, ts: Date.now(), type: 'write', sid: 'g1', data: { n: 1 } });
     const forged = forge(await signer.sign({ seq: 2, ts: Date.now() + 1, type: 'write', sid: 'f2', data: { n: 2 } }));
@@ -476,7 +476,7 @@ describe('A writer and a follower hub over one MongoDB database', () => {
     });
     t2.after(() => follower.close().catch(() => {}));
     assert.strictEqual(follower.sync.shared().inbox, false);
-    const link = new MemoryLink(follower.sync.unit({ access: 'public' }));
+    const link = new MemoryLink(follower.sync.unit({ access: 'public', scopes: '*' }));
     await link.call('syncom/hello', { node: 'probe', version: 1 });
     await assert.rejects(
       () =>
@@ -503,8 +503,8 @@ describe('A writer and a follower hub over one MongoDB database', () => {
     const follower = await syncom.createDatabase({ ...hub, readOnly: true, sync: { sharedLog: log() } });
     t2.after(() => follower.close().catch(() => {}));
     const units = new Map([
-      ['W', writer.sync.unit({ access: 'public' })],
-      ['F', follower.sync.unit({ access: 'public' })],
+      ['W', writer.sync.unit({ access: 'public', scopes: '*' })],
+      ['F', follower.sync.unit({ access: 'public', scopes: '*' })],
     ]);
     units.set('LB', units.get('W'));
     const connect = (node) => new MemoryLink(units.get(node.url.slice('mem://'.length)));
@@ -558,7 +558,7 @@ describe('A writer and a follower hub over one MongoDB database', () => {
       sync: { sharedLog: log() },
     });
     t2.after(() => hub.close().catch(() => {}));
-    const unit = hub.sync.unit({ access: 'public' });
+    const unit = hub.sync.unit({ access: 'public', scopes: '*' });
     let dial = null;
     const dialer = await syncom.createDatabase({
       ...base,

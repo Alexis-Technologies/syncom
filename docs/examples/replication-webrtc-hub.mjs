@@ -22,7 +22,8 @@ const router = defineRouter(
       authorize: (context, info) => info.action !== 'join' || info.room.startsWith('board:'),
     }),
     // syncom's unit, on the same server: the hub is a node the browsers sync with too.
-    syncom: hub.sync.unit({ access: 'public', limits: { opsPerPush: 500, opsPerSecond: 2000 } }),
+    // `scopes: '*'` lets every caller have every board; name a user's boards as the peers do below.
+    syncom: hub.sync.unit({ access: 'public', scopes: '*', limits: { opsPerPush: 500, opsPerSecond: 2000 } }),
   },
   { hooks: createSignalingHooks() },
 );

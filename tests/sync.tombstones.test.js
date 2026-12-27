@@ -84,7 +84,7 @@ describe('A tombstone and its scope', () => {
     const origin = await openTemp(t2, { defer: 0, sync: { log: { rollAfter: 1 }, retention: { ops: 1 } } });
     const sids = await bury(origin);
     assert.ok(origin.log.floor > 1);
-    const upstream = origin.sync.unit({ access: 'public' });
+    const upstream = origin.sync.unit({ access: 'public', scopes: '*' });
     const hub = await openTemp(t2, { sync: { autoStart: false, connect: async () => new MemoryLink(upstream) } });
     await hub.sync.addNode({ url: 'mem://origin' });
     await hub.sync.start();

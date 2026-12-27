@@ -34,9 +34,9 @@ answers with the same about itself, plus its log's epoch.
 The host refuses a hello in a few cases, each with a code the dialer reports through its `error`
 event and keeps as `peers()[i].lastError`: another protocol version (400), the host's own node id,
 which means a copied data directory (409), a node id that is not a signing key on a host that requires
-signatures (403), and `authorize` saying no (403). A refused hello is tried again when the link
-reconnects. What the host grants is the scopes the dialer asked for, less any it [revoked](./partial-sync)
-from that node; those scopes bound everything the peer reads and writes on this link.
+signatures (403), and a user who may have nothing (403). A refused hello is tried again when the link
+reconnects. What the host grants is the scopes the dialer asked for, less those its user may not have and any
+it [revoked](./partial-sync) from that node; those scopes bound everything the peer reads and writes on this link.
 
 The answer can carry two more things. A host that runs `unit({ prove: true })` adds a random
 challenge, and the dialer signs it with its key before anything else happens (see [Hosting a

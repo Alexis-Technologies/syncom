@@ -32,6 +32,7 @@ const webrtc = wrpc && optional('@alexify/wrpc/webrtc');
 // The SSE subpath registers the client's `transport: 'sse'`; the broker subpath holds the in-process broker.
 const sse = wrpc && optional('@alexify/wrpc/sse');
 const brokers = wrpc && optional('@alexify/wrpc/broker');
+const gates = wrpc && optional('@alexify/wrpc/auth/gate');
 const { PROTOCOL } = require('../src/sync/protocol.js');
 const { MessageChannel } = require('node:worker_threads');
 const { openShared, PROCEDURES } = require('../src/shared/shared.js');
@@ -53,7 +54,7 @@ const openTemp = async (t, options = {}) => {
 };
 
 // wrpc's own boot pattern: port 0, quiet logger, teardown registered at once.
-const host = async (t, storage, unitOptions = { access: 'public' }, port = 0, serverOptions = {}) => {
+const host = async (t, storage, unitOptions = { access: 'public', scopes: '*' }, port = 0, serverOptions = {}) => {
   const router = wrpc.defineRouter({ syncom: storage.sync.unit(unitOptions) });
   const server = new wrpc.Server({
     router,
@@ -183,7 +184,7 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
     const a = await openTemp(t2);
     const b = await openTemp(t2, { sync: { connect: connect(), autoStart: false } });
     const c = await openTemp(t2, { sync: { connect: connect(), autoStart: false } });
-    const hostA = await host(t2, a, { access: 'public', presence: { timeout: 2000 } });
+    const hostA = await host(t2, a, { access: 'public', scopes: '*', presence: { timeout: 2000 } });
     const make = (storage) => {
       const presence = createPresence(storage, { timeout: 2000 });
       t2.after(() => presence.destroy());
@@ -226,7 +227,7 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
     await a.update(id, { whileDown: 'a' });
     await c.update(id, { whileDown: 'c' });
 
-    hostA = await host(t2, a, { access: 'public' }, hostA.port);
+    hostA = await host(t2, a, { access: 'public', scopes: '*' }, hostA.port);
     await settle([a, c], { timeout: 15_000 });
     assert.deepStrictEqual(await a.get(id), await c.get(id));
     assert.ok(
@@ -240,7 +241,7 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
 
   it('should keep one feed at the host through reconnects whose feed is refused for a while: an update comes once', async (t2) => {
     const h = await openTemp(t2);
-    const unit = h.sync.unit({ access: 'public' });
+    const unit = h.sync.unit({ access: 'public', scopes: '*' });
     const { handler } = unit.changes;
     // A host away for a moment as each connection comes back: the feed refused with 503, which wrpc's `retry` — for
     // subscriptions too — asks again. The feed it held before the drop once came back beside the one syncom opened.
@@ -322,7 +323,7 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
     // A host whose engine takes no message past 2 MiB — what a uWebSockets.js engine, permessage-deflate or a
     // WebTransport session do at 16 MiB: the bytes must cross in pieces, whichever way they are encoded.
     const limit = 2 * 1024 * 1024;
-    const hostH = await host(t2, h, { access: 'public' }, 0, { ws: { maxBuffer: limit } });
+    const hostH = await host(t2, h, { access: 'public', scopes: '*' }, 0, { ws: { maxBuffer: limit } });
     // What the dialers read of the host's streams, chunk by chunk.
     const chunks = [];
     const spying = async (node) => {
@@ -373,7 +374,7 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
     const written = hollowStore({ slow: true });
     const plugins = [attachments()];
     const h = await openTemp(t2, { engine: blobsEngine(syncom.memoryEngine(), written.store), plugins });
-    const hostH = await host(t2, h, { access: 'public', limits: { bytesPerBlob: Infinity } });
+    const hostH = await host(t2, h, { access: 'public', scopes: '*', limits: { bytesPerBlob: Infinity } });
     await carryLarge(t2, { h, written, dial: connect({ reconnect: false }), url: hostH.url });
   });
 
@@ -392,7 +393,7 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
     });
     const plugins = [attachments()];
     const h = await openTemp(t2, { engine: blobsEngine(syncom.memoryEngine(), written.store), plugins });
-    const hostH = await host(t2, h, { access: 'public' });
+    const hostH = await host(t2, h, { access: 'public', scopes: '*' });
     const mine = hollowStore();
     const a = await openTemp(t2, {
       engine: blobsEngine(syncom.memoryEngine(), mine.store),
@@ -432,7 +433,7 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
 
   it('should send every attachment to a host that takes one at a time: told busy, one after another, none a failure', async (t2) => {
     const h = await openTemp(t2, { plugins: [attachments()] });
-    const { url } = await host(t2, h, { access: 'public', limits: { blobsAtOnce: 1 } });
+    const { url } = await host(t2, h, { access: 'public', scopes: '*', limits: { blobsAtOnce: 1 } });
     const c = await openTemp(t2, { plugins: [attachments()], sync: { connect: connect(), autoStart: false } });
     const errors = [];
     c.sync.on('error', (error) => errors.push(error));
@@ -467,7 +468,7 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
     const h = await openTemp(t2, { engine: blobsEngine(syncom.memoryEngine(), written.store), plugins, logger });
     // A connection that holds 2 MiB of streams: the dialer is held back while the store stands, and a stream whose
     // reader takes nothing while its sender is held is ended at the second sweep (two fifths of a second).
-    const hostH = await host(t2, h, { access: 'public', limits: { bytesPerBlob: Infinity } }, 0, {
+    const hostH = await host(t2, h, { access: 'public', scopes: '*', limits: { bytesPerBlob: Infinity } }, 0, {
       streamIdleTimeout: 200,
       maxStreamBuffer: 2 * MIB,
     });
@@ -503,25 +504,6 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
     await waitUntil(() => h.attachments.has(id, 'film.bin'), { timeout: 20_000 });
     assert.strictEqual(written.stats.sessions, 2);
     assert.strictEqual(failures.length, 1);
-  });
-
-  it('should gate the handshake with authorize by the token the node carries', async (t2) => {
-    const a = await openTemp(t2);
-    const hostA = await host(t2, a, { access: 'public', authorize: (context, hello) => hello.token === 'secret' });
-    const good = await openTemp(t2, { sync: { connect: connect(), autoStart: false } });
-    const bad = await openTemp(t2, { sync: { connect: connect(), autoStart: false } });
-    const refused = [];
-    bad.sync.on('error', (error) => refused.push(error));
-    await good.sync.addNode({ url: hostA.url, token: 'secret' });
-    await bad.sync.addNode({ url: hostA.url, token: 'nope' });
-    await good.sync.start();
-    await bad.sync.start();
-    const id = await a.insert({ n: 1 });
-    await settle([a, good], { timeout: 10_000 });
-    assert.deepStrictEqual(await good.get(id), { n: 1 });
-    await waitUntil(() => refused.length > 0, { timeout: 5000 });
-    assert.match(refused[0].message, /Not authorized/);
-    assert.strictEqual(await bad.get(id), null);
   });
 
   it(
@@ -560,7 +542,7 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
     await a.insert({ $type: 'Task', title: 'write the recipe', done: false });
     await a.insert({ $type: 'Task', title: 'test it', done: false });
     await a.insert({ $type: 'Task', title: 'ship it', done: true });
-    const hostA = await host(t2, a, { access: 'public', query: true, limits: { rowsPerQuery: 100 } });
+    const hostA = await host(t2, a, { access: 'public', scopes: '*', query: true, limits: { rowsPerQuery: 100 } });
     const client = await wrpc.WrpcClient.connect(hostA.url.replace(/^ws:/, 'http:'), {
       transport: 'http',
       logger: false,
@@ -585,7 +567,7 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
     assert.strictEqual(hostA.server.rooms.count('syncom:*'), 0, 'a thin client joins no room');
     assert.strictEqual(count, 1);
     // A host without `query` mounts no such procedure: wrpc answers Not Found.
-    const closed = await host(t2, a, { access: 'public' });
+    const closed = await host(t2, a, { access: 'public', scopes: '*' });
     const other = await wrpc.WrpcClient.connect(closed.url.replace(/^ws:/, 'http:'), {
       transport: 'http',
       logger: false,
@@ -785,7 +767,7 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
     const rateLimitFromMeta = rateLimitRecipe();
     const hub = await openTemp(t2);
     const router = wrpc.defineRouter(
-      { syncom: hub.sync.unit({ access: 'public', meta: { rateLimit: { limit: 5, windowMs: 500 } } }) },
+      { syncom: hub.sync.unit({ access: 'public', scopes: '*', meta: { rateLimit: { limit: 5, windowMs: 500 } } }) },
       { hooks: { onRequest: rateLimitFromMeta } },
     );
     const server = new wrpc.Server({ router, host: '127.0.0.1', port: 0, protocol: 'http', logger: false });
@@ -825,7 +807,7 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
     await hub.insert({ $type: 'Task', n: 1 });
     const meta = { rateLimit: { limit: 5, windowMs: 60_000 } };
     const router = wrpc.defineRouter(
-      { syncom: hub.sync.unit({ access: 'public', query: true, meta }) },
+      { syncom: hub.sync.unit({ access: 'public', scopes: '*', query: true, meta }) },
       { hooks: { onRequest: rateLimitRecipe() } },
     );
     const server = new wrpc.Server({ router, host: '127.0.0.1', port: 0, protocol: 'http', logger: false });
@@ -906,7 +888,7 @@ describe('syncom over a WebRTC data channel', { skip: webrtc ? false : '@alexify
     const written = hollowStore({ slow: true });
     const plugins = [attachments()];
     const h = await openTemp(t2, { engine: blobsEngine(syncom.memoryEngine(), written.store), plugins });
-    const hostH = await host(t2, h, { access: 'public', limits: { bytesPerBlob: Infinity } });
+    const hostH = await host(t2, h, { access: 'public', scopes: '*', limits: { bytesPerBlob: Infinity } });
     const [chC, chA] = createChannelPair();
     webrtc.attachChannel(hostH.server.rpc, chA, { peer: 'c' });
     await carryLarge(t2, { h, written, dial: () => dial(chC), url: 'webrtc:host' });
@@ -957,22 +939,22 @@ describe('syncom over a WebRTC data channel', { skip: webrtc ? false : '@alexify
     assert.strictEqual(c.sync.peers()[0].subscribed, true);
   });
 
-  it('should host in the browser over a raw channel attached to a PeerHost, and let authorize see the pseudo-session', async (t2) => {
+  it('should host in the browser over a raw channel attached to a PeerHost, whose gate tells the unit which peer calls', async (t2) => {
     const b = await openTemp(t2);
     let c = null;
     const greeted = [];
     const unit = b.sync.unit({
-      access: 'session',
-      authorize: (context, hello) => {
-        greeted.push([context.session?.data?.peer, hello.node]);
-        return context.session?.data?.peer === 'c' && hello.node === c.nodeId;
+      scopes: (principal, hello) => {
+        greeted.push([principal?.peer, hello.node]);
+        return principal?.peer === 'c' && hello.node === c.nodeId ? ['*'] : null;
       },
       limits: { opsPerPush: 2 },
     });
     // What a browser would run: no RpcServer, no sessions — a PeerHost
     // over the host half of the transport, with `trust: 'link'` handing
-    // every client a pseudo-session naming the peer.
-    const peerHost = new webrtc.PeerHost({ router: wrpc.defineRouter({ syncom: unit }), logger: false });
+    // every client a pseudo-session naming the peer, its principal under a gate.
+    const auth = gates.createAuthGate({}, { level: 'host' });
+    const peerHost = new webrtc.PeerHost({ router: wrpc.defineRouter({ syncom: unit }), logger: false, auth });
     t2.after(() => peerHost.close());
     const attach = (channel, peer) => peerHost.attach(new webrtc.RtcPeerTransport(channel, { peer }), { peer });
     const [chC, chB] = createChannelPair();
@@ -1000,7 +982,7 @@ describe('syncom over a WebRTC data channel', { skip: webrtc ? false : '@alexify
     current = chC2;
     await c.sync.enableNode('webrtc:host', true);
     await waitUntil(() => errors.some((error) => error.code === 413), { timeout: 5000 });
-    // Another peer id than the one authorize expects: 403 at hello.
+    // Another peer id than the one the unit expects: 403 at hello.
     const [chX, chBx] = createChannelPair();
     attach(chBx, 'x');
     const x = await openTemp(t2, { sync: { autoStart: false, connect: () => dial(chX) } });
@@ -1067,7 +1049,7 @@ describe('tracing over wrpc', () => {
       const wire = { propagation: otel.api.propagation, context: otel.api.context };
 
       const a = await openTemp(t, { telemetry: { tracer: hostSide.tracer } });
-      const router = wrpc.defineRouter({ syncom: a.sync.unit({ access: 'public' }) });
+      const router = wrpc.defineRouter({ syncom: a.sync.unit({ access: 'public', scopes: '*' }) });
       const server = new wrpc.Server({
         router,
         host: '127.0.0.1',

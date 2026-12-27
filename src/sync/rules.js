@@ -1,8 +1,7 @@
 'use strict';
 
 // The host's rules, what the procedures of src/sync/hosting.js and src/sync/reads.js stand on: a refusal as it goes
-// on the wire (`coded`, `refuse`, `refuseCall`), the peer of a call (`peerOf`: greeted, proven under `prove`), the
-// refusals told (`announceRefused`, `refuseOps`), the unit's options checked (`normalizeAllow`, `normalizeLimits`),
+// on the wire (`coded`, `refuse`, `refuseCall`), the refusals told (`announceRefused`, `refuseOps`), the unit's options checked (`normalizeAllow`, `normalizeLimits`),
 // the push limits (`limit`), the scopes a read may cover (`grant`), what a peer's key is asked to sign
 // (`challengeOf`). What a host keeps for a greeted peer is src/sync/sessions.js. Requires hooks.js, scope.js,
 // response.js and argument-errors.js only.
@@ -233,35 +232,33 @@ const refuseCall = (host, procedure, message, code, reason, node = null, fields 
   return coded(message, code, reason);
 };
 
-const peerOf = (host, context, procedure = null) => {
-  const state = context?.client?.data?.syncom;
-  if (!state) throw refuse(host, 'Say hello first', 428, 'HELLO_FIRST');
-  // Under `prove` nothing is taken or handed before the peer signed the challenge its hello was given.
-  if (procedure !== null && host.prove && state.proven !== true) {
-    throw refuseCall(host, procedure, 'Prove the key first (syncom/prove)', 403, 'UNPROVEN', state.node);
-  }
-  return state;
-};
-
 // Why nothing of this peer's is taken, its ops and its bytes alike, or null: the unit's word, or the peer's own at hello.
 const pushesBarred = (host, state) => {
   if (!host.allow.push) return 'This host takes no pushes';
   return state.isPulling ? "This peer said at hello that it only pulls (direction: 'pull')" : null;
 };
 
+// Something of a peer this host would not take, told: logged, and announced through the `refused` event with who the
+// peer is — its node, and its user where the transport knows one.
+const tellRefused = (host, state, reason, count) => {
+  const event = { node: state?.node ?? null, reason, count };
+  if (state?.principal !== null && state?.principal !== undefined) event.principal = state.principal;
+  notify(host.manager, host.logger, 'refused', event);
+};
+
 // Ops of a peer this host would not take, logged and announced through the
 // `refused` event — where the host ties a refusal to the client that pushed.
-const announceRefused = (host, node, reason, count) => {
-  host.logger.warn({ event: 'sync.op.refused', node, reason, count });
-  notify(host.manager, host.logger, 'refused', { node, reason, count });
+const announceRefused = (host, state, reason, count) => {
+  host.logger.warn({ event: 'sync.op.refused', node: state.node, reason, count });
+  tellRefused(host, state, reason, count);
 };
 
 // Refused HERE, before anything sees them: counted too — `reason` is what
 // the `syncom.ops.rejected` metric carries. (A signature refusal is counted
 // per op in applyRemote already, and only announced here.)
-const refuseOps = (host, node, reason, count) => {
+const refuseOps = (host, state, reason, count) => {
   for (let i = 0; i < count; i++) host.otel.recordRejected(reason);
-  announceRefused(host, node, reason, count);
+  announceRefused(host, state, reason, count);
 };
 
 module.exports = {
@@ -274,8 +271,8 @@ module.exports = {
   refuse,
   challengeOf,
   refuseCall,
-  peerOf,
   pushesBarred,
+  tellRefused,
   announceRefused,
   refuseOps,
 };

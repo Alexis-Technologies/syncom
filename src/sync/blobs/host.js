@@ -7,10 +7,11 @@
 // the call, or the peer's word that they went to a URL this host signed (`uploaded`: never believed). `namedBlobs`
 // is the registers an op's data names — what a dialer uploads and a forwarding hub waits for — and `publishSoon`
 // lays the published copy of what this host took. The rules are the zone's (the CLAUDE.md beside this file).
-// Requires rules.js, chunks.js, scope.js, shape.js, symbols.js, pem.js, hasher.js, door.js, response.js,
+// Requires rules.js, sessions.js, chunks.js, scope.js, shape.js, symbols.js, pem.js, hasher.js, door.js, response.js,
 // public.js, register.js, stream.js and pipe.js only.
 
-const { coded, refuseCall, peerOf, pushesBarred } = require('../rules.js');
+const { coded, refuseCall, pushesBarred } = require('../rules.js');
+const { peerOf } = require('../sessions.js');
 const { streams, pumpLater, collect, drain } = require('../chunks.js');
 const { isInScope } = require('../../scope.js');
 const { isPlainObject, own } = require('../../shape.js');
@@ -281,7 +282,7 @@ const MAX_INLINE_BLOB = 4 * 1024 * 1024;
 
 const serveBlob = (host) => async (context, args) => {
   const started = Date.now();
-  const state = peerOf(host, context, 'blob');
+  const state = await peerOf(host, context, 'blob');
   const said = saidOf(args);
   const no = (message, code, reason, fields = said) =>
     refuseCall(host, 'blob', message, code, reason, state.node, fields);
@@ -592,7 +593,7 @@ const held = (host, digest) => {
 const takeBlob = (host) => async (context, args) => {
   const started = Date.now();
   const { storage, limits } = host;
-  const state = peerOf(host, context, 'blobPut');
+  const state = await peerOf(host, context, 'blobPut');
   const said = saidOf(args);
   const no = (message, code, reason) => refuseCall(host, 'blobPut', message, code, reason, state.node, said);
   const barred = pushesBarred(host, state);

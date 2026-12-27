@@ -56,6 +56,7 @@ export type {
   ApplyContext,
   ApplyBatchContext,
   PeerRef,
+  Principal,
   SyncHooks,
   BootstrapContext,
   StorageEvents,
