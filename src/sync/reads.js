@@ -11,7 +11,7 @@ const { safeRegex, boundRegex } = require('../query/safe-regex.js');
 const { isInScope } = require('../scope.js');
 const { isPlainObject } = require('../shape.js');
 const { CURSOR, SOURCE } = require('../symbols.js');
-const { ArgumentError } = require('../argument-errors.js');
+const { ArgumentError, ArgumentRangeError, DataError } = require('../argument-errors.js');
 
 // `unit({ query })`: false (the default: no `query`, no `count` mounted), true, or `{ regex }` — whether a `$regex`
 // is taken from the wire: false (the default under true: refused, 400 REGEX), 'safe' (one `safeRegex` passes), or
@@ -69,6 +69,13 @@ const regexRefusal = (query, mode) => {
 // matched over a value's first characters alone. A copy, the peer's query left as it is; called once
 // `regexRefusal` has bounded its size (a recursion at most MAX_QUERY_NODES deep). A malformed `$options` is left for
 // the cursor to refuse.
+const boundOf = (source, flags) => {
+  try {
+    return boundRegex(source, flags);
+  } catch (error) {
+    throw new ArgumentError(`$regex is invalid — ${error.message}`, { cause: error });
+  }
+};
 const boundRegexes = (value) => {
   if (Array.isArray(value)) {
     const out = [];
@@ -81,7 +88,7 @@ const boundRegexes = (value) => {
   const out = {};
   for (const key of Object.keys(value)) {
     if (isPattern && key === '$options') continue;
-    out[key] = isPattern && key === '$regex' ? boundRegex(value.$regex, options ?? '') : boundRegexes(value[key]);
+    out[key] = isPattern && key === '$regex' ? boundOf(value.$regex, options ?? '') : boundRegexes(value[key]);
   }
   return out;
 };
@@ -90,6 +97,15 @@ const boundRegexes = (value) => {
 // plugin — `{ entity, query, order, limit, offset }` — the rows narrowed to the peer's scopes (as the host scopes a
 // record, the scope function reading the row; one it throws on is left out) and capped by `limits.rowsPerQuery`.
 const BAD_QUERY = 'BAD_QUERY';
+
+// What a read that failed is answered with: what the caller asked wrong, in the cursor's words (400); anything else is
+// the host's own — a medium down, a bug — and stays in its log: its message named a file of the host's to every client.
+const refusalOf = (host, procedure, state, error) => {
+  const isAsked = error instanceof ArgumentError || error instanceof ArgumentRangeError || error instanceof DataError;
+  if (isAsked) return refuseCall(host, procedure, error.message, 400, BAD_QUERY, state.node);
+  host.logger.error({ event: 'sync.read.failed', procedure, node: state.node, err: error });
+  return refuseCall(host, procedure, 'This host could not read', 500, 'READ_FAILED', state.node);
+};
 
 const cursorOf = (host, args, procedure, state) => {
   if (!host.query) throw refuseCall(host, procedure, 'This host answers no queries', 403, 'QUERY_DISABLED', state.node);
@@ -117,7 +133,7 @@ const cursorOf = (host, args, procedure, state) => {
       }
     }
   } catch (error) {
-    throw refuseCall(host, procedure, error.message, 400, BAD_QUERY, state.node);
+    throw refusalOf(host, procedure, state, error);
   }
   return cursor;
 };
@@ -187,7 +203,7 @@ const query = (host) => async (context, args) => {
     host.otel.recordRead('query', 'ok', rows.length);
     return { rows, capped: false };
   } catch (error) {
-    throw refuseCall(host, 'query', error.message, 400, BAD_QUERY, state.node);
+    throw refusalOf(host, 'query', state, error);
   }
 };
 
@@ -208,7 +224,7 @@ const count = (host) => async (context, args) => {
     host.otel.recordRead('count', capped ? 'capped' : 'ok', rows.length);
     return { count: rows.length, capped };
   } catch (error) {
-    throw refuseCall(host, 'count', error.message, 400, BAD_QUERY, state.node);
+    throw refusalOf(host, 'count', state, error);
   }
 };
 

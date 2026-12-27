@@ -124,6 +124,18 @@ describe('What a user may have', () => {
     assert.deepStrictEqual(hello, { node: 'phone', version: 1, scopes: ['a', 'b'], scoped: true });
   });
 
+  it('should keep of a hello what a hello has: no word of a peer’s of another name or shape stays with the session', async (t) => {
+    const { host, rights, unit } = await greeted(t);
+    const link = new MemoryLink(unit, { server: createServer(), principal: ANN });
+    const junk = 'x'.repeat(100_000);
+    const said = { node: 'phone', scopes: ['a', junk, 'a', 7], schema: { version: 2, hash: junk, more: junk } };
+    await link.call('syncom/hello', { ...said, kinds: ['text', junk], scoped: true, direction: junk, junk });
+    const kept = { node: 'phone', scopes: ['a'], scoped: true, schema: { version: 2, hash: null }, kinds: ['text'] };
+    assert.deepStrictEqual(rights.last[1], kept);
+    assert.strictEqual(link.client.data.syncom.hello, rights.last[1]);
+    assert.strictEqual(host.sync.sessions()[0].connections, 2);
+  });
+
   it('should be made of a host with scopes only where somebody says who may have which', async (t) => {
     const host = await open(t);
     const wrong = [undefined, { scopes: ['a'] }, { scopes: true }, { scopes: null }];

@@ -156,6 +156,12 @@ export interface SyncUnitOptions {
   /** The only name an op of a user's node may carry as its author: the principal's `id` by default; false holds it to nobody. */
   actor?: false | ((principal: Principal) => string);
   /**
+   * On a hub that cannot write: what of the user goes with a push to the hub that lands it, beside its `id` — the fields
+   * that one's `authorizeWrite` reads of `peer.principal` (`({ roles }) => ({ roles })`). They are written to the shared
+   * log as they are: never a token. Nothing but the id by default.
+   */
+  forward?: (principal: Principal) => Record<string, unknown> | null | undefined;
+  /**
    * Which procedures this unit serves (every one by default): a peer asking for `push` where it is off is refused
    * with 403 `READ_ONLY`, for `snapshot` or `changes` with 403 `NOT_SERVED`. `blob` is `'named'` (`true`; the
    * default: a digest served to a peer that names a live record in its scopes holding it), `'any'` (by digest alone
@@ -230,6 +236,12 @@ export interface SyncLimits {
   blobsAtOnce?: number;
   /** The same for one node: how many of those transfers a single peer may hold at once. No default. */
   blobsPerPeer?: number;
+  /**
+   * How many nodes one user may have (`nodes: 'bind'`): greeting as the next is 429 `NODES_PER_USER` until one is
+   * released (`sync.release(node)`). Counted by each instance: several over one database may let a few more through. No
+   * default. A whole number, or `Infinity`.
+   */
+  nodesPerUser?: number;
 }
 
 export interface UnitDirectOptions {

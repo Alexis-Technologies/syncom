@@ -28,6 +28,7 @@ const { SIGNER, SOURCE } = require('../symbols.js');
 const { streams, sendLater } = require('./chunks.js');
 const { ArgumentError } = require('../argument-errors.js');
 const {
+  coded,
   refuse,
   refuseCall,
   pushesBarred,
@@ -41,7 +42,7 @@ const {
   grant,
   challengeOf,
 } = require('./rules.js');
-const { principalOf, grantedOf, allowedTo, settleRights } = require('./rights.js');
+const { principalOf, idOf, grantedOf, allowedTo, settleRights } = require('./rights.js');
 const { claimNode, endOf, peerOf, stateOf, enter, prove, handPresence } = require('./sessions.js');
 const { normalizeQuery, query, count } = require('./reads.js');
 const { namedBlobs, blob, blobPut } = require('./blobs/host.js');
@@ -91,6 +92,7 @@ const nextOrIdle = (pending, ms) =>
 const REVALIDATE = 60_000;
 
 const NODES = new Set(['bind', 'prove', 'app']);
+const DIRECTIONS = new Set(['both', 'pull', 'push']);
 
 // What `unit()` takes: an option it does not know is refused — a rule under another name would be no rule.
 const UNIT_OPTIONS = new Set([
@@ -99,6 +101,7 @@ const UNIT_OPTIONS = new Set([
   'revalidate',
   'nodes',
   'actor',
+  'forward',
   'authorizeWrite',
   'tracked',
   'pageSize',
@@ -253,10 +256,18 @@ const meet = async (host, context, args, keep) => {
       asked.push(scope);
     }
   }
-  // What the user may have of it: asked with who calls, and with what the node said of itself — but its vector, which
-  // may be large and is kept with the hello for as long as the session lasts.
+  const schema = schemaOf(args.schema);
+  const kinds = kindsOf(args.kinds);
+  // What the user may have of it: asked with who calls, and with what the node said of itself — what a hello has and no
+  // more, since it is kept for as long as the session lasts: a peer's words of any size were.
   const principal = principalOf(context);
-  const { vector: _claimed, ...said } = args;
+  const said = { node: args.node };
+  if (args.version !== undefined) said.version = PROTOCOL;
+  if (Array.isArray(args.scopes)) said.scopes = asked;
+  if (typeof args.scoped === 'boolean') said.scoped = args.scoped;
+  if (args.schema !== undefined) said.schema = schema;
+  if (args.kinds !== undefined) said.kinds = kinds;
+  if (DIRECTIONS.has(args.direction)) said.direction = args.direction;
   const { rights } = host;
   let scopes = asked;
   let taken = null;
@@ -273,8 +284,6 @@ const meet = async (host, context, args, keep) => {
   // Never granted again, and named in the answer.
   const { kept, gone: revoked } = lessOf(scopes, taken);
   scopes = kept;
-  const schema = schemaOf(args.schema);
-  const kinds = kindsOf(args.kinds);
   const challenge = keep && host.prove ? challengeOf() : null;
   const state = stateOf(args, { principal, scopes, schema, kinds, challenge, said: keep ? said : null });
   return { state, asked, revoked };
@@ -369,11 +378,30 @@ const ownOps = (host, state, ops) => {
   return { ops: taking, foreign: ops.length - taking.length };
 };
 
+// What a function of the unit's answers of the user behind a peer. One that throws is the host's own fault, said in its
+// log by the option's name: the peer is told that much, and nothing of it is taken.
+const saysOf = (host, option, state) => {
+  try {
+    return host[option](state.principal);
+  } catch (error) {
+    host.logger.error({ event: 'sync.unit.failed', option, node: state.node, err: error });
+    throw coded('This host cannot tell what it has to of the caller', 500, 'UNIT_FAILED');
+  }
+};
+
 // Who the ops of a user's node may name as their author (`unit({ actor })`), or null where it is not held to one.
 const authorOf = (host, state) => {
   if (state.principal === null || host.actor === null) return null;
-  const actor = host.actor(state.principal);
+  const actor = saysOf(host, 'actor', state);
   return { origin: state.node, actor: typeof actor === 'string' ? actor : null };
+};
+
+// Who is behind a peer, as the hub that lands its push is told: the user's id, and what `unit({ forward })` picks of the
+// rest — never the principal whole, a session's own state under wrpc: a log of the broker's is no place for its tokens.
+const forwardedOf = (host, state) => {
+  if (state.principal === null) return null;
+  const picked = host.forward === null ? null : saysOf(host, 'forward', state);
+  return { ...(isPlainObject(picked) ? picked : null), id: idOf(state.principal) };
 };
 
 const push = (host) => async (context, args) => {
@@ -424,7 +452,7 @@ const push = (host) => async (context, args) => {
     }
     if (forged > 0) refuseOps(host, state, 'forged', forged);
     if (unsigned > 0) refuseOps(host, state, 'unsigned', unsigned);
-    const from = { node, scopes, isRelay: isRelay(host, state), principal: state.principal, author };
+    const from = { node, scopes, isRelay: isRelay(host, state), principal: forwardedOf(host, state), author };
     const result = await host.shared.forward(taking, from);
     // The attachments the page names are the writer's to land yet: their bytes are "not yet" this hub's to take
     // (`blobPut`), rather than unnamed.
@@ -496,14 +524,7 @@ const positioned = async (host, node) => {
     return id;
   } catch (error) {
     host.logger.warn({ event: 'sync.snapshot.failed', err: error });
-    const refused = refuseCall(
-      host,
-      'snapshot',
-      `The shared log did not answer: ${error.message}`,
-      503,
-      'SHARED_LOG',
-      node,
-    );
+    const refused = refuseCall(host, 'snapshot', 'The shared log did not answer', 503, 'SHARED_LOG', node);
     // What of the log: the relay `behind`, the `marker` not reached in time, a `stopped` consumer.
     refused.details.detail = error.reason ?? null;
     throw refused;
@@ -904,6 +925,8 @@ const createUnit = (
     prove: proving = nodes === 'prove' || storage.signatures === 'require',
     // Who an op of a user's node may say wrote it: the user, by the principal's `id`; false holds it to nobody.
     actor = (principal) => principal.id,
+    // What of the user, beside its `id`, goes with a push this hub cannot land to the one that does.
+    forward = null,
   } = options;
   const serveQuery = normalizeQuery(options.query);
   if (authorizeWrite !== null && typeof authorizeWrite !== 'function') {
@@ -914,6 +937,9 @@ const createUnit = (
   if (nodes === 'prove' && !proving) throw new ArgumentError("unit({ nodes: 'prove' }): not with prove: false");
   if (actor !== false && typeof actor !== 'function') {
     throw new ArgumentError('unit({ actor }): a function (principal) => the name its ops carry, or false');
+  }
+  if (forward !== null && typeof forward !== 'function') {
+    throw new ArgumentError('unit({ forward }): a function (principal) => the fields that go with a forwarded push');
   }
   if (proving && storage[SIGNER] === null) {
     throw new ArgumentError('unit({ prove }): a proof of key needs the signing plugin (@alexify/syncom/signing)');
@@ -1005,6 +1031,7 @@ const createUnit = (
     bindings,
     rights,
     actor: actor === false ? null : actor,
+    forward,
     authorizeWrite,
     prove: proving,
     relays,

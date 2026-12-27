@@ -133,8 +133,8 @@ const normalizeShared = (value) => {
 
 const entryText = (node, ops) => JSON.stringify({ v: ENTRY_VERSION, node, ops: packOps(ops) });
 // Of the inbox, a push as the hub that took it knows its pusher: the scopes it was granted, whether the hub's unit names
-// it in `relays`, its key proved there, who is behind it — a copy: under wrpc it is the session's own state — and the
-// author its ops may name.
+// it in `relays`, its key proved there, who is behind it (`forwardedOf`, src/sync/hosting.js: never the principal whole)
+// and the author its ops may name.
 const inboxText = (ops, { node, scopes, isRelay, principal, author }) => {
   const entry = { v: ENTRY_VERSION, node, ops: packOps(ops), scopes };
   if (isRelay) entry.relay = true;

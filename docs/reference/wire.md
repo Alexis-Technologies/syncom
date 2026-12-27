@@ -660,6 +660,7 @@ op of it names as `prev`. The answer, from the run above:
 | 503 | `UNDECIDED` | The function threw: nobody can tell now, `details.reason: 'undecided'` — ask again; or whose the node is could not be read |
 | 403 | `NODE_CLAIMED` | The node is another user's (`unit({ nodes: 'bind' })`) |
 | 403 | `READ_ONLY` | The node is nobody's yet, and this hub cannot write whose it is: greet one that writes first |
+| 429 | `NODES_PER_USER` | The user has as many nodes as `limits.nodesPerUser` lets it; one has to be released first |
 | 500 | `PRINCIPAL_ID` | The host's own fault: its transport says who calls without an `id` to bind the node to |
 | 400 | `BAD_HELLO` | More than 256 scopes asked for |
 | 400 | `UNSCOPED` | The host has a `sync.scope`, the caller none (`scoped` is not `true`), and it does not only pull |
@@ -744,6 +745,7 @@ until the hub hears the record.
 | 403 | `READ_ONLY` | The unit takes no pushes (`allow.push` false), or the caller said at hello that it only pulls |
 | 403 | `UNPROVEN` | The host asked for a proof of the key and has none yet |
 | 503 | `READ_ONLY` | A hub that cannot write and forwards nothing — push to another |
+| 500 | `UNIT_FAILED` | The host's own fault: its `unit({ actor })` or `unit({ forward })` threw (`sync.unit.failed` in its log) |
 
 ### `prove`
 
@@ -1001,7 +1003,9 @@ quantifier, no quantified alternation, one unbounded quantifier and eight in
 all at most, no backreference or lookaround, run over a value's first 1 000
 characters; `regex: true`: any — a trusted
 peer's, since a pattern runs on the host's event loop). An entity or a query
-the cursor refuses is 400 `BAD_QUERY`. A unit made without `query` mounts
+the cursor refuses is 400 `BAD_QUERY`, in the cursor's words; a read that failed
+at the host is 500 `READ_FAILED`, with none of the host's (`sync.read.failed` in
+its log). A unit made without `query` mounts
 neither procedure — the transport answers that there is none — and the
 handler reached any other way answers 403 `QUERY_DISABLED`. A caller that said
 no hello is 428 `HELLO_FIRST` — unless the call carries one: `hello` is the
@@ -1376,7 +1380,8 @@ appender's `pageSize` (500) an entry, in the order the appender accepted
 them; `scopes` rides on an inbox entry alone — the scopes the forwarding
 hub granted the client, what the landing hub bounds the ops to — and so do
 `relay`, of a client the forwarding hub's unit names in `relays`, `principal`,
-who is behind the client as that hub knows its users, for the landing hub's
+who is behind the client as that hub knows its users — `{ id }` and what its
+`unit({ forward })` picks, no more of the session — for the landing hub's
 `authorizeWrite`, and `actor`, the only author the client's own ops may name
 (null for none; absent where the hub holds them to nobody). A `mark`
 positions a snapshot: the id its append answered is the first page's

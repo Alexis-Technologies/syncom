@@ -68,6 +68,25 @@ describe('Whose a node is', () => {
     assert.strictEqual(answers.filter((answer) => answer.status === 'fulfilled').length, 1);
   });
 
+  it('should be one of as many as its user may have, where the unit says how many: the next is refused until one is released', async (t) => {
+    const engine = memoryEngine();
+    let host = await open(t, { engine });
+    for (let i = 0; i < 3; i++) await greet(mount(host), `free-${i}`, ANN);
+    await host.close();
+    // Counted from what is bound already, by a host opened again.
+    host = await open(t, { engine });
+    const unit = mount(host, { limits: { nodesPerUser: 4 } });
+    await greet(unit, 'phone', ANN);
+    const full = refusalOf(429, 'NODES_PER_USER');
+    await assert.rejects(() => greet(unit, 'desk', ANN), full);
+    await greet(unit, 'phone', ANN);
+    await greet(unit, 'desk', EVE);
+    await host.sync.release('free-0');
+    await greet(unit, 'laptop', ANN);
+    await assert.rejects(() => greet(unit, 'desk-2', ANN), full);
+    assert.throws(() => mount(host, { limits: { nodesPerUser: 1.5 } }), { name: 'ArgumentError' });
+  });
+
   it('should be asked, never taken, by a read that carries its hello', async (t) => {
     const host = await open(t);
     const unit = mount(host, { query: true });
@@ -372,5 +391,39 @@ describe('Whose name an op carries', () => {
     assert.strictEqual(await writer.get('bobs'), null);
     assert.deepStrictEqual(refused, [['actor', 'ann', 'inbox']]);
     assert.deepStrictEqual(seen, ['ann', 'ann']);
+  });
+
+  it('should be told by its id and what the unit picks to the hub that lands its push: nothing else of a session is in the log', async (t) => {
+    const engine = memoryEngine();
+    const log = createMemorySharedLog();
+    const seen = [];
+    const authorizeWrite = ({ peer }) => void seen.push(peer.principal);
+    const writer = await open(t, { engine, sync: { sharedLog: log, authorizeWrite } });
+    const lines = [];
+    const logger = { debug() {}, info() {}, warn() {}, error: (line) => lines.push([line.event, line.option]) };
+    const follower = await open(t, { engine, logger, readOnly: true, sync: { sharedLog: log } });
+    const session = { id: 'ann', roles: ['member'], token: 'SECRET' };
+    await greet(mount(writer), 'phone', session);
+    const units = [
+      mount(follower),
+      mount(follower, { forward: ({ roles }) => ({ roles, id: 'eve' }) }),
+      mount(follower, { forward: () => 'all of it' }),
+    ];
+    for (let i = 0; i < units.length; i++) {
+      await push(await greet(units[i], 'phone', session), op('phone', i + 1, `r${i}`));
+    }
+    await waitUntil(() => seen.length === units.length);
+    assert.deepStrictEqual(seen, [{ id: 'ann' }, { roles: ['member'], id: 'ann' }, { id: 'ann' }]);
+    assert.strictEqual(JSON.stringify(log.entries('syncom.inbox')).includes('SECRET'), false);
+    // One that throws is the host's own fault, said by its name; nothing is forwarded.
+    const broken = await greet(mount(follower, { forward: ({ profile }) => profile.roles }), 'phone', session);
+    await assert.rejects(() => push(broken, op('phone', 4, 'r4')), refusalOf(500, 'UNIT_FAILED'));
+    const unnamed = await greet(mount(follower, { actor: ({ profile }) => profile.name }), 'phone', session);
+    await assert.rejects(() => push(unnamed, op('phone', 4, 'r4')), refusalOf(500, 'UNIT_FAILED'));
+    assert.deepStrictEqual(lines, [
+      ['sync.unit.failed', 'forward'],
+      ['sync.unit.failed', 'actor'],
+    ]);
+    assert.throws(() => mount(follower, { forward: 'roles' }), { name: 'ArgumentError' });
   });
 });

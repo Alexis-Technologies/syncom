@@ -48,6 +48,8 @@ class NodeBindings {
   #storage;
   #rows;
   #tell;
+  // How many nodes a user has, by its id: counted over the rows at the first question of a limit, and kept from there.
+  #counts = null;
 
   /** `tell(row)`: a row written here by `claim` or `release`, `{ node, principal, at, released }`. */
   constructor(storage, tell) {
@@ -61,6 +63,40 @@ class NodeBindings {
     return (await this.#read(node)).principal;
   }
 
+  /**
+   * Whether `principal` has `most` nodes or more (undefined, Infinity: never). By this instance's count: what another one
+   * bound since its first look, over one medium, is not in it.
+   */
+  async isPast(principal, most = Infinity) {
+    if (most === Infinity) return false;
+    this.#counts ??= this.#count();
+    return ((await this.#counts).get(principal) ?? 0) >= most;
+  }
+
+  async #count() {
+    try {
+      const counts = new Map();
+      for await (const { principal } of this.rows()) this.#move(counts, principal, 1);
+      return counts;
+    } catch (error) {
+      // Asked anew by the next.
+      this.#counts = null;
+      throw error;
+    }
+  }
+
+  #move(counts, principal, by) {
+    if (principal !== null) counts.set(principal, (counts.get(principal) ?? 0) + by);
+  }
+
+  // A row written: a node one user's no more, and another's.
+  async #written(before, after) {
+    if (this.#counts === null || before === after) return;
+    const counts = await this.#counts;
+    this.#move(counts, before, -1);
+    this.#move(counts, after, 1);
+  }
+
   /** Whether `node` is `principal`'s from here on: bound to it now where it was nobody's. */
   claim(node, principal) {
     return this.#rows.alone(node, async () => {
@@ -69,6 +105,7 @@ class NodeBindings {
       // Past the release it follows, whatever the clocks of the two hubs say.
       const row = { principal, at: Math.max(Date.now(), held.released + 1), released: held.released };
       await this.#rows.write(node, row);
+      await this.#written(null, principal);
       this.#storage.logger.info({ event: 'sync.node.bound', node });
       this.#tell({ node, ...row });
       return true;
@@ -86,6 +123,7 @@ class NodeBindings {
       }
       const row = nobodys(Number.isFinite(held.at) ? held.at : Date.now());
       await this.#rows.write(node, row);
+      await this.#written(held.principal, null);
       this.#storage.logger.info({ event: 'sync.node.released', node });
       this.#tell({ node, ...row });
       return true;
@@ -100,7 +138,10 @@ class NodeBindings {
     return this.#rows.alone(node, async () => {
       const held = await this.#read(node);
       const row = mergeRows(held, told);
-      if (!isSameRow(row, held)) await this.#rows.write(node, row);
+      if (!isSameRow(row, held)) {
+        await this.#rows.write(node, row);
+        await this.#written(held.principal, row.principal);
+      }
       return row.principal;
     });
   }

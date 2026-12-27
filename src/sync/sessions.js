@@ -38,10 +38,12 @@ const claimNode = async (host, node, principal, canBind) => {
   }
   let isTheirs = false;
   let isReadOnly = false;
+  let isPast = false;
   try {
     const owner = await host.bindings.ownerOf(node);
     if (owner !== null || !canBind) isTheirs = owner === null || owner === id;
     else if (host.storage.readOnly) isReadOnly = true;
+    else if (await host.bindings.isPast(id, host.limits.nodesPerUser)) isPast = true;
     else isTheirs = await host.bindings.claim(node, id);
   } catch (error) {
     host.logger.warn({ event: 'sync.node.unread', node, err: error });
@@ -49,6 +51,10 @@ const claimNode = async (host, node, principal, canBind) => {
   }
   if (isReadOnly) {
     throw refuse(host, 'This hub is read-only: greet a hub that writes first', 403, 'READ_ONLY', node);
+  }
+  if (isPast) {
+    host.otel.recordLimited('nodes');
+    throw refuse(host, 'This user has as many nodes as it may: release one first', 429, 'NODES_PER_USER', node);
   }
   if (!isTheirs) throw refuse(host, 'This node is another user’s', 403, 'NODE_CLAIMED', node);
 };

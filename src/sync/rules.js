@@ -60,7 +60,8 @@ const coded = (message, code, check) => {
 // `BLOB_TOO_LARGE` whatever the unit says. `blobsAtOnce` and `blobsPerPeer`: how many transfers of a blob's bytes
 // this unit carries at once, in all and for one node (503 `BUSY` past either) — whole numbers, and no default
 // either: a unit that says nothing takes as many as are asked of it (the owner's decision; the guide says what
-// that costs in memory).
+// that costs in memory). `nodesPerUser`: how many nodes one user may have bound to it (`unit({ nodes: 'bind' })`; 429
+// `NODES_PER_USER` for the next), no default by the owner's decision too: a row each, kept until released.
 const LIMIT_KEYS = new Set([
   'opsPerPush',
   'bytesPerPush',
@@ -69,9 +70,10 @@ const LIMIT_KEYS = new Set([
   'bytesPerBlob',
   'blobsAtOnce',
   'blobsPerPeer',
+  'nodesPerUser',
 ]);
 // The limits that count things: a whole number of them, or Infinity.
-const COUNTED = new Set(['blobsAtOnce', 'blobsPerPeer']);
+const COUNTED = new Set(['blobsAtOnce', 'blobsPerPeer', 'nodesPerUser']);
 
 // The rows one `query` answers at most, and a scoped `count` reads, when the host says nothing.
 const DEFAULT_ROWS_PER_QUERY = 500;

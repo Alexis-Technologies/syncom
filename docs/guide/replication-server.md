@@ -107,6 +107,10 @@ one database. If the device really changes hands, database included, release the
 | `'prove'` | Whoever holds its key. With the [signing](./signing) plugin a node's id is its public key, and each node signs a challenge with it before the server takes or hands it anything |
 | `'app'` | Yours to decide, in `scopes(principal, hello)`: `hello.node` is the id |
 
+A user has as many nodes as they greet as: a browser whose data was cleared is a new one. To stop one account from
+filling your database, say how many with `unit({ limits: { nodesPerUser: 256 } })`; the next hello is refused with 429
+until you release one.
+
 `prove: true` adds the key to `'bind'` as well, and is on by itself under `sync: { signatures: 'require' }`. None of
 this applies where nobody signs in: a server with no `auth` knows no user, and takes a node at its word.
 

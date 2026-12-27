@@ -98,7 +98,9 @@ newest so many a topic, checked every 64th append) or trim it with `trimBefore`,
 be away — a client behind what the topic keeps bootstraps. A follower answers hello with the vector as the log moved it and serves
 its clients' feeds from the log. A push it receives is checked as a writer would check it (forged or
 unsigned ops stop there) and forwarded to an inbox topic; the writer lands it under its
-`authorizeWrite` rule and appends it to the topic, where the follower sees it come back. The bytes of
+`authorizeWrite` rule and appends it to the topic, where the follower sees it come back. Of the user behind the client
+the writer is told the `id` alone. If its rule reads more, name it on the follower:
+`unit({ forward: ({ roles }) => ({ roles }) })`; what you name is written to the inbox topic, so never a token. The bytes of
 an [attachment](./attachments#limits) go to the follower as well: once the writer has landed the
 record, the follower stores them in the database's blob store, which the writer and every other
 follower read.

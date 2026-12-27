@@ -2838,6 +2838,15 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A host let out more than its peers were to have.** A hub that cannot write put the whole principal of a user — a
+  session's own state under wrpc, tokens and all — into the shared log's inbox: it is `{ id }` now, and what
+  `unit({ forward })` picks beside it. A `query` or `count` that failed at the host answered 400 with the medium's own
+  words, a file's path among them: 500 `READ_FAILED`, and the words in its log (`sync.read.failed`). A session kept
+  whatever a hello had in it, of any size. `limits.nodesPerUser` bounds how many nodes one user may have (429
+  `NODES_PER_USER`; no default). A `unit({ actor })` that throws is 500 `UNIT_FAILED`, said in the log by its name.
+  SYNC-53.
+  Budgets raised by measure: `/all` 273.85 (273.843 KB, 596 B of it), `/sync` 63.5 (63.466 KB, 596 B of it).
+
 - **What the hubs of a shared log say to each other could be lost for good.** Scopes taken back, whose a node is and what
   a host refused were appended once: where the broker did not answer, a counter stayed 16 on one hub and 15 on the
   others, a node released on one was refused on another, and a second `release()` said nothing. Each waits on disk now

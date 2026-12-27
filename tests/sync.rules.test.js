@@ -11,6 +11,7 @@ const { describe, it, before } = require('node:test');
 const assert = require('node:assert/strict');
 const syncom = require('../src/all/all.js');
 const { packOps } = require('../src/ops.js');
+const { CURSOR } = require('../src/symbols.js');
 const { createMesh, settle, waitUntil } = require('./utils/mesh.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { createSigner } = require('./utils/signed.js');
@@ -1225,6 +1226,28 @@ describe('Rules on the host and on the dialer', () => {
     assert.deepStrictEqual(host.sync.sessions(), [], 'nothing to tell: a revoke reaches no ghost');
     host.sync.revoke('c', ['A']);
     assert.deepStrictEqual(host.sync.sessions(), []);
+  });
+
+  it('should say of a read that failed what was asked wrong, and nothing of its own: a medium’s words stay in its log', async (t2) => {
+    const lines = [];
+    const logger = { debug() {}, info() {}, warn() {}, error: (line) => lines.push([line.event, line.err.message]) };
+    const host = await createStorage(t2, 'HS4', { logger, schema: { entities: { Task: {} } }, sync: {} });
+    const link = new MemoryLink(host.sync.unit({ access: 'public', scopes: '*', query: true }));
+    await link.call('syncom/hello', { node: 'thin', version: 1 });
+    await assert.rejects(() => link.call('syncom/query', { entity: 'Task', query: { n: { $near: 1 } } }), {
+      code: 400,
+      message: /unknown operator \$near/,
+    });
+    const words = "ENOENT: no such file or directory, open '/srv/app/data/r.json'";
+    const failing = () => Promise.reject(Object.assign(new Error(words), { code: 'ENOENT' }));
+    Object.defineProperty(host, CURSOR, { value: () => ({ limit: () => ({ fetch: failing }), count: failing }) });
+    for (const procedure of ['query', 'count']) {
+      await assert.rejects(
+        () => link.call(`syncom/${procedure}`, { entity: 'Task' }),
+        (error) => isRefusal(error, 500, 'READ_FAILED') && !error.message.includes('/srv'),
+      );
+    }
+    assert.deepStrictEqual(lines, Array(2).fill(['sync.read.failed', words]));
   });
 
   it('should leave nothing on the client from a hello carried by a read: the next changes or push is 428 HELLO_FIRST, so every live session is one revoke reaches', async (t2) => {

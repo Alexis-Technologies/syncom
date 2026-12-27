@@ -178,7 +178,9 @@ src/sync/outbound.js      outbound(log, { exclude, vector, scopes, own }) — th
   as no, or a database down for a minute has every client forget its records. An answer narrows a session, never widens
   it: a feed that took a scope up halfway would begin its streams in the middle — the next hello grants more, and the
   dialer bootstraps (`#granted`). `principal` is a live object (under wrpc the session's own state): its `id` is what is
-  kept of it, and it never crosses the wire.
+  kept of it, it never crosses the wire, and the hub that lands a forwarded push is told the id and what
+  `unit({ forward })` picks (`forwardedOf`): the principal whole put session tokens into a broker's log. Of a hello the
+  session keeps what `meet` picks out of it, never `args`.
 - **A node id is what its caller says, until it is somebody's** (src/sync/nodes.js). Under `nodes: 'bind'` the first
   user greeting as it has it, read from the MEDIUM at every hello and made under the node's own lock where several
   instances write: a copy in memory gave one node to a user an instance. Under `prove` it is bound at the PROOF: bound
