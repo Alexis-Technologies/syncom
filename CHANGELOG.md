@@ -4996,6 +4996,18 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Tooling
 
+- **A test file's report arrives whole.** Under `--test-force-exit` Node.js ends a test file's process with up to 64 KB
+  of its report still waiting for the pipe to the runner: the tests ran and the exit code was right, but green runs were
+  short of tests (27 and 12 of some 4 150 here, 26 in a job of CI), a red one could leave out the name of what failed,
+  and on 24.14.1 a report cut in the middle of a message left the runner spinning for good.
+  `tests/utils/whole-report.js`, preloaded by `test`, `test:package` and `test:coverage`, makes the exit wait for the
+  pipe; the test hygiene suite holds it, the exit code with it. And four files whose process never ended without the
+  flag — a message port or the IndexedDB engine's channel left open by the test — end by themselves
+  (`tests/locks.test.js`, `tests/unique-storage.test.js`, both twins of `tests/suites/local-id.js`).
+- **The lease's `late` is held on a mock clock.** The test put its listener on after the open, and the first beat goes a
+  third of the lease (200 ms) after the lock is taken: a runner that took longer to make the keys told `late` to
+  nobody, and the job of Node.js 24.0.0 went red. The clock is the mock's, and the test says each beat: none before the
+  third, a retry a poll later, one `late` for the run of failures, the lease's own pace after it.
 - **Two tests that a loaded Windows runner told of.** The heartbeat election's test looked at a leader's loss on the
   wall's clock: its rival said `lead` once and went quiet, so an event loop held up for 30 ms — past `misses` beats —
   let the election lead again, as it should, before the test had looked (20 of 20 with such a pause, none with 15 ms).

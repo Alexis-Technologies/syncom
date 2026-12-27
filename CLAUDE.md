@@ -76,11 +76,11 @@ The file-by-file layout is in [src/CLAUDE.md](./src/CLAUDE.md) and in each folde
 ## Gates
 
 Before every commit: `pnpm lint`, `pnpm format:check`, `pnpm test:types`, `node scripts/size.js`, `pnpm test:package`
-(`tests/package/*.test.js`) and the whole suite with `node --test --test-timeout=120000 --test-force-exit` (never a run
-without both: a test once hung for hours; a port a failed test left open held its file for 8 hours). Coverage —
-`pnpm exec c8 --all --include 'src/**' --check-coverage --lines 95 --statements 95 --branches 90 --functions 95 node --test --test-timeout=120000 --test-force-exit`
-— is enforced in CI; see [tests/CLAUDE.md](./tests/CLAUDE.md). `pnpm run prepublishOnly` runs them all, coverage
-included; `pnpm docs:build` is the one gate it leaves to CI and the release.
+(`tests/package/*.test.js`) and the whole suite with `pnpm test`: `--test-timeout=120000`, `--test-force-exit` (never a
+run without both: a test once hung for hours; a port a failed test left open held its file for 8 hours) and `--require
+./tests/utils/whole-report.js` (a green run is short of tests without it). Coverage — `pnpm test:coverage`, c8 over the
+same command, 95/95/90/95 — is enforced in CI; see [tests/CLAUDE.md](./tests/CLAUDE.md). `pnpm run prepublishOnly` runs
+them all, coverage included; `pnpm docs:build` is the one gate it leaves to CI and the release.
 
 ## Rules for the whole repository
 

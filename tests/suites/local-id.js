@@ -293,9 +293,11 @@ const runLocalIdTests = () => {
       }
     });
 
-    it('should count IndexedDB’s new records from a block each handle reserves: no two handles one _id, an aborted set reserves nothing', async () => {
+    it('should count IndexedDB’s new records from a block each handle reserves: no two handles one _id, an aborted set reserves nothing', async (t) => {
       const indexedDB = new IDBFactory();
       const engine = idbEngine({ name: 'blocks', indexedDB, IDBKeyRange });
+      // The engine's own channel is open from its first write on, and keeps the process.
+      t.after(() => engine.close());
       const stored = (n) => ({ data: { n }, meta: { clock: {} }, encrypted: false, timestamp: 1, block: null });
       const fresh = (sid) => ({ sid, stored: stored(1), fresh: true });
       const a = await engine.open('p');

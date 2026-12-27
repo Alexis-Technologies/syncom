@@ -5,7 +5,7 @@
 // gone taken over by its beat, the `locks` namespace a follower writes and a copy leaves, the wrappers handing the
 // engine's mutex through, `/shared`'s locks through a promotion.
 
-const { describe, it } = require('node:test');
+const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
@@ -46,8 +46,11 @@ const stealMongo = (database) => async (raw, name) =>
 
 const tmp = () => fs.mkdtemp(path.join(os.tmpdir(), 'syncom-locks-'));
 
+// Closed with the describe: an open port keeps the file's process, which would then end under --test-force-exit alone.
+const ports = [];
 const served = (inner) => {
   const { port1, port2 } = new MessageChannel();
+  ports.push(port1);
   serveEngine(inner, port1);
   return remoteEngine(port2, { name: inner.name, capabilities: inner.capabilities });
 };
@@ -55,6 +58,9 @@ const served = (inner) => {
 const deps = { createDatabase, locks };
 
 describe('Named locks', () => {
+  after(() => {
+    for (const port of ports) port.close();
+  });
   describe('over the memory engine', () => {
     runLockTests(() => ({ engine: memoryEngine(), path: `m-${++n}`, steal: stealKv }), deps);
   });

@@ -462,7 +462,16 @@ describe('Exclusive open: the lock key is a lease', () => {
     await db.close();
   });
 
-  it('should say a beat that failed as late, try again every poll, and beat on once the medium answers', async () => {
+  it('should say a beat that failed as late, try again every poll, and beat on once the medium answers', async (t2) => {
+    // The lease's clock is the mock's. The first beat goes a third of the lease after the lock is taken, and the open
+    // goes on after that: on a slow machine it made its keys for longer than that, and the first `late` was told
+    // before the listener below was there to hear it.
+    t2.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+    const passed = async (ms) => {
+      t2.mock.timers.tick(ms);
+      // The memory answers in microtasks: a turn of the loop is past them.
+      await new Promise((resolve) => setImmediate(resolve));
+    };
     const fsi = memory();
     let failing = 2;
     const flaky = {
@@ -484,9 +493,16 @@ describe('Exclusive open: the lock key is a lease', () => {
     });
     const events = [];
     db.on('lease', (event) => events.push(event.state));
-    await waitFor(() => events.includes('renewed'));
-    assert.deepStrictEqual(events.slice(0, 2), ['late', 'renewed'], 'one late for the run of two failures');
-    assert.strictEqual(failing, 0);
+    await passed(199);
+    assert.deepStrictEqual([events, failing], [[], 2], 'a third of the lease: no beat yet');
+    await passed(1);
+    assert.deepStrictEqual([events, failing], [['late'], 1]);
+    await passed(20);
+    assert.deepStrictEqual([events, failing], [['late'], 0], 'one late for the run of two failures');
+    await passed(20);
+    assert.deepStrictEqual(events, ['late', 'renewed'], 'a poll after each failure');
+    await passed(200);
+    assert.deepStrictEqual(events, ['late', 'renewed', 'renewed'], 'and by the lease again');
     await db.insert({ n: 1 });
     assert.strictEqual(db.stats().lock.lost, false);
     await db.close();
