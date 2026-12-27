@@ -29,6 +29,7 @@ const {
   refuse,
   refuseCall,
   peerOf,
+  pushesBarred,
   announceRefused,
   refuseOps,
   normalizeAllow,
@@ -170,6 +171,13 @@ const greet = async (host, context, args, keep) => {
   if (storage.signatures === 'require' && !isKeyId(args.node)) {
     throw refuse(host, 'This host requires signed ops; hello needs a signing-key node id', 403, 'UNSIGNED', args.node);
   }
+  // A client without a scope function mints every op a global one, for every peer to read; it may read here, not write.
+  // A read that carries its hello (`keep` false) writes nothing either.
+  const isPulling = args.direction === 'pull';
+  if (host.isScoped && keep && !isPulling && args.scoped !== true) {
+    const message = "This host scopes its records; hello needs sync.scope on the client, or direction 'pull'";
+    throw refuse(host, message, 400, 'UNSCOPED', args.node);
+  }
   if (host.authorize && !(await host.authorize(context, args))) {
     throw refuse(host, 'Not authorized to sync', 403, 'UNAUTHORIZED', args.node);
   }
@@ -217,6 +225,8 @@ const greet = async (host, context, args, keep) => {
       ref,
       challenge,
       proven: false,
+      // Said at hello to read alone: its pushes and uploads are refused.
+      isPulling,
       // Counted up by a revoke: a feed opened under an older grant ends, one opened after serves the new one.
       generation: 0,
       // The uploads this session was signed a URL for and has not reported yet (src/sync/blobs/host.js).
@@ -278,7 +288,8 @@ const push = (host) => async (context, args) => {
   const { storage, limits } = host;
   const state = peerOf(host, context, 'push');
   const { node, scopes } = state;
-  if (!host.allow.push) throw refuseCall(host, 'push', 'This host takes no pushes', 403, 'READ_ONLY', node);
+  const barred = pushesBarred(host, state);
+  if (barred !== null) throw refuseCall(host, 'push', barred, 403, 'READ_ONLY', node);
   // The bounds before a row is read: an oversized push is refused at its length, never unpacked first.
   limit(host.otel, state, args, limits);
   const ops = unpackOps(args?.ops);
@@ -698,6 +709,7 @@ const createUnit = (
     sessions = new Map(),
     revoked = new Map(),
     scopeOf = null,
+    isScoped = false,
     landed = null,
   },
 ) => {
@@ -770,6 +782,7 @@ const createUnit = (
     sessions,
     revoked,
     scopeOf: scopeOf ?? (() => GLOBAL_SCOPE),
+    isScoped,
     // Whether a URL is answered in place of the bytes, and for how long one is good (null: never).
     direct,
     // Bytes a peer uploaded, kept: the manager's to send on (src/sync/blobs/transfers.js #blobLanded).

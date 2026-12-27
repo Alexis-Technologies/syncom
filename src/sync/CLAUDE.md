@@ -52,7 +52,13 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   (`refuse` in src/apply.js, as a rule's refusal is — the header alone, applied nowhere, a purge included), so its
   stream goes on, and named in the answer's `refused` with `reason: 'scope'` and NO `current` — the record is one
   the pusher may not read; the dialer reports it (`ALX_ERR_WRITE_REFUSED`) and reverts nothing. Relaying it with its payload
-  would hand the write to every peer of the declared scope. A local op takes the scope of
+  would hand the write to every peer of the declared scope. So the declared scope must be one the record is in, from a peer
+  granted `'*'` too (`strayOf`, `saysItsScope`): what the op leaves reads as it, or — for an op that moves the record
+  nowhere — the log has the record there before (`wasIn`). Never plain equality: an edit made while somebody else moved
+  the record would be refused at the nodes that heard of the move and taken at the others, and a counter parted for good
+  (the seeded test of counters across scopes). Such a refusal carries `current` where the pusher may read the record, and
+  the dialer reverts to it — whole where the scopes differ (`#revert`). A node without a scope function mints everything
+  global: a scoped host refuses its hello (400 `UNSCOPED`, `greet`) unless it only pulls (`pushesBarred`). A local op takes the scope of
   the record as it leaves it (`scopeData` in `src/commit.js`, re-read after
   validation), never of a `set`'s delta alone. `applyRemote`'s `scopes`
   option only gates `advance` adoption (the next rule).

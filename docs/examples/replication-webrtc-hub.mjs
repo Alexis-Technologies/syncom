@@ -5,7 +5,9 @@ import assert from 'node:assert/strict';
 import { createDatabase } from '@alexify/syncom/all';
 
 const schema = { entities: { Task: {} } };
-const hub = await createDatabase({ path: 'hub', schema, sync: { scope: (sid, data) => data.board ?? '*' } });
+// A task belongs to its board: the same function on the hub and on every peer.
+const scope = (sid, data) => data.board ?? '*';
+const hub = await createDatabase({ path: 'hub', schema, sync: { scope } });
 
 // #region hub
 import { Server, defineRouter } from '@alexify/wrpc';
@@ -35,7 +37,7 @@ import { settle } from '@alexify/syncom/testing';
 const laptop = await createDatabase({
   path: 'laptop',
   schema,
-  sync: { connect: async (node) => createWrpcLink(await WrpcClient.connect(node.url)) },
+  sync: { scope, connect: async (node) => createWrpcLink(await WrpcClient.connect(node.url)) },
 });
 await laptop.sync.addNode({ url: 'ws://127.0.0.1:8204/api' });
 const task = await laptop.Task.insert({ title: 'Through the hub', board: 'design' });

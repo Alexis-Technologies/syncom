@@ -1045,14 +1045,28 @@ class SyncManager extends Emitter {
     return peer.handshaking;
   }
 
+  // The hello itself. One the host cannot read, or takes from no node as it is set up (400), is refused again however
+  // often it is said: the peer is not waited for until one succeeds.
+  async #greeting(peer, hello) {
+    try {
+      return await peer.link.call('syncom/hello', hello);
+    } catch (error) {
+      if (error?.code === 400) this.#terminal(peer);
+      throw error;
+    }
+  }
+
   async #hello(peer, { resubscribe }) {
-    const { node, link } = peer;
-    const answer = await link.call('syncom/hello', {
+    const { node } = peer;
+    const answer = await this.#greeting(peer, {
       node: this.#storage.nodeId,
       // What it holds of the scopes it asks for, and of its own streams: what the host proves past it (`proof`).
       vector: scopedVector(this.#storage.vector, node.scopes, this.#storage.nodeId),
       version: PROTOCOL,
       scopes: node.scopes,
+      // Whether this node's ops say what scope they are in: a host that scopes its records takes none that cannot.
+      scoped: typeof this.#options.scope === 'function',
+      direction: directionOf(node),
       // For `authorize(context, hello)`; a transport-level credential (a
       // wrpc `headers`/`authenticate` option) is the other way to carry it.
       token: node.token,
@@ -1499,9 +1513,10 @@ class SyncManager extends Emitter {
   // fields the op touched brought to what the host holds of them (new ops stamped above the refused one, `actor:
   // 'revert'`, through the kinds' patches, so every node comes to the host's state and what the host accepted since
   // stands), or the record forgotten here where the host holds nothing (no op: there is nothing to bring the others
-  // to). A revert the host refuses too is reported, never reverted again — the answer names the op's actor, so a log
+  // to). An op misplaced — the record was moved to another scope there meanwhile — is reverted the same way, the host
+  // naming the record where this node may read it. A revert the host refuses too is reported, never reverted again — the answer names the op's actor, so a log
   // that compacted the op tells it the same. A purge refused is reported alone: nothing can be written over a purge
-  // here; so is a refusal of scope or of a version, which comes without the record.
+  // here; so is an op on a record outside this node's scopes, or of a version, which comes without the record.
   async #refused(peer, refused) {
     const storage = this.#storage;
     for (let i = 0; i < refused.length; i++) {
@@ -1515,15 +1530,14 @@ class SyncManager extends Emitter {
       // write, a delete or a merge; the whole record where the log no longer holds the op.
       const touched = held === undefined ? null : touchedBy(held.op);
       // Only with the record as the host holds it beside the refusal, null included: without it there is nothing to go by.
-      const revert =
-        isOwn && reason === 'rule' && current !== undefined && actor !== 'revert' && held?.op.type !== 'purge';
+      const revert = isOwn && current !== undefined && actor !== 'revert' && held?.op.type !== 'purge';
       const what = refusalNote(revert, current, reason);
       const message = `${peer.node.url} refused ${origin}:${seq} on ${sid}${what}`;
       const fields = {
         origin,
         seq,
         sid,
-        current: reason === 'rule' ? (current ?? null) : null,
+        current: current ?? null,
         own: isOwn,
         touched,
         reason,
@@ -2037,6 +2051,7 @@ class SyncManager extends Emitter {
       revoked: this.#revocations,
       scopeOf: (sid, data) =>
         typeof this.#options.scope === 'function' ? this.#options.scope(sid, data) : GLOBAL_SCOPE,
+      isScoped: typeof this.#options.scope === 'function',
       // Bytes a peer uploaded here go on to the hosts this node dials; a follower, which dials none, tells its writer.
       landed: (digest) => {
         this.#transfers.blobLanded(digest);

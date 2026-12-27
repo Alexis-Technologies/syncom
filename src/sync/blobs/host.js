@@ -10,7 +10,7 @@
 // Requires rules.js, chunks.js, scope.js, shape.js, symbols.js, pem.js, hasher.js, door.js, response.js,
 // public.js, register.js, stream.js and pipe.js only.
 
-const { coded, refuseCall, peerOf } = require('../rules.js');
+const { coded, refuseCall, peerOf, pushesBarred } = require('../rules.js');
 const { streams, pumpLater, collect, drain } = require('../chunks.js');
 const { isInScope } = require('../../scope.js');
 const { isPlainObject, own } = require('../../shape.js');
@@ -595,7 +595,8 @@ const takeBlob = (host) => async (context, args) => {
   const state = peerOf(host, context, 'blobPut');
   const said = saidOf(args);
   const no = (message, code, reason) => refuseCall(host, 'blobPut', message, code, reason, state.node, said);
-  if (!host.allow.push) throw no('This host takes no pushes', 403, 'READ_ONLY');
+  const barred = pushesBarred(host, state);
+  if (barred !== null) throw no(barred, 403, 'READ_ONLY');
   const store = storage[SOURCE].blobStore();
   if (store === null) throw no('This hub lost its lease and writes nothing more: upload to another', 403, 'READ_ONLY');
   if (store === undefined) throw no('This host keeps no blobs', 403, 'NOT_SERVED');

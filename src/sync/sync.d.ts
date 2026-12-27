@@ -120,6 +120,10 @@ export interface SyncUnitOptions {
       scopes?: string[];
       token?: string;
       schema?: SchemaInfo | null;
+      /** Whether the caller has a `sync.scope` of its own: without one a host that scopes its records refuses it (400 `UNSCOPED`), but for a reader. */
+      scoped?: boolean;
+      /** What its link carries (`addNode({ direction })`); under `'pull'` its pushes and its uploads are refused. */
+      direction?: 'both' | 'pull' | 'push';
     },
   ) => boolean | Promise<boolean>;
   /** How a `changes` value is labelled with its position (wrpc's tracked shape by default). */

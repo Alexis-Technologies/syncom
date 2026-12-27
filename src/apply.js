@@ -17,9 +17,9 @@ const { opKey } = require('./vector.js');
 const { sayingOf, takenOf, tellWords } = require('./word.js');
 const { headerText, scrubOp, withholdOp } = require('./header.js');
 const { hashText } = require('./crypto/digest.js');
-const { link } = require('./commit.js');
+const { link, scopeData } = require('./commit.js');
 const { ENTRIES } = require('./symbols.js');
-const { isInScope } = require('./scope.js');
+const { GLOBAL_SCOPE, isInScope } = require('./scope.js');
 const { traced, now } = require('./telemetry/writer.js');
 const { isPlainObject, VALIDATED, isWellFormed, VERDICT } = require('./shape.js');
 const { SyncomError } = require('./errors.js');
@@ -70,6 +70,9 @@ const openBatch = (core, options = {}) => {
     bound,
     authorize,
     refused: null,
+    // The scopes its records were in, by sid: the batch's own ops, and the log's (`wasIn`).
+    filed: null,
+    logged: new Map(),
     // The seqs this batch moved, by stream; every other is the log's, read
     // one key at a time (`seqIn`) — a hub's vector, thousands of streams,
     // was copied whole for every page.
@@ -461,32 +464,82 @@ const currentOf = async (batch, op) => {
   }
 };
 
-// The record as the op leaves it, as far as its scope goes: a write's or a
-// merge's own data, a set's on top of the record's, the record's for the rest.
-const dataAfter = (op, current) => {
-  const data = current?.data ?? {};
-  if (!isPlainObject(op.data)) return data;
-  if (op.type === 'write' || op.type === 'merge') return op.data;
-  if (op.type === 'set' || op.type === 'version') return { ...data, ...op.data };
-  return data;
+// An op scrubbed before it came — withheld by its sender's `beforeSend`, refused by a host (its rule, a record
+// outside the pusher's scopes), landed on a purged record — is a header alone. A purge carries nothing a scrub could
+// take: its own scrub applies as it is; a withheld one (refused, or said no to) purges nothing either.
+const isHeaderAlone = (op) => op.scrubbed === true && (op.type !== 'purge' || op.withheld === true);
+
+// Whether an op leaves nothing of a record to read a scope from: a delete, a purge, the merge of a tombstone.
+const isBurial = (op) =>
+  op.type === 'delete' || op.type === 'purge' || (op.type === 'merge' && !isAlive({ meta: op.meta ?? {} }));
+
+// The scopes the record `sid` was in here, by the ops of it this node applied: the log's, read once a batch, and the
+// batch's own, which the log does not hold yet — indexed at the first op that asks, and kept from there (`file`).
+const file = (batch, op) => {
+  let scopes = batch.filed.get(op.sid);
+  if (scopes === undefined) batch.filed.set(op.sid, (scopes = new Set()));
+  scopes.add(op.scope ?? GLOBAL_SCOPE);
+};
+const wasIn = (batch, sid, scope) => {
+  if (batch.filed === null) {
+    batch.filed = new Map();
+    for (const op of batch.accepted) if (batch.skipped?.has(op) !== true) file(batch, op);
+  }
+  let logged = batch.logged.get(sid);
+  if (logged === undefined) {
+    batch.logged.set(sid, (logged = new Set()));
+    for (const { op, skipped } of batch.core.log.entriesOf(sid)) if (!skipped) logged.add(op.scope ?? GLOBAL_SCOPE);
+  }
+  return logged.has(scope) || batch.filed.get(sid)?.has(scope) === true;
 };
 
-// A peer pushing to a host writes only records it may read: the scope the
-// op declares is the peer's claim (src/sync/hosting.js holds it to the grant);
-// the record's own, before the op and after it, is what this node's
-// `sync.scope` makes of the data. Outside the grant — or a scope function
-// that throws on it — the op is refused as a rule refuses one: logged and
-// relayed withheld (`refuse`), never with its payload, which would hand the
-// write to every peer of the declared scope — and no gap in its stream.
-const outOfBounds = (batch, op, current) => {
+// Whether the op says a scope its record is in: the one what it leaves of the record reads as (`left`: `scopeData`, as
+// its writer read it), or what this node makes of it (a path pruned under the field written). Or, for an op that moves
+// the record nowhere, one the record WAS in here: somebody moved it, or deleted it, while the op was on its way — its
+// writer saw it where it was, and so did every peer of that scope. Refused, such an op would part the nodes that heard
+// of the move first from the ones that had not: a counter is a sum of every op of it. `held` is the scope before the
+// op, null where this node holds no such record. What an op over a tombstone leaves is only its own data: enough to
+// name a scope, not to say the record is everyone's.
+const saysItsScope = (batch, op, current, { held, left }) => {
+  const { core } = batch;
+  const said = op.scope ?? GLOBAL_SCOPE;
+  if (isBurial(op)) return held === null || said === held || wasIn(batch, op.sid, said);
+  const isWhole = op.type === 'write' || op.type === 'merge';
+  const isOverTombstone = current?.scope !== undefined && !isWhole;
+  if (left === said && !(isOverTombstone && said === GLOBAL_SCOPE)) return true;
+  if (!current?.encrypted) {
+    const after = applyOp(current, op, core.limits).entry;
+    if (isAlive(after) && core.scopeOf(op.sid, after.data) === said) return true;
+  }
+  const isMoving = isWhole || (!isOverTombstone && left !== held);
+  return !isMoving && (said === held || wasIn(batch, op.sid, said));
+};
+
+// A peer pushing to a host writes only records it may read, and says the scope
+// they are in. The scope the op declares is the peer's claim — held to the
+// grant in src/sync/hosting.js — and what every relay sends it by: the record's
+// own, before the op and after it, is what this node's `sync.scope` makes of
+// the data. OUTSIDE the grant, or MISPLACED — an op on a record of one scope
+// said to be of another, or of none, from whomever: a client without a scope
+// function told every peer of everything — or a scope function that throws on
+// it: the op is refused as a rule refuses one, logged and relayed withheld
+// (`refuse`), never with its payload — and no gap in its stream. Null for an op
+// in its place, and on a node without a scope function: every record is global
+// there. A header alone says nothing of its record to hold it to.
+const OUTSIDE = 'outside';
+const MISPLACED = 'misplaced';
+const strayOf = (batch, op, current) => {
   const { core, bound } = batch;
-  if (bound === null) return false;
+  if (!core.scoped) return null;
   try {
-    if (current && !isInScope(core.scopeOf(op.sid, current.data), bound)) return true;
-    return !isInScope(core.scopeOf(op.sid, dataAfter(op, current)), bound);
+    const held = current === null ? null : (current.scope ?? core.scopeOf(op.sid, current.data));
+    if (held !== null && !isInScope(held, bound)) return OUTSIDE;
+    const left = core.scopeOf(op.sid, scopeData(op.type, op, current));
+    if (!isInScope(left, bound)) return OUTSIDE;
+    return isHeaderAlone(op) || saysItsScope(batch, op, current, { held, left }) ? null : MISPLACED;
   } catch (error) {
     core.logger.warn({ event: 'sync.op.scope', sid: op.sid, err: error });
-    return true;
+    return OUTSIDE;
   }
 };
 
@@ -533,12 +586,12 @@ const reportLost = (batch, op, entry, lost) => {
 // What a record reads as for a hook: its data while alive, else null.
 const visibleOf = (entry) => (entry && isAlive(entry) ? entry.data : null);
 
-// Refused on a host — by its rule (`reason: 'rule'`), as outside the pusher's scopes (`'scope'`) or of a schema version
+// Refused on a host — by its rule (`reason: 'rule'`), as outside the pusher's scopes or misplaced (`'scope'`), or of a schema version
 // too far ahead of the host's (`'ahead'`): the op logged as
 // a withheld scrub — skipped, its payload gone, applied nowhere it is relayed, a purge included — so its stream goes
 // on, and named in the answer for the pusher. The actor rides along: a revert the rule refuses too is told by it,
 // never reverted again (the pusher's log may have compacted the op by then). `current` — the record as it is here —
-// for a rule's refusal alone: a record outside the grant is one the pusher may not read. With it `kinds`, its
+// for a rule's refusal and an op misplaced: a record outside the grant is one the pusher may not read. With it `kinds`, its
 // fields that are no registers: a reading does not tell a counter's sum from a number, and the pusher's revert
 // makes each field what it is here.
 const refuse = (batch, op, reason, current) => {
@@ -617,16 +670,18 @@ const applyOne = async (batch, op) => {
   if (batch.bound !== null) {
     const current = await currentOf(batch, op);
     if (current === undefined) return;
-    if (outOfBounds(batch, op, judgedOf(batch, op, current))) {
+    const judged = judgedOf(batch, op, current);
+    const stray = strayOf(batch, op, judged);
+    if (stray !== null) {
       batch.outOfScope++;
-      return void refuse(batch, op, 'scope');
+      // One the pusher may read is named with the record as it is here, for it to come back to; nothing is told of one
+      // outside its grant, and a record this host does not hold is no reason for the pusher to forget its own.
+      const isShown = stray === MISPLACED && isAlive(judged) && !judged.encrypted;
+      return void refuse(batch, op, 'scope', isShown ? judged : undefined);
     }
   }
-  // An op scrubbed before it came — withheld by its sender's `beforeSend`, refused by a host (its rule, a record
-  // outside the pusher's scopes), landed on a purged record — is a header alone: logged and relayed as one
-  // (skipped, scrubbed), applied nowhere, a gap for no one. A purge carries nothing a scrub could take: its own
-  // scrub applies as it is; a withheld one (refused, or said no to) purges nothing either.
-  if (op.scrubbed === true && (op.type !== 'purge' || op.withheld === true)) {
+  // A header alone is logged and relayed as one (skipped, scrubbed), applied nowhere, a gap for no one.
+  if (isHeaderAlone(op)) {
     // The flag is the peer's word; the payload goes all the same — never logged or relayed with one.
     scrubOp(op);
     (batch.stripped ??= new Set()).add(op);
@@ -692,6 +747,7 @@ const applyOne = async (batch, op) => {
   }
   if (isAhead) core.emit('schema', { kind: 'ahead', op, held: false });
   accept(batch, op);
+  if (batch.filed !== null) file(batch, op);
   moved(batch, op);
   core.otel.recordLag(op.ts);
   // A purge, and anything that lands on a purged record, is scrubbed from

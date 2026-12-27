@@ -295,7 +295,7 @@ describe('A writer and a follower hub over one MongoDB database', () => {
     t2.after(() => follower.close().catch(() => {}));
     const probe = async (node = 'probe', hello = {}) => {
       const link = new MemoryLink(follower.sync.unit({ access: 'public' }));
-      const answer = await link.call('syncom/hello', { node, version: 1, ...hello });
+      const answer = await link.call('syncom/hello', { node, version: 1, scoped: true, ...hello });
       return { link, answer };
     };
     return { client, log, writer, follower, probe };

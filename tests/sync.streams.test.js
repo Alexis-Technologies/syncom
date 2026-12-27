@@ -411,7 +411,7 @@ describe('the word of a node that pushes', () => {
     await waitUntil(() => writer.vector[`${a.nodeId}@red`] === 3);
     // B's state covers three ops of blue as well, which it does not write here: they are another client's to bring.
     const link = new MemoryLink(follower.sync.unit({ access: 'public' }));
-    await link.call('syncom/hello', { node: 'C', version: 1, scopes: ['blue'] });
+    await link.call('syncom/hello', { node: 'C', version: 1, scopes: ['blue'], scoped: true });
     const blue = (seq) => {
       const data = { team: 'blue', n: seq };
       return { origin: a.nodeId, seq, scope: 'blue', ts: Date.now() + seq, type: 'write', sid: `b${seq}`, data };
@@ -429,7 +429,7 @@ describe('the word of a node that pushes', () => {
     }
     // Greeted under a name of the list, and never proved: nothing is taken of it at all.
     const link = new MemoryLink(x.sync.unit({ access: 'public', prove: true, relays: ['b'] }));
-    await link.call('syncom/hello', { node: 'b', version: 1 });
+    await link.call('syncom/hello', { node: 'b', version: 1, scoped: true });
     const ops = packOps([{ origin: 'b', seq: 1, ts: Date.now(), type: 'advance', from: 'A', vector: { victim: 9 } }]);
     await assert.rejects(link.call('syncom/push', { ops }), { code: 403 });
     assert.deepStrictEqual(x.vector, {});
@@ -557,7 +557,7 @@ describe('the vector a peer is told', () => {
     await filled(get('A'), 30, ['red', 'blue', 'green', 'grey', 'gold']);
     await dial('B', 'A');
     const link = new MemoryLink(get('B').sync.unit({ access: 'public' }));
-    const { vector } = await link.call('syncom/hello', { node: 'P', version: 1, scopes: ['red'] });
+    const { vector } = await link.call('syncom/hello', { node: 'P', version: 1, scopes: ['red'], scoped: true });
     assert.ok(Object.keys(vector).some((key) => keyScope(key) === 'red'));
     assert.deepStrictEqual(foreign(vector, ['red']), []);
     const page = await link.call('syncom/snapshot', { cursor: null, scopes: ['red'] });
@@ -596,6 +596,7 @@ describe('the vector a peer is told', () => {
       node: get('P').nodeId,
       version: 1,
       scopes: ['red'],
+      scoped: true,
     });
     assert.strictEqual(vector[`${get('P').nodeId}@blue`], 2);
   });

@@ -4630,6 +4630,9 @@ class Database extends Emitter {
     const isLiveRecord = entry !== null && !entry.encrypted && isAlive(entry);
     const fromKinds = isLiveRecord ? kindsOf(entry, plugins) : {};
     const from = isLiveRecord ? decompose(await this.#view(sid, entry), entry, plugins) : null;
+    // In another scope there than here — somebody moved it meanwhile — the record is brought over whole: an op of the
+    // scope it left would be refused as the one it reverts was, and the two never meet.
+    const isMoved = isLiveRecord && this.#scope(sid, entry.data) !== this.#scope(sid, target);
     // A field under a member that is not shown is unreachable (as `compact` reads it): not this revert's.
     if (from !== null) {
       for (const field of Object.keys(fromKinds)) {
@@ -4642,7 +4645,7 @@ class Database extends Emitter {
     // What the reading is diffed FROM: this node's, but for what a revert makes again above a floor it lays.
     let before = from;
     let beforeKinds = fromKinds;
-    if (fields === null || from === null) {
+    if (fields === null || from === null || isMoved) {
       for (const field of Object.keys(target)) {
         to[field] = target[field];
         toKinds[field] = kindThere(field);

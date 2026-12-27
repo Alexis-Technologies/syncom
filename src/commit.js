@@ -187,19 +187,22 @@ const commitSealed = async (core, type, sid, payload, current, context, source) 
 };
 
 // The record as the op leaves it, as far as its scope goes: a write's own
-// data, a set's on top of the record's, the record's for the rest (a delete
-// or a purge empties it, but the op still belongs where the record was). A
-// set's delta alone would name no scope a field-based `sync.scope` reads,
-// and the op would go to every peer.
+// data (a merge's, from a peer), a set's on top of the record's, the record's
+// for the rest (a delete or a purge empties it, but the op still belongs where
+// the record was). A set's delta alone would name no scope a field-based
+// `sync.scope` reads, and the op would go to every peer. One reading for the
+// writer and for the host that holds a pushed op to it (src/apply.js): `payload`
+// is a peer's op there, of any shape.
 const scopeData = (type, payload, current) => {
   const data = current?.data ?? {};
-  if (type === 'write') return payload.data ?? data;
-  if (type === 'set') return { ...data, ...payload.data };
+  const given = isPlainObject(payload.data) ? payload.data : null;
+  if (type === 'write' || type === 'merge') return given ?? data;
+  if (type === 'set') return { ...data, ...given };
   if (type === 'unset' || type === 'version') {
     const left = { ...data };
-    const fields = payload.value ?? [];
+    const fields = Array.isArray(payload.value) ? payload.value : [];
     for (let i = 0; i < fields.length; i++) delete left[fields[i]];
-    return type === 'unset' ? left : Object.assign(left, payload.data);
+    return type === 'unset' ? left : Object.assign(left, given);
   }
   return data;
 };
@@ -1703,6 +1706,7 @@ const upgrading = async (core, type, sid, payload, options, turn) => {
 module.exports = {
   MISMATCH,
   ABSENT,
+  scopeData,
   prepareOp,
   applyLocal,
   link,

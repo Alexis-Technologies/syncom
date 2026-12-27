@@ -6,10 +6,10 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const syncom = require('../src/all/all.js');
-const { packOps } = require('../src/ops.js');
+const { packOps, unpackOps } = require('../src/ops.js');
 const { createTemp, cleanupTemp } = require('./utils/temp.js');
 const { MemoryLink } = require('./utils/memory-link.js');
-const { waitUntil } = require('./utils/mesh.js');
+const { settle, waitUntil } = require('./utils/mesh.js');
 
 const openTemp = async (t, options = {}) => {
   const dir = await createTemp();
@@ -36,7 +36,7 @@ describe('Hosting scopes', () => {
     host.sync.on('refused', (event) => refused.push(event));
     const unit = host.sync.unit({ access: 'public' });
     const link = new MemoryLink(unit);
-    await link.call('syncom/hello', { node: 'tenant-a', version: 1, scopes: ['A'] });
+    await link.call('syncom/hello', { node: 'tenant-a', version: 1, scopes: ['A'], scoped: true });
     const answer = await link.call('syncom/push', {
       ops: packOps([
         remoteOp('tenant-a', 1, 'write', 'a1', { data: { $type: 'A' }, scope: 'A' }),
@@ -51,7 +51,7 @@ describe('Hosting scopes', () => {
     assert.deepStrictEqual(refused, [{ node: 'tenant-a', reason: 'scope', count: 1 }]);
     // A peer granted everything is bound by nothing.
     const admin = new MemoryLink(unit);
-    await admin.call('syncom/hello', { node: 'admin', version: 1 });
+    await admin.call('syncom/hello', { node: 'admin', version: 1, scoped: true });
     const ops = packOps([remoteOp('admin', 1, 'write', 'b2', { data: { $type: 'B' }, scope: 'B' })]);
     const all = await admin.call('syncom/push', { ops });
     assert.strictEqual(all.outOfScope, 0);
@@ -65,7 +65,7 @@ describe('Hosting scopes', () => {
     await host.insert({ n: 3 });
     const unit = host.sync.unit({ access: 'public' });
     const link = new MemoryLink(unit);
-    await link.call('syncom/hello', { node: 'tenant-a', version: 1, scopes: ['A'] });
+    await link.call('syncom/hello', { node: 'tenant-a', version: 1, scopes: ['A'], scoped: true });
     const types = (page) => page.records.map((r) => r.data.$type ?? '*').sort();
     assert.deepStrictEqual(types(await link.call('syncom/snapshot', {})), ['*', 'A'], 'nothing asked: its scopes');
     assert.deepStrictEqual(types(await link.call('syncom/snapshot', { scopes: ['*'] })), ['*', 'A'], "'*': its scopes");
@@ -96,7 +96,7 @@ describe('Hosting scopes', () => {
     assert.ok(!seen.includes(b2), 'B never does');
     // Unrestricted: as asked.
     const admin = new MemoryLink(unit);
-    await admin.call('syncom/hello', { node: 'admin', version: 1 });
+    await admin.call('syncom/hello', { node: 'admin', version: 1, scoped: true });
     assert.deepStrictEqual(types(await admin.call('syncom/snapshot', {})), ['*', '*', 'A', 'A', 'B', 'B']);
     assert.deepStrictEqual(types(await admin.call('syncom/snapshot', { scopes: ['B'] })), ['*', '*', 'B', 'B']);
   });
@@ -105,7 +105,7 @@ describe('Hosting scopes', () => {
     const host = await openTemp(t2, { sync: { autoStart: false, scope } });
     const unit = host.sync.unit({ access: 'public' });
     const link = new MemoryLink(unit);
-    await link.call('syncom/hello', { node: 'tenant-a', version: 1, scopes: ['A'] });
+    await link.call('syncom/hello', { node: 'tenant-a', version: 1, scopes: ['A'], scoped: true });
     const pages = [];
     // The idle pages apart: one per lull, never one per op of another scope.
     const idles = [];
@@ -188,7 +188,7 @@ describe('Scopes bound the records an op writes', () => {
     const doc = await host.insert({ $type: 'Doc', title: 'secret' });
     const unit = host.sync.unit({ access: 'public' });
     const link = new MemoryLink(unit);
-    await link.call('syncom/hello', { node: 'tenant-o', version: 1, scopes: ['Other'] });
+    await link.call('syncom/hello', { node: 'tenant-o', version: 1, scopes: ['Other'], scoped: true });
     const push = (op) => link.call('syncom/push', { ops: packOps([op]) });
     // A set declared global, on a Doc record: what the scope bug let through.
     const set = await push(remoteOp('o1', 1, 'set', doc, { data: { title: 'stub', owner: 'mallory' } }));
@@ -234,7 +234,7 @@ describe('Scopes bound the records an op writes', () => {
     const doc = await host.insert({ $type: 'Doc', title: 'secret' });
     const unit = host.sync.unit({ access: 'public' });
     const link = new MemoryLink(unit);
-    await link.call('syncom/hello', { node: 'tenant-o', version: 1, scopes: ['Other'] });
+    await link.call('syncom/hello', { node: 'tenant-o', version: 1, scopes: ['Other'], scoped: true });
     const op = remoteOp('o1', 1, 'set', doc, { data: { title: 'later' }, v: 9 });
     const answer = await link.call('syncom/push', { ops: packOps([op]) });
     assert.strictEqual(answer.outOfScope, 1);
@@ -246,7 +246,7 @@ describe('Scopes bound the records an op writes', () => {
     const doc = await host.insert({ $type: 'Doc', title: 'v1' });
     const unit = host.sync.unit({ access: 'public' });
     const admin = new MemoryLink(unit);
-    await admin.call('syncom/hello', { node: 'admin', version: 1 });
+    await admin.call('syncom/hello', { node: 'admin', version: 1, scoped: true });
     const ops = packOps([remoteOp('a1', 1, 'set', doc, { data: { title: 'v2' }, scope: 'Doc' })]);
     assert.strictEqual((await admin.call('syncom/push', { ops })).applied, 1);
     // applyRemote without `bound` (a feed the dialer reads) checks nothing.
@@ -263,7 +263,7 @@ describe('Scopes bound the records an op writes', () => {
     const host = await openTemp(t2, { sync: { scope: picky } });
     const unit = host.sync.unit({ access: 'public' });
     const link = new MemoryLink(unit);
-    await link.call('syncom/hello', { node: 'tenant-o', version: 1, scopes: ['Other'] });
+    await link.call('syncom/hello', { node: 'tenant-o', version: 1, scopes: ['Other'], scoped: true });
     const op = remoteOp('o1', 1, 'write', 'r1', { data: { boom: true } });
     const answer = await link.call('syncom/push', { ops: packOps([op]) });
     assert.strictEqual(answer.outOfScope, 1);
@@ -293,5 +293,222 @@ describe('Scopes bound the records an op writes', () => {
     assert.ok(warned.some((entry) => entry.event === 'snapshot.skipped' && entry.reason === 'scope'));
     // A page for every scope asks no record its scope: both are in it.
     assert.strictEqual((await host.snapshot()).records.length, 2);
+  });
+});
+
+// The scope an op declares is what every relay sends it by: a host holds it to the scope of the record.
+describe('The scope an op declares', () => {
+  const tenant = (id, data) => data.tenant ?? '*';
+  const hello = (node, scopes) => ({ node, version: 1, scopes, scoped: true });
+  const greeted = async (unit, node, scopes) => {
+    const link = new MemoryLink(unit);
+    await link.call('syncom/hello', hello(node, scopes));
+    return link;
+  };
+  const push = (link, ...ops) => link.call('syncom/push', { ops: packOps(ops) });
+  // The sids a peer of `scopes` hears of: by its live feed, from the log's start, and by a snapshot taken late.
+  const heardBy = async (unit, node, scopes) => {
+    const link = await greeted(unit, node, scopes);
+    const sids = new Set();
+    let isIdle = false;
+    const onData = (value) => {
+      // A refused op goes on as its header, for its stream's sake: what it carried is what is not told.
+      for (const op of unpackOps(value.ops)) if (op.scrubbed !== true) sids.add(op.sid);
+      isIdle = value.idle === true;
+    };
+    const onError = (error) => {
+      throw error;
+    };
+    link.subscribe('syncom/changes', {}, { onData, onError });
+    await waitUntil(() => isIdle);
+    for (const record of (await link.call('syncom/snapshot', {})).records) sids.add(record.sid);
+    link.close();
+    return sids;
+  };
+  // A database that dials `unit` at `mem://host`, its errors kept.
+  const dialer = async (t, unit, { node = {}, sync = {} } = {}) => {
+    const links = [];
+    const connect = async () => {
+      const link = new MemoryLink(unit);
+      links.push(link);
+      return link;
+    };
+    const db = await openTemp(t, { defer: 0, sync: { scope: tenant, autoStart: false, connect, ...sync } });
+    const errors = [];
+    db.sync.on('error', (error) => errors.push(error));
+    await db.sync.addNode({ url: 'mem://host', ...node });
+    return { db, links, errors };
+  };
+
+  it('should refuse an op that says another scope than its record is in, from a peer granted everything too', async (t2) => {
+    const host = await openTemp(t2, { sync: { scope: tenant } });
+    const unit = host.sync.unit({ access: 'public' });
+    const mine = await host.insert({ tenant: 'A', n: 1 });
+    const a = await greeted(unit, 'client-a', ['A']);
+    const every = await greeted(unit, 'client-all', ['*']);
+    const answers = [
+      // A record of A written as a global one: every peer would have been sent it.
+      await push(a, remoteOp('client-a', 1, 'write', 'a1', { data: { tenant: 'A', secret: 1 } })),
+      // An edit, a counter and a purge of a record of A said to be B's, by a peer nothing bounds.
+      await push(every, remoteOp('client-all', 1, 'set', mine, { data: { secret: 2 }, scope: 'B' })),
+      await push(every, remoteOp('client-all', 2, 'inc', mine, { key: 'hits', value: 1, scope: 'B' })),
+      await push(every, remoteOp('client-all', 3, 'purge', mine, { scope: 'B' })),
+      // A tombstone of A told to everyone.
+      await push(every, remoteOp('client-all', 1, 'delete', mine)),
+    ];
+    for (const answer of answers) {
+      assert.strictEqual(answer.outOfScope, 1);
+      assert.strictEqual(answer.refused[0].reason, 'scope');
+      assert.strictEqual(answer.gaps, 0);
+    }
+    assert.strictEqual(await host.get('a1'), null);
+    assert.deepStrictEqual(await host.get(mine), { tenant: 'A', n: 1 });
+    const heard = await heardBy(unit, 'client-b', ['B']);
+    assert.strictEqual(heard.has('a1'), false);
+    assert.strictEqual(heard.has(mine), false);
+    // The host's own record beside the refusal where the peer may read it, so that it comes back to it; none where the
+    // host holds none: the peer's record is told of, never forgotten for it.
+    assert.deepStrictEqual(answers[1].refused[0].current, { tenant: 'A', n: 1 });
+    assert.strictEqual(Object.hasOwn(answers[0].refused[0], 'current'), false);
+  });
+
+  it('should take an op that moves a record between granted scopes, takes it out of one, or ends it', async (t2) => {
+    const host = await openTemp(t2, { sync: { scope: tenant } });
+    const unit = host.sync.unit({ access: 'public' });
+    const { db, errors } = await dialer(t2, unit, { node: { scopes: ['A', 'B'] } });
+    const moved = await db.insert({ tenant: 'A', n: 1 });
+    await db.update(moved, { tenant: 'B' });
+    await db.update(moved, { n: 2 });
+    const freed = await db.insert({ tenant: 'A', n: 1, tags: 0 });
+    await db.unset(freed, ['tenant']);
+    await db.inc(freed, 'hits', 1);
+    const deleted = await db.insert({ tenant: 'A', n: 1 });
+    await db.delete(deleted);
+    const purged = await db.insert({ tenant: 'B', n: 1 });
+    await db.delete(purged);
+    await db.purge(purged);
+    await db.sync.start();
+    await settle([host, db]);
+    assert.deepStrictEqual(errors, []);
+    assert.deepStrictEqual(await host.get(moved), { tenant: 'B', n: 2 });
+    assert.deepStrictEqual(await host.get(freed), { n: 1, tags: 0, hits: 1 });
+    assert.strictEqual(await host.get(deleted), null);
+    const heard = await heardBy(unit, 'client-b', ['B']);
+    assert.ok(heard.has(moved) && heard.has(freed) && heard.has(purged));
+    assert.strictEqual(heard.has(deleted), false);
+  });
+
+  it('should take an edit made of a record the host deleted meanwhile, in the scope it was in, and no other', async (t2) => {
+    const host = await openTemp(t2, { sync: { scope: tenant } });
+    const unit = host.sync.unit({ access: 'public' });
+    const sid = await host.insert({ tenant: 'A', n: 1 });
+    await host.delete(sid);
+    const link = await greeted(unit, 'client', ['A', 'B']);
+    const edit = await push(link, remoteOp('client', 1, 'set', sid, { data: { n: 2 }, scope: 'A' }));
+    assert.strictEqual(edit.outOfScope, 0);
+    const told = await push(link, remoteOp('client', 1, 'set', sid, { data: { n: 3 } }));
+    assert.strictEqual(told.outOfScope, 1, 'said to be everyone’s');
+    const other = await greeted(unit, 'other', ['B']);
+    const outside = await push(other, remoteOp('other', 1, 'set', sid, { data: { n: 4 }, scope: 'B' }));
+    assert.strictEqual(outside.outOfScope, 1);
+  });
+
+  // A record of A the client holds, moved to B on the host while the link is down, and edited by the client meanwhile.
+  const movedMeanwhile = async (t, options = {}) => {
+    const host = await openTemp(t, { defer: 0, ...options, sync: { scope: tenant, ...options.sync } });
+    const unit = host.sync.unit({ access: 'public' });
+    const { db, links, errors } = await dialer(t, unit, { node: { scopes: ['A', 'B'] } });
+    const sid = await db.insert({ tenant: 'A', title: 'first', n: 1 });
+    await db.inc(sid, 'hits', 5);
+    await db.sync.start();
+    await settle([host, db]);
+    links[0].disconnect();
+    await host.update(sid, { tenant: 'B', n: 2 });
+    for (let i = 0; i < 4; i++) await host.insert({ n: i });
+    await db.update(sid, { title: 'mine' });
+    await db.inc(sid, 'hits', 1);
+    await links[0].reconnect();
+    return { host, db, sid, errors };
+  };
+
+  it('should take an edit of a record the host moved meanwhile, said in the scope it was in', async (t2) => {
+    const { host, db, sid, errors } = await movedMeanwhile(t2);
+    await settle([host, db]);
+    assert.deepStrictEqual(errors, []);
+    const whole = { tenant: 'B', title: 'mine', n: 2, hits: 6 };
+    assert.deepStrictEqual(await host.get(sid), whole);
+    assert.deepStrictEqual(await db.get(sid), whole);
+  });
+
+  it('should bring a client back to what the host holds, where its log knows of the scope no more', async (t2) => {
+    const { host, db, sid, errors } = await movedMeanwhile(t2, {
+      sync: { log: { rollAfter: 1 }, retention: { ops: 1 } },
+    });
+    await waitUntil(() => errors.length > 0);
+    await settle([host, db]);
+    assert.strictEqual(errors[0].code, 'ALX_ERR_WRITE_REFUSED');
+    assert.strictEqual(errors[0].reason, 'scope');
+    assert.strictEqual((await host.get(sid)).title, 'first');
+    assert.strictEqual((await db.get(sid)).title, 'first');
+    assert.strictEqual((await db.get(sid)).tenant, 'B');
+    // And goes on from there.
+    await db.update(sid, { title: 'again' });
+    await settle([host, db]);
+    assert.strictEqual((await host.get(sid)).title, 'again');
+  });
+
+  it('should take what a client withheld as the header it is: nothing in it to hold to a scope', async (t2) => {
+    const host = await openTemp(t2, { sync: { scope: tenant } });
+    const unit = host.sync.unit({ access: 'public' });
+    const hooks = { beforeSend: ({ op }) => op.data?.draft !== true };
+    const { db, errors } = await dialer(t2, unit, { node: { scopes: ['A'] }, sync: { hooks } });
+    const draft = await db.insert({ tenant: 'A', draft: true });
+    const sent = await db.insert({ tenant: 'A', n: 1 });
+    await db.sync.start();
+    await settle([host, db]);
+    assert.deepStrictEqual(errors, []);
+    assert.strictEqual(await host.get(draft), null);
+    assert.deepStrictEqual(await host.get(sent), { tenant: 'A', n: 1 });
+  });
+
+  it('should refuse at hello a client that scopes nothing, where the host does: 400 UNSCOPED, for good', async (t2) => {
+    const host = await openTemp(t2, { sync: { scope: tenant } });
+    const unit = host.sync.unit({ access: 'public' });
+    const { db, links, errors } = await dialer(t2, unit, { sync: { scope: undefined } });
+    const sid = await db.insert({ tenant: 'A', secret: 1 });
+    await db.sync.start();
+    await waitUntil(() => errors.length > 0);
+    assert.strictEqual(errors[0].code, 400);
+    await db.sync.awaitInSync();
+    assert.strictEqual(db.sync.peers()[0].terminal, true);
+    assert.strictEqual(links[0].calls.includes('syncom/push'), false);
+    assert.strictEqual(await host.get(sid), null);
+    // A host that scopes nothing asks nothing of its clients.
+    const open = await openTemp(t2);
+    const link = new MemoryLink(open.sync.unit({ access: 'public' }));
+    await link.call('syncom/hello', { node: 'plain', version: 1 });
+  });
+
+  it('should let a client that scopes nothing read, where it says it only pulls: its pushes are refused', async (t2) => {
+    const host = await openTemp(t2, { sync: { scope: tenant } });
+    const unit = host.sync.unit({ access: 'public' });
+    const mine = await host.insert({ tenant: 'A', n: 1 });
+    const { db, errors } = await dialer(t2, unit, {
+      node: { direction: 'pull', scopes: ['A'] },
+      sync: { scope: undefined },
+    });
+    await db.sync.start();
+    await waitUntil(async () => (await db.get(mine)) !== null);
+    assert.deepStrictEqual(errors, []);
+    const link = new MemoryLink(unit);
+    await link.call('syncom/hello', { node: 'reader', version: 1, direction: 'pull' });
+    await assert.rejects(() => push(link, remoteOp('reader', 1, 'write', 'x', { data: { n: 1 } })), {
+      code: 403,
+      reason: 'READ_ONLY',
+    });
+    await assert.rejects(() => link.call('syncom/blobPut', { digest: 'a'.repeat(64), sid: 'x', name: 'f' }), {
+      code: 403,
+      reason: 'READ_ONLY',
+    });
   });
 });

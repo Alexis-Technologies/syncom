@@ -583,7 +583,7 @@ sequenceDiagram
 ### `hello`
 
 ```
-→ { node, version: 1, vector, scopes, token?, schema, kinds }
+→ { node, version: 1, vector, scopes, scoped, direction, token?, schema, kinds }
 ← { node, vector, epoch, version: 1, schema, kinds, duplicate?, proof?, challenge?, revoked? }
 ```
 
@@ -600,7 +600,13 @@ how a rewound node finds out (`proof`). It names no other scope. `scopes` are
 the scopes the caller asks to be held to (`['*']` for all, and the vector is
 whole then); `token` its registered credential,
 for the host's `authorize`; `schema` `{ version, hash }` or `null`; `kinds`
-the names of the kind plugins it runs.
+the names of the kind plugins it runs. `scoped` says the caller has a
+`sync.scope` of its own, `direction` what its link carries (`'both'`, `'pull'`,
+`'push'`): a host with a scope function takes no writes from a node without
+one, whose every op would say it is global, so such a node greets it with
+`direction: 'pull'` or not at all, and what greets with `'pull'` writes nothing
+(403 `READ_ONLY`). A read that carries its hello writes nothing either, and is
+asked neither.
 
 Over a [shared log](#the-shared-log) `epoch` is the log's
 (`shared:<topic>`), the same on every hub, so a client moved between hubs
@@ -633,10 +639,13 @@ op of it names as `prev`. The answer, from the run above:
 | 403 | `UNSIGNED` | The host requires signatures and the node id is no key |
 | 403 | `UNAUTHORIZED` | `authorize(context, hello)` said no |
 | 400 | `BAD_HELLO` | More than 256 scopes asked for |
+| 400 | `UNSCOPED` | The host has a `sync.scope`, the caller none (`scoped` is not `true`), and it does not only pull |
 
 A refused hello reaches the dialer's `error` event with the code and is kept
 as `peers()[i].lastError`; the host is greeted again when the link
-reconnects, or after `enableNode(url, false)` and `true`. An answer without
+reconnects, or after `enableNode(url, false)` and `true`. A 400 is what the same
+hello gets every time: the peer is `terminal`, and nobody waits for it, until
+one succeeds. An answer without
 a node id is the dialer's `ALX_ERR_BAD_HELLO`. `schema` both ways is `{ version, hash }`
 — the node's schema version and the hash of its snapshot (a hash past 128 characters is none) — or `null`; `kinds`
 is read as at most 64 names of 128 characters; the
@@ -702,7 +711,7 @@ until the hub hears the record.
 | 428 | `HELLO_FIRST` | No hello on this connection — the ordinary course of a reconnect |
 | 413 | `OPS_PER_PUSH` / `BYTES_PER_PUSH` | Over `unit({ limits })` |
 | 429 | `OPS_PER_SECOND` | The peer's token bucket is empty |
-| 403 | `READ_ONLY` | The unit takes no pushes (`allow.push` false) |
+| 403 | `READ_ONLY` | The unit takes no pushes (`allow.push` false), or the caller said at hello that it only pulls |
 | 403 | `UNPROVEN` | The host asked for a proof of the key and has none yet |
 | 503 | `READ_ONLY` | A hub that cannot write and forwards nothing — push to another |
 
@@ -1144,10 +1153,19 @@ the op and after it: a peer may write only records it may read. An op that
 would touch a record outside its scopes — a `set` declared global on a scoped
 record, a `write` that would move one into the peer's own scope, a new record
 whose data puts it in another — is refused too, and so is one the host's
-scope function throws on. Such an op rides a stream the peer may write, so it
+scope function throws on. And the scope an op declares is what every relay
+sends it by, so it must be one its record is in, from a peer granted `'*'` too:
+the scope what the op leaves of the record reads as, or, for an op that moves
+the record nowhere, one the record was in here before somebody moved or deleted
+it — the op's writer had not heard, and the peers of that scope held the record
+as well. Once the host's log knows of the old scope no more, such an edit is
+refused. A refused op rides a stream the peer may write, so it
 is taken as a withheld scrub: logged skipped without its payload, relayed as
 a header that applies nowhere, and named in the push's answer (`refused`,
-`reason: 'scope'`, without the record), so the stream goes on past it. `snapshot` and `changes` serve the intersection of what is asked
+`reason: 'scope'`), so the stream goes on past it. The answer has the record as
+the host holds it (`current`) where the pusher may read it, and the pusher
+brings its own back to it; of a record outside the pusher's scopes it says
+nothing. `snapshot` and `changes` serve the intersection of what is asked
 and what was granted: asking for `'*'` or giving no list is asking for the
 granted list, asking only for other scopes is 403 `SCOPES`, and an empty list
 asks for no scope — the global records alone, whatever the grant. The granted

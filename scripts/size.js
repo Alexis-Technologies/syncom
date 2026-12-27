@@ -406,7 +406,9 @@ const ENTRIES = [
   // 35 B of it). 111.45, raised by measure.
   // 111.8 with a tombstone's scope kept on its entry and handed on with a snapshot (2026-12-27) (111.758 KB measured,
   // 345 B of it). 111.8, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 111.8 },
+  // 112.2 with the scope an op declares held to its record's, a client without scopes refused (2026-12-27) (112.197 KB
+  // measured, 450 B of it). 112.2, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 112.2 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -1277,7 +1279,9 @@ const ENTRIES = [
   // 70 B of it). 261.25, raised by measure.
   // 261.6 with a tombstone's scope kept on its entry and handed on with a snapshot (2026-12-27) (261.572 KB measured,
   // 353 B of it). 261.6, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 261.6 },
+  // 262.25 with the scope an op declares held to its record's, a client without scopes refused (2026-12-27) (262.240 KB
+  // measured, 684 B of it). 262.25, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 262.25 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1792,7 +1796,9 @@ const ENTRIES = [
   // stamp (code review №12, cluster 6) (52.067 KB measured, 104 B of it). 52.1, raised by measure.
   // 52.4 with one rule in one place (code review №12, cluster 14) (52.354 KB measured, 285 B of it). 52.4, raised by
   // measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 52.4 },
+  // 52.6 with the scope an op declares held to its record's, a client without scopes refused (2026-12-27) (52.586 KB
+  // measured, 237 B of it). 52.6, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 52.6 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in

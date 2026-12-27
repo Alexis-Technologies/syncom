@@ -57,6 +57,13 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed (breaking)
 
+- **A host that scopes its records refuses a client that does not.** A node without `sync.scope` mints every op a global
+  one, so what it wrote went to every peer of its host, whatever board or tenant the record named — the WebRTC hub
+  example did just that. Its hello says so now (`scoped`, and the link's `direction`), and a host with a scope function
+  answers 400 `UNSCOPED`, the peer `terminal`. Give the client the host's scope function, or register the host with
+  `direction: 'pull'`: such a node reads, and its pushes and uploads are 403 `READ_ONLY`. A thin client that greets over a
+  socket and only queries says `direction: 'pull'` too. SYNC-35.
+
 - **`syncom.lock.wait` is `syncom.open.lock.wait` (code review №12, cluster 9; the owner's decision 11).** What
   `createDatabase()` spent taking its lock or slot had a name one letter from the named locks' `syncom.locks.wait`;
   renamed, no alias.
@@ -2775,6 +2782,17 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   `examples/` covers the same ground.
 
 ### Fixed
+
+- **An op goes to the peers of a scope its record is in, whatever it says.** A host held the RECORD a pushed op wrote to
+  the pusher's grant, and sent the op on by the scope the OP declared, which it never compared with the record's: a
+  record of `A` written as a global one, or by a peer granted everything as one of `B`, was relayed with its payload to
+  peers of neither. The declared scope must be one the record is in (`saysItsScope`, src/apply.js), on a push from any
+  peer and in a shared log's inbox; else the op is refused as one outside the grant is, and named with the record as
+  the host holds it where the pusher may read it, for the pusher to come back to it. An edit made while somebody else
+  moved or deleted the record still lands: the scope the record was in, by the host's log, is taken too. Plain equality
+  parted the nodes that heard of the move first from the others, a counter for good. SYNC-35. Budgets raised by
+  measure: the main entry 112.2 (112.197 KB, 450 B of it), `/all` 262.25 (262.240 KB, 684 B), `/sync` 52.6 (52.586 KB,
+  237 B).
 
 - **A snapshot tells a peer of its own scopes' tombstones alone.** A tombstone's data is empty, so the scope function
   read every one as global: a client of scope `B` was handed the sid, the stamps and the author of every record deleted

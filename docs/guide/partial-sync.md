@@ -21,7 +21,8 @@ receives only those scopes and may write only records in them.
 ## Give every record a scope
 
 A record's scope comes from its data, through a function you pass as `sync.scope`. Use the same function
-on every node, so that a record has the same scope wherever it is read:
+on every node, so that a record has the same scope wherever it is read. A host that has one refuses a
+node that has none (400, `UNSCOPED`), because everything such a node wrote would go to everybody:
 
 <<< @/examples/partial-sync.mjs#scope
 
@@ -50,8 +51,13 @@ Once a node is accepted, the scopes it asked for are a boundary, not a hint. The
 [ops](./glossary#op) and [snapshots](./glossary#snapshot) of those scopes alone, and refuses any op it
 pushes for a record outside them. The host checks the record itself, before and after the op, with its
 own `sync.scope`, so a node cannot write a record into or out of a scope by claiming another one in the
-op. A refused op goes on as a header that applies nowhere, so the node's later writes still land, and the
+op, nor have an op sent to the peers of a scope its record is not in. A refused op goes on as a header
+that applies nowhere, so the node's later writes still land, and the
 node reports `ALX_ERR_WRITE_REFUSED` with `reason: 'scope'`; the host hands it nothing of a record it may not see.
+
+Somebody may move a record to another scope while an offline node edits it. The edit still lands: the
+host knows, from its log, that the record was in the scope the edit names. If the host's log no longer
+goes back that far, the edit is refused, and the node brings its copy back to what the host holds.
 
 ## Register a host with scopes
 

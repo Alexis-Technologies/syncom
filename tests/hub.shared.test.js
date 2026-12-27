@@ -547,7 +547,7 @@ describe('Hubs over a shared log', () => {
     assert.deepStrictEqual(revokes, [{ node: 'c', scopes: ['B'], via: 'shared' }]);
     const hello = async (hub) => {
       const probe = new MemoryLink(hub.sync.unit({ access: 'public' }));
-      return probe.call('syncom/hello', { node: 'c', version: 1, scopes: ['A', 'B'] });
+      return probe.call('syncom/hello', { node: 'c', version: 1, scopes: ['A', 'B'], scoped: true });
     };
     assert.deepStrictEqual((await hello(h2)).revoked, ['B']);
     assert.deepStrictEqual((await hello(h1)).revoked, ['B']);
@@ -634,7 +634,7 @@ describe('Hubs over a shared log', () => {
     const hub = await createStorage(t2, 'H', { sync: { sharedLog: shared, scope } });
     const unit = hub.sync.unit({ access: 'public' });
     const link = new MemoryLink(unit);
-    await link.call('syncom/hello', { node: 'tenant-a', version: 1, scopes: ['A'] });
+    await link.call('syncom/hello', { node: 'tenant-a', version: 1, scopes: ['A'], scoped: true });
     const pages = [];
     const fresh = link.subscribe('syncom/changes', { scopes: ['A'] }, { onData: (value) => pages.push(value) });
     await waitUntil(() => pages.length === 1);

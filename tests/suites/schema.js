@@ -1715,9 +1715,12 @@ const runSchemaTests = (assert, createStorage) => {
       });
       const pusher = (node, scopes) => {
         const link = new MemoryLink(unit);
-        const op = (seq, type, sid, data) => ({ origin: node, seq, ts: Date.now() + seq, type, sid, v: 2, data });
+        const op = (seq, type, sid, data, team) => ({
+          ...{ origin: node, seq, ts: Date.now() + seq, type, sid, v: 2, data },
+          ...(team === undefined ? {} : { scope: team }),
+        });
         return {
-          greet: () => link.call('syncom/hello', { node, version: 1, scopes }),
+          greet: () => link.call('syncom/hello', { node, version: 1, scopes, scoped: true }),
           push: (...args) => link.call('syncom/push', { ops: packOps([op(...args)]) }),
         };
       };
@@ -1738,7 +1741,7 @@ const runSchemaTests = (assert, createStorage) => {
       ]);
       assert.strictEqual(host.log.held().length, 1, 'a refused op is held for no one');
       // A record held here and nowhere read still has a scope: a peer granted another may not write it.
-      await ann.push(2, 'write', 'r2', { owner: 'ann', team: 'red', $type: 'Post' });
+      await ann.push(1, 'write', 'r2', { owner: 'ann', team: 'red', $type: 'Post' }, 'red');
       const blue = pusher('blue', ['blue']);
       await blue.greet();
       assert.strictEqual((await blue.push(1, 'set', 'r2', { team: 'blue' })).outOfScope, 1);

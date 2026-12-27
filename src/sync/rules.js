@@ -242,6 +242,12 @@ const peerOf = (host, context, procedure = null) => {
   return state;
 };
 
+// Why nothing of this peer's is taken, its ops and its bytes alike, or null: the unit's word, or the peer's own at hello.
+const pushesBarred = (host, state) => {
+  if (!host.allow.push) return 'This host takes no pushes';
+  return state.isPulling ? "This peer said at hello that it only pulls (direction: 'pull')" : null;
+};
+
 // Ops of a peer this host would not take, logged and announced through the
 // `refused` event — where the host ties a refusal to the client that pushed.
 const announceRefused = (host, node, reason, count) => {
@@ -362,6 +368,7 @@ module.exports = {
   challengeOf,
   refuseCall,
   peerOf,
+  pushesBarred,
   announceRefused,
   refuseOps,
   joinRooms,

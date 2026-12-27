@@ -1075,7 +1075,7 @@ describe('Attachments', () => {
     const id = await host.insert({ $type: 'A', [`${FIELD}/f`]: register });
     const open = async (scopes, options = {}) => {
       const link = new MemoryLink(host.sync.unit({ access: 'public', ...options }));
-      await link.call('syncom/hello', { node: `peer-${scopes.join('-')}`, version: 1, scopes });
+      await link.call('syncom/hello', { node: `peer-${scopes.join('-')}`, version: 1, scopes, scoped: true });
       return (args) => link.call('syncom/blobPut', args);
     };
     const put = await open(['A']);
@@ -1300,7 +1300,7 @@ describe('Attachments', () => {
     const id = await host.insert({ $type: 'A', [`${FIELD}/f`]: register });
     const open = async (scopes, options = {}, hazards = { streams: true }) => {
       const link = new MemoryLink(host.sync.unit({ access: 'public', ...options }), hazards);
-      await link.call('syncom/hello', { node: `peer-${scopes.join('-')}`, version: 1, scopes });
+      await link.call('syncom/hello', { node: `peer-${scopes.join('-')}`, version: 1, scopes, scoped: true });
       return link;
     };
     // A stream announced, the call that names it, then the chunks — as the dialer does it.
