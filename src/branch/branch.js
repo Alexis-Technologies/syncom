@@ -122,8 +122,9 @@ const handOver = async (source, into, carrier) => {
   const { ops, first } = outbound(source.log, selection);
   const from = source.nodeId;
   if (Object.keys(unreachable(first, vector)).length > 0) {
+    // Of before the pages: what lands while they go out is on none of them, or on one, and comes with the next merge.
+    const { vector: whole } = source.log.landed();
     const pages = await join(into, (cursor) => source.snapshot({ cursor }), from, carrier);
-    const { vector: whole } = source;
     await into.adoptVector(whole, { from, proofs: await source[SOURCE].proofsOf(whole) });
     return { ops: 0, pages, joined: true };
   }
@@ -233,17 +234,11 @@ const branch = async (parent, given = {}) => {
     } else {
       // The parent's position before paging; what lands while the pages go
       // out is caught up as ops, so the branch stands at one cut.
-      const vector = parent.vector;
+      const { vector } = parent.log.landed();
       await join(child, (cursor) => parent.snapshot({ cursor }), origin, carrier);
       await child.adoptVector(vector, { from: origin, proofs: await parent[SOURCE].proofsOf(vector) });
+      forkedAt = { ...parent.log.landed(), ts: parent.log.latestTs, tag: null, at: null };
       await handOver(parent, child, carrier);
-      forkedAt = {
-        eventId: parent.log.lastEventId,
-        vector: parent.vector,
-        ts: parent.log.latestTs,
-        tag: null,
-        at: null,
-      };
     }
     const { missing } = await carrier.told();
     // Counted whole and named in part: a fork of a large store without its bytes named every one, in a file read whole.

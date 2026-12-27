@@ -173,7 +173,7 @@ describe('What a user may have', () => {
     assert.strictEqual(feed.sids.includes(lost), false, 'asked before the page went');
     assert.deepStrictEqual(told, [{ scopes: ['b'], durable: false }]);
     // A call the same: asked where the answer has run out, and the grant is the narrower one.
-    await assert.rejects(() => link.call('syncom/snapshot', { scopes: ['b'] }), refusalOf(403, 'SCOPES'));
+    await assert.rejects(() => link.call('syncom/snapshot', { scopes: ['b'] }), refusalOf(428, 'HELLO_FIRST'));
     assert.strictEqual(rights.asked, 2);
     t.mock.timers.tick(60_000);
     await link.call('syncom/snapshot', {});
@@ -299,7 +299,7 @@ describe('What a user may have', () => {
     const { records } = await link.call('syncom/snapshot', { scopes: ['a'] });
     assert.deepStrictEqual(records, []);
     assert.strictEqual(rights.last[0].n, 2);
-    await assert.rejects(() => link.call('syncom/snapshot', { scopes: ['b'] }), refusalOf(403, 'SCOPES'));
+    await assert.rejects(() => link.call('syncom/snapshot', { scopes: ['b'] }), refusalOf(428, 'HELLO_FIRST'));
   });
 
   it('should ask again at once for the sessions a word is said of, a feed at rest among them, and for no other', async (t) => {
@@ -321,14 +321,14 @@ describe('What a user may have', () => {
       ['tablet', 'eve'],
     ]);
     // From here on nothing goes by the answer before, whoever asks first.
-    await assert.rejects(() => link.call('syncom/snapshot', { scopes: ['b'] }), refusalOf(403, 'SCOPES'));
+    await assert.rejects(() => link.call('syncom/snapshot', { scopes: ['b'] }), refusalOf(428, 'HELLO_FIRST'));
     assert.deepStrictEqual(told, [{ scopes: ['b'], durable: false }]);
     await waitUntil(() => feed.ended === 'end');
     assert.strictEqual(rights.asked, asked + 1);
     assert.strictEqual(rights.last[0].id, 'ann');
     await other.call('syncom/snapshot', { scopes: ['b'] });
     assert.strictEqual(host.sync.reauthorize(), 2);
-    await assert.rejects(() => other.call('syncom/snapshot', { scopes: ['b'] }), refusalOf(403, 'SCOPES'));
+    await assert.rejects(() => other.call('syncom/snapshot', { scopes: ['b'] }), refusalOf(428, 'HELLO_FIRST'));
   });
 
   it('should answer a hello by the rights as they are, where they changed while it was answered', async (t) => {

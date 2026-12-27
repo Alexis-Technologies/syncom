@@ -79,8 +79,7 @@ src/lock.js               exclusive open: Web Locks or the root namespace's lock
                           (pid, host, start) or by its beat; acquireKey, the lease over any key, its waiters in a line of tickets (`Line`, the `waits` namespace); peekLock/peekKey, a lock read and never taken; isLockKey — requires errors.js, engine.js, random.js, runtime.js, sleep.js only
 src/slot.js               slotView, acquireSlot — several writers: a slot (`@slot.<name>`, a named lock) an instance's node,
                           its kv namespaces of a node under `~<slot>` (the chain's index too, its blocks shared); heldSlots, refuseHeldSlots — the slots held now, read, and the refusal of a database several write taken as one writer's while one is (asked BEFORE any lock: an open, a drop); slotFile, readOrigins, slotNames — a slot's node said in the root (`slot.<name>.json`) — requires named-lock.js, lock.js, concurrent.js, errors.js, sleep.js only
-src/maintenance.js        Maintenance — `db.maintenance`: where what writes for the whole database runs (the `@maintenance` lock with
-                          several writers, the writer with one), a leader's shape (`db`, `isLeader`, `live`) — no requires
+src/maintenance.js        Maintenance — `db.maintenance`: where what writes for the whole database runs (the `@maintenance` lock with several writers, the writer with one), a leader's shape (`db`, `isLeader`, `live`) — no requires
 src/named-lock.js         acquireNamed, isLockName — one named lock of a database: Web Locks, the engine's `mutex`, or acquireKey over the
                           `locks` kv namespace, a fencing token at every grant; heldNames, the names held now, read; sweepCounts, the counts of names long unused taken out — requires lock.js, engine.js, errors.js, sleep.js and sid.js only
 src/reservations.js       reservedKeys, syncReservations — the unique keys the storage checks and the marker of the keys reserved (`uniques/keys.json`) moved to them: a new key backfilled from the catalog, one named no longer dropped; over what Database hands in — requires engine.js, named-lock.js, errors.js and sid.js only
@@ -152,8 +151,7 @@ options, settings, logger }`, run after the replay — hands back `sync` (the Sy
   encrypted write is `ALX_ERR_PLUGIN_MISSING`. What the options ask for and no plugin provides is
   refused in `#open` with `missing()` — `signatures: 'require'`, `chain: true`, `encrypted` —
   never silently downgraded. A new api plugin adds a hook name here and a line in
-  `docs/reference/api.md` Plugins; it never reaches the storage's state except through `ctx`
-  and the hooks.
+  `docs/reference/api.md` Plugins; it never reaches the storage's state except through `ctx` and the hooks.
 - **Browser halves are `*.browser.js`** (dot, not dash): `fsi`, `utils`, `runtime`, `crc32`, `crypto/digest` and `crypto/hasher`
   in the core, `signing/ed25519`, `encryption/rsa` and `sync/blobs/direct-body` in their subpaths. Everything else
   (storage, log, ops, the rest of sync, chain, wrpc adapter, and the require-free `emitter`, `logger`, `scope`,
@@ -495,6 +493,8 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   retains for the sid (`WHOLE`: `write`/`merge`/`delete`, or a `purge` even scrubbed), folds the rest with `applyOp`,
   and writes through `#persistBatch` like a replay — one chain block, the catalog put by `EntryStore.write`. No such op
   is `ALX_ERR_UNRECOVERABLE`; an integrity failure is never repaired implicitly on read — it is evidence first.
+- **A snapshot's position is a cut, not the log's end.** `lastEventId` and `vector` run ahead of the records (a seq is
+  reserved before its record lands): `OpLog.landed()` is both as of the last entry applied, taken before the first page is read and waiting for nothing (a turn of the queue behind the landings stood as long as the medium did); a branch's and a dump's too.
 - **The catalog is derived state, kept at one seam.** `EntryStore`
   (`src/entries.js`) is the only place that `catalog.put`: `write` (every
   write path goes through it), `writeSealed`, `remove` and `index`; it

@@ -30,7 +30,7 @@ const { SyncomError, isQuotaError, ArgumentError } = require('./errors.js');
 // fails: what a writer chains its next op to (`prev`), and what a peer's op is
 // held to (src/apply.js).
 
-const { formatEventId, parseEventId, vectorAdvance, opKey } = require('./vector.js');
+const { formatEventId, parseEventId, vectorAdvance, opKey, seqAt } = require('./vector.js');
 const { GLOBAL_SCOPE, isInScope } = require('./scope.js');
 const { writerOf, traced, now } = require('./telemetry/writer.js');
 const { scrubOp, proofOf } = require('./header.js');
@@ -64,6 +64,17 @@ const firstPast = (sorted, value) => {
 const fpAt = (fps, byIndex, i, op) => {
   if (fps === null) return undefined;
   return byIndex ? fps[i] : fps.get(op);
+};
+
+// `vector` as it was before the entries from `from` on.
+const takeBack = (vector, entries, from) => {
+  for (let i = from; i < entries.length; i++) {
+    const { op } = entries[i];
+    const key = opKey(op);
+    if (!(seqAt(vector, key) >= op.seq)) continue;
+    if (op.seq === 1) delete vector[key];
+    else vector[key] = op.seq - 1;
+  }
 };
 
 const isAppliedHere = (entry, { version, ahead }) =>
@@ -112,6 +123,8 @@ class OpLog {
   // its way to disk: appends that come while one is written join the next,
   // which goes as one file once the first is down — group commit.
   #group = null;
+  // The one on its way, from the moment it is taken until its entries are here.
+  #writing = null;
   #isFlushing = false;
   // Open files whose records may not be written yet: first seq → { first,
   // last, left } with `left` the seqs not yet marked applied — kept in
@@ -539,8 +552,29 @@ class OpLog {
    * row the catalog saved before it landed. `lastEventId` without `sealApplied`.
    */
   get appliedEventId() {
-    const unapplied = this.#unappliedFrom;
-    return formatEventId(this.#epoch, unapplied === Infinity ? this.#next - 1 : unapplied - 1);
+    return formatEventId(this.#epoch, this.#appliedTo);
+  }
+
+  // Before the oldest batch not applied whole, and before the groups still on their way to the medium: their seqs are
+  // taken already.
+  get #appliedTo() {
+    const reserved = (this.#writing ?? this.#group)?.from ?? this.#next;
+    return Math.min(this.#unappliedFrom, reserved) - 1;
+  }
+
+  /**
+   * Where whoever read the records goes on from, `{ eventId, vector }`: `appliedEventId`, and the vector as of there.
+   * `lastEventId` and `vector` run ahead of the records — a seq is taken before its record is there — and a bootstrap
+   * that took them was never given that record: not on its pages, and before the position it went on from. Taken before
+   * the first record is read, never waited for: a medium that does not answer holds no reader up.
+   */
+  landed() {
+    const to = this.#appliedTo;
+    const vector = { ...this.#vector };
+    takeBack(vector, this.#entries, this.#lowerBound(to + 1));
+    if (this.#writing !== null) takeBack(vector, this.#writing.entries, 0);
+    if (this.#group !== null) takeBack(vector, this.#group.entries, 0);
+    return { eventId: formatEventId(this.#epoch, to), vector };
   }
 
   formatId(seq) {
@@ -718,6 +752,7 @@ class OpLog {
   async #flushGroup() {
     const group = this.#group;
     this.#group = null;
+    this.#writing = group;
     const { entries } = group;
     const first = entries[0].seq;
     const last = entries[entries.length - 1].seq;
@@ -764,6 +799,7 @@ class OpLog {
         if (seqs !== null) seqs.push(entry.seq);
       }
       if (seqs !== null) this.#hold(seqs);
+      this.#writing = null;
       // The records the group carried, laid once the medium has both — before a roll, which seals what is applied.
       if (this.#land !== null) await this.#land.landed(entries, landed);
       // A roll is what makes one append slow every `rollAfter` groups: its
@@ -815,6 +851,7 @@ class OpLog {
     }
     const later = this.#group;
     this.#group = null;
+    this.#writing = null;
     this.#next = group.from;
     // The later group first: the seqs and heads before the first are the ones kept.
     for (const failed of later === null ? [group] : [later, group]) {

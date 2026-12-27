@@ -322,9 +322,8 @@ const at = (core, name) => {
       return tags.catalogOf(name);
     },
     log: {
-      lastEventId: info.eventId,
-      get vector() {
-        return { ...info.vector };
+      landed() {
+        return { eventId: info.eventId, vector: { ...info.vector } };
       },
     },
     entries: { load: (sid) => entryAt(core, name, sid) },
@@ -445,7 +444,7 @@ const atVersion = (core, given) => {
   const entries = { load };
   const paging = {
     catalog: { all: () => sids, row: () => null },
-    log: { lastEventId: eventId, vector },
+    log: { landed: () => ({ eventId, vector }) },
     entries,
     scopeOf: core.scopeOf,
     scoped: core.scoped,

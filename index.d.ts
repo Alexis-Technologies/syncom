@@ -1214,6 +1214,11 @@ export interface OpLog {
   readonly vector: VersionVector;
   readonly length: number;
   readonly lastEventId: string;
+  /**
+   * Where whoever read the records goes on from: the newest position every entry up to which is in the records, and the
+   * vector as of there. `lastEventId` and `vector` run ahead: a seq is taken before its record is there.
+   */
+  landed(): { eventId: string; vector: VersionVector };
   formatId(seq: number): string;
   append(
     ops: readonly SyncOp[],
@@ -2670,6 +2675,8 @@ export interface Node {
   scopes: string[];
   /** What the last hello granted of it, where that is less: what this node has of the host until the next one. */
   granted?: string[];
+  /** Of the scopes it has there, some whose records are still to be fetched: a bootstrap the link did not survive. */
+  unjoined?: boolean;
   /** What the link carries: pushes and subscribes (`'both'`), subscribes alone (`'pull'`), pushes alone (`'push'`). */
   direction?: 'both' | 'pull' | 'push';
   enabled: boolean;

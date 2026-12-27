@@ -216,6 +216,8 @@ describe('the vector a push and a page carry', () => {
       ops: packOps([remoteOp('a', 1, 'write', 'a1', { data: {} }), remoteOp('b', 1, 'write', 'b1', { data: {} })]),
     });
     assert.deepStrictEqual(answer.vector, { a: 1, b: 1 }, "the host's own key is not repeated");
+    // At rest: the position of a snapshot is before what waits for the deferred window.
+    await host.flush();
     const first = await link.call('syncom/snapshot', {});
     assert.deepStrictEqual(first.vector, host.vector);
     assert.ok(first.cursor);

@@ -16,7 +16,7 @@ const { createServer } = require('../src/testing/mesh.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { createMemorySharedLog } = require('./utils/shared-log.js');
 const { waitUntil } = require('./utils/mesh.js');
-const { isRefusal } = require('./utils/refusal.js');
+const { isRefusal, refusalOf } = require('./utils/refusal.js');
 
 const scope = (id, data) => data.team ?? '*';
 
@@ -210,6 +210,143 @@ describe('What a node forgets of a scope it lost', () => {
     assert.deepStrictEqual(await phone.list(), ['b1']);
     assert.strictEqual(phone.getCachedData('a1'), null);
     assert.strictEqual(scrubs, 3);
+  });
+
+  it('should be what a page on its way brought too: the feed is cut, and what had begun to land is waited for', async (t) => {
+    const host = await open(t);
+    const unit = mount(host);
+    let land = null;
+    const beforeApply = ({ op }) => (op.sid === 'a1' ? new Promise((resolve) => (land = resolve)) : undefined);
+    const { db: phone, errors } = await dialer(t, unit, ['a', 'b'], { hooks: { beforeApply } });
+    await host.set('a1', { team: 'a' });
+    await host.set('a2', { team: 'a' });
+    await waitUntil(() => land !== null);
+    await host.sync.revoke(phone.nodeId, ['a']);
+    await waitUntil(() => errors.some((error) => error.code === 'ALX_ERR_REVOKED'));
+    await quiet();
+    land();
+    await host.set('b1', { team: 'b' });
+    await waitUntil(() => phone.hasRecord('b1'));
+    assert.deepStrictEqual(await phone.list(), ['b1']);
+  });
+
+  it('should be what a page was bringing as everything was lost, by the connection there is or the one before it', async (t) => {
+    for (const isDialedAgain of [false, true]) {
+      const host = await open(t);
+      let rights = ['*'];
+      const unit = mount(host, { scopes: () => rights });
+      let land = null;
+      const beforeApply = ({ op }) => (op.sid === 'a1' ? new Promise((resolve) => (land = resolve)) : undefined);
+      const { db: phone } = await dialer(t, unit, ['*'], { hooks: { beforeApply }, path: `phone-${isDialedAgain}` });
+      await host.set('a1', { team: 'a' });
+      await waitUntil(() => land !== null);
+      rights = ['b'];
+      if (isDialedAgain) {
+        await phone.sync.enableNode('mem://host', false);
+        await phone.sync.enableNode('mem://host', true);
+      } else host.sync.reauthorize();
+      await quiet();
+      land();
+      await host.set('b1', { team: 'b' });
+      await waitUntil(() => phone.hasRecord('b1'));
+      assert.deepStrictEqual(await phone.list(), ['b1']);
+    }
+  });
+
+  it('should be forgotten before a node dialed again fetches it anew: the connection before takes nothing of what this one was given', async (t) => {
+    const host = await open(t);
+    let rights = ['a', 'b'];
+    const unit = mount(host, { scopes: () => rights });
+    let land = null;
+    const beforeApply = ({ op }) => (op.sid === 'b1' ? new Promise((resolve) => (land = resolve)) : undefined);
+    const { db: phone, errors } = await dialer(t, unit, ['a', 'b'], { hooks: { beforeApply } });
+    await host.set('a1', { team: 'a' });
+    await waitUntil(() => phone.hasRecord('a1'));
+    await host.set('b1', { team: 'b' });
+    await waitUntil(() => land !== null);
+    rights = ['b'];
+    host.sync.reauthorize();
+    await waitUntil(() => errors.some((error) => error.code === 'ALX_ERR_REVOKED'));
+    rights = ['a', 'b'];
+    await phone.sync.enableNode('mem://host', false);
+    await phone.sync.enableNode('mem://host', true);
+    await quiet();
+    land();
+    await host.set('b2', { team: 'b' });
+    await waitUntil(() => phone.hasRecord('b2'));
+    await phone.sync.awaitInSync();
+    assert.deepStrictEqual(await phone.list(), ['a1', 'b1', 'b2']);
+  });
+
+  it('should be asked for by a new hello, never left out of an answer in silence, where it was lost and is had again meanwhile', async (t) => {
+    const host = await open(t);
+    let rights = ['a', 'b'];
+    const unit = mount(host, { scopes: () => rights });
+    await host.set('a1', { team: 'a' });
+    const { link, eventId = null } = await greet(unit);
+    rights = ['b'];
+    host.sync.reauthorize();
+    const hello = refusalOf(428, 'HELLO_FIRST');
+    await assert.rejects(() => link.call('syncom/snapshot', { scopes: ['a', 'b'] }), hello);
+    const ended = new Promise((resolve) => {
+      const handlers = { lastEventId: eventId, onData: () => {}, onError: resolve };
+      link.subscribe('syncom/changes', { scopes: ['a', 'b'] }, handlers);
+    });
+    assert.ok(isRefusal(await ended, 428, 'HELLO_FIRST'));
+    // What it names of the rest, or without naming any, it is served.
+    assert.deepStrictEqual((await link.call('syncom/snapshot', { scopes: ['b'] })).records, []);
+    assert.deepStrictEqual((await link.call('syncom/snapshot', {})).records, []);
+    // A node whose user lost it as its bootstrap was asked for, and has it again by the next hello.
+    rights = ['b'];
+    let flickers = 1;
+    const snapshot = {
+      ...unit.snapshot,
+      handler: async (...args) => {
+        if (flickers-- <= 0) return unit.snapshot.handler(...args);
+        rights = ['b'];
+        host.sync.reauthorize();
+        await quiet(5);
+        rights = ['a', 'b'];
+        return unit.snapshot.handler(...args);
+      },
+    };
+    const { db: phone } = await dialer(t, { ...unit, snapshot }, ['a', 'b']);
+    rights = ['a', 'b'];
+    await phone.sync.enableNode('mem://host', false);
+    await phone.sync.enableNode('mem://host', true);
+    await waitUntil(() => phone.hasRecord('a1'));
+    assert.strictEqual(flickers < 0, true);
+  });
+
+  it('should come back whole when it is granted again, though the link drops before it did', async (t) => {
+    const engine = memoryEngine();
+    const host = await open(t);
+    let answer = ['b'];
+    const unit = mount(host, { scopes: () => answer });
+    await host.set('a1', { team: 'a' });
+    await host.set('b1', { team: 'b' });
+    let isBroken = false;
+    const snapshot = {
+      ...unit.snapshot,
+      handler: (...args) => {
+        if (isBroken) throw Object.assign(new Error('gone'), { code: 503 });
+        return unit.snapshot.handler(...args);
+      },
+    };
+    const { db: phone } = await dialer(t, { ...unit, snapshot }, ['a', 'b'], { engine });
+    await waitUntil(() => phone.hasRecord('b1'));
+    answer = ['a', 'b'];
+    isBroken = true;
+    await phone.sync.enableNode('mem://host', false);
+    await phone.sync.enableNode('mem://host', true);
+    await quiet();
+    assert.deepStrictEqual([phone.sync.peers()[0].granted, phone.hasRecord('a1')], [null, false]);
+    await phone.close();
+    // Another process since: what is still to be fetched is in the registry.
+    isBroken = false;
+    const { db: again } = await dialer(t, { ...unit, snapshot }, ['a', 'b'], { engine });
+    await waitUntil(() => again.hasRecord('a1'));
+    await waitUntil(() => again.sync.listNodes()[0].unjoined === undefined);
   });
 });
 

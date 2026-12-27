@@ -6,12 +6,13 @@
 // identity it was given to — a logout, a token run out, another user's sign-in on the connection: what wrpc's
 // `context.watch()` tells — and with the next hello; and it narrows where scopes are taken back (`sync.revoke`). With
 // a scope goes its room, and the peer's state in it, of which the others are told. Requires rules.js, rights.js,
-// protocol.js, grants.js, hooks.js, symbols.js and argument-errors.js only.
+// protocol.js, grants.js, scope.js, hooks.js, symbols.js and argument-errors.js only.
 
-const { coded, refuse, refuseCall } = require('./rules.js');
+const { coded, grant, refuse, refuseCall } = require('./rules.js');
 const { principalOf, idOf, isDue, renew, touch } = require('./rights.js');
 const { proveMessage } = require('./protocol.js');
-const { isException, lessOf } = require('../grants.js');
+const { isEverything, isException, lessOf } = require('../grants.js');
+const { GLOBAL_SCOPE, isInScope } = require('../scope.js');
 const { SIGNER } = require('../symbols.js');
 const { ArgumentError } = require('../argument-errors.js');
 const { notify } = require('../hooks.js');
@@ -117,6 +118,22 @@ const dropSession = (host, session) => {
 
 const helloFirst = (host, node) => refuse(host, 'Say hello first', 428, 'HELLO_FIRST', node);
 
+/**
+ * The scopes of a read a peer goes on from, a page of a snapshot or a feed: `grant` — or 428 where it names one its
+ * hello granted and its user may have no more, as far as anybody knows now. Served the rest without a word it went on past what it asked for, and
+ * where its user had the scope again by the next hello nobody could tell that anything was missing.
+ */
+const scopesFor = (host, state, asked) => {
+  const { greeted, scopes } = state;
+  const count = greeted !== scopes && Array.isArray(asked) ? asked.length : 0;
+  for (let i = 0; i < count; i++) {
+    const scope = asked[i];
+    const isOf = scope === GLOBAL_SCOPE ? isEverything : (list) => isInScope(scope, list);
+    if (typeof scope === 'string' && isOf(greeted) && !isOf(scopes)) throw helloFirst(host, state.node);
+  }
+  return grant(asked, scopes);
+};
+
 /** What a feed whose hello is over ends with: its user's rights refused for good, or a word to greet again. */
 const endOf = (host, state) => state.refusal ?? helloFirst(host, state.node);
 
@@ -178,6 +195,8 @@ const stateOf = (args, { principal, scopes, schema, kinds, challenge, said, dueA
     refusal: null,
     node: args.node,
     scopes,
+    // What the hello granted, though its user may have less of it since: what the peer goes by (`scopesFor`).
+    greeted: scopes,
     schema,
     kinds,
     // The rates of its pushes and of its presence, filled at the first (a hello said again keeps them: `enter`).
@@ -320,7 +339,10 @@ class Session {
 
   /** Scopes taken back from the node for good (`sync.revoke`), as a Set: the peer told at once. */
   revoke(taken) {
-    const { kept, gone } = lessOf(this.state.scopes, taken);
+    const { state } = this;
+    // Never had again: nothing is missed by a read that is served the rest (`scopesFor`).
+    state.greeted = lessOf(state.greeted, taken).kept;
+    const { kept, gone } = lessOf(state.scopes, taken);
     if (gone.length > 0) this.#shrink(kept, gone, { scopes: gone });
   }
 
@@ -409,4 +431,4 @@ class Session {
   }
 }
 
-module.exports = { claimNode, endOf, checkProven, peerOf, stateOf, enter, prove, handPresence };
+module.exports = { claimNode, scopesFor, endOf, checkProven, peerOf, stateOf, enter, prove, handPresence };

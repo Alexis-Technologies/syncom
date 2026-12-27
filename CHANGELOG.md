@@ -2853,6 +2853,26 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A node that bootstrapped while its host was written to could lack a record for good.** The position a bootstrap goes
+  on from, and the vector that says what it has seen, were the log's own as the first page was done: a record logged and
+  not landed yet, or landed behind the page, was on no page and before the position. They are those of the last entry
+  the records hold now (`OpLog.landed()`), taken before the first page and waiting for no write. A branch forked while
+  its parent was written to lost such a record too, a merge that had to join its source as state could, and a dump named
+  what it did not hold. SYNC-56.
+
+- **A scope lost or granted again could leave the wrong records at a node.** A page of the old feed that was landing as a
+  scope was taken back brought its records after they were forgotten, and one landing as everything was lost was not
+  among what went: the feed is cut first, and what had begun to land is waited for. A node dialed again fetched a scope
+  it was granted anew while the connection before was still forgetting it: what a host takes and gives runs one at a time
+  for a node, whichever connection it came by. A scope granted again whose bootstrap the link did not survive was never
+  fetched: the need of it is in the registry now (`unjoined`) until a bootstrap went through. And a user who lost a scope
+  during a handshake and had it again by the next hello left its node without what lay between: the host served it the
+  rest without a word. A `snapshot` or a `changes` that names a scope the hello granted and the user may have no more is
+  428 `HELLO_FIRST` now (it was the rest, or 403 `SCOPES`, which a dialer took for final). SYNC-41, SYNC-52. Found by a
+  walk at random over rights, hellos, links and a broker that fails (tests/sync.walk.test.js).
+  Budgets raised by measure: the main entry 114.85 (114.809 KB, 208 B of it), `/all` 276.7 (276.666 KB, 641 B of
+  it), `/sync` 65.3 (65.295 KB, 440 B of it), `/versions` 49.15 (49.105 KB, 139 B of it).
+
 - **SECURITY.md speaks of what the code does.** It told of a `token` in `addNode()` that is gone, and of events that say
   no more of a peer than its node; it says now what access taken back ends and when, what a host that says "refused" is
   trusted with, and that whoever may append to a shared log is one of the hubs. `bench/sync.js` ran no more on a host

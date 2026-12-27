@@ -141,6 +141,8 @@ const readableOf = (core, records, scopes) => {
 // — the vector beside the page says this node has those ops.
 const pageOf = async (core, { cursor = null, limit = DEFAULT_LIMIT, scopes = null } = {}, held = []) => {
   const { catalog, log } = core;
+  // Before a record is read: what lands while the page is made is past it, and comes by the log.
+  const { eventId, vector } = log.landed();
   const sids = catalog.all();
   const records = [];
   let last = cursor;
@@ -168,9 +170,9 @@ const pageOf = async (core, { cursor = null, limit = DEFAULT_LIMIT, scopes = nul
     if (!entry) continue;
     if (!isOnPage(core, sid, entry, scopes)) continue;
     records.push(recordFrom(sid, entry));
-    if (records.length >= limit) return { records, cursor: last, eventId: log.lastEventId, vector: log.vector };
+    if (records.length >= limit) return { records, cursor: last, eventId, vector };
   }
-  return { records, cursor: null, eventId: log.lastEventId, vector: log.vector };
+  return { records, cursor: null, eventId, vector };
 };
 
 /** One page of this node's state for a peer: `storage.snapshot(options)`. */

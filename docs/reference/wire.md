@@ -744,7 +744,7 @@ until the hub hears the record.
 
 | Code | `check` | When |
 | --- | --- | --- |
-| 428 | `HELLO_FIRST` | No hello on this connection, or the host forgot it |
+| 428 | `HELLO_FIRST` | No hello on this connection, or the host forgot it; a `snapshot` or a `changes` that names a scope its hello granted and its user may have no more |
 | 413 | `OPS_PER_PUSH` / `BYTES_PER_PUSH` | Over `unit({ limits })` |
 | 429 | `OPS_PER_SECOND` | The peer's token bucket is empty |
 | 403 | `READ_ONLY` | The unit takes no pushes (`allow.push` false), or the caller said at hello that it only pulls |
@@ -1046,6 +1046,9 @@ or `stopped`. On a binary-capable transport a page under
 stream to read. `scopes` narrows what hello granted (403 `SCOPES` when it
 names scopes none of which was granted; an empty list asks for no scope —
 the global records alone, whatever the grant — and no list for the whole grant).
+A scope the hello granted and the user behind the session may have no more is 428 `HELLO_FIRST` where
+it is named, on a page as on a feed: the rest served without a word would move the
+dialer on past what it asked for.
 
 The dialer side of a bootstrap, entered when the feed answers `{ bootstrap:
 true }`: `beforeBootstrap` may refuse it (nothing is received from that host
@@ -1269,9 +1272,9 @@ What the dialing side does around the procedures (`src/sync/manager.js`).
 **The registry.** Each registered node is a file of the `remote` namespace
 (`<path>/remote/` under the files engine), named by its percent-encoded url,
 holding `{ url, scopes, granted?, direction, enabled, lastSync, cursor, remote:
-{ id, epoch, schema }, acked, gaps? }` (`granted` what its last hello has of the
+{ id, epoch, schema }, acked, gaps?, unjoined? }` (`granted` what its last hello has of the
 scopes, where that is less than it asks for; `gaps` the streams it was sent ops
-past). The cursor and the remote node's identity
+past; `unjoined` that a bootstrap a hello asked for is still to go through). The cursor and the remote node's identity
 are kept there, which is why a restart resumes instead of bootstrapping, and
 why a node is registered once (`addNode()` of a url already there is
 `ALX_ERR_NODE_EXISTS`). `url` is whatever `connect(node)` understands; syncom never

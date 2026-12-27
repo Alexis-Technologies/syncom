@@ -39,7 +39,6 @@ const {
   normalizeLimits,
   unitDirect,
   limit,
-  grant,
   challengeOf,
 } = require('./rules.js');
 const {
@@ -53,7 +52,7 @@ const {
   standsUntil,
   settleRights,
 } = require('./rights.js');
-const { claimNode, endOf, peerOf, stateOf, enter, prove, handPresence } = require('./sessions.js');
+const { claimNode, scopesFor, endOf, peerOf, stateOf, enter, prove, handPresence } = require('./sessions.js');
 const { normalizeQuery, query, count } = require('./reads.js');
 const { namedBlobs, blob, blobPut } = require('./blobs/host.js');
 const { isUpdate: isPresenceUpdate, isEntry: isPresenceEntry, sized } = require('../presence/presence.js');
@@ -568,7 +567,7 @@ const snapshot = (host) => async (context, args) => {
   }
   const cursor = args?.cursor ?? null;
   const position = host.shared !== null && cursor === null ? await positioned(host, state.node) : null;
-  const scopes = grant(args?.scopes, state.scopes);
+  const scopes = scopesFor(host, state, args?.scopes);
   const page = await host.storage.snapshot({ cursor, limit: host.pageSize, scopes });
   if (position !== null) {
     page.eventId = position;
@@ -693,9 +692,9 @@ const sharedFeed = async function* (host, state, feed, signal) {
 const sharedChanges = async function* (host, context, args, subscription) {
   const { feeds } = host;
   const state = await peerOf(host, context);
-  const { node, scopes: granted, standing } = state;
+  const { node, standing } = state;
   const { lastEventId, signal } = subscription;
-  const scopes = grant(args?.scopes, granted);
+  const scopes = scopesFor(host, state, args?.scopes);
   if (lastEventId === undefined || lastEventId === null) {
     yield { bootstrap: true };
     return;
@@ -773,12 +772,12 @@ const changes = (host) =>
   async function* (context, args, subscription = {}) {
     const { storage, feeds, wakers, pageSize } = host;
     const state = await peerOf(host, context, 'changes');
-    const { node, scopes: granted, standing } = state;
+    const { node, standing } = state;
     if (!host.allow.changes) throw refuseCall(host, 'changes', 'This host serves no feed', 403, 'NOT_SERVED', node);
     if (host.shared !== null) return yield* sharedChanges(host, context, args, subscription);
     const { lastEventId } = subscription;
     const signal = lastingBy(subscription.signal, standing);
-    const scopes = grant(args?.scopes, granted);
+    const scopes = scopesFor(host, state, args?.scopes);
     let cursor = lastEventId ?? undefined;
     // What hosted() lists while this feed is live.
     const feed = { node, scopes, since: Date.now(), cursor: cursor ?? null };

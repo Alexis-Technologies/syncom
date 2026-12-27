@@ -19,8 +19,8 @@ src/sync/hosted.js        HostedNodes — the nodes greeted here, over every uni
 src/sync/rights.js        what a user may have here, `unit({ scopes })` asked at hello and again: allowedTo (the function's answer as a list, 403, or 503 UNDECIDED), grantedOf (of what the node
                           asked), isDue/renew/touch, settleRights (what a feed does before a page goes) — requires rules.js, scope.js, grants.js, shape.js, sleep.js and telemetry/writer.js only
 src/sync/sessions.js      what a host keeps for a greeted peer and for how long: stateOf (what a hello leaves), Session (revoke, replace, end, close), enter (a hello taken: the watch of who said it,
-                          the rooms), peerOf (the peer of a call: greeted by whoever calls, its rights due asked again, proven under `prove`: checkProven), claimNode, endOf, prove, handPresence —
-                          requires rules.js, rights.js, protocol.js, grants.js, hooks.js, symbols.js and argument-errors.js only
+                          the rooms), peerOf (the peer of a call: greeted by whoever calls, its rights due asked again, proven under `prove`: checkProven), claimNode, scopesFor, endOf, prove,
+                          handPresence — requires rules.js, rights.js, protocol.js, grants.js, scope.js, hooks.js, symbols.js and argument-errors.js only
 src/sync/nodes.js         NodeBindings — whose a node is (`nodes/<hash>`): ownerOf, claim, release, adopt (another hub's row, merged) — requires rows.js, shape.js only
 src/sync/revocations.js   Revocations — what was taken back from a node (`revoked/<hash>`): of, hold (at once, here), save — requires rows.js, shape.js only
 src/sync/rows.js          NodeRows — a row a node in a kv namespace, read from the medium, changed by one at a time — requires engine.js, symbols.js, crypto/digest.js only
@@ -109,6 +109,16 @@ src/sync/outbound.js      outbound(log, { exclude, vector, scopes, own }) — th
   `apply` and the apply hooks get on the dialing side; the host's is `state.ref` (`url` null). `#fanOut` compares
   `peer.ref === via`. Never hand the peer object, the link or the wrpc client out of `SyncManager`: they carry the
   credential and the socket.
+- **What a node lost goes once nothing of it can come, and what it has to fetch is remembered until it is fetched.**
+  `#lose` runs behind a cut feed (`#cutFeed`: the pages waiting are of the grant before) and behind what had begun to
+  land (`#hasLanded`: `peer.inbound`, a bootstrap): it brought the records back after they were forgotten. What a
+  hello's answer or a revoke changes runs one at a time for a NODE (`#inTurn`), never for a peer: the connection before
+  was still forgetting what this one had fetched. A bootstrap a hello asks for (a scope granted again, a rewound node)
+  is `node.unjoined` in the registry until `#join` went through: the grant is saved at the hello, so a link that dropped
+  before left the next one nothing to tell by. The host never serves less than a dialer names in silence: a scope its
+  hello granted and its user may have no more is 428 (`scopesFor`), or a right lost and had again within a handshake
+  left a hole no hello tells of. tests/sync.walk.test.js finds such things: extend it with whatever new may happen to a
+  session.
 - **A failed page is a break in the stream.** `#receive` runs pages one after another per peer (`peer.inbound`),
   numbered by `peer.feed`; a rejection goes to `#pageFailed`, which closes the feed (pages of the old feed are dropped),
   reports `ALX_ERR_PAGE_FAILED` with the saved cursor, and resubscribes from it — `ALX_ERR_STUCK` after
