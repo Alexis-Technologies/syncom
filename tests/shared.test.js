@@ -142,7 +142,18 @@ describe('Shared database', () => {
     never.release();
   });
 
-  it('should re-arm the heartbeat election: a leader that yielded claims again when the other says bye; a stolen lock is a loss', async () => {
+  it('should re-arm the heartbeat election: a leader that yielded claims again when the other says bye; a stolen lock is a loss', async (t) => {
+    // The beats are the mock's, so nobody is quiet for longer than the test says: on the wall's clock a loop held up
+    // past `misses` beats (a loaded CI) let A lead again — as it should — before the test had looked at its loss.
+    t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.now() });
+    // What was posted is heard: the channel delivers on a microtask.
+    const heard = () => new Promise((resolve) => setImmediate(resolve));
+    const beats = async (count) => {
+      for (let i = 0; i < count; i++) {
+        t.mock.timers.tick(10);
+        await heard();
+      }
+    };
     const Channel = createBroadcastChannels();
     const name = 'syncom:leader:rearm';
     const a = elect({ name, channel: new Channel(name), heartbeat: 10, misses: 2, token: 'b' });
@@ -150,26 +161,38 @@ describe('Shared database', () => {
     const losses = [];
     a.onLead(() => leads.push(Date.now()));
     a.onLost(() => losses.push(Date.now()));
-    await led(a);
-    // A smaller token leads too (a partition healed): A yields — once, told once.
+    await beats(1);
+    assert.deepStrictEqual([a.leader, leads.length], [true, 1]);
+    // A smaller token leads too (a partition healed): A yields — once, told once, however long the other beats.
     const rival = new Channel(name);
-    rival.postMessage({ syncom: name, t: 'lead', token: 'a' });
-    await waitUntil(() => losses.length === 1);
-    assert.strictEqual(a.leader, false);
-    // The rival says bye: A claims again at the next beat — the election is not one shot.
-    rival.postMessage({ syncom: name, t: 'bye', token: 'a' });
-    await waitUntil(() => leads.length === 2);
-    assert.strictEqual(a.leader, true);
+    const say = async (kind) => {
+      rival.postMessage({ syncom: name, t: kind, token: 'a' });
+      await heard();
+    };
+    await say('lead');
+    assert.deepStrictEqual([a.leader, losses.length], [false, 1]);
+    for (let i = 0; i < 5; i++) {
+      await beats(1);
+      await say('lead');
+    }
+    assert.deepStrictEqual([a.leader, leads.length, losses.length], [false, 1, 1]);
+    // The rival says bye: A claims again at the next beat, not after `misses` of them — the election is not one shot.
+    await say('bye');
+    await beats(1);
+    assert.deepStrictEqual([a.leader, leads.length], [true, 2]);
     // yield() steps aside and claims nothing until request(); then it leads once nobody beats.
     a.yield();
     assert.strictEqual(a.leader, false);
-    await sleep(60);
+    await beats(6);
     assert.strictEqual(a.leader, false, 'suspended: no claim');
     a.request();
-    await waitUntil(() => a.leader);
-    assert.strictEqual(leads.length, 3);
+    await beats(1);
+    assert.strictEqual(a.leader, false, 'a beat of quiet is not `misses` of them');
+    await beats(1);
+    assert.deepStrictEqual([a.leader, leads.length], [true, 3]);
     a.release();
     rival.close();
+    t.mock.timers.reset();
     // Web Locks: yield() lets the lock go to the next in line, request() asks again; a lock stolen is a loss.
     const locks = createFakeLocks();
     const first = elect({ name: 'w', locks, token: 'first' });

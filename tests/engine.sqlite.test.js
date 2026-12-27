@@ -638,7 +638,9 @@ describe('SQLite engine', () => {
   });
 });
 
-// Several writers over one SQLite file: a directory of the describe's own, every engine made over it closed at its end.
+// Several writers over one SQLite file: a directory of the describe's own, every engine made over it closed at its end
+// — `fileEngine()` a file of its own, `sameFile(engine)` another engine over that one's. None is made by hand: a
+// connection left open keeps its `-shm` mapped, and Windows does not remove such a file (EBUSY). The last test holds it.
 describe('SQLite engine: several writers, each through a slot', () => {
   let dir = null;
   const engines = [];
@@ -649,11 +651,13 @@ describe('SQLite engine: several writers, each through a slot', () => {
     for (const engine of engines) await engine.close();
     await fs.rm(dir, { recursive: true, force: true });
   });
-  const fileEngine = (options = {}) => {
-    const engine = sqliteEngine({ file: path.join(dir, `slots-${++n}.sqlite`), poll: 10, ...options });
+  const opened = (options) => {
+    const engine = sqliteEngine(options);
     engines.push(engine);
     return engine;
   };
+  const fileEngine = (options = {}) => opened({ file: path.join(dir, `slots-${++n}.sqlite`), poll: 10, ...options });
+  const sameFile = (engine, options = {}) => opened({ file: engine.file, ...options });
   // Every row of the path in every table but `changes` (what a set notes for the others), sorted: what a set that
   // lands nothing leaves as it was.
   const dump = (file, at) => {
@@ -700,8 +704,7 @@ describe('SQLite engine: several writers, each through a slot', () => {
 
   it('should keep two slots’ logs apart over one path — rows, index and segments — and share every other store', async () => {
     const a = fileEngine();
-    const b = sqliteEngine({ file: a.file });
-    engines.push(b);
+    const b = sameFile(a);
     const west = await a.open('/slots', { slot: '0' });
     const east = await b.open('/slots', { slot: 'east' });
     const none = await a.open('/slots');
@@ -803,7 +806,7 @@ describe('SQLite engine: several writers, each through a slot', () => {
   it('should write nothing of a set whose rev moved — through write() or with a log group — and fail it ALX_ERR_WRITE_CONFLICT with every sid that moved', async () => {
     const engine = fileEngine();
     const mine = await engine.open('/conflict', { slot: '0' });
-    const theirs = await sqliteEngine({ file: engine.file }).open('/conflict', { slot: '1' });
+    const theirs = await sameFile(engine).open('/conflict', { slot: '1' });
     await mine.write({
       records: [
         { sid: 'a', stored: stored({ n: 1 }), rev: 0 },
@@ -985,14 +988,13 @@ describe('SQLite engine: several writers, each through a slot', () => {
     );
     const plain = { first: 4, last: 4, onFail: noFailure, with: undefined };
     assert.strictEqual(await db.log.append([{ seq: 4, op: { n: 4 } }], null, plain), true);
-    const loaded = await (await sqliteEngine({ file: engine.file }).open('/with', { slot: '0' })).log.load();
+    const loaded = await (await sameFile(engine).open('/with', { slot: '0' })).log.load();
     assert.deepStrictEqual(opsOf(loaded.entries), [1, 2, 3, 4]);
   });
 
   it('should tell a slot’s handle the sets of the others — another handle of the engine, another connection — never its own', async () => {
     const engine = fileEngine();
-    const other = sqliteEngine({ file: engine.file, poll: 10 });
-    engines.push(other);
+    const other = sameFile(engine, { poll: 10 });
     const me = await engine.open('/heard', { slot: 'me' });
     const sibling = await engine.open('/heard', { slot: 'sibling' });
     const far = await other.open('/heard', { slot: 'far' });
@@ -1072,7 +1074,7 @@ describe('SQLite engine: several writers, each through a slot', () => {
     await next.write({ records: [{ sid: 'c', stored: stored({}) }] });
     assert.deepStrictEqual(rowsOf(), [2, 3]);
     // A reader whose next row is gone: a row past it written by another connection, the one before it missing.
-    const reader = await sqliteEngine({ file: engine.file, poll: 10 }).open('/trim', { slot: 'r' });
+    const reader = await sameFile(engine, { poll: 10 }).open('/trim', { slot: 'r' });
     const heard = [];
     reader.changes.subscribe((message) => heard.push(message));
     await turn(30);
@@ -1122,7 +1124,7 @@ describe('SQLite engine: several writers, each through a slot', () => {
     };
     const engine = fileEngine({ driver });
     const db = await engine.open('/poll', { slot: 'a' });
-    const writer = await sqliteEngine({ file: engine.file }).open('/poll', { slot: 'b' });
+    const writer = await sameFile(engine).open('/poll', { slot: 'b' });
     const first = [];
     const second = [];
     db.changes.subscribe((message) => first.push(message));
@@ -1191,7 +1193,7 @@ describe('SQLite engine: several writers, each through a slot', () => {
     assert.ok(polls - before.polls <= 2, `${polls - before.polls} polls for twenty writes of its own`);
     assert.deepStrictEqual(heard, []);
     // Another connection writes: heard within the rest (100 ms), and asked every poll again while there is news.
-    const other = await sqliteEngine({ file: engine.file }).open('/rest', { slot: 'b' });
+    const other = await sameFile(engine).open('/rest', { slot: 'b' });
     const asking = polls;
     await other.write({ records: [{ sid: 'theirs', stored: stored({}) }] });
     await waitUntil(() => heard.length === 1);
@@ -1218,7 +1220,7 @@ describe('SQLite engine: several writers, each through a slot', () => {
   it('should lose no write of two engines over one file writing one record by its rev', async () => {
     const engine = fileEngine();
     const a = await engine.open('/race', { slot: '0' });
-    const b = await sqliteEngine({ file: engine.file }).open('/race', { slot: '1' });
+    const b = await sameFile(engine).open('/race', { slot: '1' });
     let conflicts = 0;
     const bump = async (db, times) => {
       for (let i = 0; i < times; i++) {
@@ -1241,5 +1243,13 @@ describe('SQLite engine: several writers, each through a slot', () => {
     const final = await b.records.get('counter');
     assert.deepStrictEqual([final.data.n, final.rev], [30, 30], 'thirty writes, none lost');
     assert.ok(conflicts > 0, 'the two raced');
+  });
+
+  // The last of the describe, and a test: node:test tells of an `after` that fails and exits 0 all the same.
+  it('should leave no connection to a file open once every engine over it closed', async () => {
+    for (const engine of engines) await engine.close();
+    // SQLite takes `-wal` and `-shm` away with a file's last connection, on every platform.
+    const left = (await fs.readdir(dir)).filter((name) => !name.endsWith('.sqlite'));
+    assert.deepStrictEqual(left, []);
   });
 });

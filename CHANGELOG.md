@@ -4996,6 +4996,14 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Tooling
 
+- **Two tests that a loaded Windows runner told of.** The heartbeat election's test looked at a leader's loss on the
+  wall's clock: its rival said `lead` once and went quiet, so an event loop held up for 30 ms — past `misses` beats —
+  let the election lead again, as it should, before the test had looked (20 of 20 with such a pause, none with 15 ms).
+  The beats are the mock's now, and a `bye` is held to the very next beat. And six tests of several writers over one
+  SQLite file opened a second engine nobody closed, which Windows said as `EBUSY` at the removal of their directory:
+  every engine is closed, and the last test of the describe holds that no connection is left — a test, since node:test
+  tells of an `after` that fails and exits 0.
+
 - **`bench/open.js` (code review №12, cluster 16, P-12).** What an open costs where the review found it grew, and the
   query that once stopped the event loop: an open and a close on disk under the default lock; the same over 100 000
   chain blocks (the sweep walks them in the background, a close stops it: 386 opens a second against 404 without
