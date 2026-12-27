@@ -15,9 +15,18 @@ const { isException } = require('../grants.js');
 const { isStreamName } = require('../shape.js');
 const { idle } = require('../sleep.js');
 
-// A feed whose user's rights nobody can tell asks again after this long, doubling up to the second.
+// A session whose user's rights nobody could tell is asked about again after this long, doubling up to the second.
 const PAUSE = 1000;
 const MAX_PAUSE = 30_000;
+// How many answers of the function a host waits for at once — every session there is was asked about together as
+// somebody said that rights had changed — and how long for one, which holds a turn: past it nobody can tell.
+const ASKS_AT_ONCE = 64;
+const ASK_TIMEOUT = 30_000;
+// An answer is asked again after `revalidate` or up to this much of it sooner, at random: the sessions greeted together,
+// as a host came up, are not asked about together for good.
+const SPREAD = 0.1;
+// How often one hello, or one look at a session, asks while the rights it asks about are said to change.
+const MAX_ASKS = 5;
 
 /** The caller as the transport knows it (wrpc's `context.principal`), or null where nobody signs in. */
 const principalOf = (context) => context?.principal ?? null;
@@ -66,6 +75,13 @@ const grantedOf = (asked, allowed) => {
 const isStatus = (error) => Number.isInteger(error?.code) && error.code >= 400 && error.code <= 599;
 const isUndecided = (error) => error?.code === 503 && error.details?.check === 'UNDECIDED';
 
+const undecided = (host) => {
+  host.otel.recordRefusal(503, 'UNDECIDED');
+  const refused = coded('This host cannot tell now what the caller may sync: ask again', 503, 'UNDECIDED');
+  refused.details.reason = 'undecided';
+  return refused;
+};
+
 /**
  * The scopes `principal` may have, by the unit's function. An error of the function's with a status of its own is its
  * answer, thrown as it came; no list is 403; any other error is 503 `UNDECIDED`, wrpc's own word beside it — logged
@@ -75,37 +91,48 @@ const allowedTo = async (host, principal, hello, state = null) => {
   if (host.scopes === null) return [GLOBAL_SCOPE];
   let answer = null;
   try {
-    answer = await host.scopes(principal, hello);
+    answer = await host.asks.run(async () => host.scopes(principal, hello));
   } catch (error) {
     if (isStatus(error)) throw error;
     if (state?.isUndecided !== true) host.logger.warn({ event: 'sync.scopes.failed', node: hello.node, err: error });
     if (state !== null) state.isUndecided = true;
-    host.otel.recordRefusal(503, 'UNDECIDED');
-    const refused = coded('This host cannot tell now what the caller may sync: ask again', 503, 'UNDECIDED');
-    refused.details.reason = 'undecided';
-    throw refused;
+    throw undecided(host);
   }
   const allowed = listOf(answer);
   if (allowed === null) throw refuse(host, 'Not authorized to sync', 403, 'UNAUTHORIZED', hello.node);
   return allowed;
 };
 
-/** Whether the rights of a session are to be asked again before anything goes by them — or are being asked now. */
-const isDue = (host, state) =>
-  host.scopes !== null &&
-  state.hello !== null &&
-  (state.isStale || state.asking !== null || (host.revalidate > 0 && Date.now() - state.askedAt >= host.revalidate));
+/** Until when an answer given now stands. */
+const standsUntil = (host) => {
+  if (host.scopes === null || host.revalidate === 0) return Infinity;
+  return Date.now() + host.revalidate * (1 - SPREAD * Math.random());
+};
 
-// Asked, and asked again where a word came meanwhile that the answer may be of before.
+/** Whether the rights of a session are to be asked again before anything goes by them — or are being asked now. */
+const isDue = (host, state) => {
+  if (host.scopes === null || state.hello === null) return false;
+  if (state.isStale || state.asking !== null) return true;
+  const now = Date.now();
+  // A clock set back would have an answer stand for as much longer.
+  return now >= state.dueAt || now < state.askedAt;
+};
+
+// Asked, and asked again where a word came meanwhile that the answer may be of before — MAX_ASKS times, past which
+// nobody can tell for now.
 const ask = async (host, state) => {
   try {
     let allowed = null;
+    let asks = 0;
     do {
+      if (asks++ >= MAX_ASKS) throw undecided(host);
       state.isStale = false;
       allowed = await allowedTo(host, state.principal, state.hello, state);
     } while (state.isStale);
     state.askedAt = Date.now();
+    state.dueAt = standsUntil(host);
     state.isUndecided = false;
+    state.pause = 0;
     // The next hello stands meanwhile, asked for itself: its rooms are no more this one's to leave.
     if (state.isOver) return;
     // Narrower alone: what the user may have more of is the next hello's. A feed that took up a scope halfway would
@@ -123,18 +150,29 @@ const ask = async (host, state) => {
     if (!isUndecided(error)) {
       state.refusal = error;
       state.session.end();
+      throw error;
     }
+    // Jittered (±25 %): sessions that wait for one store do not ask it in step.
+    state.pause = state.pause === 0 ? PAUSE : Math.min(state.pause * 2, MAX_PAUSE);
+    state.askAfter = Date.now() + state.pause * (0.75 + Math.random() / 2);
     throw error;
   }
   // The feeds that waited for a word look at once.
   for (const waiting of state.waiting) waiting.abort();
 };
 
-/** The rights of a session asked again, once however many wait for the answer. */
-const renew = (host, state) => {
-  state.asking ??= ask(host, state).finally(() => {
-    state.asking = null;
-  });
+/**
+ * The rights of a session asked again, once however many wait for the answer. Within the pause after nobody could tell,
+ * nobody is asked: a peer that goes on calling had a store that was down asked at every call.
+ */
+const renew = async (host, state) => {
+  if (state.asking === null && Date.now() < state.askAfter) throw undecided(host);
+  // Asked a turn later: a function of the application's that says `reauthorize()` itself finds the ask under way.
+  state.asking ??= Promise.resolve()
+    .then(() => ask(host, state))
+    .finally(() => {
+      state.asking = null;
+    });
   return state.asking;
 };
 
@@ -142,6 +180,7 @@ const renew = (host, state) => {
 const touch = (host, state) => {
   if (host.scopes === null || state.isOver) return;
   state.isStale = true;
+  state.askAfter = 0;
   // Told by the ask itself; a session nobody can tell of stays due.
   renew(host, state).catch(() => {});
 };
@@ -152,7 +191,6 @@ const touch = (host, state) => {
  * never throws: what became of the session is for the feed to look at.
  */
 const settleRights = async (host, state, signal) => {
-  let pause = PAUSE;
   for (;;) {
     if (!isDue(host, state) || state.isOver || signal?.aborted) return;
     try {
@@ -162,12 +200,44 @@ const settleRights = async (host, state, signal) => {
       const waiting = new AbortController();
       state.waiting.add(waiting);
       const cut = signal ? AbortSignal.any([signal, waiting.signal]) : waiting.signal;
-      // Jittered (±25 %): feeds that wait for one store do not ask it in step.
-      await idle(pause * (0.75 + Math.random() / 2), cut);
+      await idle(Math.max(state.askAfter - Date.now(), 1), cut);
       state.waiting.delete(waiting);
-      pause = Math.min(pause * 2, MAX_PAUSE);
     }
   }
 };
 
-module.exports = { principalOf, idOf, grantedOf, allowedTo, isDue, renew, touch, settleRights };
+/** The turns of a host's asks: ASKS_AT_ONCE of them at once, the rest in the order they came. */
+class Asks {
+  #open = 0;
+  #waiting = [];
+
+  async run(work) {
+    if (this.#open < ASKS_AT_ONCE) this.#open++;
+    else await new Promise((resolve) => void this.#waiting.push(resolve));
+    const { promise, reject } = Promise.withResolvers();
+    const timer = setTimeout(() => reject(new Error(`No answer within ${ASK_TIMEOUT} ms`)), ASK_TIMEOUT);
+    timer.unref?.();
+    try {
+      return await Promise.race([work(), promise]);
+    } finally {
+      clearTimeout(timer);
+      const next = this.#waiting.shift();
+      if (next === undefined) this.#open--;
+      else next();
+    }
+  }
+}
+
+module.exports = {
+  MAX_ASKS,
+  principalOf,
+  idOf,
+  grantedOf,
+  allowedTo,
+  standsUntil,
+  isDue,
+  renew,
+  touch,
+  settleRights,
+  Asks,
+};

@@ -12,7 +12,7 @@ const { sync } = require('../src/sync/sync.js');
 const { SOURCE } = require('../src/symbols.js');
 const { packOps } = require('../src/ops.js');
 const { MemoryLink } = require('./utils/memory-link.js');
-const { waitUntil } = require('./utils/mesh.js');
+const { waitUntil, prng } = require('./utils/mesh.js');
 const { createMemorySharedLog } = require('./utils/shared-log.js');
 
 const NO = { actor: 'no' };
@@ -578,6 +578,51 @@ describe('A record made again', () => {
       const weights = [...answers, ...pages].map((page) => JSON.stringify(page.records).length);
       assert.ok(answers.some(({ left }) => left?.length > 0) && pages.length > 1);
       assert.ok(Math.max(...weights) < Math.max(pageBytes, 512 * 1024) * 1.2, `${weights}`);
+    }
+  });
+
+  it('should be looked at by a feed once told, or as it goes past, and not at every page: what it is told is the same (seeded)', async (t) => {
+    for (let seed = 1; seed <= 20; seed++) {
+      const random = prng(seed);
+      const db = await open(t, `log-${seed}`, { sync: { authorizeWrite: ({ op }) => op.data.ok === true } });
+      const { log } = db;
+      const at = (seq) => log.formatId(seq);
+      const nodes = ['x', 'y'];
+      const seqs = { x: 0, y: 0 };
+      const push = async () => {
+        const origin = nodes[Math.floor(random() * 2)];
+        const op = { origin, seq: ++seqs[origin], ts: Date.now(), type: 'set', sid: `r${Math.floor(random() * 9)}` };
+        await db.applyRemote([{ ...op, data: { ok: random() < 0.5 } }], {
+          authorize: ({ op: { data } }) => data.ok,
+          peer: { url: null, node: origin },
+        });
+      };
+      const undo = async () => {
+        const entries = [...log.scan()].filter(({ op, undone }) => undone === undefined && op.data !== undefined);
+        if (entries.length === 0) return;
+        const { op } = entries[Math.floor(random() * entries.length)];
+        const named = new Map([[`${op.origin}:${op.seq}`, 'rule']]);
+        await log.withhold(op.sid, named);
+        log.tellUndone(op.sid, named);
+      };
+      const heed = { from: at(0), undoings: -1, sent: null };
+      const told = new Map();
+      let sent = 0;
+      for (let step = 0; step < 60; step++) {
+        await (random() < 0.7 ? push() : undo());
+        if (random() < 0.4) continue;
+        sent += Math.floor(random() * (Number(log.lastEventId.split('.')[1]) - sent + 1));
+        for (const entry of log.undone(heed, at(sent), 'x')) told.set(entry.seq, entry.undone[0]);
+        heed.undoings = log.undoings;
+        heed.sent = at(sent);
+        const whole = log.undone({ ...heed, undoings: -1 }, at(sent), 'x');
+        assert.deepStrictEqual(
+          new Map([...told].toSorted(([a], [b]) => a - b)),
+          new Map(whole.map((entry) => [entry.seq, entry.undone[0]]).toSorted(([a], [b]) => a - b)),
+          `seed ${seed}, step ${step}`,
+        );
+      }
+      await db.close();
     }
   });
 

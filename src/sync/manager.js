@@ -236,8 +236,8 @@ class SyncManager extends Emitter {
   #waiters = new Set();
   // Hosting side: the live sessions by node, what the units greeted.
   #sessions = new Map();
-  // How often somebody said that what users may have changed (`reauthorize`): a hello being answered is asked anew.
-  #rights = { changes: 0 };
+  // The hellos being answered, `{ node, principal, isStale }`: one whose user's rights changed meanwhile is asked anew.
+  #greetings = new Set();
   // What the hosts dialed refused is undone on this chain (`#undoRefused`).
   #undoing = Promise.resolve();
   // The refused ops that could not be undone and were told of (`#isNews`).
@@ -674,13 +674,18 @@ class SyncManager extends Emitter {
     }
     // Every one picked before one is asked: a `where` that throws changed nothing.
     const picked = [];
+    const greeted = [];
+    for (const greeting of this.#greetings) {
+      const { node, principal } = greeting;
+      if (where === null || where({ node, principal }) === true) greeted.push(greeting);
+    }
     for (const held of this.#sessions.values()) {
       for (const session of held) {
         const { node, principal } = session.state;
         if (where === null || where({ node, principal }) === true) picked.push(session);
       }
     }
-    this.#rights.changes++;
+    for (let i = 0; i < greeted.length; i++) greeted[i].isStale = true;
     let asked = 0;
     for (let i = 0; i < picked.length; i++) if (picked[i].touch()) asked++;
     return asked;
@@ -2383,7 +2388,7 @@ class SyncManager extends Emitter {
       shared: this.#shared,
       sessions: this.#sessions,
       bindings: this.#bindings,
-      rights: this.#rights,
+      greetings: this.#greetings,
       revocations: this.#revocations,
       scopeOf: (sid, data) =>
         typeof this.#options.scope === 'function' ? this.#options.scope(sid, data) : GLOBAL_SCOPE,

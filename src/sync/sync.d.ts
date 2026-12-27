@@ -138,7 +138,7 @@ export interface SyncUnitOptions {
    * everybody may have everything. Required where the database scopes its records (`sync.scope`).
    */
   scopes?: '*' | ((principal: Principal | null, hello: PeerHello) => ScopesAllowed | Promise<ScopesAllowed>);
-  /** How long an answer of `scopes` stands, in ms, before it is asked again ahead of the next thing taken or sent: 60 000; 0 for never. */
+  /** How long an answer of `scopes` stands at most, in ms (up to a tenth less, at random), before it is asked again ahead of the next thing taken or sent: 60 000; 0 for never. */
   revalidate?: number;
   /** How a `changes` value is labelled with its position (wrpc's tracked shape by default). */
   tracked?: (id: string, data: unknown) => unknown;

@@ -157,7 +157,8 @@ describe('What a user may have', () => {
     const feed = follow();
     await turns();
     assert.strictEqual(feed.isIdle, true);
-    t.mock.timers.tick(59_000);
+    // A tenth of the minute sooner at most, at random: the sessions greeted together are not asked about together.
+    t.mock.timers.tick(53_000);
     await host.insert({ team: 'a', n: 1 });
     await turns();
     assert.strictEqual(feed.sids.length, 1);
@@ -362,6 +363,125 @@ describe('What a user may have', () => {
     await waitUntil(() => ended.length === tries);
     for (const error of ended) assert.ok(isRefusal(error, 428, 'HELLO_FIRST'));
     assert.deepStrictEqual([host.sync.hosted(), link.client.data.syncom], [[], undefined]);
+  });
+
+  it('should ask about so many at once and no more, and wake no feed but those of the sessions that lost something', async (t) => {
+    const host = await open(t);
+    let answer = ['a', 'b'];
+    let asking = 0;
+    let most = 0;
+    const scopes = async ({ id }) => {
+      most = Math.max(most, ++asking);
+      await new Promise((resolve) => setImmediate(resolve));
+      asking--;
+      return id < 100 ? answer : ['a', 'b'];
+    };
+    const unit = host.sync.unit({ access: 'public', scopes });
+    const server = createServer();
+    const ended = new Set();
+    let idle = 0;
+    for (let id = 0; id < 200; id++) {
+      const link = new MemoryLink(unit, { server, principal: { id: `${id}` } });
+      await link.call('syncom/hello', { node: `n${id}`, version: 1, scopes: ['a', 'b'], scoped: true });
+      const onData = (page) => void (page.idle && idle++);
+      link.subscribe('syncom/changes', {}, { onData, onEnd: () => ended.add(id) });
+    }
+    await waitUntil(() => idle === 200);
+    await turns();
+    let reads = 0;
+    const read = host.log.read.bind(host.log);
+    host.log.read = (...args) => {
+      reads++;
+      return read(...args);
+    };
+    most = 0;
+    answer = ['a'];
+    assert.strictEqual(host.sync.reauthorize(), 200);
+    await waitUntil(() => ended.size === 100);
+    await waitUntil(() => asking === 0);
+    await turns();
+    assert.deepStrictEqual([most, reads, host.sync.hosted().length], [64, 0, 100]);
+  });
+
+  it('should not wait for ever for an answer: past half a minute nobody can tell, and the turn is another’s', async (t) => {
+    t.mock.timers.enable(APIS);
+    const host = await open(t);
+    let isStuck = true;
+    let asked = 0;
+    const scopes = () => {
+      asked++;
+      return isStuck ? new Promise(() => {}) : ['a'];
+    };
+    const unit = host.sync.unit({ access: 'public', scopes });
+    const greet = (i) =>
+      new MemoryLink(unit).call('syncom/hello', { node: `n${i}`, version: 1, scopes: ['a'], scoped: true });
+    const stuck = [];
+    for (let i = 0; i < 64; i++) stuck.push(greet(i).catch((error) => error));
+    await turns();
+    const last = greet(64);
+    await turns();
+    assert.strictEqual(asked, 64, 'its turn has not come');
+    isStuck = false;
+    t.mock.timers.tick(30_000);
+    for (const error of await Promise.all(stuck)) assert.ok(isRefusal(error, 503, 'UNDECIDED') || error.details);
+    assert.strictEqual((await last).granted, undefined);
+  });
+
+  it('should ask nobody again for a while after nobody could tell, however often the peer calls, and at once at a word', async (t) => {
+    t.mock.timers.enable(APIS);
+    const { host, link, rights } = await greeted(t);
+    const count = () => link.call('syncom/snapshot', {});
+    rights.answer = () => {
+      throw new Error('the database of the rights is down');
+    };
+    host.sync.reauthorize();
+    await turns();
+    const undecided = refusalOf(503, 'UNDECIDED', {});
+    for (let i = 0; i < 50; i++) await assert.rejects(count, { code: undecided.code });
+    assert.strictEqual(rights.asked, 2);
+    // Past the pause once more, and the next pause is longer.
+    t.mock.timers.tick(1300);
+    for (let i = 0; i < 50; i++) await assert.rejects(count, { code: 503 });
+    t.mock.timers.tick(1300);
+    await assert.rejects(count, { code: 503 });
+    assert.strictEqual(rights.asked, 3);
+    rights.answer = () => ['a', 'b'];
+    host.sync.reauthorize();
+    await turns();
+    assert.strictEqual(rights.asked, 4);
+    await count();
+    assert.strictEqual(rights.asked, 4);
+  });
+
+  it('should hold up no hello by a word about others, and answer one whose rights do not come to rest 503', async (t) => {
+    const host = await open(t);
+    let word = null;
+    let asked = 0;
+    const scopes = () => {
+      asked++;
+      // Said while the function is asked.
+      host.sync.reauthorize(word);
+      return ['a'];
+    };
+    const unit = host.sync.unit({ access: 'public', scopes });
+    const greet = (node) =>
+      new MemoryLink(unit, { principal: ANN }).call('syncom/hello', { node, version: 1, scoped: true });
+    word = ({ principal }) => principal.id === 'eve';
+    assert.deepStrictEqual((await greet('phone')).granted, ['a']);
+    assert.strictEqual(asked, 1);
+    word = ({ node }) => node === 'desk';
+    await assert.rejects(() => greet('desk'), refusalOf(503, 'UNDECIDED'));
+    assert.strictEqual(asked, 6);
+  });
+
+  it('should ask again where the clock was set back: no answer stands the longer for it', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: 1_700_000_000_000 });
+    const { link, rights } = await greeted(t);
+    await link.call('syncom/snapshot', {});
+    assert.strictEqual(rights.asked, 1);
+    t.mock.timers.setTime(1_600_000_000_000);
+    await link.call('syncom/snapshot', {});
+    assert.strictEqual(rights.asked, 2);
   });
 
   it('should ask nobody where there is nothing to ask, and change nothing by a word that throws', async (t) => {

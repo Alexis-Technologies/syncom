@@ -42,7 +42,7 @@ const {
   grant,
   challengeOf,
 } = require('./rules.js');
-const { principalOf, idOf, grantedOf, allowedTo, settleRights } = require('./rights.js');
+const { MAX_ASKS, principalOf, idOf, grantedOf, Asks, allowedTo, standsUntil, settleRights } = require('./rights.js');
 const { claimNode, endOf, peerOf, stateOf, enter, prove, handPresence } = require('./sessions.js');
 const { normalizeQuery, query, count } = require('./reads.js');
 const { namedBlobs, blob, blobPut } = require('./blobs/host.js');
@@ -268,24 +268,32 @@ const meet = async (host, context, args, keep) => {
   if (args.schema !== undefined) said.schema = schema;
   if (args.kinds !== undefined) said.kinds = kinds;
   if (DIRECTIONS.has(args.direction)) said.direction = args.direction;
-  const { rights } = host;
   let scopes = asked;
   let taken = null;
-  let asOf = rights.changes;
-  do {
-    asOf = rights.changes;
-    scopes = grantedOf(asked, await allowedTo(host, principal, said));
-    // And whose node it says it is. Under `prove` a node is bound once its key is shown, not at its name.
-    await claimNode(host, args.node, principal, keep && !host.prove);
-    // And what was taken back from it for good.
-    taken = await takenFrom(host, args.node);
-    // Rights that changed while either was answered (`sync.reauthorize`): no session was there yet to be told.
-  } while (asOf !== rights.changes);
+  // No session is there yet to be told that rights changed (`sync.reauthorize`): this is, and it is asked again.
+  const greeting = { node: args.node, principal, isStale: true };
+  host.greetings.add(greeting);
+  try {
+    for (let asks = 0; greeting.isStale; asks++) {
+      if (asks >= MAX_ASKS) {
+        throw refuse(host, 'What this user may have changes as it is asked: ask again', 503, 'UNDECIDED', args.node);
+      }
+      greeting.isStale = false;
+      scopes = grantedOf(asked, await allowedTo(host, principal, said));
+      // And whose node it says it is. Under `prove` a node is bound once its key is shown, not at its name.
+      await claimNode(host, args.node, principal, keep && !host.prove);
+      // And what was taken back from it for good.
+      taken = await takenFrom(host, args.node);
+    }
+  } finally {
+    host.greetings.delete(greeting);
+  }
   // Never granted again, and named in the answer.
   const { kept, gone: revoked } = lessOf(scopes, taken);
   scopes = kept;
   const challenge = keep && host.prove ? challengeOf() : null;
-  const state = stateOf(args, { principal, scopes, schema, kinds, challenge, said: keep ? said : null });
+  const dueAt = standsUntil(host);
+  const state = stateOf(args, { principal, scopes, schema, kinds, challenge, said: keep ? said : null, dueAt });
   return { state, asked, revoked };
 };
 
@@ -710,9 +718,9 @@ const refusedUpTo = (host, { node, scopes }, heed, sent) => {
   const { log } = host.storage;
   const { undoings } = log;
   if (sent === undefined || (heed.undoings === undoings && heed.sent === sent)) return null;
+  const entries = log.undone(heed, sent, node);
   heed.undoings = undoings;
   heed.sent = sent;
-  const entries = log.undone(heed.from, sent, node);
   const refused = [];
   const sids = new Set();
   for (let i = 0; i < entries.length; i++) {
@@ -953,7 +961,7 @@ const createUnit = (
     isScoped = false,
     landed = null,
     bindings = null,
-    rights = { changes: 0 },
+    greetings = new Set(),
   },
 ) => {
   const {
@@ -1077,7 +1085,8 @@ const createUnit = (
     revalidate,
     nodes,
     bindings,
-    rights,
+    greetings,
+    asks: new Asks(),
     actor: actor === false ? null : actor,
     forward,
     authorizeWrite,

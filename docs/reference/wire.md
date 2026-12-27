@@ -657,7 +657,7 @@ op of it names as `prev`. The answer, from the run above:
 | 409 | `SELF` | The caller's node id is the host's — a copied directory |
 | 403 | `UNSIGNED` | The host requires signatures and the node id is no key |
 | 403 | `UNAUTHORIZED` | The host's `scopes(principal, hello)` answered no list: the caller may have nothing |
-| 503 | `UNDECIDED` | The function threw: nobody can tell now, `details.reason: 'undecided'` — ask again; or whose the node is could not be read |
+| 503 | `UNDECIDED` | The function threw, or did not answer in 30 s: nobody can tell now, `details.reason: 'undecided'` — ask again; what it says changed as often as it was asked; or whose the node is, or what was taken back from it, could not be read |
 | 403 | `NODE_CLAIMED` | The node is another user's (`unit({ nodes: 'bind' })`) |
 | 403 | `READ_ONLY` | The node is nobody's yet, and this hub cannot write whose it is: greet one that writes first |
 | 429 | `NODES_PER_USER` | The user has as many nodes as `limits.nodesPerUser` lets it; one has to be released first |

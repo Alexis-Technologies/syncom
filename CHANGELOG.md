@@ -2838,6 +2838,17 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A change of rights cost a host the square of its sessions.** Each session narrowed or ended woke every feed there
+  was: 2 000 sessions narrowed by one `reauthorize()` read the log 2 million times. A session's end is its own feeds'
+  now, and the unit's `scopes` is asked for 64 sessions at once, for 30 s each. While the function failed every call of a
+  peer asked it again, 97 000 times a second in a test: a peer is asked about after 1 to 30 s, or at `reauthorize()`. A
+  hello was asked about anew at a word about anybody and, on a host that said one often, never answered: at one that
+  picks it alone, five times at most. The answers given together run out up to a tenth of `revalidate` apart. And a feed
+  went through every refused op of the log at every page — a client whose pushes were refused slowed every other's feed
+  tenfold: it looks at what is new to it. SYNC-54.
+  Budgets raised by measure: the main entry 114.6 (114.587 KB, 230 B of it), `/all` 275.3 (275.270 KB, 710 B of it),
+  `/sync` 64.4 (64.372 KB, 462 B of it), `/versions` 48.95 (48.948 KB, 275 B of it).
+
 - **A refusal handed over records without a bound, and to whom it should not.** A push of 12 KB whose ops a rule refused
   was answered with 20 MB of the records they named: `unit({ pageBytes })` bounds an answer and a page of a feed, and the
   records of the others follow on the feed (`left` names them). A unit that serves neither `snapshot` nor `changes` — a

@@ -46,6 +46,19 @@ const FINGERPRINT = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
 const DONE = Promise.resolve();
 
 const ascending = (a, b) => a - b;
+// How many tellings of refused ops the list of them has over twice the entries held, before it is cut to those.
+const SPARE_TELLINGS = 64;
+// The place in `sorted` of its first number past `value`.
+const firstPast = (sorted, value) => {
+  let low = 0;
+  let high = sorted.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (sorted[mid] <= value) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+};
 
 // The fingerprint an append is handed for its op at `i`: by index (`byIndex`), by op, or none.
 const fpAt = (fps, byIndex, i, op) => {
@@ -118,6 +131,10 @@ class OpLog {
   // was told of: what a feed that sent them before looks at.
   #undone = new Map();
   #undoings = 0;
+  // The same in the order they were told of, the last `#undoings` its end, and their seqs in order: a feed looks at what
+  // was told since it last did, and at what it goes past, not at every one there is at every page.
+  #tellings = [];
+  #undoneSeqs = [];
   // The entries held for a newer schema version, by seq, in log order: few, and asked for by every page of a snapshot.
   #held = new Map();
   // Whether the log is past its retention for a pin's sake, and that was said.
@@ -284,10 +301,7 @@ class OpLog {
 
   #indexEntry(entry) {
     if (entry.held !== undefined) this.#held.set(entry.seq, entry);
-    if (entry.undone !== undefined) {
-      this.#undone.set(entry.seq, entry);
-      this.#undoings++;
-    }
+    if (entry.undone !== undefined) this.#tell(entry);
     const sid = entry.op?.sid;
     if (typeof sid !== 'string') return;
     let seqs = this.#bySid.get(sid);
@@ -1119,10 +1133,33 @@ class OpLog {
   tellUndone(sid, named) {
     const entries = this.entriesOf(sid);
     for (let i = 0; i < entries.length; i++) {
-      const { op, seq, undone } = entries[i];
-      if (undone !== undefined && named.has(`${opKey(op)}:${op.seq}`)) this.#undone.set(seq, entries[i]);
+      const { op, undone } = entries[i];
+      if (undone !== undefined && named.has(`${opKey(op)}:${op.seq}`)) this.#tell(entries[i]);
     }
+  }
+
+  // An entry undone, told of from here on. What the log let go of stays in the two lists until they are twice as long as
+  // what it holds.
+  #tell(entry) {
+    const { seq } = entry;
+    if (!this.#undone.has(seq)) {
+      const seqs = this.#undoneSeqs;
+      const at = seqs.length === 0 || seqs.at(-1) < seq ? seqs.length : firstPast(seqs, seq - 1);
+      if (seqs[at] !== seq) seqs.splice(at, 0, seq);
+    }
+    this.#undone.set(seq, entry);
+    this.#tellings.push(entry);
     this.#undoings++;
+    if (this.#tellings.length > 2 * this.#undone.size + SPARE_TELLINGS) this.#dropTellings();
+  }
+
+  #dropTellings() {
+    const tellings = [];
+    for (const entry of this.#undone.values()) tellings.push(entry);
+    this.#tellings = tellings;
+    const seqs = [...this.#undone.keys()];
+    seqs.sort(ascending);
+    this.#undoneSeqs = seqs;
   }
 
   /** How many undoings were told of since the open: another number, and `undone()` may say something new. */
@@ -1131,17 +1168,32 @@ class OpLog {
   }
 
   /**
-   * What the feed of `node`, resumed at `eventId`, is to tell of refused ops as it goes past `sent`: the entries up to
-   * there undone here once the log was at `eventId` or past it, and those `node` pushed here and was refused.
+   * What the feed of `node` is to tell of refused ops as it goes past `sent`: the entries up to there undone here once the
+   * log was at `heed.from`, where the feed was resumed, or past it, and those `node` pushed here and was refused — of
+   * them what was told of since its last look (`heed.undoings`, -1 for none) and what it goes past since (`heed.sent`).
    */
-  undone(eventId, sent, node) {
-    const from = parseEventId(eventId)?.seq ?? 0;
+  undone(heed, sent, node) {
+    const from = parseEventId(heed.from)?.seq ?? 0;
     const to = parseEventId(sent)?.seq ?? 0;
     const entries = [];
-    for (const entry of this.#undone.values()) {
+    const look = (entry) => {
+      if (entry === undefined || this.#undone.get(entry.seq) !== entry) return;
       const by = entry.undone[2];
       const isDue = entry.undone[0] >= from && entry.seq <= to;
       if (isDue && (by === undefined || by === node)) entries.push(entry);
+    };
+    const fresh = heed.undoings === -1 ? Infinity : this.#undoings - heed.undoings;
+    // The first look, or one from before the lists were cut: at every one.
+    if (fresh > this.#tellings.length) {
+      for (const entry of this.#undone.values()) look(entry);
+      return entries;
+    }
+    const past = parseEventId(heed.sent)?.seq ?? 0;
+    const seqs = this.#undoneSeqs;
+    for (let i = firstPast(seqs, past); i < seqs.length && seqs[i] <= to; i++) look(this.#undone.get(seqs[i]));
+    for (let i = this.#tellings.length - fresh; i < this.#tellings.length; i++) {
+      // What the feed went past just now was looked at above.
+      if (this.#tellings[i].seq <= past) look(this.#tellings[i]);
     }
     return entries;
   }

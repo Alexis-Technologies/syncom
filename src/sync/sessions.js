@@ -151,7 +151,7 @@ const peerOf = async (host, context, procedure = null) => {
  * What a hello leaves with the host. `said` is what the rights are asked again with, null for a hello a read carries:
  * its state is the read's alone, on no client, and lasts as long as the read.
  */
-const stateOf = (args, { principal, scopes, schema, kinds, challenge, said }) => {
+const stateOf = (args, { principal, scopes, schema, kinds, challenge, said, dueAt }) => {
   const ref = { url: null, node: args.node };
   const state = {
     // Who said it: the principal as the transport hands it — a live object, a session's own state under wrpc — and
@@ -162,10 +162,14 @@ const stateOf = (args, { principal, scopes, schema, kinds, challenge, said }) =>
       state.principal = caller;
       ref.principal = caller;
     },
-    // What the rights are asked again with, when the answer was given, and whether it may be of before a change
-    // (src/sync/rights.js).
+    // What the rights are asked again with, when the answer was given and until when it stands, and whether it may be of
+    // before a change (src/sync/rights.js).
     hello: said,
     askedAt: Date.now(),
+    dueAt,
+    // Nobody could tell: the pause since, and when somebody is asked again.
+    pause: 0,
+    askAfter: 0,
     isStale: false,
     isUndecided: false,
     asking: null,
