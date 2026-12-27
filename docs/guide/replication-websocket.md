@@ -127,7 +127,7 @@ not need a wrpc codec: ops already travel as compact positional arrays.
 
 ## Limitations
 
-- **wrpc is a separate install.** syncom does not pull it in; keep it at 3.1 or later on both ends. An
+- **wrpc is a separate install.** syncom does not pull it in; keep it at 4.2 or later on both ends. An
   attachment's bytes are written with wrpc's `writeAll`, which paces the sender, and a host that refuses an upload
   stops the sender through it.
 - **Plain HTTP cannot replicate.** wrpc's `transport: 'http'` has no subscriptions, so it serves only the

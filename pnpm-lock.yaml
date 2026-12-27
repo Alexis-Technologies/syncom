@@ -15,8 +15,8 @@ importers:
         specifier: ^1.5.0
         version: 1.5.0
       '@alexify/wrpc':
-        specifier: ^3.1.0
-        version: 3.1.0
+        specifier: ^4.2.0
+        version: 4.2.0
       '@aws-sdk/client-s3':
         specifier: ^3.1189.0
         version: 3.1189.0
@@ -128,8 +128,8 @@ packages:
     engines: {node: '>=18.0.0'}
     hasBin: true
 
-  '@alexify/wrpc@3.1.0':
-    resolution: {integrity: sha512-VGwgTTEwlUdg41aR8Iu1UyIl2pfNsSlPPX2s1h99B0ZwFcfBcHVA0o6s+nthAR9xMPmDpkKh+d7yAeLp8R5oOA==}
+  '@alexify/wrpc@4.2.0':
+    resolution: {integrity: sha512-M8ocU26xN4BD+UFstilGEWRzJYHCtPiIgPcw2gk9xbi61dmc4d1xRndgdLZOMJZUZeg4MsusVT3GWuxFAxdmRQ==}
     engines: {node: '>=22'}
     hasBin: true
 
@@ -3103,7 +3103,7 @@ snapshots:
 
   '@alexify/metaskills@1.5.0': {}
 
-  '@alexify/wrpc@3.1.0': {}
+  '@alexify/wrpc@4.2.0': {}
 
   '@algolia/abtesting@1.23.0':
     dependencies:

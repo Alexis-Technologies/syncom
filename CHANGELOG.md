@@ -5173,7 +5173,11 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   pinned, over a directory) for it in the `test` job: an S3 API that checks signatures. MinIO was the plan; its
   image was refused by Docker Hub and by Quay. The thresholds are met without the service: the store's own tests
   run over the SDK in memory.
-- **The suite and the examples run on wrpc 3.1.** The devDependency is `@alexify/wrpc ^3.1.0` (it was `^2.2.0`): the
+- **The suite and the examples run on wrpc 4.2.** The devDependency is `@alexify/wrpc ^4.2.0`; both wrpc test files and
+  every example pass unchanged, and the guide asks for 4.2 or later on both ends: the server's `auth` gate, the rooms
+  and the watch that end with the caller's identity, `details` on a refusal and `retry` for subscriptions are what the
+  authorization of a user stands on.
+- **The suite and the examples ran on wrpc 3.1 before that.** The devDependency is `@alexify/wrpc ^3.1.0` (it was `^2.2.0`): the
   two wrpc test files and every example of `docs/examples/` pass unchanged — the adapter requires nothing of wrpc,
   and nothing here read an error's `name`, a 2.x string code or an async `verifyClient`, which 3.0 changed. What the
   guide and the reference ask of a wrpc install is 3.1 or later on both ends: from it a stream's writer is held back
