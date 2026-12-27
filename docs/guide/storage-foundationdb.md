@@ -21,7 +21,7 @@ per database with a lease.
 ## Get the same result
 
 For a server today, open the database over MongoDB or [SQLite](./storage-sqlite). For FoundationDB itself, an
-engine of your own implements the contract: small texts by namespace and key, records by id, the op log's
+engine of your own implements the contract: small texts by namespace and key, records by sid, the op log's
 medium, and write sets landed whole in one transaction (`capabilities.atomicBatch`). Where instances on several
 machines share the cluster, it would hold each database with a lease of its own (`capabilities.lock: 'native'`),
 as the MongoDB engine does. [Engines and backends](../reference/engines) specifies every store, and `tests/suites/engine.js` in the

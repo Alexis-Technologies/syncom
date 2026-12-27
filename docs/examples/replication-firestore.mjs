@@ -160,7 +160,7 @@ assert.equal(sdk.listeners, 1, 'onSnapshot is listening');
 // #region use
 const task = await board.Task.insert({ title: 'Write the docs', done: false });
 await replication.awaitInSync();
-console.log(sdk.read(task.id)); // { title: 'Write the docs', done: false }
+console.log(sdk.read(task.sid)); // { title: 'Write the docs', done: false }
 
 // Another client writes with the two fields the adapter reads:
 await sdk.setDoc(sdk.doc(tasks, 't2'), {
@@ -171,20 +171,20 @@ await sdk.setDoc(sdk.doc(tasks, 't2'), {
 });
 // onSnapshot fires, the connector pulls, and t2 lands here
 // #endregion use
-assert.deepEqual(sdk.read(task.id), { title: 'Write the docs', done: false });
+assert.deepEqual(sdk.read(task.sid), { title: 'Write the docs', done: false });
 await waitUntil(async () => (await board.Task.get('t2')) !== null);
 assert.deepEqual(await board.Task.get('t2'), { title: 'Review the PR', done: false, $type: 'Task' });
 
 // A deletion is a document with `_deleted: true`, both ways.
-await board.Task.delete(task.id);
+await board.Task.delete(task.sid);
 await replication.awaitInSync();
-assert.equal(sdk.read(task.id), null);
+assert.equal(sdk.read(task.sid), null);
 await sdk.setDoc(sdk.doc(tasks, 't1'), { _deleted: true, serverTimestamp: sdk.serverTimestamp() });
 await waitUntil(async () => (await board.Task.get('t1')) === null);
 
-// An id Firestore keeps for itself (`__…__`) is refused by name and parked; the rest goes on.
+// A sid Firestore keeps for itself as a document ID (`__…__`) is refused by name and parked; the rest goes on.
 const refused = [];
-replication.on('refused', (event) => refused.push([event.direction, event.id, event.reason]));
+replication.on('refused', (event) => refused.push([event.direction, event.sid, event.reason]));
 await board.Task.set('__draft__', { title: 'Not for Firestore' });
 await replication.awaitInSync();
 assert.deepEqual(refused, [['push', '__draft__', 'invalid-argument']]);

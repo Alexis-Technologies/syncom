@@ -119,9 +119,9 @@ const fit = (index, fields, order) => {
   }
   // The sort is the index's where the order's keys are the index's fields from the prefix on (the `$in`
   // field first, where listed), in one direction, AND reach the index's end — a key beyond them would
-  // order equal keys by itself, not by id, which is the result's order within equal keys; an order within
+  // order equal keys by itself, not by sid, which is the result's order within equal keys; an order within
   // the prefix alone is no order (every key is equal there). No order: the index serves a whole-key match
-  // in id order, which is the result's — not a `$in`, whose sub-scans come value by value.
+  // in sid order, which is the result's — not a `$in`, whose sub-scans come value by value.
   let isSortedByIndex = false;
   let isDesc = false;
   if (order.length === 0) isSortedByIndex = k === index.length && listed === null;

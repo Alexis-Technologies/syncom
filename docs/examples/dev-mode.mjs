@@ -9,14 +9,14 @@ try {
 } catch (error) {
   console.log(error.message);
   // createDatabase({ schema }): entity Task: unknown key 'indexes'
-  //   (expected schema, idField, validate, index, unique, fields, search, id, refs, methods, statics)
+  //   (expected schema, sidField, validate, index, unique, fields, search, sid, refs, methods, statics)
 }
 // #endregion definition
 const refused = await createDatabase({ path: 'board', schema: { entities: { Task: { indexes: ['done'] } } } }).catch(
   (error) => error,
 );
 assert.equal(refused.name, 'ArgumentError');
-assert.match(refused.message, /entity Task: unknown key 'indexes' \(expected schema, idField/);
+assert.match(refused.message, /entity Task: unknown key 'indexes' \(expected schema, sidField/);
 
 const db = await createDatabase({ path: 'board', schema: { entities: { Task: { index: ['done'] } } } });
 
@@ -33,15 +33,15 @@ assert.throws(() => db.Task.select({ votes: { $greater: 2 } }), {
 });
 
 // #region code
-await db.Task.insert({ id: 'write-docs', title: 'Write the docs', done: false });
+await db.Task.insert({ sid: 'write-docs', title: 'Write the docs', done: false });
 try {
-  await db.Task.insert({ id: 'write-docs', title: 'Write the docs again', done: false });
+  await db.Task.insert({ sid: 'write-docs', title: 'Write the docs again', done: false });
 } catch (error) {
   if (error.code !== 'ALX_ERR_EXISTS') throw error;
   console.log(error.message); // 'Record write-docs exists already'
 }
 // #endregion code
-await assert.rejects(() => db.Task.insert({ id: 'write-docs', title: 'x' }), {
+await assert.rejects(() => db.Task.insert({ sid: 'write-docs', title: 'x' }), {
   name: 'SyncomError',
   code: 'ALX_ERR_EXISTS',
   message: 'Record write-docs exists already',

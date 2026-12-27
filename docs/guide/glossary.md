@@ -168,9 +168,15 @@ only the adds it saw. See [Fields that merge](./fields).
 A broker's log (or `mongoSharedLog()`) that several hubs append to and serve their feeds from, so a
 client's cursor is valid on every hub. See [Scaling](./server-scaling#serve-every-hub-from-one-log).
 
+### Sid
+
+The string that names a record in its database. syncom mints a UUID unless you give one, through
+`getSid` or under the record's sid field; every call on one record takes it (`get(sid)`,
+`update(sid, …)`), and a query's rows carry it as `sid`. See [Database](./database#use-your-own-ids).
+
 ### Snapshot
 
-A host's records, paged in id order with the metadata that makes them merge, served to a node that
+A host's records, paged in sid order with the metadata that makes them merge, served to a node that
 bootstraps. See [The sync protocol](./sync-protocol#join-from-a-snapshot).
 
 ### Stamp

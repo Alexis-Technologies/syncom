@@ -31,8 +31,8 @@ const pageOf = (origin, state, n, type, data) => {
   const ops = [];
   for (let i = 0; i < n; i++) {
     const seq = ++state.seq;
-    const id = type === 'write' ? `${origin}-${seq}` : state.ids[i % state.ids.length];
-    const op = { origin, seq, ts: Date.now() + seq, type, id };
+    const sid = type === 'write' ? `${origin}-${seq}` : state.ids[i % state.ids.length];
+    const op = { origin, seq, ts: Date.now() + seq, type, sid };
     if (type === 'inc') Object.assign(op, { key: 'views', value: 1 });
     else if (type === 'add') Object.assign(op, { key: 'labels', value: [`t${seq}`] });
     else op.data = data;
@@ -45,12 +45,12 @@ const main = async () => {
   console.log(`Apply benchmark — Node ${process.version}\n`);
 
   // The pure model: no I/O at all.
-  const base = applyOp(null, { origin: 'A', seq: 1, ts: 1, type: 'write', id: 'r', data: record }).entry;
+  const base = applyOp(null, { origin: 'A', seq: 1, ts: 1, type: 'write', sid: 'r', data: record }).entry;
   let ts = 1;
   await bench('applyOp — set one field on a 5-field entry', () =>
-    applyOp(base, { origin: 'B', seq: 1, ts: ++ts, type: 'set', id: 'r', data: { hits: ts } }));
+    applyOp(base, { origin: 'B', seq: 1, ts: ++ts, type: 'set', sid: 'r', data: { hits: ts } }));
   await bench('applyOp — inc a counter', () =>
-    applyOp(base, { origin: 'B', seq: 1, ts: ++ts, type: 'inc', id: 'r', key: 'views', value: 1 }));
+    applyOp(base, { origin: 'B', seq: 1, ts: ++ts, type: 'inc', sid: 'r', key: 'views', value: 1 }));
   // A 20-element set: an add or a remove re-reads the whole field.
   const members = Array.from({ length: 20 }, (_, i) => `m${i}`);
   const withSet = applyOp(base, {
@@ -58,19 +58,19 @@ const main = async () => {
     seq: 2,
     ts: ++ts,
     type: 'add',
-    id: 'r',
+    sid: 'r',
     key: 'labels',
     value: members,
   }).entry;
   await bench('applyOp — add to a 20-element set', () =>
-    applyOp(withSet, { origin: 'B', seq: 1, ts: ++ts, type: 'add', id: 'r', key: 'labels', value: ['new'] }));
+    applyOp(withSet, { origin: 'B', seq: 1, ts: ++ts, type: 'add', sid: 'r', key: 'labels', value: ['new'] }));
   const tags = observedTags(withSet.meta, 'labels', ['m3']);
   await bench('applyOp — remove from a 20-element set', () =>
-    applyOp(withSet, { origin: 'B', seq: 1, ts: ++ts, type: 'remove', id: 'r', key: 'labels', value: tags }));
+    applyOp(withSet, { origin: 'B', seq: 1, ts: ++ts, type: 'remove', sid: 'r', key: 'labels', value: tags }));
   await bench('applyOp — write the whole record', () =>
-    applyOp(base, { origin: 'B', seq: 1, ts: ++ts, type: 'write', id: 'r', data: record }));
+    applyOp(base, { origin: 'B', seq: 1, ts: ++ts, type: 'write', sid: 'r', data: record }));
   await bench('applyOp — merge a peer entry', () =>
-    applyOp(base, { origin: 'B', seq: 1, ts: ++ts, type: 'merge', id: 'r', data: base.data, meta: base.meta }));
+    applyOp(base, { origin: 'B', seq: 1, ts: ++ts, type: 'merge', sid: 'r', data: base.data, meta: base.meta }));
   const page = pageOf('W', { seq: 0, ids: [] }, 500, 'write', record);
   const packed = packOps(page);
   await bench('packOps — 500 writes', () => packOps(page));
@@ -123,7 +123,7 @@ const main = async () => {
       const ids = [];
       for (let i = 0; i < 100; i++) ids.push(`S-${i}`);
       await storage.applyRemote(
-        pageOf('S', { seq: 0, ids }, 100, 'write', record).map((op, i) => ({ ...op, id: ids[i] })),
+        pageOf('S', { seq: 0, ids }, 100, 'write', record).map((op, i) => ({ ...op, sid: ids[i] })),
       );
       const setter = { seq: 100, ids };
       await bench(
@@ -155,7 +155,7 @@ const main = async () => {
         seq: ++texter.seq,
         ts: 1_000_000 + texter.seq,
         type: 'splice',
-        id: textId,
+        sid: textId,
         key: 'body',
         value,
       });

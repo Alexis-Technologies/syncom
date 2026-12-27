@@ -11,10 +11,10 @@ const db = await createDatabase({
   schema: { entities: { Task: { index: ['done', ['done', 'due']] } } },
 });
 await db.Task.bulkInsert([
-  { id: 't1', title: 'Write the docs', done: false, due: '2026-12-01', priority: 3 },
-  { id: 't2', title: 'Ship it', done: false, due: '2026-11-20', priority: 5 },
-  { id: 't3', title: 'Set up the repo', done: true, due: '2026-10-01', priority: 1 },
-  { id: 't4', title: 'Answer issues', done: false, priority: 0 },
+  { sid: 't1', title: 'Write the docs', done: false, due: '2026-12-01', priority: 3 },
+  { sid: 't2', title: 'Ship it', done: false, due: '2026-11-20', priority: 5 },
+  { sid: 't3', title: 'Set up the repo', done: true, due: '2026-10-01', priority: 1 },
+  { sid: 't4', title: 'Answer issues', done: false, priority: 0 },
 ]);
 // #endregion data
 
@@ -23,10 +23,10 @@ const open = await db.Task.select({ done: false }).fetch(); // every match, as p
 const first = await db.Task.select({ done: false }).order('title').one(); // the first match, or null
 const count = await db.Task.count({ done: false }); // how many match
 console.log(open.length, first.title, count); // 3 'Answer issues' 3
-console.log(first); // { title: 'Answer issues', done: false, priority: 0, $type: 'Task', id: 't4' }
+console.log(first); // { title: 'Answer issues', done: false, priority: 0, $type: 'Task', sid: 't4' }
 // #endregion find
 assert.equal(open.length, 3);
-assert.deepEqual(first, { title: 'Answer issues', done: false, priority: 0, $type: 'Task', id: 't4' });
+assert.deepEqual(first, { title: 'Answer issues', done: false, priority: 0, $type: 'Task', sid: 't4' });
 assert.equal(count, 3);
 
 // #region sort
@@ -48,10 +48,10 @@ assert.deepEqual(
 // #region page
 const pages = [];
 let page = await db.Task.select().order('title').limit(3).page();
-pages.push(page.rows.map((row) => row.id));
+pages.push(page.rows.map((row) => row.sid));
 while (page.next !== null) {
   page = await db.Task.select().order('title').limit(3).after(page.next).page();
-  pages.push(page.rows.map((row) => row.id));
+  pages.push(page.rows.map((row) => row.sid));
 }
 console.log(pages); // [ [ 't4', 't3', 't2' ], [ 't1' ] ]
 // #endregion page
@@ -70,7 +70,7 @@ const stop = db.Task.select({ done: false })
   .watch((rows) =>
     console.log(
       'open:',
-      rows.map((row) => row.id),
+      rows.map((row) => row.sid),
     ),
   );
 // open: [ 't4', 't2', 't1' ]   (right away)
@@ -83,7 +83,7 @@ await tick();
 // #region watch-count
 const seen = [];
 const stopCount = db.Task.select({ done: false }).watchCount((n) => seen.push(n));
-await db.Task.insert({ id: 't5', title: 'Plan the release', done: false, priority: 0 });
+await db.Task.insert({ sid: 't5', title: 'Plan the release', done: false, priority: 0 });
 // #endregion watch-count
 await tick();
 stopCount();
@@ -95,7 +95,7 @@ console.log(result); // { matched: 2, written: 2 }
 await db.Task.select({ stale: true }).delete({ data: { reason: 'low priority' } });
 // #endregion write
 assert.deepEqual(result, { matched: 2, written: 2 });
-assert.deepEqual((await db.Task.select().fetch()).map((row) => row.id).sort(), ['t1', 't2', 't3']);
+assert.deepEqual((await db.Task.select().fetch()).map((row) => row.sid).sort(), ['t1', 't2', 't3']);
 
 // #region aggregate
 console.log(await db.Task.distinct('done')); // [ false, true ]
@@ -116,10 +116,10 @@ await db.Task.update('t2', { position: top });
 await db.Task.update('t3', { position: bottom });
 await db.Task.update('t1', { position: between(top, bottom, { jitter: 4 }) }); // dropped between the two
 const ordered = await db.Task.select().order('position').fetch();
-console.log(ordered.map((row) => row.id)); // [ 't2', 't1', 't3' ]
+console.log(ordered.map((row) => row.sid)); // [ 't2', 't1', 't3' ]
 // #endregion position
 assert.deepEqual(
-  ordered.map((row) => row.id),
+  ordered.map((row) => row.sid),
   ['t2', 't1', 't3'],
 );
 

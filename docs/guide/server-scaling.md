@@ -88,7 +88,9 @@ production):
 <<< @/examples/server-scaling-mongodb.mjs#follower
 
 `mongoSharedLog()` keeps the topic in two collections of the database the hubs already share, so
-there is no broker to run. A follower answers hello with the vector as the log moved it and serves
+there is no broker to run. It keeps every entry unless told otherwise: give it `retention: { maxEntries }` (the
+newest so many a topic, checked every 64th append) or trim it with `trimBefore`, sized for the longest a client may
+be away — a client behind what the topic keeps bootstraps. A follower answers hello with the vector as the log moved it and serves
 its clients' feeds from the log. A push it receives is checked as a writer would check it (forged or
 unsigned ops stop there) and forwarded to an inbox topic; the writer lands it under its
 `authorizeWrite` rule and appends it to the topic, where the follower sees it come back. The bytes of
@@ -102,12 +104,14 @@ balancer's rule here: a client with no cursor goes to the writer, and follows on
 Without an inbox (`sharedLog: { log, inbox: false }`) a follower refuses pushes with 503. A writer
 whose lease is lost becomes read-only and hosts the same way, except that it takes no attachment
 bytes: it is fenced from the database, so it refuses them for good. `docs/examples/server-scaling.mjs`
-runs this arrangement over the memory engine, which is shared within one process.
+runs this arrangement over the memory engine, which is shared within one process. Where every hub should write, open
+them all with `writers: 'many'` over SQLite, MongoDB or IndexedDB instead: [several writers](./several-writers) host
+over a shared log the same way, and any of them takes a fresh client.
 
 ## Split the data into buckets
 
 A hub that holds every tenant's data does not have to send all of it to everyone. Give each record a
-scope with `sync.scope(id, data)` (a tenant, a project, a team), register each client with the scopes
+scope with `sync.scope(sid, data)` (a tenant, a project, a team), register each client with the scopes
 it may hold, and the hub sends each client its scopes alone and takes from it only writes to them.
 Sequence numbers run per origin and scope, so a client of one scope sees no holes in its streams.
 [Partial sync](./partial-sync) shows the setup, and scopes work the same on every topology above.

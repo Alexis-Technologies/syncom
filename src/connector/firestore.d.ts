@@ -24,14 +24,14 @@ export interface FirestoreSdk {
 
 /**
  * The position of a pull: the server stamp of the last document pulled, whole — `seconds` and `nanoseconds` as the
- * SDK's `Timestamp` holds them (milliseconds would skip or repeat the rest of a commit's documents) — and its id.
+ * SDK's `Timestamp` holds them (milliseconds would skip or repeat the rest of a commit's documents) — and its sid.
  */
 export interface FirestoreCheckpoint {
   seconds: number;
   nanoseconds: number;
-  id: string;
+  sid: string;
   /** Under a `lookback`, while a run is under way: the position its next page reads on after. */
-  from?: { seconds: number; nanoseconds: number; id: string };
+  from?: { seconds: number; nanoseconds: number; sid: string };
 }
 
 export interface FirestoreOptions {

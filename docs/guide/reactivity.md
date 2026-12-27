@@ -46,7 +46,7 @@ that renders on the server once.
 
 ## Follow one record or one field
 
-`toStore()` takes more than queries. Given the database and an id it reads the record as `get()` does,
+`toStore()` takes more than queries. Given the database and a record's sid it reads the record as `get()` does,
 with your [read hooks](./hooks#shape-what-get-returns) and the schema's lens applied, and reads it again
 after every change; a `path` narrows it to one field. Given a live [document](./document) it hands out a
 new copy of the document's data on every change, and `null` once the record is deleted:

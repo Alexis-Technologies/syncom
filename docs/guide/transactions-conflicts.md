@@ -49,9 +49,15 @@ each of them lands whole.
 A transaction is local. It makes the ops land together on this node and travel together to the others,
 but each op still merges on its own when it arrives, by the rules below.
 
+With [several writers over one database](./storage-mongodb#write-from-several-instances), another instance may write
+one of the transaction's records while `fn` runs. The transaction then lands nothing and `fn` runs again over the
+records as they are now. Keep what `fn` counts or collects inside it, and leave side effects for after it resolves.
+Where `fn` must run once, pass `{ retries: 1 }` to `transact()`: a conflict then rejects with
+`ALX_ERR_WRITE_CONFLICT` and nothing written, and the decision to run it again is yours.
+
 ## Write only if the record still holds what you expect
 
-`swap(id, changes, expected)` writes only if the fields of `expected` still hold those values, compared
+`swap(sid, changes, expected)` writes only if the fields of `expected` still hold those values, compared
 inside the node's write queue so that two swaps on one expectation can never both succeed; claiming a task
 is the example on [Database](./database#write-only-if-a-value-has-not-changed). For a condition that is
 more than equality, `update()` takes a [query](./query) to match first:

@@ -6,8 +6,8 @@ import assert from 'node:assert/strict';
 import { createDatabase, memoryEngine } from '@alexify/syncom/all';
 
 const db = await createDatabase({ engine: memoryEngine(), schema: { entities: { Task: {} } } });
-const { id } = await db.Task.insert({ title: 'Release notes' });
-await db.updateText(id, 'notes', 'Hello');
+const { sid } = await db.Task.insert({ title: 'Release notes' });
+await db.updateText(sid, 'notes', 'Hello');
 
 // #region binding
 import { createTextBinding, compose } from '@alexify/syncom/editor';
@@ -28,15 +28,15 @@ const typeInEditor = (delta) => {
   for (const listener of listeners) listener(delta);
 };
 
-const binding = createTextBinding(db, id, 'notes', adapter);
+const binding = createTextBinding(db, sid, 'notes', adapter);
 await binding.ready; // the editor holds the field: [ { insert: 'Hello' } ]
 typeInEditor([{ retain: 5 }, { insert: ' world' }]); // the user types
 await binding.flush(); // logged: the field reads 'Hello world'
-await db.splice(id, 'notes', 0, 0, '> '); // another writer...
+await db.splice(sid, 'notes', 0, 0, '> '); // another writer...
 // ...reaches the editor as a delta: contents is [ { insert: '> Hello world' } ]
 binding.stop();
 // #endregion binding
-assert.equal((await db.Task.get(id)).notes, '> Hello world');
+assert.equal((await db.Task.get(sid)).notes, '> Hello world');
 await new Promise((resolve) => setTimeout(resolve, 20));
 assert.deepEqual(contents, [{ insert: '> Hello world' }]);
 
@@ -48,7 +48,7 @@ import { schema } from 'prosemirror-schema-basic';
 import { createProseMirror } from '@alexify/syncom/prosemirror';
 import { createUndo } from '@alexify/syncom/undo';
 
-const pm = createProseMirror(db, id, 'body', { model, state, transform });
+const pm = createProseMirror(db, sid, 'body', { model, state, transform });
 const view = {
   // in the browser, an EditorView (see below); here, its state and a dispatch
   state: state.EditorState.create({ schema, plugins: [pm.plugin] }),
@@ -58,16 +58,16 @@ const view = {
 };
 await pm.attach(view).ready;
 
-const undo = createUndo(db, { trackedSources: [pm.source], records: [id] });
+const undo = createUndo(db, { trackedSources: [pm.source], records: [sid] });
 const commands = pm.commands(undo); // { undo, redo }: ProseMirror commands over syncom's undo
 
 view.dispatch(view.state.tr.insertText('Shipped on Monday', 1));
 await pm.binding.flush();
-console.log(await db.blocks(id, 'body'));
+console.log(await db.blocks(sid, 'body'));
 // [ { index: 0, type: 'paragraph', parents: [], attrs: {},
 //     spans: [ { type: 'text', text: 'Shipped on Monday', marks: {} } ] } ]
 // #endregion prosemirror
-assert.deepEqual(await db.blocks(id, 'body'), [
+assert.deepEqual(await db.blocks(sid, 'body'), [
   {
     index: 0,
     type: 'paragraph',
@@ -89,7 +89,7 @@ undo.stop();
 import * as cmState from '@codemirror/state';
 import { createCodeMirror } from '@alexify/syncom/codemirror';
 
-const cm = createCodeMirror(db, id, 'script', { state: cmState });
+const cm = createCodeMirror(db, sid, 'script', { state: cmState });
 const code = {
   state: cmState.EditorState.create({ doc: '', extensions: [cm.extension] }),
   dispatch(...specs) {
@@ -99,10 +99,10 @@ const code = {
 await cm.attach(code).ready;
 code.dispatch({ changes: { from: 0, insert: 'deploy --env=prod\n' } });
 await cm.binding.flush();
-await db.splice(id, 'script', 0, 0, '# release\n'); // another writer
+await db.splice(sid, 'script', 0, 0, '# release\n'); // another writer
 // code.state.doc reads '# release\ndeploy --env=prod\n'
 // #endregion codemirror
-assert.equal((await db.Task.get(id)).script, '# release\ndeploy --env=prod\n');
+assert.equal((await db.Task.get(sid)).script, '# release\ndeploy --env=prod\n');
 await new Promise((resolve) => setTimeout(resolve, 20));
 assert.equal(code.state.doc.toString(), '# release\ndeploy --env=prod\n');
 cm.stop();
@@ -110,8 +110,8 @@ cm.stop();
 // #region selection
 import { selectionToTokens, tokensToSelection, transformIndex } from '@alexify/syncom/editor';
 
-const tokens = await selectionToTokens(db, id, 'notes', { anchor: 2, head: 7 }); // 'Hello' selected
-await db.splice(id, 'notes', 0, 0, 'Oh, '); // edits land around it
+const tokens = await selectionToTokens(db, sid, 'notes', { anchor: 2, head: 7 }); // 'Hello' selected
+await db.splice(sid, 'notes', 0, 0, 'Oh, '); // edits land around it
 console.log(await tokensToSelection(db, tokens)); // { anchor: 6, head: 11 }: still 'Hello'
 console.log(transformIndex(3, [{ retain: 3 }, { insert: 'ab' }])); // 5: an index through a delta, at once
 // #endregion selection
@@ -125,10 +125,10 @@ import { presenceCursors } from '@alexify/syncom/editor';
 
 const presence = createPresence(db); // db.sync.presence(presence) carries it to the peers
 await presence.set({ name: 'ada', cursor: tokens });
-console.log(await presenceCursors(presence, db, id, 'notes'));
+console.log(await presenceCursors(presence, db, sid, 'notes'));
 // [ { node: '…', state: { name: 'ada', cursor: { … } }, anchor: 6, head: 11 } ]
 // #endregion presence
-const cursors = await presenceCursors(presence, db, id, 'notes');
+const cursors = await presenceCursors(presence, db, sid, 'notes');
 assert.equal(cursors.length, 1);
 assert.equal(cursors[0].anchor, 6);
 await presence.destroy();
@@ -136,18 +136,18 @@ await presence.destroy();
 // #region blocks
 import { diffBlocks } from '@alexify/syncom/editor';
 
-await db.updateText(id, 'outline', 'Title\nFirst paragraph.');
-await db.splitBlock(id, 'outline', 0, { type: 'heading', attrs: { level: 1 } });
-await db.splitBlock(id, 'outline', 7, { type: 'paragraph' });
+await db.updateText(sid, 'outline', 'Title\nFirst paragraph.');
+await db.splitBlock(sid, 'outline', 0, { type: 'heading', attrs: { level: 1 } });
+await db.splitBlock(sid, 'outline', 7, { type: 'paragraph' });
 
-const before = await db.blocks(id, 'outline');
-const text = (await db.Task.get(id)).outline; // what the delta is made over
+const before = await db.blocks(sid, 'outline');
+const text = (await db.Task.get(sid)).outline; // what the delta is made over
 const after = structuredClone(before);
 after[0].attrs = { level: 2 }; // the heading becomes a level 2
 after[1].spans = [{ type: 'text', text: 'First paragraph, edited.', marks: {} }];
-await db.applyDelta(id, 'outline', diffBlocks(before, after), { expect: text });
+await db.applyDelta(sid, 'outline', diffBlocks(before, after), { expect: text });
 // #endregion blocks
-const blocks = await db.blocks(id, 'outline');
+const blocks = await db.blocks(sid, 'outline');
 assert.deepEqual(blocks[0].attrs, { level: 2 });
 assert.deepEqual(blocks[1].spans, [{ type: 'text', text: 'First paragraph, edited.', marks: {} }]);
 await db.close();
@@ -210,7 +210,7 @@ const { default: Quill } = await import('quill');
 const { default: QuillCursors } = await import('quill-cursors');
 const { createQuill } = await import('@alexify/syncom/quill');
 const notes = await createDatabase({ engine: memoryEngine(), schema: { entities: { Task: {} } } });
-const { id: noteId } = await notes.Task.insert({ title: 'Release notes' });
+const { sid: noteId } = await notes.Task.insert({ title: 'Release notes' });
 Quill.register('modules/cursors', QuillCursors);
 const quillBinding = createQuill(notes, noteId, 'notes', { Quill });
 const { bindings } = quillBinding.commands(

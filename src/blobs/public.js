@@ -13,7 +13,7 @@ const { responseOf, variantOf } = require('./response.js');
 
 /**
  * Whether the register `given.entry` is public. By `rule` where there is one — a function asked with `given`,
- * `{ id, name, entry, data, node }`: only `true` publishes, and a rule that throws publishes nothing, its error
+ * `{ sid, name, entry, data, node }`: only `true` publishes, and a rule that throws publishes nothing, its error
  * handed to `onError` — else by the publishing store's own: every attachment (`access: 'all'`) or those marked.
  */
 const isPublic = (publication, rule, given, onError) => {

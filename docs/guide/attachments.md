@@ -26,13 +26,13 @@ bucket. Nothing on this page changes with one.
 
 ## Attach bytes to a record
 
-`put(id, name, bytes, { type })` stores the bytes and names them on the record:
+`put(sid, name, bytes, { type })` stores the bytes and names them on the record whose sid (the record's id) you give:
 
 <<< @/examples/attachments.mjs#put
 
 The bytes can be a `Uint8Array`, an `ArrayBuffer` or a string (stored as UTF-8). The name is up to 128 letters,
 digits, `.`, `_`, `@` and `-`, and putting under a name that exists replaces what it names. The record must
-exist; `put()` on an id that is not there rejects with `ALX_ERR_NOT_FOUND`.
+exist; `put()` on a sid that names no record rejects with `ALX_ERR_NOT_FOUND`.
 
 ## Read them back
 
@@ -47,8 +47,8 @@ A string goes in as UTF-8 and comes back as bytes; decode it yourself:
 
 <<< @/examples/attachments.mjs#text
 
-`get()` resolves to `null` for a name the record does not have. `list(id)` returns every attachment of the
-record, and `has(id, name)` tells you whether this node holds the bytes right now (more on that below).
+`get()` resolves to `null` for a name the record does not have. `list(sid)` returns every attachment of the
+record, and `has(sid, name)` tells you whether this node holds the bytes right now (more on that below).
 
 ## Attach a large file
 
@@ -178,20 +178,20 @@ there. That is off by default; see
 
 ## Give a browser a link to an attachment
 
-`db.attachments.url(id, name, { expires })` answers `{ url, expires, public }`: a URL an `<img>`, a `<video>` or a
+`db.attachments.url(sid, name, { expires })` answers `{ url, expires, public }`: a URL an `<img>`, a `<video>` or a
 download link can use, good for `expires` seconds. It needs someone who can sign one, which is a blob store that
 signs URLs on this node or on a server it dials. Today that is [the S3 store](./attachments-s3#hand-out-a-link-to-an-attachment),
 where the page shows it. On any other store `url()` rejects with `ALX_ERR_BLOB_URL_UNAVAILABLE`; read the bytes with
 `get()` or `stream()` and hand the browser an object URL instead.
 
-An attachment can also be public: `put(id, name, bytes, { access: 'public' })`, or `publish(id, name)` later, marks
+An attachment can also be public: `put(sid, name, bytes, { access: 'public' })`, or `publish(sid, name)` later, marks
 it, and over a store that publishes `url()` then answers a URL that does not end and needs no signature. See
 [Make an attachment public](./attachments-s3#make-an-attachment-public). On a store that does not publish the mark
 is kept on the record and changes nothing.
 
 ## Remove an attachment and free the space
 
-`remove(id, name)` takes the name off the record, and that removal syncs. The bytes stay in the blob store,
+`remove(sid, name)` takes the name off the record, and that removal syncs. The bytes stay in the blob store,
 because another name or another record may hold the same digest: the same file attached twice is stored once.
 `sweep()` frees what nothing names any more:
 

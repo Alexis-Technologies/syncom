@@ -70,6 +70,28 @@ assert.equal(await tested.Task.count({}), 1);
 await tested.close();
 await inNode.destroy();
 
+// #region many
+// Two tabs that both write: an engine each over the same IndexedDB database, a slot each.
+const tabA = idbEngine({ name: 'team' });
+const tabB = idbEngine({ name: 'team' });
+const left = await createDatabase({ path: 'board', engine: tabA, writers: 'many' });
+const right = await createDatabase({ path: 'board', engine: tabB, writers: 'many' });
+const card = await left.insert({ title: 'Ship it' });
+await Promise.all([left.inc(card, 'votes', 1), right.inc(card, 'votes', 1)]);
+console.log(left.stats().writers.slot, right.stats().writers.slot); // '0' '1'
+// #endregion many
+const settled = Date.now() + 2000;
+while (((await left.get(card))?.votes !== 2 || (await right.get(card))?.votes !== 2) && Date.now() < settled) {
+  await new Promise((resolve) => setTimeout(resolve, 10));
+}
+assert.equal((await left.get(card)).votes, 2);
+assert.equal((await right.get(card)).votes, 2);
+assert.notEqual(left.stats().writers.slot, right.stats().writers.slot);
+await right.close();
+await left.close();
+await tabB.close();
+await tabA.destroy();
+
 // #region fsi
 import { createIdbFsi } from '@alexify/syncom/idb';
 

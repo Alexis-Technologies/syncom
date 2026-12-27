@@ -29,7 +29,8 @@ hear of it. The equality helper compares JSON whatever the order of its keys; th
 ### Serve the pull endpoint
 
 The pull endpoint answers the tasks written after the client's checkpoint, oldest first, at most `limit` of them,
-and the change number of the last one as the next checkpoint. Its answer is exactly what a pull handler returns.
+and the change number of the last one as the next checkpoint. Its answer is exactly what a pull handler returns: each
+document names its task by `sid`, the string that names the record on every syncom node.
 
 <<< @/examples/replication-http.mjs#pull-endpoint
 
@@ -85,7 +86,7 @@ events and the restart.
 - **The change number must follow commit order.** The example keeps everything in memory, where the order of writes
   is obvious. In a database, a sequence number assigned when a transaction starts can become visible after a higher
   one, and a client that already pulled past it never sees it. Assign the number at commit, or pull by a timestamp
-  and an id the way the [Supabase](./replication-supabase) adapter does and
+  and the sid the way the [Supabase](./replication-supabase) adapter does and
   [look back](./connectors#pull-by-a-timestamp-without-missing-late-writes) by as long as a write can stay invisible.
 - **The push must compare and write atomically.** Read the stored state and write the row in one transaction, or
   with a conditional update (`WHERE` on the stored state or a revision), so two clients cannot both pass the check.
@@ -97,7 +98,7 @@ events and the restart.
 ## Coming from RxDB
 
 This is the same recipe as RxDB's HTTP replication: endpoints you write and a replication with two handlers. The
-server compares what the client assumed in both. The shapes differ: a syncom document is `{ id, data, deleted }` and a
+server compares what the client assumed in both. The shapes differ: a syncom document is `{ sid, data, deleted }` and a
 push row carries `assumed` beside the data, where RxDB puts the primary key and `_deleted` into the document and sends
 `{ assumedMasterState, newDocumentState }`. syncom's stream is a callback returning its stop function, RxDB's an
 Observable you feed.

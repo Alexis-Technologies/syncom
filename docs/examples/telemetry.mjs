@@ -64,7 +64,7 @@ assert.deepEqual(ancestry, ['syncom.apply', 'syncom/push', 'syncom/push', 'synco
 // #region writer
 import { createTelemetry } from '@alexify/syncom/telemetry';
 
-const writer = createTelemetry({ api, includeIdentity: false }); // record ids, peers and scopes kept off spans
+const writer = createTelemetry({ api, includeIdentity: false }); // record sids, peers and scopes kept off spans
 const quiet = await createDatabase({ engine: memoryEngine(), telemetry: writer }); // a writer as it is
 // #endregion writer
 assert.equal(quiet.telemetry, writer);

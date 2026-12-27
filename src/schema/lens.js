@@ -26,7 +26,7 @@ const migrationOf = (step, entity) => {
 const createLens = ({ version, entities, migrations, lens }, logger) => {
   const chain = lens === 'validate' ? null : migrations;
   const shouldValidate = lens !== 'migrations';
-  return async (id, data, from) => {
+  return async (sid, data, from) => {
     const type = data.$type;
     const entity = typeof type === 'string' ? type : null;
     let out = {};
@@ -38,9 +38,9 @@ const createLens = ({ version, entities, migrations, lens }, logger) => {
         const step = chain.get(to);
         const migration = migrationOf(step, entity);
         if (!migration) continue;
-        out = await migration.up(out, { entity, id, from: to - 1, to });
+        out = await migration.up(out, { entity, sid, from: to - 1, to });
         if (!isObject(out)) {
-          throw new ArgumentError(`createDatabase({ schema }): migrations[${to}] must return an object (${id})`);
+          throw new ArgumentError(`createDatabase({ schema }): migrations[${to}] must return an object (${sid})`);
         }
       }
     }
@@ -48,9 +48,9 @@ const createLens = ({ version, entities, migrations, lens }, logger) => {
     if (shouldValidate && def?.standard && def.validator) {
       let output = null;
       try {
-        output = await def.validator(project(def, id, out));
+        output = await def.validator(project(def, sid, out));
       } catch (error) {
-        logger.debug({ event: 'schema.lens.issues', entity, id, issues: error.issues });
+        logger.debug({ event: 'schema.lens.issues', entity, sid, issues: error.issues });
       }
       if (output !== null) return unproject(def, output, type);
     }

@@ -3,17 +3,17 @@
 // vector) folded back with applyOp. A tag names the whole database at a position and keeps a record's file
 // copy-on-write, so it survives retention; a cut that needs entries retention dropped is HISTORY_GONE.
 // Depicts: src/versions/history.js (the cut, the exact start above droppedTs, the fold, `gone`),
-// src/versions/api.js (get(id, { at }), the tag's copy read instead of the log), src/versions/tags.js (a
+// src/versions/api.js (get(sid, { at }), the tag's copy read instead of the log), src/versions/tags.js (a
 // record's file copied into the newest tag before its first change).
 import SyncFigure from './SyncFigure.vue';
 
 const steps = [
   'Every write to a record is an entry in this node’s log. The record file holds the present; the past is the log, folded back.',
-  'Read the record at the event id of e2: get(id, { at }) folds its entries up to e2 with the applyOp that built them. A stamp or a vector cuts the same way.',
+  'Read the record at the event id of e2: get(sid, { at }) folds its entries up to e2 with the applyOp that built them. A stamp or a vector cuts the same way.',
   'tag(‘v1’) names the whole database at e3. Nothing is copied when it is taken: a record that never changes again is its own copy.',
   'You write on. Before the record’s first change after the tag, its file is copied into the tag, and at(‘v1’) reads that copy, not the log.',
   'Retention drops e1 and e2. A version is exact only from a whole-record write newer than what was dropped: at e5 the fold starts at the set() of e4.',
-  'At e3 no such write is inside the cut, so get(id, { at }) rejects with HISTORY_GONE, reason compacted. The tag still reads its copy.',
+  'At e3 no such write is inside the cut, so get(sid, { at }) rejects with HISTORY_GONE, reason compacted. The tag still reads its copy.',
 ];
 
 const ENTRIES = [
@@ -93,7 +93,7 @@ const resultShown = (step: number) => step === 1 || step >= 4;
 
       <!-- the version read -->
       <g :class="{ 'f-hidden': !resultShown(step) }">
-        <text class="f-muted" x="310" y="156">get(id, { at })</text>
+        <text class="f-muted" x="310" y="156">get(sid, { at })</text>
         <rect class="f-card" x="310" y="164" width="180" height="84" rx="10" />
         <g :class="{ 'f-hidden': step === 5 }">
           <text class="f-muted" x="324" y="190">title</text>

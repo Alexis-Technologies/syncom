@@ -39,16 +39,16 @@ await phone.sync.awaitDocumentPushed(profile);
 
 // #region refused
 phone.sync.on('error', (error) => {
-  if (error.code === 'ALX_ERR_WRITE_REFUSED') console.log(`${error.id}: the server did not take the attachment`);
+  if (error.code === 'ALX_ERR_WRITE_REFUSED') console.log(`${error.sid}: the server did not take the attachment`);
 });
 await phone.attachments.put(profile, 'avatar.png', new Uint8Array(2048), { type: 'image/png' }); // taken
 await phone.attachments.put(profile, 'resume.pdf', new Uint8Array(2048), { type: 'application/pdf' });
 // ...a moment later, once the server answered the push:
-// <id>: the server did not take the attachment
+// <sid>: the server did not take the attachment
 // #endregion refused
 const refused = await phone.sync.toPromise('error');
 assert.equal(refused.code, 'ALX_ERR_WRITE_REFUSED');
-assert.equal(refused.id, profile);
+assert.equal(refused.sid, profile);
 assert.deepEqual(refused.touched, ['_attachments/resume.pdf']);
 await phone.sync.awaitInSync();
 const deadline = Date.now() + 3000;
@@ -75,7 +75,7 @@ const page = { digest: 'f'.repeat(64), type: 'text/html', length: 12 };
 await phone.update(draft, { _attachments: { 'page.html': page } });
 const second = await again;
 assert.equal(second.code, 'ALX_ERR_WRITE_REFUSED');
-assert.equal(second.id, draft);
+assert.equal(second.sid, draft);
 await phone.sync.awaitInSync();
 assert.equal((await server.get(draft))._attachments, undefined);
 await phone.close();

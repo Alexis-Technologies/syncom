@@ -26,8 +26,8 @@ class DataReader {
     this.#storage = storage;
   }
 
-  async get(id) {
-    return this.#storage.loadData(id);
+  async get(sid) {
+    return this.#storage.loadData(sid);
   }
 }
 
@@ -47,7 +47,7 @@ class SmartContract {
     const reader = new DataReader(this.#storage);
     try {
       const result = await this.#procedure(reader, args);
-      await this.#storage.saveData(args.id, result);
+      await this.#storage.saveData(args.sid, result);
       return result;
     } catch (error) {
       const contract = this.name;

@@ -20,7 +20,7 @@ const SCHEMA_FILE = 'schema.json';
 // deterministic, a hand-written one is as stable as its author keeps it.
 // A downgrade under `ahead: 'hold'` is refused: its own records are of the
 // version it ran. Resolves to `{ hash, previous }`.
-const loadVersion = async ({ db, logger, hash: sha256 }, { version, snapshot, ahead }) => {
+const loadVersion = async ({ db, logger, hash: sha256, options }, { version, snapshot, ahead }) => {
   const hash = snapshot === undefined ? null : await sha256(snapshot);
   let stored = null;
   const text = await db.kv.get('', SCHEMA_FILE);
@@ -49,6 +49,9 @@ const loadVersion = async ({ db, logger, hash: sha256 }, { version, snapshot, ah
       );
     }
   }
+  // A follower writes nothing: the version file is its writers' (a follower of several writers reads a root none of
+  // them writes it to — each keeps its own under its slot — and an open that put it there was refused).
+  if (options?.readOnly === true) return { hash, previous };
   // `migrated`: when this version first ran here — kept across a snapshot
   // change of the same version.
   const migrated = stored?.version === version && Number.isInteger(stored.migrated) ? stored.migrated : Date.now();
@@ -106,9 +109,9 @@ const layOf = (plugins, kind, key, value, from) => {
  * a lens that ran over the record AND the write would read the write's fields over). Counts the fields of each
  * kind it laid again into `result`, when given.
  */
-const migrateRecord = async (core, id, entry, options, result = null) => {
+const migrateRecord = async (core, sid, entry, options, result = null) => {
   const { plugins } = core;
-  const view = await core.view(id, entry);
+  const view = await core.view(sid, entry);
   const raw = compose(entry, plugins);
   // The names something hangs under: such a field is one reading with what hangs there, laid as a register.
   const parents = new Set();
@@ -168,8 +171,8 @@ const migrateRecord = async (core, id, entry, options, result = null) => {
   const payload = {};
   if (unset.length > 0) payload.value = unset;
   if (hasWritten) payload.data = data;
-  await core.commit('version', id, payload, options);
-  for (let i = 0; i < laid.length; i++) await core.commit(laid[i][0], id, laid[i][1], options);
+  await core.commit('version', sid, payload, options);
+  for (let i = 0; i < laid.length; i++) await core.commit(laid[i][0], sid, laid[i][1], options);
 };
 
 /**
@@ -194,13 +197,16 @@ const migrate = async (core, { entities = null, batch = 100, actor } = {}) => {
     (entry.meta.v ?? 1) < core.version &&
     (names === null || names.has(entry.data.$type));
   let since = 0;
-  for (const id of core.catalog.ids()) {
+  for (const id of core.catalog.sids()) {
     if (!due(await core.entries.load(id))) continue;
+    // The fields laid again, counted by the try that landed: under several writers a conflict runs `fn` again.
+    let laid = null;
     const { result: moved, done } = await core.transact(
       async (tx) => {
+        laid = {};
         const entry = await tx.current(id);
         if (!due(entry)) return false;
-        await migrateRecord(tx, id, entry, { actor }, result);
+        await migrateRecord(tx, id, entry, { actor }, laid);
         return true;
       },
       { actor },
@@ -208,6 +214,7 @@ const migrate = async (core, { entities = null, batch = 100, actor } = {}) => {
     if (done !== null) await done;
     if (!moved) continue;
     result.migrated++;
+    for (const key of Object.keys(laid)) result[key] = (result[key] ?? 0) + laid[key];
     if (++since >= batch) {
       since = 0;
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -222,8 +229,8 @@ const check = async (core, entity, data) => {
   if (!def) throw new ArgumentError(`Unknown entity ${entity}`);
   if (!isPlainObject(data)) throw new ArgumentError('check() takes a plain object');
   if (!def.validator) return data;
-  const id = def.idField !== false && typeof data[def.idField] === 'string' ? data[def.idField] : null;
-  return def.validator(project(def, id, data));
+  const sid = def.sidField !== false && typeof data[def.sidField] === 'string' ? data[def.sidField] : null;
+  return def.validator(project(def, sid, data));
 };
 
 module.exports = { SCHEMA_FILE, loadVersion, migrateRecord, migrate, check };

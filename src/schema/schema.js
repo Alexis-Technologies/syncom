@@ -3,7 +3,7 @@
 // The schema as a plugin (@alexify/syncom/schema): `createDatabase({ plugins: [schema],
 // schema, validator })` reads the entity definitions once — the validators
 // adapted (Standard Schema, a function, or what the injected `validator`
-// compiles), the id fields, the indexes and the search fields, the
+// compiles), the sid fields, the indexes and the search fields, the
 // migrations and the lens (./define.js, ./lens.js) — and hands the core what
 // it applies: collections on the storage, validation on the write path
 // (the validated record folded into a local op, a verdict on a peer's), the

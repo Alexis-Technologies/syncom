@@ -10,7 +10,7 @@
 // Requires direct.js, host.js, uploads.js, chunks.js, hooks.js, shape.js, symbols.js, errors.js, digest.js, pem.js,
 // door.js, response.js, stream.js, bounds.js and pipe.js only.
 
-const { MAX_TIMER, directFailed, dialerDirect, urlOf, directGet, directPut } = require('./direct.js');
+const { directFailed, dialerDirect, urlOf, directGet, directPut } = require('./direct.js');
 const { namedBlobs, MAX_INLINE_BLOB } = require('./host.js');
 const { UploadQueue } = require('./uploads.js');
 const { pump, drain, collect } = require('../chunks.js');
@@ -55,6 +55,10 @@ const FETCHES_AT_ONCE = 6;
 // closing, or whose store failed (503): no word on the blob. How often one peer is asked again for one blob.
 const WAIT = new Set([429, HOST_BUSY]);
 const MAX_ASKS = 4;
+// The longest an upload's call may last (12 days): half of what a timer takes, 2^31 − 1 ms. Not the whole of it: a
+// link keeps a call's deadline on a timer of its own and may round it up (wrpc: by a thirty-second), and a timer
+// past 2^31 − 1 is one of 1 ms — it fired every millisecond for as long as an upload lasted.
+const MAX_CALL = 2 ** 30;
 // A peer that says the blob is not there, or not served to this node: no failure of the fetch, and nothing to say.
 const ABSENT = new Set([403, 404]);
 
@@ -224,7 +228,7 @@ class BlobTransfers {
   // The attachments a page names — every register an op of it sets — kept for #upload by digest (the record and
   // name of the first op naming it), as many as there are, and saved (./uploads.js: a key an entry): noted here, an
   // entry outlives the process. Noted BEFORE the page is sent, and answered with what is new of it (`{ key, digest,
-  // id, name }` each, `key` the op's) for `pushed` to settle against the host's answer. Noted from the answer, an
+  // sid, name }` each, `key` the op's) for `pushed` to settle against the host's answer. Noted from the answer, an
   // entry was lost with the answer: the host took the page, the link went before its word came back, the hello after
   // found the host's vector covering the ops — nothing pushed again, nothing noted, the bytes never sent and the
   // dialer in sync. A withheld op names nothing. A page a hub forwarded is noted like any other: the hub takes the
@@ -238,16 +242,16 @@ class BlobTransfers {
     let fresh = null;
     for (let i = 0; i < page.length; i++) {
       const op = page[i];
-      if (!isPlainObject(op.data) || typeof op.id !== 'string') continue;
+      if (!isPlainObject(op.data) || typeof op.sid !== 'string') continue;
       named.length = 0;
       namedBlobs(op.data, named);
       for (let j = 0; j < named.length; j++) {
         const name = named[j][0];
         const digest = named[j][1];
-        if (this.#uploads.note(url, digest, op.id, name)) (fresh ??= new Set()).add(digest);
+        if (this.#uploads.note(url, digest, op.sid, name)) (fresh ??= new Set()).add(digest);
         if (fresh === null || !fresh.has(digest)) continue;
         const key = `${op.origin}@${op.scope ?? ''}:${op.seq}`;
-        noted.push({ key, digest, id: op.id, name });
+        noted.push({ key, digest, sid: op.sid, name });
       }
     }
     return noted;
@@ -289,10 +293,10 @@ class BlobTransfers {
       const naming = pair[1];
       let entry = queue.get(digest);
       if (entry === undefined) continue;
-      if (naming === null || entry.id !== naming.id || entry.name !== naming.name) {
+      if (naming === null || entry.sid !== naming.sid || entry.name !== naming.name) {
         this.#uploads.settle(url, digest);
         if (naming === null) continue;
-        this.#uploads.note(url, digest, naming.id, naming.name);
+        this.#uploads.note(url, digest, naming.sid, naming.name);
         entry = queue.get(digest);
       }
       if (isWhole) entry.pushed = true;
@@ -384,7 +388,7 @@ class BlobTransfers {
     // This node lacks the bytes: the entry waits for them.
     if (item.error === null && entry.waiting) return;
     const { url } = peer.node;
-    const { id, name } = entry;
+    const { sid, name } = entry;
     // How many went to the peer at once when this one set out.
     const atOnce = peer.slots;
     try {
@@ -421,8 +425,8 @@ class BlobTransfers {
         this.#owes(left, entry);
       }
       this.#otel.recordBlob('uploaded', isFinal ? 'refused' : 'failed', 0);
-      const message = `${peer.node.url} did not take the bytes of ${id}/${name}`;
-      const fields = { digest, id, attachment: name, cause: error, retry: !isFinal, attempt: entry.attempts };
+      const message = `${peer.node.url} did not take the bytes of ${sid}/${name}`;
+      const fields = { digest, sid, attachment: name, cause: error, retry: !isFinal, attempt: entry.attempts };
       this.#fail(peer, new SyncomError(message, { code: 'ALX_ERR_BLOB_UPLOAD_FAILED', ...fields }));
     }
   }
@@ -434,10 +438,10 @@ class BlobTransfers {
   // lacks the bytes, and let go of on every way out. Answers the bytes sent — 0 where the host held them — or null
   // where this node lacks them.
   async #uploadOne(peer, store, digest, entry, size) {
-    const { id, name } = entry;
+    const { sid, name } = entry;
     const view = streamed(store);
     const canTellSize = size !== null;
-    const args = { digest, id, name };
+    const args = { digest, sid, name };
     // A URL to send the bytes to is asked for where this node asks for them and the peer's last one did not fail.
     const shouldAskUrl = this.#direct !== null && this.#direct.put && peer.direct;
     let probe = await peer.link.call('syncom/blobPut', probeOf(args, size, shouldAskUrl));
@@ -457,7 +461,7 @@ class BlobTransfers {
         probe = await peer.link.call('syncom/blobPut', probeOf(args, reading.size, true));
         if (probe?.have === true) return 0;
       }
-      const told = { direction: 'upload', url: peer.node.url, digest, id, attachment: name };
+      const told = { direction: 'upload', url: peer.node.url, digest, sid, attachment: name };
       // A URL the host answered unasked is none this node takes.
       await this.#sendBytes(peer, args, shouldAskUrl ? probe : { ...probe, put: undefined }, reading, told);
       return reading.size;
@@ -608,7 +612,7 @@ class BlobTransfers {
     };
   }
 
-  /** The transfers of a blob's bytes under way: `[{ direction, url, digest, id, attachment, via, bytes, size }]`. */
+  /** The transfers of a blob's bytes under way: `[{ direction, url, digest, sid, attachment, via, bytes, size }]`. */
   transfers() {
     const list = [];
     for (const transfer of this.#flying) list.push({ ...transfer });
@@ -637,14 +641,14 @@ class BlobTransfers {
   // the stream is let go of and the read's error is what is thrown — whatever the host makes of a stream cut short.
   // The call is answered once the last byte is kept, so it lasts as long as the bytes take: no clock of the link's
   // bounds it (wrpc's `callTimeout` is 7 s, and an upload that took longer failed with 408 and went up again whole,
-  // for good), the longest a timer holds does. The stream bounds it instead: wrpc ends one that stands still, and the
+  // for good), `MAX_CALL` does. The stream bounds it instead: wrpc ends one that stands still, and the
   // host answers that it stalled; past the last byte the answer is the host's store committing, bounded by its own.
   async #streamUp(link, args, reading) {
     const stream = link.createStream('syncom/blobPut', reading.size);
     const taking = link.call(
       'syncom/blobPut',
       { ...args, stream: stream.id, size: reading.size },
-      { timeout: MAX_TIMER },
+      { timeout: MAX_CALL },
     );
     // Awaited once the bytes went: a refusal that comes first is no unhandled rejection meanwhile.
     taking.catch(() => {});
@@ -738,15 +742,15 @@ class BlobTransfers {
   // the last reason, `busy` how many of them said to WAIT — 429, 503: no word on the blob — and `failed` how many
   // failed on the way: counted `failed` or `busy`, never `missing`, which is a blob every peer said it lacks. A
   // stream that broke and a host's 5xx were a peer passed without a word, and the fetch "no peer holds it").
-  async #askForBlob(label, digest, { id, name }, take) {
+  async #askForBlob(label, digest, { sid, name }, take) {
     if (!isDigest(digest)) throw new ArgumentError(`${label}() takes a digest: SHA-256 as hex`);
-    const isNamed = typeof id === 'string' && typeof name === 'string';
-    if ((id !== undefined || name !== undefined) && !isNamed) {
-      throw new ArgumentError(`${label}(digest, { id, name }): the record id and the attachment name are strings`);
+    const isNamed = typeof sid === 'string' && typeof name === 'string';
+    if ((sid !== undefined || name !== undefined) && !isNamed) {
+      throw new ArgumentError(`${label}(digest, { sid, name }): the record sid and the attachment name are strings`);
     }
     // Named, a host serves the digest to a peer whose scopes hold the record naming it (allow.blob 'named', the
     // default); by digest alone only a host with allow.blob 'any' answers.
-    const args = isNamed ? { digest, id, name } : { digest };
+    const args = isNamed ? { digest, sid, name } : { digest };
     let asked = 0;
     let busy = 0;
     let failed = 0;
@@ -778,7 +782,7 @@ class BlobTransfers {
     this.#otel.recordBlob('fetched', result, 0);
     const fields = { digest, asked, busy, failed, cause };
     if (isNamed) {
-      fields.id = id;
+      fields.sid = sid;
       fields.attachment = name;
     }
     const message =
@@ -850,7 +854,7 @@ class BlobTransfers {
       direction: 'download',
       url: peer.node.url,
       digest,
-      id: named.id ?? null,
+      sid: named.sid ?? null,
       attachment: named.name ?? null,
       via: source.via,
     };
@@ -922,15 +926,15 @@ class BlobTransfers {
    * checks the bytes behind it: whoever asks it reads what that host's store holds. None signs:
    * `ALX_ERR_BLOB_URL_UNAVAILABLE` (`digest`, `asked`, `cause`).
    */
-  async blobLink(digest, { id, name, expires } = {}) {
+  async blobLink(digest, { sid, name, expires } = {}) {
     if (!isDigest(digest)) throw new ArgumentError('blobLink() takes a digest: SHA-256 as hex');
     // The host clamps what is asked to its own `direct.maxExpires`: no bound of this node's.
     if (expires !== undefined && !isSeconds(expires, Infinity)) {
       throw new ArgumentError('blobLink(digest, { expires }): expires is whole seconds, 1 or more');
     }
     const args = { digest, link: true };
-    if (typeof id === 'string' && typeof name === 'string') {
-      args.id = id;
+    if (typeof sid === 'string' && typeof name === 'string') {
+      args.sid = sid;
       args.name = name;
     }
     if (expires !== undefined) args.expires = expires;

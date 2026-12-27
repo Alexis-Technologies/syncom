@@ -15,7 +15,7 @@ builder for the conditions themselves, in the style of `where('priority').gte(2)
 <<< @/examples/query-builder.mjs#chain
 
 Sort keys apply in the order you add them: here by priority, highest first, then by due date. `limit()` and
-`offset()` cut the result after sorting. `projection()` keeps only the named fields in each row (plus `id`);
+`offset()` cut the result after sorting. `projection()` keeps only the named fields in each row (plus `sid`);
 a dotted field comes back under its dotted name.
 
 ## Reuse a base query

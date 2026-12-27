@@ -291,10 +291,10 @@ describe('text handle', () => {
       schema: { entities: { Note: { schema: Note } } },
     });
     const note = await storage.Note.insert({ title: 'n' });
-    const handle = await storage.openText(note.id, 'body', { window: 60_000 });
+    const handle = await storage.openText(note.sid, 'body', { window: 60_000 });
     handle.insert(0, 'short');
     await handle.flush();
-    assert.strictEqual((await storage.get(note.id)).body, 'short', 'validated, and logged');
+    assert.strictEqual((await storage.get(note.sid)).body, 'short', 'validated, and logged');
     const next = storage.log.next;
     handle.insert(5, ' and far too long');
     await assert.rejects(
@@ -410,7 +410,7 @@ describe('text handle', () => {
     const { versions } = require('../src/versions/versions.js');
     const hooks = {
       beforeWrite: (ctx) => {
-        if (ctx.id === 'a' && ctx.type === 'splice') throw new Error('a is refused');
+        if (ctx.sid === 'a' && ctx.type === 'splice') throw new Error('a is refused');
       },
     };
     const fsi = memory();
@@ -429,7 +429,7 @@ describe('text handle', () => {
     );
     assert.strictEqual(hb.pending, false, 'B is logged all the same');
     assert.ok(
-      warnings.some((entry) => entry.event === 'handle.unlogged' && entry.id === 'a'),
+      warnings.some((entry) => entry.event === 'handle.unlogged' && entry.sid === 'a'),
       'said, with nobody listening',
     );
     ha.insert(0, 'A');

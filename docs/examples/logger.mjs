@@ -8,8 +8,8 @@ const board = await createDatabase({ path: 'board', schema: { entities: { Task: 
 // nothing printed: a brand-new log (log.epoch.new) and a catalog built from nothing (catalog.rebuild) are debug lines
 
 const loud = await createDatabase({ path: 'loud', logger: console, schema: { entities: { Task: {} } } });
-// { event: 'log.epoch.new', epoch: 'mwh…', reason: 'no index', entries: 0 }   a brand-new log, at debug
-// { event: 'catalog.rebuild', reason: 'no catalog' }                          nothing to read yet, at debug
+// { db: 'loud', event: 'log.epoch.new', epoch: 'mwh…', reason: 'no index', entries: 0 }   a brand-new log, at debug
+// { db: 'loud', event: 'catalog.rebuild', reason: 'no catalog' }                          nothing to read yet, at debug
 // #endregion default
 await loud.close();
 await board.close();
@@ -19,7 +19,7 @@ import pino from 'pino';
 
 const logger = pino({ level: 'info', base: { service: 'board' } });
 const app = await createDatabase({ path: 'board', logger, schema: { version: 2, entities: { Task: {} } } });
-// {"level":30,"time":…,"service":"board","event":"schema.upgrade","from":1,"to":2}
+// {"level":30,"time":…,"service":"board","db":"board","event":"schema.upgrade","from":1,"to":2}
 // #endregion pino
 await app.close();
 
@@ -31,7 +31,7 @@ const v3 = await createDatabase({ path: 'board', logger: capture, schema: { vers
 await v3.close();
 assert.deepEqual(
   seen.find((entry) => entry.event === 'schema.upgrade'),
-  { level: 'info', event: 'schema.upgrade', from: 2, to: 3 },
+  { level: 'info', db: 'board', event: 'schema.upgrade', from: 2, to: 3 },
 );
 
 // #region levels
@@ -64,7 +64,7 @@ tasks.on('change', () => {
   throw new Error('the listener has a bug');
 });
 await tasks.Task.insert({ title: 'Ship it' });
-// { event: 'listener.error', name: 'change', err: Error: the listener has a bug … }   at warn: the write went through
+// { db: 'tasks', event: 'listener.error', name: 'change', err: Error: the listener has a bug … }   at warn: the write went through
 // #endregion route
 await new Promise((resolve) => setTimeout(resolve, 20));
 await tasks.close();

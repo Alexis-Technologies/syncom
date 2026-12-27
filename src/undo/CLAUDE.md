@@ -23,9 +23,9 @@ src/undo/undo.js          the @alexify/syncom/undo subpath — the undo stack ov
 - **Undo is a subpath over `commit`, never inside the engine.** The model —
   steps of inverse patches, refuse-to-overwrite, the exact and the loose
   inversion — is the header of `src/undo/undo.js`. What crosses modules: the
-  manager applies through `storage.applyPatches(id, kept, { source: token })`
+  manager applies through `storage.applyPatches(sid, kept, { source: token })`
   and tells its own commits by the token; every `remove` it makes is `own:
-true`; conflicts are read from `log.entriesOf(id)` after the step's
+true`; conflicts are read from `log.entriesOf(sid)` after the step's
   `lastSeq` (an `inc` or an `add`/`remove` by others commutes with the
   inverse, `conflicting`), so it `log.pin`s from its oldest step. `kindsOf`
   lives in ops.js (it needs the predicates) and `deepEqual` in shape.js, so

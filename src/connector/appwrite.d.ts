@@ -31,9 +31,9 @@ export interface AppwriteClientLike {
 export interface AppwriteCheckpoint {
   /** The `$updatedAt` of the last document pulled. */
   updatedAt: string;
-  id: string;
+  sid: string;
   /** Under a `lookback`, while a run is under way: the position its next page reads on after. */
-  from?: { updatedAt: string; id: string };
+  from?: { updatedAt: string; sid: string };
 }
 
 export interface AppwriteOptions {

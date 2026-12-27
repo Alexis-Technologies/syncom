@@ -44,6 +44,10 @@
         {
           "id": "server",
           "title": "Server needed to sync"
+        },
+        {
+          "id": "manyWriters",
+          "title": "Several processes writing one database"
         }
       ]
     },
@@ -65,6 +69,10 @@
         {
           "id": "queries",
           "title": "Queries"
+        },
+        {
+          "id": "mongoSyntax",
+          "title": "MongoDB driver syntax"
         },
         {
           "id": "indexes",
@@ -204,6 +212,10 @@
         {
           "id": "hooks",
           "title": "Write hooks / middleware"
+        },
+        {
+          "id": "namedLocks",
+          "title": "Named locks for application code"
         },
         {
           "id": "observability",
@@ -414,7 +426,7 @@
         },
         "history": {
           "mark": "✅",
-          "text": "`history(id)` and `get(id, { at })` — by event id, stamp or version vector; exact within log retention, from the last reset",
+          "text": "`history(sid)` and `get(sid, { at })` — by event id, stamp or version vector; exact within log retention, from the last reset",
           "source": "src/versions/history.js; docs/guide/versions.md"
         },
         "hooks": {
@@ -454,12 +466,12 @@
         },
         "cursors": {
           "mark": "✅",
-          "text": "`cursor(id, key, index, { side })` / `index(id, key, cursor)` — an element and a side; survives edits",
+          "text": "`cursor(sid, key, index, { side })` / `index(sid, key, cursor)` — an element and a side; survives edits",
           "source": "src/text/sequence.js (cursorAt, indexOfCursor); docs/guide/lists.md#cursors"
         },
         "move": {
           "mark": "✅",
-          "text": "`move(id, key, from, to)`: a position register per element; a concurrent move lands once",
+          "text": "`move(sid, key, from, to)`: a position register per element; a concurrent move lands once",
           "source": "src/text/sequence.js (applyMove, pos registers); src/commit.js (resolveMove); docs/guide/lists.md#moving-and-assigning"
         },
         "trees": {
@@ -481,6 +493,24 @@
           "mark": "✅",
           "text": "`@alexify/syncom/branch`: fork a storage (at the present or a tag) under a new identity, merge either way as ops",
           "source": "src/branch/branch.js; src/sync/outbound.js; docs/guide/versions.md#branches"
+        },
+        "namedLocks": {
+          "mark": "✅",
+          "text": "`@alexify/syncom/locks`: `db.locks.request(name, fn)` among the instances, a fencing token at every grant",
+          "source": "src/locks/locks.js; src/named-lock.js; docs/guide/locks.md",
+          "detail": "Web Locks in a browser, the engine’s own mutex over MongoDB, a lease in the database elsewhere; a lost lock aborts `lock.signal`."
+        },
+        "manyWriters": {
+          "mark": "✅",
+          "text": "`writers: 'many'` over SQLite, MongoDB or IndexedDB: a write checked by `rev`, made again on a conflict",
+          "source": "src/database.js (#initMany); src/slot.js; docs/guide/several-writers.md",
+          "detail": "Each instance holds a slot (its node and op log) and hears the others through the engine’s change stream; the files and memory engines take one writer; tags, branches, `drop()` and encrypted records are refused there."
+        },
+        "mongoSyntax": {
+          "mark": "✅",
+          "text": "`@alexify/syncom/mql`: `insertOne`, `find().toArray()`, `updateMany`, `bulkWrite`, `aggregate` on every collection",
+          "source": "src/mql/mql.js; docs/guide/mongodb-syntax.md; docs/reference/mql.md",
+          "detail": "A filter, an update and a pipeline are translated to the write API; `$where`, `$lookup`, `$out` and their kind are refused by name."
         }
       }
     },
@@ -740,6 +770,22 @@
           "mark": "⚠️",
           "text": "a second `Y.Doc` loaded from an update and merged back by update exchange; no fork/merge API",
           "source": "yjs@13.6.33 src/utils/encoding.js (applyUpdate / encodeStateAsUpdate)"
+        },
+        "namedLocks": {
+          "mark": "❌",
+          "text": "none — a `Y.Doc` and its persistence providers, no lock or election",
+          "source": "yjs@13.6.33 src/index.js:1-135; y-indexeddb@9.0.12 src/y-indexeddb.js:54-184; y-leveldb@0.2.0 src/y-leveldb.js:428-643"
+        },
+        "manyWriters": {
+          "mark": "⚠️",
+          "text": "tabs append to one y-indexeddb, merged on load or trim, not live; y-leveldb: one process",
+          "source": "y-indexeddb@9.0.12 src/y-indexeddb.js:16-44,107-123; y-leveldb@0.2.0 src/y-leveldb.js:435-440",
+          "detail": "Each tab appends its own updates (`addAutoKey`) to the shared `updates` store; nothing is lost, as updates are CRDT deltas, but a tab reads the others' only when it opens or trims at 500 updates (`fetchUpdates` from `_dbref`). The file has no BroadcastChannel or `storage` listener: live cross-tab sync needs a provider's BroadcastChannel (y-websocket, y-webrtc), a replication link. Checked by running: a second Node process on one y-leveldb directory fails (y-leveldb logs `Database is not open`; the cause is LevelDB's `LEVEL_LOCKED`)."
+        },
+        "mongoSyntax": {
+          "mark": "❌",
+          "text": "none — shared types (`Y.Map`, `Y.Array`, `Y.Text`) read and written in place",
+          "source": "yjs@13.6.33 src/index.js:1-135"
         }
       }
     },
@@ -997,6 +1043,22 @@
           "mark": "✅",
           "text": "`clone`, `merge`, `changeAt(heads)`",
           "source": "@automerge/automerge@3.5.0 dist/implementation.d.ts:264-300,429-439"
+        },
+        "namedLocks": {
+          "mark": "❌",
+          "text": "none — `Repo` and `DocHandle`, no lock or election",
+          "source": "@automerge/automerge-repo@2.6.0-alpha.3 src/Repo.ts:391-790; src/index.ts:29-75"
+        },
+        "manyWriters": {
+          "mark": "⚠️",
+          "text": "`Repo`s may share one storage: changes merge on load, no live update between them",
+          "source": "automerge-docs@c912662 content/docs/reference/repositories/storage.md:8,24,35; @automerge/automerge-repo@2.6.0-alpha.3 src/storage/StorageSubsystem.ts:286-320",
+          "detail": "Checked by running: two Node processes, `NodeFSStorageAdapter` on one directory, each changed one document; neither saw the other's change while running, a third process loaded both. Compaction deletes only the chunks a Repo itself loaded (StorageSubsystem.ts:306-318), so sharing is safe. The docs send live updates through a BroadcastChannel or MessageChannel network adapter, a replication link."
+        },
+        "mongoSyntax": {
+          "mark": "❌",
+          "text": "none — a document is changed in `handle.change(d => …)`",
+          "source": "@automerge/automerge-repo@2.6.0-alpha.3 src/DocHandle.ts:447; src/Repo.ts:440-628"
         }
       }
     },
@@ -1251,6 +1313,21 @@
           "mark": "✅",
           "text": "`fork`, `forkAt(frontiers)`, `import` to merge",
           "source": "loro-crdt@1.16.4 bundler/loro_wasm.d.ts:2617,2759"
+        },
+        "namedLocks": {
+          "mark": "❌",
+          "text": "none — a `LoroDoc`; storing its bytes is the app's",
+          "source": "loro-crdt@1.16.4 nodejs/loro_wasm.d.ts:1932-1947"
+        },
+        "manyWriters": {
+          "mark": "—",
+          "text": "no local database: the app stores `export()` bytes and `import()`s them",
+          "source": "loro-crdt@1.16.4 nodejs/loro_wasm.d.ts:1932-1934,2728,2753"
+        },
+        "mongoSyntax": {
+          "mark": "❌",
+          "text": "none; `JSONPath()` reads a document",
+          "source": "loro-crdt@1.16.4 nodejs/loro_wasm.d.ts:2841"
         }
       }
     },
@@ -1504,6 +1581,24 @@
           "mark": "⚠️",
           "text": "`branchBy` columns: the app owns branch names and merge; head-over-base views",
           "source": "jazz@16cadcf docs/content/docs/concepts/branches.mdx:7-48"
+        },
+        "namedLocks": {
+          "mark": "❌",
+          "text": "none; Web Locks only inside (the account store, the physical database)",
+          "source": "jazz@16cadcf packages/jazz-tools/src/index.ts:1-197; packages/jazz-tools/src/accounts/create-account-manager.ts:52-63; packages/jazz-tools/src/runtime/browser-physical-database-epoch.ts:65-100",
+          "detail": "The public exports and the `Db` class (src/runtime/db.ts:2064-3113) have no lock or election; the CLI's migration lock is the tool's own."
+        },
+        "manyWriters": {
+          "mark": "⚠️",
+          "text": "tabs write through one SharedWorker owner; in Node a `dataPath` is RocksDB, one opener",
+          "source": "jazz@16cadcf docs/content/docs/reference/internals.mdx:243-249; crates/jazz-napi/src/lib.rs:112,3566-3585; crates/jazz-storage-rocksdb/src/lib.rs:284-351",
+          "detail": "The browser owner is fenced by a Web Lock per physical database; a second owner realm fails closed (no leader election, no per-tab store). jazz-napi opens RocksDB, which locks its directory, though the install page says SQLite (docs/content/docs/install/typescript-server.mdx:115-118). A second Node process on one `dataPath` was not run: jazz-napi is not installed here."
+        },
+        "mongoSyntax": {
+          "mark": "❌",
+          "text": "none; a typed query builder: `db.all(app.todos.where({ priority: { gte: 3 } }))`",
+          "source": "jazz@16cadcf docs/content/partials/where-operators-table.mdx:1-17; packages/jazz-tools/src/runtime/db.ts:2596-2997,3188-3239",
+          "detail": "Operators are `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `in`, `contains`, `isNull`, without `$`; writes are `db.insert/update/upsert/delete(table, …)`."
         }
       }
     },
@@ -1766,6 +1861,24 @@
           "mark": "❌",
           "text": "no fork/merge API",
           "source": "rxdb@17.6.0 src/plugins (no undo, tag or branch plugin); https://rxdb.info/transactions-conflicts-revisions.html"
+        },
+        "namedLocks": {
+          "mark": "⚠️",
+          "text": "one leader per database (`leader-election`); a named election only via `broadcast-channel`",
+          "source": "rxdb@17.6.0 src/plugins/leader-election/index.ts:43-100; src/rx-storage-multiinstance.ts:65-79; src/rx-database.ts:528-533; broadcast-channel@7.4.0 src/leader-election.js:308-322; src/leader-election-web-lock.js:29",
+          "detail": "The elector sits on the one BroadcastChannel named after the storage and database; `lockedRun()` is the database's in-process idle queue. The `broadcast-channel` package (same author, a dependency, not re-exported) elects per channel: `createLeaderElection(new BroadcastChannel(name))`, a Web Lock named after the channel where there is one. Checked by running: on Node 24.14.1 two processes held one `navigator.locks` name at once, so Node processes may each lead."
+        },
+        "manyWriters": {
+          "mark": "⚠️",
+          "text": "tabs: `_rev` 409s and events; across Node processes the free storages fail (Mongo, SQLite)",
+          "source": "rxdb@17.6.0 src/plugins/storage-dexie/rx-storage-instance-dexie.ts:143-165,361; src/plugins/storage-mongodb/rx-storage-instance-mongodb.ts:124-157,177-206,265-298; src/plugins/storage-sqlite/sqlite-helpers.ts:161-182,224-251; docs-src/docs/rx-storage-mongodb.md:22; docs-src/docs/rx-storage-filesystem-node.md:17",
+          "detail": "Dexie storage: the revision check runs inside the IndexedDB readwrite transaction and events cross tabs over BroadcastChannel. Checked by running, MongoDB storage (mongo:7, two RxDatabase instances): a write landing between the other's read and its `_rev`-filtered `findOneAndReplace` matched nothing, the driver returned `ok: 1`, so `!writeResult.ok` missed it: the patch resolved, RxDB showed n=7, MongoDB held the other's n=5; neither instance saw the other's writes. Checked by running, SQLite trial on node:sqlite, two processes: writes in turns got 409 and events both ways; overlapping writes threw `database is locked` and every later write of both processes failed. Premium `storage-filesystem-node` claims several processes (docs; closed source)."
+        },
+        "mongoSyntax": {
+          "mark": "⚠️",
+          "text": "Mango selectors in `find()`; `$set`/`$inc` via the `update` plugin; no driver methods",
+          "source": "rxdb@17.6.0 src/rx-collection.ts:389-418,834-900; src/plugins/update/index.ts:1-57; src/types/rx-query.d.ts:114",
+          "detail": "The update plugin runs mingo. `insert`, `bulkInsert`, `upsert`, `find().exec()`, `count()`, `doc.update({ $inc })`, `query.update({ $set })`; no `insertOne`, `toArray()`, `updateMany` or `aggregate`. `storage-mongodb` and `replication-mongodb` store in or sync with MongoDB behind RxDB's own API."
         }
       }
     },
@@ -2023,6 +2136,23 @@
           "mark": "⚠️",
           "text": "replicate to a second database and back; conflicts become revisions to resolve",
           "source": "https://pouchdb.com/api.html#replication; https://pouchdb.com/guides/conflicts.html"
+        },
+        "namedLocks": {
+          "mark": "❌",
+          "text": "none — `put`, `bulkDocs`, `changes`, `replicate`; no lock or election",
+          "source": "pouchdb@9.0.0 lib/index.js:1662-2625"
+        },
+        "manyWriters": {
+          "mark": "⚠️",
+          "text": "tabs share IndexedDB (`_rev` 409, `storage` events); LevelDB locks out a second process",
+          "source": "pouchdb@9.0.0 lib/index-browser.js:350-421,489,4931-5014; lib/index.js:5024-5052",
+          "detail": "Checked by running: a second Node process on one directory fails with `OpenError: IO error: lock …/LOCK: Resource temporarily unavailable`. In the browser `idbBulkDocs` reads the revision trees and writes in one readwrite transaction, so a stale `_rev` from another tab is a 409, and `notifyLocalWindows` flips a localStorage key so other tabs' live `changes()` re-read (code reading, not run in a browser)."
+        },
+        "mongoSyntax": {
+          "mark": "⚠️",
+          "text": "Mango `find()` (`$gt`, `$in`) in the official `pouchdb-find`; no driver methods",
+          "source": "pouchdb@9.0.0 lib/index.js:1469,2922-3140; https://pouchdb.com/guides/mango-queries.html",
+          "detail": "`pouchdb-find` (the PouchDB monorepo) adds `createIndex()` and `find()`; core already matches selectors for `changes({ selector })` and filtered replication. Writes stay `put`/`bulkDocs` with `_rev`: no `$set`, `insertOne` or `aggregate`."
         }
       }
     },
@@ -2279,6 +2409,22 @@
           "mark": "⚠️",
           "text": "two `MergeableStore`s merge; no fork-from-point API",
           "source": "tinybase@10.0.1 @types/mergeable-store/index.d.ts:264-267"
+        },
+        "namedLocks": {
+          "mark": "❌",
+          "text": "none — a `Store` and its persisters, no lock or election",
+          "source": "tinybase@10.0.1 @types/store/index.d.ts:2196; @types/persisters/index.d.ts:983"
+        },
+        "manyWriters": {
+          "mark": "⚠️",
+          "text": "persisters auto-load others' saves; a file save rewrites all: concurrent writes are lost",
+          "source": "tinybase@10.0.1 persisters/persister-file/index.js:444-452,466-500,818-880; mergeable-store/index.js:3275-3290; persisters/persister-sqlite-node/index.js:170,270-328; persisters/persister-browser/index.js:797",
+          "detail": "Checked by running: two Node processes, a MergeableStore each, `createFilePersister` on one file with `startAutoPersisting()`. Of two cells set at the same instant (distinct cells), one was lost, twice; writes 600 ms apart both survived. A load replaces the content (`setMergeableContent` deletes the tables first), it does not merge. File persisters watch the file (50 ms), database persisters poll `data_version`, browser storage persisters listen to `storage` events."
+        },
+        "mongoSyntax": {
+          "mark": "❌",
+          "text": "none; TinyQL `setQueryDefinition` (`select`, `join`, `where`)",
+          "source": "tinybase@10.0.1 @types/queries/index.d.ts:2168,4529"
         }
       }
     },
@@ -2537,6 +2683,24 @@
           "mark": "❌",
           "text": "no fork/merge API",
           "source": "dexie-cloud-addon@4.4.16 dist/modern/DexieCloudAPI.d.ts:49+"
+        },
+        "namedLocks": {
+          "mark": "❌",
+          "text": "none; the addon's sync job takes a Web Lock internally",
+          "source": "dexie-cloud-addon@4.4.16 src/sync/performGuardedJob.ts:3-14, src/sync/sync.ts:41, src/sync/syncIfPossible.ts:85, src/dexie-cloud-client.ts:75-97 (exports); dexie@4.4.6 src/ (no `navigator.locks`); https://dexie.org/docs/API-Reference",
+          "detail": "Dexie Cloud runs its sync under `navigator.locks.request('<db>|currentSyncWorker')`, so one tab syncs at a time; `performGuardedJob` is not exported, and Dexie itself has no lock API."
+        },
+        "manyWriters": {
+          "mark": "⚠️",
+          "text": "tabs write one IndexedDB directly: `modify()` is atomic, a `put()` replaces what is there",
+          "source": "https://dexie.org/docs/Dexie/Dexie.on.storagemutated (Description, Limitations); https://dexie.org/docs/liveQuery() (Deep Dive); dexie@4.4.6 src/live-query/enable-broadcast.ts:12-38, src/index.ts:35",
+          "detail": "Judged in the browser: each tab opens the IndexedDB database itself and no tab owns it. IndexedDB runs readwrite transactions over the same stores one at a time, so `update()`, `modify()` and the `add()`/`remove()` modifications read and write inside one transaction and see every other tab's commit; a whole-object `put()` replaces the record. Committed ranges go out on a BroadcastChannel (a fallback below Safari 15.4) to wake the other tabs' live queries. Dexie Cloud uploads all tabs' changes from one tab at a time. Node has IndexedDB shims only."
+        },
+        "mongoSyntax": {
+          "mark": "❌",
+          "text": "none built in; the third-party `dexie-mongoify` (2018) predates Dexie 4",
+          "source": "npm registry dexie-mongoify (latest 1.3.0, 2018-04-04; peerDependencies dexie >= 1.3); github.com/YurySolovyov/dexie-mongoify src/dexie.mongoify.js:145-170, 796-812; dexie@4.4.6 src/public/types/table.d.ts:13-111",
+          "detail": "`dexie-mongoify` 1.3.0 adds `db.collection(name)` with `insert`, `find(query).toArray()`, `findOne` and `update` by patching `Table.prototype`; it has been unmaintained since 2018 and was not checked against Dexie 4. Dexie's own `where({...})` takes equality criteria only."
         }
       }
     },
@@ -2792,6 +2956,22 @@
           "mark": "❌",
           "text": "no fork/merge API",
           "source": "@fireproof/core-types-base@0.24.19 types.d.ts (changes(since); no snapshot, undo or fork API)"
+        },
+        "namedLocks": {
+          "mark": "❌",
+          "text": "none — `put`, `query`, `subscribe`, `attach`; no lock or election",
+          "source": "@fireproof/core-types-base@0.24.19 types.d.ts:426-444"
+        },
+        "manyWriters": {
+          "mark": "❌",
+          "text": "unsafe: a process sees only its own writes; the last meta write drops the other's commits",
+          "source": "@fireproof/core-blockstore@0.24.19 store.js:167-185; @fireproof/core-gateways-base@0.24.19 def-serde-gateway.js:5,34-45; @fireproof/core-gateways-file@0.24.19 gateway-impl.js:59-65",
+          "detail": "Checked by running: two Node processes on one ledger (file gateway, HOME in a scratch directory). Neither got a `subscribe` event for the other's `put`s, and a third process found only one process's documents: `meta/main.json` holds a single event, the other's commits orphaned. Opening a new ledger from both at once corrupted the keybag JSON, after which it would not open (`CRDT is not ready`). `subscribe` is an in-process Map; the IndexedDB gateway has no cross-tab notice either (code reading)."
+        },
+        "mongoSyntax": {
+          "mark": "❌",
+          "text": "none; `query(field | mapFn)` over its CRDT indexes",
+          "source": "@fireproof/core-types-base@0.24.19 types.d.ts:442"
         }
       }
     },
@@ -3050,6 +3230,22 @@
           "mark": "❌",
           "text": "no fork/merge API",
           "source": "gun@0.2020.1241 src/root.js:119-150 (older states dropped)"
+        },
+        "namedLocks": {
+          "mark": "❌",
+          "text": "none — the graph chain `get`/`put`/`on`/`once`, no lock",
+          "source": "gun@0.2020.1241 types/gun/IGunChain.d.ts:36-218"
+        },
+        "manyWriters": {
+          "mark": "❌",
+          "text": "radisk assumes one process per directory; two processes lost half their writes",
+          "source": "gun@0.2020.1241 lib/radisk.js:344-349; lib/rfs.js:44",
+          "detail": "Checked by running: two Node processes, `Gun({ file })` on one directory with no peers, 40 keys each; a reader then found 30 + 10 of the 80. Started at once on a fresh directory, one process crashed on `mkdirSync` (EEXIST). Several writers are peers that sync over the wire, each with its own store."
+        },
+        "mongoSyntax": {
+          "mark": "❌",
+          "text": "none; graph paths `gun.get(k).put()`, `map().once()`",
+          "source": "gun@0.2020.1241 types/gun/IGunChain.d.ts:36-218"
         }
       }
     },
@@ -3306,6 +3502,22 @@
           "mark": "❌",
           "text": "no fork/merge API",
           "source": "@orbitdb/core@4.0.0 src/oplog/log.js (append-only log; no checkout, undo or fork API)"
+        },
+        "namedLocks": {
+          "mark": "❌",
+          "text": "none — `open`, `put`, `get`, `query`; no lock or election",
+          "source": "@orbitdb/core@4.0.0 src/orbitdb.js:192-202; src/database.js:196-230"
+        },
+        "manyWriters": {
+          "mark": "❌",
+          "text": "a `directory` is LevelDB: a 2nd process gets `LEVEL_LOCKED`; writers are replicating peers",
+          "source": "@orbitdb/core@4.0.0 src/orbitdb.js:33-52; src/database.js:94-110; src/storage/level.js:25-30",
+          "detail": "Checked by running: OrbitDB's `KeyStore` (the first store `createOrbitDB` opens) and a heads `LevelStorage` on one directory from two processes; the second failed `LEVEL_DATABASE_NOT_OPEN`, cause `LEVEL_LOCKED`. Several writers are separate peers, each with its own directory and Helia blockstore, under an access controller and linked by libp2p sync: replication, not this row."
+        },
+        "mongoSyntax": {
+          "mark": "❌",
+          "text": "none; `documents().query(fn)` takes a predicate",
+          "source": "@orbitdb/core@4.0.0 src/databases/documents.js:92-110,148-158"
         }
       }
     },
@@ -3565,6 +3777,23 @@
           "mark": "❌",
           "text": "no fork/merge API",
           "source": "@evolu/common@8.23.2 src/local-first/Db.ts:748-775 (evolu_history is a table to read, not to restore from)"
+        },
+        "namedLocks": {
+          "mark": "✅",
+          "text": "`acquireLeaderLock(name)` over the injected `LockManager` (Web Locks)",
+          "source": "@evolu/common@8.23.2 src/LockManager.ts:117-195, src/index.ts:26; @evolu/react-native@16.1.6 src/LockManager.ts:8-15; https://www.evolu.dev/docs/api-reference/common/LockManager (Leader election)",
+          "detail": "A Task that holds the exclusive lock `evolu-leaderlock-<name>` until its handle is disposed (`acquireLeaderLockCallback` is the callback form). It reaches what the LockManager reaches: every tab and worker of the origin with `navigator.locks`, one JS process with the React Native ponyfill, which is where one Evolu database can be opened. No lease or fencing token. Evolu uses the same helper for its own tab, SharedWorker and DbWorker elections."
+        },
+        "manyWriters": {
+          "mark": "⚠️",
+          "text": "one SharedWorker and a leader DbWorker own the database for every tab",
+          "source": "@evolu/common@8.23.2 src/local-first/Shared.ts:1-24, src/local-first/Db.ts:19, 236-243, 333; https://www.evolu.dev/docs/faq (Will my data stay on the device?)",
+          "detail": "Tabs never open the SQLite file: an origin-wide lock admits one SharedWorker, which routes every tab's mutations to the DbWorker holding the database's leader lock (the FAQ speaks of the tab hosting the database). Changes are timestamped messages, last write per column wins. There is no Node client (relay only)."
+        },
+        "mongoSyntax": {
+          "mark": "❌",
+          "text": "Kysely SQL builder; `insert`/`update`/`upsert` by table name",
+          "source": "@evolu/common@8.23.2 src/local-first/Evolu.ts:486, 527, 565; https://www.evolu.dev/docs/local-first (`createQueryBuilder` over Kysely, page.mdx:107-108)"
         }
       }
     },
@@ -3820,6 +4049,23 @@
           "mark": "❌",
           "text": "no fork/merge API",
           "source": "https://docs.livestore.dev/building-with-livestore/state/materializers/ (an eventlog; no undo, tag or branch API)"
+        },
+        "namedLocks": {
+          "mark": "❌",
+          "text": "none; the tab election's Web Lock is internal",
+          "source": "@livestore/adapter-web@0.5.0 src/web-worker/client-session/persisted-adapter.ts:209, 290-307; @livestore/common@0.5.0 src/adapter-types.ts:25-45; @livestore/livestore@0.5.0 src/store/store.ts:185-187; https://docs.livestore.dev/platform-adapters/web-adapter/ (Web worker)",
+          "detail": "The web adapter elects the leader tab with the Web Lock `livestore-tab-lock-<storeId>`; its `lockStatus` sits on the client session behind `StoreInternalsSymbol`, which store.ts marks as not part of the public API. `@livestore/utils` has Effect `WebLock`/`withLock` helpers over `navigator.locks`, undocumented internals."
+        },
+        "manyWriters": {
+          "mark": "⚠️",
+          "text": "one leader worker per client is the single writer; other tabs go through it",
+          "source": "https://docs.livestore.dev/platform-adapters/web-adapter/ (Why is there a dedicated web worker and a shared worker?, web-adapter.mdx:46-54); https://docs.livestore.dev/understanding-livestore/design-decisions/ (design-decisions.md:39-42); @livestore/adapter-web@0.5.0 src/web-worker/client-session/persisted-adapter.ts:290-307",
+          "detail": "Each tab keeps an in-memory SQLite mirror and commits events to the leader through the shared worker; the docs turn multi-tab consistency into a leader-election problem rather than a write-conflict one. The Node adapter runs one leader per process; two processes over one storage directory are not documented."
+        },
+        "mongoSyntax": {
+          "mark": "❌",
+          "text": "SQL and a builder (`where({ col: { op, value } })`); writes are events",
+          "source": "https://docs.livestore.dev/building-with-livestore/state/sql-queries/ (Query builder, JSON array containment); https://docs.livestore.dev/building-with-livestore/events/"
         }
       }
     },
@@ -4087,6 +4333,23 @@
           "mark": "❌",
           "text": "no fork/merge API",
           "source": "website/docs/sync/guides/writes.md (no write-path sync); @electric-sql/client@1.5.28 src/client.ts (shapes of the present)"
+        },
+        "namedLocks": {
+          "mark": "⚠️",
+          "text": "no lock API; PGlite's `PGliteWorker` tab election (`isLeader`, `onLeaderChange`)",
+          "source": "electric-sql/pglite@0.5.11 docs/docs/multi-tab-worker.md:38-54, 70 (https://pglite.dev/docs/multi-tab-worker); @electric-sql/pglite@0.5.11 src/worker/index.ts:182-186, 296-297, 465, 745-752; @electric-sql/client@1.5.28 src/pause-lock.ts:1-30, src/index.ts (not exported)",
+          "detail": "PGlite workers that share an `id` elect one leader by Web Lock; only it starts PGlite, and its `init` may run app code beside it: one election per PGlite database, not a lock the app takes by name per job. The client's `PauseLock` only pauses its own stream (tab hidden, snapshots)."
+        },
+        "manyWriters": {
+          "mark": "⚠️",
+          "text": "PGlite is single-connection: one leader tab runs it; the client writes via your API",
+          "source": "electric-sql/pglite@0.5.11 docs/docs/multi-tab-worker.md:3, 38; @electric-sql/client@1.5.28 src/shape.ts:10; website/docs/sync/guides/writes.md:29-37",
+          "detail": "Judged the client side. `@electric-sql/client` keeps shapes in a Map and leaves writes to your API; the local database is PGlite, which tabs share only through the `PGliteWorker` leader and which has no multi-process mode in Node. Server side, the Electric service only reads Postgres (logical replication) and your API servers write Postgres, which checks them itself, outside Electric."
+        },
+        "mongoSyntax": {
+          "mark": "❌",
+          "text": "SQL `where` per shape; local SQL via PGlite",
+          "source": "@electric-sql/client@1.5.28 src/types.ts:95 (`where?: string`); website/docs/sync/guides/shapes.md:96 (Where clause; https://electric.ax/docs/sync/guides/shapes)"
         }
       }
     },
@@ -4359,6 +4622,24 @@
           "mark": "❌",
           "text": "no fork/merge API",
           "source": "https://docs.powersync.com/architecture/consistency.md (client state matches a checkpoint; no history API)"
+        },
+        "namedLocks": {
+          "mark": "⚠️",
+          "text": "`writeLock()`: one global lock per database, not by name",
+          "source": "@powersync/common@2.4.0 src/client/CommonPowerSyncDatabase.ts:357-367, src/utils/mutex.ts:1-7 (`@internal`); @powersync/web@2.5.0 src/db/PowerSyncDatabase.ts:150-155, src/db/sync/WebStreamingSyncImplementation.ts:44-50, src/db/adapters/wa-sqlite/ConcurrentConnection.ts:21-50",
+          "detail": "`readLock`/`writeLock` lease the database connection without a transaction; across tabs that is the shared worker's connection or the Web Lock `db-lock-<file>`, so holding it stalls every write, sync included. The sync lock (`streaming-sync-<type>-<id>`: one tab syncs at a time) and `lock-<db>` are internal, and the exported `Mutex` is an `@internal` type."
+        },
+        "manyWriters": {
+          "mark": "⚠️",
+          "text": "tabs share one SQLite file via a shared worker or a Web Lock; VFS-dependent",
+          "source": "https://docs.powersync.com/client-sdks/reference/javascript-web-storage.md (VFS Comparison, Multiple Tab Support, Behavior Without Shared Workers); @powersync/web@2.5.0 src/db/adapters/wa-sqlite/WASQLiteOpenFactory.ts:110-118, src/db/adapters/wa-sqlite/ConcurrentConnection.ts:21-50",
+          "detail": "Judged the client. With the default IndexedDB VFS one shared worker owns the connection for all tabs; the OPFS VFSs give each tab its own connection, serialized by a Web Lock, and SQLite transactions keep each write whole. Safari/iOS shares only on the OPFS VFSs, `AccessHandlePoolVFS` not at all, and without shared workers watched-query updates travel by BroadcastChannel, which the docs say may not reach every tab. Several Node processes on one file are not documented; server side, your backend writes the source database."
+        },
+        "mongoSyntax": {
+          "mark": "❌",
+          "text": "SQL (SQLite) and ORM drivers only",
+          "source": "@powersync/common@2.4.0 src/client/CommonPowerSyncDatabase.ts:142 (SqlExecutor, DBGetUtils); https://docs.powersync.com/client-sdks/orms/js/overview.md",
+          "detail": "MongoDB can be the backend's source database; the client API stays SQL."
         }
       }
     },
@@ -4633,6 +4914,23 @@
           "mark": "❌",
           "text": "no fork/merge API",
           "source": "docs index https://zero.rocicorp.dev/llms.txt (no history, undo or branch page)"
+        },
+        "namedLocks": {
+          "mark": "❌",
+          "text": "none; Web Locks only track a client group's active tabs",
+          "source": "@rocicorp/zero@1.11.0 packages/zero-client/src/client/active-clients-manager.ts:10-71, packages/zero-client/src/client/zero.ts:3148-3160; https://zero.rocicorp.dev/llms-full.txt (no lock API)",
+          "detail": "`ActiveClientsManager` holds one exclusive lock per client (`zero-active/<group>/<client>`) to list the live tabs of a client group; React Native gets an in-process stand-in."
+        },
+        "manyWriters": {
+          "mark": "⚠️",
+          "text": "tabs share IndexedDB; another tab's writes arrive on refresh (~1 s idle) or poke",
+          "source": "@rocicorp/zero@1.11.0 packages/replicache/src/replicache-impl.ts:148-149, 673-679, 1754-1760, packages/replicache/src/on-persist-channel.ts:5-40; https://zero.rocicorp.dev/docs/auth (Implement API Endpoints: client groups)",
+          "detail": "Judged the client. Each tab mutates its own in-memory copy, persists it to the shared IndexedDB about a second after going idle and announces that on a BroadcastChannel; the other tabs of the client group then refresh and rebase their pending mutations, and the server, which re-runs every mutator, decides. Server side, zero-cache replicates Postgres and your mutate endpoint writes it."
+        },
+        "mongoSyntax": {
+          "mark": "❌",
+          "text": "ZQL `where(col, op, value)`; `tx.mutate.<table>.insert/upsert/update`",
+          "source": "https://zero.rocicorp.dev/docs/zql (Where); https://zero.rocicorp.dev/docs/mutators (Writing Data)"
         }
       }
     },
@@ -4902,6 +5200,23 @@
           "mark": "❌",
           "text": "no fork/merge API",
           "source": "@triplit/db@1.1.10 src/entity-data-store.ts (latest state only)"
+        },
+        "namedLocks": {
+          "mark": "❌",
+          "text": "none",
+          "source": "@triplit/db@1.1.10 src/utils/locks.ts:1-18, src/index.ts:1-24; @triplit/client@1.0.50 src/ (no `navigator.locks`)",
+          "detail": "`@triplit/db` carries an in-process `Mutex` class that nothing imports and the package does not export."
+        },
+        "manyWriters": {
+          "mark": "⚠️",
+          "text": "only via `WorkerClient` (one SharedWorker); plain tabs meet through the server",
+          "source": "github.com/aspen-cloud/triplit @triplit/client@1.0.50 packages/docs/src/pages/client/web-worker-client.mdx:7, client/storage.mdx:49; @triplit/client@1.0.50 src/worker-client/worker-client.ts:46-59",
+          "detail": "Judged the client. A `TriplitClient` on IndexedDB caches the data in memory by default, so a tab does not see another tab's writes until they come back from the server; `WorkerClient` runs one client in a SharedWorker for every tab, which the docs offer for multi-tab offline use. Two Node processes on one SQLite file are not documented."
+        },
+        "mongoSyntax": {
+          "mark": "❌",
+          "text": "`Where([attr, op, value])` tuples; `insert`/`update`/`delete`",
+          "source": "github.com/aspen-cloud/triplit @triplit/client@1.0.50 packages/docs/src/pages/query/where.mdx:9-24, client/insert.mdx, client/update.mdx"
         }
       }
     },
@@ -5165,6 +5480,23 @@
           "mark": "❌",
           "text": "no fork/merge API",
           "source": "https://instantdb.com/docs/instaql.md (no as-of/version query); https://instantdb.com/docs (no undo or branch page)"
+        },
+        "namedLocks": {
+          "mark": "❌",
+          "text": "none; a BroadcastChannel only re-reads auth",
+          "source": "@instantdb/core@1.0.67 src/Reactor.js:338-353 (instant 6f6b56a8); https://www.instantdb.com/docs (no lock API)"
+        },
+        "manyWriters": {
+          "mark": "⚠️",
+          "text": "tabs share an IndexedDB cache but see each other's writes only via the server",
+          "source": "@instantdb/core@1.0.67 src/utils/PersistedObject.ts:226-241, src/Reactor.js:475-497, 557-575 (instant 6f6b56a8)",
+          "detail": "Judged the client. Each tab loads the stored pending mutations once at start, then keeps its own in-memory copy and saves it back on a 100 ms throttle; live queries in other tabs change only when the server's results arrive. The server side is Instant's own service."
+        },
+        "mongoSyntax": {
+          "mark": "⚠️",
+          "text": "InstaQL `where` takes `$in`/`$gt`/`$ne`/`$like`; writes via `transact()`",
+          "source": "https://www.instantdb.com/docs/instaql.md (Advanced filtering: $in, Comparison operators, $ne, $isNull, $like); https://www.instantdb.com/docs/instaml.md; @instantdb/core@1.0.67 src/queryTypes.ts:35-46, src/instaql.ts:163-171",
+          "detail": "The selectors sit inside nested InstaQL (`{ goals: { $: { where } } }`); writes are `db.transact(db.tx.goals[id].update(…))`, `merge`, `link`, with no `$set`/`$inc` and no `insertOne` or `find()` methods."
         }
       }
     }

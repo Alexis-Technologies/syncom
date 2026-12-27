@@ -41,7 +41,7 @@ describe('Contract module', () => {
       assert.strictEqual(contract.name, 'test-contract');
       assert.ok(contract instanceof SmartContract);
 
-      const args = { id: 'test-1', input: 42 };
+      const args = { sid: 'test-1', input: 42 };
 
       const result = await contract.execute(args);
       assert.deepStrictEqual(result, { processed: 42, doubled: 84 });
@@ -66,7 +66,7 @@ describe('Contract module', () => {
       };
 
       const contract = new SmartContract('test-contract', testProc, context);
-      const args = { id: 'test-1', input: 42 };
+      const args = { sid: 'test-1', input: 42 };
 
       await assert.rejects(async () => await contract.execute(args), /Test error/);
 
@@ -108,7 +108,7 @@ describe('Contract module', () => {
       assert.strictEqual(loadedContract.name, 'test-contract');
 
       const result = await loadedContract.execute({
-        id: 'test-1',
+        sid: 'test-1',
         input: 21,
       });
       assert.deepStrictEqual(result, { result: 42 });

@@ -105,4 +105,56 @@ describe('update operators', () => {
     assert.throws(() => expand({ $addToSet: { tags: { $each: 'x' } } }, view, kindAt), INVALID_ARGUMENT);
     assert.throws(() => expand({ $set: { a: () => 1 } }, view, kindAt), INVALID_ARGUMENT);
   });
+
+  it('should lay $mul over a register’s number, nothing there 0, and refuse another kind or a value that is no number', () => {
+    assert.deepStrictEqual(expand({ $mul: { n: 3, fresh: 2 } }, view, kindAt), [['update', { n: 15, fresh: 0 }]]);
+    assert.throws(() => expand({ $mul: { hits: 2 } }, view, kindAt), {
+      ...INVALID_ARGUMENT,
+      message: /holds a counter/,
+    });
+    assert.throws(() => expand({ $mul: { s: 2 } }, view, kindAt), { ...INVALID_ARGUMENT, message: /holds none/ });
+    assert.throws(() => expand({ $mul: { n: Infinity } }, view, kindAt), /finite numbers/);
+    assert.throws(() => expand({ $mul: { n: 2 }, $set: { n: 1 } }, view, kindAt), /one operator per field/);
+  });
+
+  it('should lay $push’s $each, $position, $slice and $sort as MongoDB does, on a list the first three', () => {
+    const rewrite = (value, field = 'arr') => expand({ $push: { [field]: value } }, view, kindAt)[0][1][field];
+    assert.deepStrictEqual(rewrite({ $each: [9], $position: 0 }), [9, 1, 2]);
+    assert.deepStrictEqual(rewrite({ $each: [9], $position: -1 }), [1, 9, 2]);
+    assert.deepStrictEqual(rewrite({ $each: [9], $position: 7 }), [1, 2, 9]);
+    assert.deepStrictEqual(rewrite({ $each: [9, 0], $sort: 1, $slice: 3 }), [0, 1, 2]);
+    assert.deepStrictEqual(rewrite({ $each: [9, 0], $sort: -1, $slice: -2 }), [1, 0]);
+    assert.deepStrictEqual(rewrite({ $each: [], $slice: 0 }), []);
+    assert.deepStrictEqual(rewrite({ $each: [{ k: 2 }, { k: 1, s: { t: 3 } }], $sort: { k: 1 } }, 'fresh'), [
+      { k: 1, s: { t: 3 } },
+      { k: 2 },
+    ]);
+    assert.deepStrictEqual(rewrite({ $each: [{ s: { t: 2 } }, { s: { t: 1 } }], $sort: { 's/t': -1 } }, 'fresh'), [
+      { s: { t: 2 } },
+      { s: { t: 1 } },
+    ]);
+    // A list: a push at its end, a splice at its position, the cuts of a slice after — from the end, then the start.
+    assert.deepStrictEqual(expand({ $push: { list: { $each: [4], $slice: 2 } } }, view, kindAt), [
+      ['push', 'list', [4]],
+      ['splice', 'list', 2, 2],
+    ]);
+    assert.deepStrictEqual(expand({ $push: { list: { $each: [0], $position: 0, $slice: -2 } } }, view, kindAt), [
+      ['splice', 'list', 0, 0, [0]],
+      ['splice', 'list', 0, 2],
+    ]);
+    assert.deepStrictEqual(expand({ $push: { list: { $each: [5], $slice: 9 } } }, view, kindAt), [
+      ['push', 'list', [5]],
+    ]);
+    assert.throws(() => expand({ $push: { list: { $each: [1], $sort: 1 } } }, view, kindAt), /kept in its order/);
+    assert.throws(() => expand({ $push: { tags: { $each: [1], $slice: 1 } } }, view, kindAt), /holds a set/);
+    assert.deepStrictEqual(expand({ $push: { tags: { $each: ['z'] } } }, view, kindAt), [['push', 'tags', ['z']]]);
+    assert.throws(() => expand({ $push: { body: { $each: ['x'] } } }, view, kindAt), /takes a string/);
+    assert.throws(() => expand({ $push: { arr: { $slice: 1 } } }, view, kindAt), /\$slice needs \$each/);
+    assert.throws(() => expand({ $push: { arr: { $each: [1], $at: 0 } } }, view, kindAt), /takes \$each, \$position/);
+    assert.throws(() => expand({ $push: { arr: { $each: [1], $position: 0.5 } } }, view, kindAt), /\$position takes/);
+    assert.throws(() => expand({ $push: { arr: { $each: [1], $slice: '1' } } }, view, kindAt), /\$slice takes/);
+    assert.throws(() => expand({ $push: { arr: { $each: [1], $sort: 2 } } }, view, kindAt), /\$sort takes/);
+    assert.throws(() => expand({ $push: { arr: { $each: [1], $sort: { k: 0 } } } }, view, kindAt), /\$sort takes/);
+    assert.throws(() => expand({ $push: { arr: { $each: [1], $sort: {} } } }, view, kindAt), /\$sort takes/);
+  });
 });

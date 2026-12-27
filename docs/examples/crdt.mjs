@@ -39,38 +39,38 @@ for (const node of [server, laptop, phone]) {
 // #endregion conflict
 
 const task = await server.Task.insert({ title: 'Write the docs', done: false });
-await server.updateText(task.id, 'notes', 'Draft');
+await server.updateText(task.sid, 'notes', 'Draft');
 await settle(mesh.storages);
 // Both nodes go offline, so that neither sees the other's edits until they are back.
 for (const link of mesh.links.values()) link.disconnect();
 
 // #region laptop
 // on the laptop, offline
-await laptop.Task.update(task.id, { title: 'Write the guide' }); // a register
-await laptop.inc(task.id, 'votes', 1); // a counter
-await laptop.add(task.id, 'tags', ['docs']); // a set
-await laptop.updateText(task.id, 'notes', 'First draft'); // a text
+await laptop.Task.update(task.sid, { title: 'Write the guide' }); // a register
+await laptop.inc(task.sid, 'votes', 1); // a counter
+await laptop.add(task.sid, 'tags', ['docs']); // a set
+await laptop.updateText(task.sid, 'notes', 'First draft'); // a text
 // #endregion laptop
 // The phone writes a moment later, so its stamps are the newer ones.
 await new Promise((resolve) => setTimeout(resolve, 5));
 // #region phone
 // on the phone, offline too
-await phone.Task.update(task.id, { title: 'Write the manual' });
-await phone.inc(task.id, 'votes', 2);
-await phone.add(task.id, 'tags', ['urgent']);
-await phone.updateText(task.id, 'notes', 'Draft, reviewed');
+await phone.Task.update(task.sid, { title: 'Write the manual' });
+await phone.inc(task.sid, 'votes', 2);
+await phone.add(task.sid, 'tags', ['urgent']);
+await phone.updateText(task.sid, 'notes', 'Draft, reviewed');
 // #endregion phone
 for (const link of mesh.links.values()) await link.reconnect();
 await settle(mesh.storages);
 
 // #region merged
 // Once they have synced, every node reads the same task:
-console.log(await laptop.Task.get(task.id));
+console.log(await laptop.Task.get(task.sid));
 // { title: 'Write the manual', done: false, $type: 'Task',
 //   notes: 'First draft, reviewed', votes: 3, tags: [ 'docs', 'urgent' ] }
 // #endregion merged
-const merged = await laptop.Task.get(task.id);
-for (const node of nodes) assert.deepEqual(await node.Task.get(task.id), merged);
+const merged = await laptop.Task.get(task.sid);
+for (const node of nodes) assert.deepEqual(await node.Task.get(task.sid), merged);
 assert.equal(merged.votes, 3);
 assert.deepEqual(merged.tags, ['docs', 'urgent']);
 assert.equal(merged.notes, 'First draft, reviewed');

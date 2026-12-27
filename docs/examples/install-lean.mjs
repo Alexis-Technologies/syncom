@@ -18,14 +18,14 @@ assert.equal(await db.Task.select({ done: false }).count(), 1);
 
 // #region missing
 try {
-  await db.splice(task.id, 'notes', 0, 0, 'Start with the install page');
+  await db.splice(task.sid, 'notes', 0, 0, 'Start with the install page');
 } catch (error) {
   console.log(error.code); // 'ALX_ERR_PLUGIN_MISSING'
   console.log(error.message);
   // splice() needs the text plugin: createDatabase({ plugins: [text] }) from '@alexify/syncom/text'
 }
 // #endregion missing
-await assert.rejects(() => db.splice(task.id, 'notes', 0, 0, 'x'), {
+await assert.rejects(() => db.splice(task.sid, 'notes', 0, 0, 'x'), {
   name: 'DataError',
   code: 'ALX_ERR_PLUGIN_MISSING',
   message: "splice() needs the text plugin: createDatabase({ plugins: [text] }) from '@alexify/syncom/text'",
@@ -40,8 +40,8 @@ const notes = await createDatabase({
   plugins: [schema, query, text],
   schema: { entities: { Task: { index: ['done'] } } },
 });
-await notes.splice(task.id, 'notes', 0, 0, 'Start with the install page');
-console.log((await notes.Task.get(task.id)).notes); // 'Start with the install page'
+await notes.splice(task.sid, 'notes', 0, 0, 'Start with the install page');
+console.log((await notes.Task.get(task.sid)).notes); // 'Start with the install page'
 // #endregion add-text
-assert.equal((await notes.Task.get(task.id)).notes, 'Start with the install page');
+assert.equal((await notes.Task.get(task.sid)).notes, 'Start with the install page');
 await notes.close();

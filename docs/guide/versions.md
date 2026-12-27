@@ -11,19 +11,19 @@ them, see what changed between two versions, and restore an old one with new ops
 A tag names the whole database at a moment, so you can query it as it was.
 
 The past is the `versions` plugin, which `@alexify/syncom/all` registers. Without it, `history()`, `diff()`,
-`restore()`, `get(id, { at })` and the tag methods reject with `ALX_ERR_PLUGIN_MISSING`.
+`restore()`, `get(sid, { at })` and the tag methods reject with `ALX_ERR_PLUGIN_MISSING`.
 
 ## List a record's history and read an old version
 
 <<< @/examples/versions.mjs#history
 
-`history(id)` lists the versions newest first, one per op this node applied to the record, each with the
-op's `eventId`, `type`, `origin`, `actor`, `ts`, the `fields` it changed and the record as it read after it
-(`data`). It returns the newest 50 by default; pass `{ limit }`, and page back with `{ before }` set to the
-oldest `eventId` you have. `complete` is false when versions were left out, and `exact` is false when the
-log can no longer vouch for them (see [below](#when-the-past-is-gone)).
+`history(sid)` lists the versions newest first (`sid` is the record's sid, the string that names it), one per op
+this node applied to the record, each with the op's `eventId`, `type`, `origin`, `actor`, `ts`, the `fields` it
+changed and the record as it read after it (`data`). It returns the newest 50 by default; pass `{ limit }`, and
+page back with `{ before }` set to the oldest `eventId` you have. `complete` is false when versions were left
+out, and `exact` is false when the log can no longer vouch for them (see [below](#when-the-past-is-gone)).
 
-`get(id, { at })` reads one version. A version can be named three ways, and they answer different questions:
+`get(sid, { at })` reads one version. A version can be named three ways, and they answer different questions:
 
 | `at` | The record with | Use it to ask |
 | --- | --- | --- |
@@ -59,13 +59,13 @@ that needs the same version takes its own tag. `untag(name)` drops one. A name a
 
 <<< @/examples/versions.mjs#diff
 
-`diff(id, from, to)` lists the patches that turn the record at `from` into the record at `to` (the present
+`diff(sid, from, to)` lists the patches that turn the record at `from` into the record at `to` (the present
 when you leave `to` out). A patch is plain JSON in the terms of the write API: `put` for a field's new value,
 `inc` for a counter, `add` and `remove` for a set, `splice` for a list or a text, `treeMove` and
 `treeRemove`, `unset`, and `write`, `delete` or `purge` for the whole record. Marks are not compared.
 
-`restore(id, at)` applies the patches that lead back, as new ops of this node: the restore is a version of
-its own and merges with what peers write meanwhile. `applyPatches(id, patches)` applies any list of
+`restore(sid, at)` applies the patches that lead back, as new ops of this node: the restore is a version of
+its own and merges with what peers write meanwhile. `applyPatches(sid, patches)` applies any list of
 patches you build yourself. Both check every patch first and land as one
 [transaction](./transactions-conflicts): a patch that would be refused (an index out of range, a field of
 another kind) refuses the whole list before anything is written.
@@ -84,9 +84,9 @@ events is in the [events reference](../reference/events).
 
 <<< @/examples/versions.mjs#blame
 
-`lastEditorOf(id, field)` is the node and the stamp behind a field's current value (the newest increment
-of a counter, the newest run, mark or move of a list, text or tree; `null` for a set). `editorsOf(id)`
-lists every node whose writes the record still carries, and `editorOf(id, key, index)` who inserted one
+`lastEditorOf(sid, field)` is the node and the stamp behind a field's current value (the newest increment
+of a counter, the newest run, mark or move of a list, text or tree; `null` for a set). `editorsOf(sid)`
+lists every node whose writes the record still carries, and `editorOf(sid, key, index)` who inserted one
 element of a list or one character of a text. They read the record's metadata, not the log, so they are
 cheap and survive compaction. An origin is a node id, the node's signing key when ops are
 [signed](./signing), not a person: map nodes to people in your app, or read the `actor` each op carries in
@@ -98,7 +98,7 @@ cheap and survive compaction. An origin is a node id, the node's signing key whe
 
 The log does not keep everything forever. Once [retention](./retention) drops old ops, a version is exact
 only from a whole-record write (an `insert()`, a `set()`, a `delete()`) newer than what was dropped:
-`history()` says `exact: false` and `get(id, { at })` rejects with `ALX_ERR_HISTORY_GONE` and `reason: 'compacted'`
+`history()` says `exact: false` and `get(sid, { at })` rejects with `ALX_ERR_HISTORY_GONE` and `reason: 'compacted'`
 for a version it cannot give. A [purge](./purge) takes the payload of every op of the record, so versions
 before it reject with `reason: 'scrubbed'`. A node that joined through a snapshot holds the joined state as
 one op, so a stamp before it rejects with `reason: 'merge'`.

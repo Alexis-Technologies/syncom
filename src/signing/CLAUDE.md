@@ -31,8 +31,8 @@ src/signing/sign.js       canonical form, signOp, verifyOp — what a signature 
   id); `keys/sign-*.pem` next to the RSA pair, `node.json` names the id (a non-key id there —
   a UUID from before signing, or a directory opened without the plugin — is rekeyed once with
   `identity.rekeyed`; another key id is `ALX_ERR_IDENTITY_MISMATCH`, never silent). Without the plugin
-  the id is what `node.json` names or `getId` mints, and a key id stays the id. `src/signing/sign.js` signs
-  `[1, origin, seq, ts, type, id, scope, from, v, actor, digest, msg, prev]`
+  the id is what `node.json` names or `getSid` mints, and a key id stays the id. `src/signing/sign.js` signs
+  `[1, origin, seq, ts, type, sid, scope, from, v, actor, digest, msg, prev]`
   (`headerOf` in src/header.js) with `digest = sha256(nonce + canonical(payload))`
   — `prev` minted by the core for every op, the digest where the node signs
   (`link`), at the four sites that make an op of this node's own: `issue` and

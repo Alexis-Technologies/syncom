@@ -70,7 +70,7 @@ tight.on('error', (error) => errors.push(error));
 // The record file is refused: the write resolves, is read from memory, and the error event says why.
 refuse = 'records';
 const kept1 = await tight.Task.insert({ title: 'Held in memory', done: false });
-assert.equal((await tight.Task.get(kept1.id)).title, 'Held in memory');
+assert.equal((await tight.Task.get(kept1.sid)).title, 'Held in memory');
 assert.equal(errors.length, 1);
 assert.equal(errors[0].code, 'ALX_ERR_UNPERSISTED');
 assert.equal(errors[0].quota, true);

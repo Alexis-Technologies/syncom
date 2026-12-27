@@ -53,10 +53,10 @@ describe('branches: the attachments', () => {
   it('should copy at the fork the bytes the branch names — at the present, at a tag, at a version — and no other', async (t) => {
     for (const name of Object.keys(MEDIA)) {
       const parent = await openAt(t, MEDIA[name]());
-      const { id } = await parent.Post.insert({ n: 1 });
+      const { sid: id } = await parent.Post.insert({ n: 1 });
       await parent.attachments.put(id, 'a.txt', 'AAA');
       const two = await parent.Post.insert({ n: 2 });
-      await parent.attachments.put(two.id, 'same.txt', 'AAA');
+      await parent.attachments.put(two.sid, 'same.txt', 'AAA');
       await parent.tag('v1');
       const at = parent.log.lastEventId;
       await parent.attachments.put(id, 'a.txt', 'newer');
@@ -64,7 +64,7 @@ describe('branches: the attachments', () => {
       await parent.attachments.remove(id, 'gone.txt');
       const present = await forkOf(t, parent);
       assert.strictEqual(await readOf(present, id, 'a.txt'), 'newer', name);
-      assert.strictEqual(await readOf(present, two.id, 'same.txt'), 'AAA');
+      assert.strictEqual(await readOf(present, two.sid, 'same.txt'), 'AAA');
       assert.strictEqual(await blobsOf(present), 2, 'what no record names stays the parent’s');
       const tagged = await forkOf(t, parent, { path: 'tagged', from: { tag: 'v1' } });
       const past = await forkOf(t, parent, { path: 'past', from: { at } });
@@ -75,7 +75,7 @@ describe('branches: the attachments', () => {
       for (const child of [present, tagged, past]) assert.deepStrictEqual((await branchInfo(child)).missing, NONE);
       // Its own: the parent drops them, sweeps and closes.
       await parent.delete(id);
-      await parent.delete(two.id);
+      await parent.delete(two.sid);
       await parent.attachments.sweep({ tags: false });
       await parent.close();
       assert.strictEqual(await readOf(present, id, 'a.txt'), 'newer');
@@ -86,7 +86,7 @@ describe('branches: the attachments', () => {
   it('should hand the bytes over with a merge, either way, and only those the other side lacks', async (t) => {
     for (const name of Object.keys(MEDIA)) {
       const parent = await openAt(t, MEDIA[name]());
-      const { id } = await parent.Post.insert({ n: 1 });
+      const { sid: id } = await parent.Post.insert({ n: 1 });
       await parent.attachments.put(id, 'a.txt', 'AAA');
       const child = await forkOf(t, parent);
       await child.attachments.put(id, 'b.txt', 'BBB');
@@ -111,7 +111,7 @@ describe('branches: the attachments', () => {
   it('should bring the bytes where a compacted source is joined as state', async (t) => {
     const compacting = { sync: { log: { rollAfter: 1 }, retention: { ops: 2 } } };
     const parent = await openAt(t, MEDIA.memory(), compacting);
-    const { id } = await parent.Post.insert({ n: 1 });
+    const { sid: id } = await parent.Post.insert({ n: 1 });
     const child = await forkOf(t, parent);
     await parent.attachments.put(id, 'a.txt', 'AAA');
     for (let i = 0; i < 6; i++) await parent.Post.update(id, { n: i });
@@ -123,7 +123,7 @@ describe('branches: the attachments', () => {
   it('should name what is nowhere, by what the records name in the end and not by every op on the way', async (t) => {
     const { warned, logger } = loggerOf();
     const parent = await openAt(t, MEDIA.memory(), { logger });
-    const { id } = await parent.Post.insert({ n: 1 });
+    const { sid: id } = await parent.Post.insert({ n: 1 });
     const lost = await parent.attachments.put(id, 'lost.txt', 'lost');
     await parent.attachments.put(id, 'kept.txt', 'kept');
     await parent[DB].blobs.remove(lost.digest);
@@ -147,7 +147,7 @@ describe('branches: the attachments', () => {
   it('should copy no bytes at the fork with attachments: false, say which it lacks, and hand new ones over all the same', async (t) => {
     const { warned, logger } = loggerOf();
     const parent = await openAt(t, MEDIA.memory(), { logger });
-    const { id } = await parent.Post.insert({ n: 1 });
+    const { sid: id } = await parent.Post.insert({ n: 1 });
     const a = await parent.attachments.put(id, 'a.txt', 'AAA');
     const child = await forkOf(t, parent, { logger, attachments: false });
     assert.strictEqual(await blobsOf(child), 0);
@@ -166,7 +166,7 @@ describe('branches: the attachments', () => {
   it('should leave nothing of a fork whose bytes could not be copied, and land no page of a merge behind wrong ones', async (t) => {
     const engine = memoryEngine();
     const parent = await openAt(t, { engine });
-    const { id } = await parent.Post.insert({ n: 1 });
+    const { sid: id } = await parent.Post.insert({ n: 1 });
     await parent.attachments.put(id, 'a.txt', 'AAA');
     const lent = parent.attachments[SOURCE];
     const forged = { ...lent, read: async () => ({ size: 1, chunks: [Buffer.from('x')] }) };
@@ -191,7 +191,7 @@ describe('branches: the attachments', () => {
 
   it('should keep the bytes it copies from a sweep of either side while the fork runs', async (t) => {
     const parent = await openAt(t);
-    const { id } = await parent.Post.insert({ n: 1 });
+    const { sid: id } = await parent.Post.insert({ n: 1 });
     await parent.attachments.put(id, 'old.txt', 'one');
     const at = parent.log.lastEventId;
     await parent.attachments.put(id, 'old.txt', 'two');
@@ -212,7 +212,7 @@ describe('branches: the attachments', () => {
   it('should take its blobs away with the branch, and make one without the plugin on either side', async (t) => {
     const engine = memoryEngine();
     const parent = await openAt(t, { engine });
-    const { id } = await parent.Post.insert({ n: 1 });
+    const { sid: id } = await parent.Post.insert({ n: 1 });
     const a = await parent.attachments.put(id, 'a.txt', 'AAA');
     const child = await forkOf(t, parent);
     await drop(child);

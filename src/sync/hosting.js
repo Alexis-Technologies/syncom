@@ -46,7 +46,8 @@ const { normalizeQuery, query, count } = require('./reads.js');
 const { namedBlobs, blob, blobPut } = require('./blobs/host.js');
 const { isUpdate: isPresenceUpdate, isEntry: isPresenceEntry, sized } = require('../presence/presence.js');
 const { PROTOCOL, DEFAULT_PAGE_SIZE, schemaOf, kindsOf, refusedFor } = require('./protocol.js');
-const { parseEntry, sleep } = require('./shared.js');
+const { parseEntry } = require('./shared.js');
+const { idle } = require('../sleep.js');
 
 // The scopes a hello may ask for: every op of a feed is matched against them.
 const MAX_SCOPES = 256;
@@ -300,7 +301,7 @@ const push = (host) => async (context, args) => {
   // writer to land (held to the vector as the log moved it), else the client
   // is told to push elsewhere.
   if (storage.readOnly) {
-    if (host.shared === null || host.shared.inbox === false) {
+    if (host.shared === null || !host.shared.forwards) {
       const message = 'This hub is read-only and forwards nothing: push to another';
       throw refuseCall(host, 'push', message, 503, 'READ_ONLY', node);
     }
@@ -323,10 +324,10 @@ const push = (host) => async (context, args) => {
     const named = [];
     for (let i = 0; i < taking.length; i++) {
       const op = taking[i];
-      if (!isPlainObject(op.data) || typeof op.id !== 'string') continue;
+      if (!isPlainObject(op.data) || typeof op.sid !== 'string') continue;
       named.length = 0;
       namedBlobs(op.data, named);
-      for (let j = 0; j < named.length; j++) host.shared.expect(node, `${named[j][1]}/${op.id}/${named[j][0]}`);
+      for (let j = 0; j < named.length; j++) host.shared.expect(node, `${named[j][1]}/${op.sid}/${named[j][0]}`);
     }
     return {
       ...result,
@@ -505,7 +506,7 @@ const sharedFeed = async function* (host, state, generation, feed, signal) {
     }
     backoff = backoff === 0 ? FEED_BACKOFF : Math.min(backoff * 2, MAX_FEED_BACKOFF);
     // Jittered (±25 %), so feeds that failed together do not read again in step.
-    await sleep(backoff * (0.75 + Math.random() / 2), signal);
+    await idle(backoff * (0.75 + Math.random() / 2), signal);
   }
 };
 

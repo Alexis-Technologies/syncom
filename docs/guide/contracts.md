@@ -28,8 +28,8 @@ directory of its own; a database's own chain is internal to it and not handed ou
 <<< @/examples/contracts.mjs#execute
 
 `SmartContract.load(hash, { storage, chain })` rebuilds the procedure from its block, and `execute(args)`
-calls it with a reader and your arguments. The reader has one method, `get(id)`, so a contract cannot
-write anything except through its return value, which `execute()` saves under `args.id` as a whole-record
+calls it with a reader and your arguments. The reader has one method, `get(sid)`, so a contract cannot
+write anything except through its return value, which `execute()` saves under `args.sid` as a whole-record
 write that replicates like any other.
 
 ## Keep a trail of what failed

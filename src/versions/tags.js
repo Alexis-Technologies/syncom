@@ -13,10 +13,10 @@
 // Layout, in the engine's stores (the files engine: under `<path>/`):
 //   tags.json                      { format: 1, tags: [{ name, eventId, seq, ts, vector, createdAt }] }, oldest first — kv, root
 //   tags/<name>/index/catalog.json the catalog as of the tag (src/catalog.js), stamp = eventId — a kv namespace of its own
-//   tags/<name>/data/<id>.json     a record's file as it was at the tag, copied before its first change — `copies`, by tag
+//   tags/<name>/data/<sid>.json    a record's file as it was at the tag, copied before its first change — `copies`, by tag
 //
 // An open reads tags.json and the newest tag — the one the write path
-// copies into; an older tag's catalog, and the ids of its copies, are read
+// copies into; an older tag's catalog, and the sids of its copies, are read
 // when the tag is first read, once (`#catalog`, `#copies`), so an open
 // costs one catalog however many tags there are. A tag whose catalog
 // cannot be read is dropped then — the newest at open — with a warning.
@@ -29,11 +29,11 @@
 // directories, so an open cannot find it).
 
 const { SyncomError, ArgumentError } = require('../errors.js');
-const { isRecordId } = require('../shape.js');
+const { isRecordSid } = require('../shape.js');
 
 const FILE = 'tags.json';
 // Where an unreadable tags.json is kept for a repair by hand, and where the
-// copies made while it was unreadable wait (`.pending` is no record id, so
+// copies made while it was unreadable wait (`.pending` is no sid, so
 // no tag can be named so).
 const CORRUPT_FILE = 'tags.corrupt.json';
 const PENDING = '.pending';
@@ -135,9 +135,9 @@ class Tags {
     const lines = parsed?.tags ?? [];
     for (const raw of lines) {
       if (!isTag(raw) || this.#byName.has(raw.name)) continue;
-      // The name is a path segment under tags/: the record-id form `tag()`
+      // The name is a path segment under tags/: the sid form `tag()`
       // takes, or the line is dropped — a file is a second way in.
-      if (!isRecordId(raw.name)) {
+      if (!isRecordSid(raw.name)) {
         this.#logger?.warn({ event: 'tags.dropped', name: raw.name, reason: 'name' });
         continue;
       }
@@ -201,15 +201,15 @@ class Tags {
     const copied = read[0];
     const catalog = read[1];
     const held = read[2];
-    for (const id of copied) {
-      const row = catalog.row(id);
-      if (row === null || row.gone || held.has(id)) continue;
-      await this.#db.copies.put(older.name, id, await this.#db.copies.get(tag.name, id));
-      held.add(id);
+    for (const sid of copied) {
+      const row = catalog.row(sid);
+      if (row === null || row.gone || held.has(sid)) continue;
+      await this.#db.copies.put(older.name, sid, await this.#db.copies.get(tag.name, sid));
+      held.add(sid);
     }
   }
 
-  // The ids a tag holds a copy of, listed once, at the first read that walks through it.
+  // The sids a tag holds a copy of, listed once, at the first read that walks through it.
   #copies(tag) {
     if (tag.copied !== null) return Promise.resolve(tag.copied);
     return (tag.listing ??= this.#loadCopies(tag));
@@ -217,7 +217,7 @@ class Tags {
 
   async #loadCopies(tag) {
     const copied = new Set();
-    for (const id of await this.#db.copies.ids(tag.name)) copied.add(id);
+    for (const sid of await this.#db.copies.sids(tag.name)) copied.add(sid);
     tag.copied = copied;
     return copied;
   }
@@ -239,7 +239,7 @@ class Tags {
     if (cause !== null) event.err = cause;
     this.#logger?.error?.(event);
     if (text !== null) await this.#db.kv.put('', CORRUPT_FILE, text);
-    for (const id of await this.#db.copies.ids(PENDING)) this.#pending.add(id);
+    for (const sid of await this.#db.copies.sids(PENDING)) this.#pending.add(sid);
   }
 
   // Copies kept aside while tags.json was unreadable: each goes to the
@@ -247,25 +247,25 @@ class Tags {
   // the state before the record's first change after the tag, as
   // copyBefore would have kept it — and goes away otherwise.
   async #adoptPending() {
-    const ids = await this.#db.copies.ids(PENDING);
+    const sids = await this.#db.copies.sids(PENDING);
     const newest = this.#tags[this.#tags.length - 1];
-    for (const id of ids) {
-      const row = newest === undefined ? null : newest.catalog.row(id);
-      if (row !== null && !row.gone && !newest.copied.has(id)) {
-        await this.#db.copies.put(newest.name, id, await this.#db.copies.get(PENDING, id));
-        newest.copied.add(id);
+    for (const sid of sids) {
+      const row = newest === undefined ? null : newest.catalog.row(sid);
+      if (row !== null && !row.gone && !newest.copied.has(sid)) {
+        await this.#db.copies.put(newest.name, sid, await this.#db.copies.get(PENDING, sid));
+        newest.copied.add(sid);
       }
-      await this.#db.copies.remove(PENDING, id);
+      await this.#db.copies.remove(PENDING, sid);
     }
   }
 
   // While tags.json is unreadable: the file as it is, kept aside once per
   // record, for the newest tag of a repaired file.
-  async #keepAside(id, file) {
-    if (this.#pending.has(id)) return null;
+  async #keepAside(sid, file) {
+    if (this.#pending.has(sid)) return null;
     const text = await file();
     if (text === null) return null;
-    return { copy: [PENDING, id, text], done: () => void this.#pending.add(id) };
+    return { copy: [PENDING, sid, text], done: () => void this.#pending.add(sid) };
   }
 
   async #save() {
@@ -340,15 +340,15 @@ class Tags {
    * Before a record's file changes: when the newest tag has no copy of it
    * yet and the record existed at the tag, the file as it is — `file()`,
    * null when there is none — goes into the tag, in the write set that
-   * changes the file, ahead of it: `{ copy: [tag, id, text], done }`, and
+   * changes the file, ahead of it: `{ copy: [tag, sid, text], done }`, and
    * `done()` marks the copy once the set is down (a set that fails leaves
    * the record unchanged and the copy still to make); null when there is
    * nothing to keep. A record held since the tag (a write whose file
    * failed) still has the tag's state on disk: nothing landed on the file
    * after the tag, or the copy would be here.
    */
-  async copyBefore(id, file) {
-    if (this.#isCorrupt) return this.#keepAside(id, file);
+  async copyBefore(sid, file) {
+    if (this.#isCorrupt) return this.#keepAside(sid, file);
     const tag = this.#tags[this.#tags.length - 1];
     if (tag === undefined) return null;
     // The newest tag is read at open, at take() and at the drop that made
@@ -356,53 +356,53 @@ class Tags {
     const read = await Promise.all([this.#catalog(tag), this.#copies(tag)]);
     const catalog = read[0];
     const copied = read[1];
-    if (copied.has(id)) return null;
-    const row = catalog.row(id);
+    if (copied.has(sid)) return null;
+    const row = catalog.row(sid);
     if (row === null || row.gone) return null;
     const text = await file();
     if (text === null) return null;
-    return { copy: [tag.name, id, text], done: () => void copied.add(id) };
+    return { copy: [tag.name, sid, text], done: () => void copied.add(sid) };
   }
 
-  /** Whether `id` was a live record at the tag — encrypted ones included. After `ensure(name)`. */
-  hasAt(name, id) {
-    const row = this.catalogOf(name).row(id);
+  /** Whether `sid` was a live record at the tag — encrypted ones included. After `ensure(name)`. */
+  hasAt(name, sid) {
+    const row = this.catalogOf(name).row(sid);
     return row !== null && !row.gone;
   }
 
-  /** The tag's catalog row of `id`, or null. After `ensure(name)`. */
-  rowAt(name, id) {
-    return this.catalogOf(name).row(id);
+  /** The tag's catalog row of `sid`, or null. After `ensure(name)`. */
+  rowAt(name, sid) {
+    return this.catalogOf(name).row(sid);
   }
 
   /**
-   * The record `id` as it was at the tag: `{ exists: false }` when it was
+   * The record `sid` as it was at the tag: `{ exists: false }` when it was
    * not there, else `raw` — the file's text from the first tag that holds a
    * copy, from this one on, or `null` for a record unchanged since (read it
    * as it is).
    */
-  async readAt(name, id) {
+  async readAt(name, sid) {
     const tag = this.#tag(name);
     const catalog = await this.#catalog(tag);
-    const row = catalog.row(id);
+    const row = catalog.row(sid);
     if (row === null || row.gone) return { exists: false, raw: null };
     for (let i = this.#tags.indexOf(tag); i < this.#tags.length; i++) {
       const holder = this.#tags[i];
       const copied = await this.#copies(holder);
-      if (copied.has(id)) return { exists: true, raw: await this.#db.copies.get(holder.name, id) };
+      if (copied.has(sid)) return { exists: true, raw: await this.#db.copies.get(holder.name, sid) };
     }
     return { exists: true, raw: null };
   }
 
   /**
-   * A purge reaches the tags: every copy of each of `ids` goes — one kept aside too —
+   * A purge reaches the tags: every copy of each of `sids` goes — one kept aside too —
    * and every tag's catalog forgets the rows, saved once per tag; a purge reads every tag.
    */
-  async scrub(ids) {
-    for (let i = 0; i < ids.length; i++) {
-      if (!this.#pending.has(ids[i])) continue;
-      await this.#db.copies.remove(PENDING, ids[i]);
-      this.#pending.delete(ids[i]);
+  async scrub(sids) {
+    for (let i = 0; i < sids.length; i++) {
+      if (!this.#pending.has(sids[i])) continue;
+      await this.#db.copies.remove(PENDING, sids[i]);
+      this.#pending.delete(sids[i]);
     }
     // A copy: a tag whose catalog cannot be read is dropped from the list as the loop goes.
     const tags = this.#tags.slice();
@@ -419,14 +419,14 @@ class Tags {
         continue;
       }
       let hasForgotten = false;
-      for (let i = 0; i < ids.length; i++) {
-        const id = ids[i];
-        if (copied.has(id)) {
-          await this.#db.copies.remove(tag.name, id);
-          copied.delete(id);
+      for (let i = 0; i < sids.length; i++) {
+        const sid = sids[i];
+        if (copied.has(sid)) {
+          await this.#db.copies.remove(tag.name, sid);
+          copied.delete(sid);
         }
-        if (catalog.row(id) !== null) {
-          catalog.put(id, null);
+        if (catalog.row(sid) !== null) {
+          catalog.put(sid, null);
           hasForgotten = true;
         }
       }

@@ -25,7 +25,7 @@ or `modify()` is not told apart there and would wait for the queue it holds — 
 factory carries `createStorage.browser === true`, never runs it blind. The browser half hashes through Web Crypto,
 a turn of the event loop per digest — a record read cold is verified against its chain block that way — so a live
 query there delivers in turns of the loop where Node's delivers in microtasks: a test waits for the delivery it
-means (`waitUntil`), never for a time (`tick()`), which a loaded machine outruns (it did, 2026-12-12: one full run in
+means (`waitUntil`), never for a time (`turn(ms)`), which a loaded machine outruns (it did, 2026-12-12: one full run in
 three). Cross-platform behaviour goes in `tests/suites/`
 and is run against both halves (`schema`, `catalog`, `query`, `search`, `purge`,
 `hooks`, `fsi`, `sync-engine`, `signatures`, `signing`, each with a `*.test.js`
@@ -46,9 +46,12 @@ step), the recipes of `docs/guide/replication-websocket.md` and `docs/guide/repl
 each skipped when its subpath is absent — plus syncom over a fake WebRTC data channel
 (`tests/utils/fake-channel.js`) attached to an `RpcServer` and to a
 `PeerHost`, and skips when `@alexify/wrpc` (3.x) is not installed. Two things bite there: two nodes'
-clocks are independent, so "later" needs a `tick()` between writes on
-different nodes; and `settle()` ignores `@~` vector keys, because the streams
-of a joined state never reach the node it came from.
+clocks are independent, so a write is "later" than another node's only once the wall clock is past every stamp
+either holds — `later(...nodes)` of `tests/utils/clock.js` between them, never a timer: a node's clock runs ahead of
+the wall after a few writes in one millisecond, and a 3 ms `tick()` left a tie the origins decided, one run in two
+(review №12; `tests/package/test-hygiene.test.js` refuses a `tick` or `later` of `setTimeout`, and a `skip` that is a
+bare comparison with no reason); `turn(ms)` there lets the event loop run, under a name that orders nothing; and
+`settle()` ignores `@~` vector keys, because the streams of a joined state never reach the node it came from.
 
 The S3 blobs store runs over the AWS SDK in memory (`tests/utils/fake-aws-sdk.js`: the command classes, the outputs
 and the errors in the SDK's shapes — a ranged GetObject's 206 and `ContentRange`, `InvalidRange`, a multipart upload
@@ -102,16 +105,20 @@ beside it (garbage not yet collected is among them), never the proof.
 Coverage thresholds (95/95/90/95) are enforced in CI. They currently pass with
 headroom; do not lower them to land a change.
 
-A test that FAILS with a long message may not come back from `node --test --test-force-exit`: seen on Node.js
-24.14.1 (2026-12-13) with `tests/package/docs-paths.test.js` failing on 35 lines after another test of its file had
-passed — the runner's own process at 100% CPU, its child gone, nothing printed, four runs of four. The same file run
-in one process (`node tests/package/docs-paths.test.js`, with `--test-name-pattern` for one test) answers at once,
-so read a failure that way when the runner says nothing; the gates keep both flags.
+A file's report arrives whole because `tests/utils/whole-report.js` is preloaded (the scripts of `package.json`; a run
+by hand takes the same `--require`). Under `--test-force-exit` Node.js calls `process.exit()` in a test file's process
+with up to 64 KB of its report still waiting for the pipe to the runner (24.14.1, 24.22.3 and 26.13.1, 2026-12-27):
+the tests ran and the exit code is right, but a green run is short of tests — 4 123 and 4 139 of some 4 150, three jobs
+of CI — a red one may not name what failed, and a report cut in the middle of a message left the runner of 24.14.1 at
+100% CPU for good (24.22.3 gives such a report up). The preload makes the exit wait; `tests/package/test-hygiene.test.js`
+holds it over a runner that reads slowly, the exit code with it: `process.exit(undefined)` takes the code back that the
+runner set, and a first version of the preload ended a failed file 0.
 
-A run may also END GREEN with a file cut short: seen once on Node.js 24.14.1 (2026-12-13) with `tests/blobs.test.js`
-— its nested suites reported, the ten tests after them and the file's own closing line never did, exit code 0, the
-total ten short. Nothing in the output says so but the total: hold a run to the count of the run before it (a
-change that adds three tests adds three), and run the suite again where it fell.
+A test of a lease, an election or a retry says when time passes: `t.mock.timers` (`setTimeout` or `setInterval`, and
+`Date`) and a turn of the loop after each tick. On the wall's clock two such tests went red in CI alone: a listener put
+on after the open missed an event the open had been slow enough to let by (`tests/lock.test.js`), and a loop held up for
+30 ms let an election move before the test had looked (`tests/shared.test.js`). `node:test` does not fail a run for an
+`after` that throws: what must hold at the end is an `it`, the last of its describe.
 
 `INVARIANTS.md` names, for every guarantee (an id `PREFIX-n`, the prefix from the
 prefix registry at its top), the tests that hold it; `tests/package/invariants.test.js` fails when an

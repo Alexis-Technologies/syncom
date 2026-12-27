@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { createDatabase } from '@alexify/syncom/all';
 
 const db = await createDatabase({ path: 'board' });
-const id = await db.insert({ title: 'Write the docs', done: false });
-console.log(await db.get(id)); // { title: 'Write the docs', done: false }
+const sid = await db.insert({ title: 'Write the docs', done: false });
+console.log(await db.get(sid)); // { title: 'Write the docs', done: false }
 await db.close();
 // #endregion open
 assert.equal(db.stats().closed, true);
@@ -26,33 +26,33 @@ const board = await createDatabase({
   actor: 'ada', // who is writing, e.g. the signed-in user: kept with every op
 });
 // #endregion options
-assert.deepEqual(await board.get(id), { title: 'Write the docs', done: false });
+assert.deepEqual(await board.get(sid), { title: 'Write the docs', done: false });
 
 // #region by-id
-const taskId = await board.insert({ title: 'Ship it', done: false });
-await board.has(taskId); // true
-await board.update(taskId, { done: true }); // change some fields
-await board.unset(taskId, 'done'); // remove a field
-await board.set(taskId, { title: 'Ship it today' }); // replace the record whole
-console.log(await board.get(taskId)); // { title: 'Ship it today' }
-console.log(await board.list()); // every live id, sorted
-await board.delete(taskId);
-console.log(await board.get(taskId)); // null
+const taskSid = await board.insert({ title: 'Ship it', done: false });
+await board.has(taskSid); // true
+await board.update(taskSid, { done: true }); // change some fields
+await board.unset(taskSid, 'done'); // remove a field
+await board.set(taskSid, { title: 'Ship it today' }); // replace the record whole
+console.log(await board.get(taskSid)); // { title: 'Ship it today' }
+console.log(await board.list()); // every live sid, sorted
+await board.delete(taskSid);
+console.log(await board.get(taskSid)); // null
 // #endregion by-id
-assert.equal(await board.get(taskId), null);
-assert.deepEqual(await board.list(), [id]);
+assert.equal(await board.get(taskSid), null);
+assert.deepEqual(await board.list(), [sid]);
 
 // #region transact
 const [first, second] = await board.transact(async (tx) => {
   const a = await tx.insert({ title: 'Plan the release', done: false });
   const b = await tx.insert({ title: 'Announce it', done: false, after: a });
-  await tx.update(id, { done: true });
+  await tx.update(sid, { done: true });
   return [a, b];
 });
 // all three writes landed together, or none of them did
 // #endregion transact
 assert.equal((await board.get(second)).after, first);
-assert.equal((await board.get(id)).done, true);
+assert.equal((await board.get(sid)).done, true);
 
 // #region rollback
 await board
@@ -75,12 +75,12 @@ assert.equal((await board.get(first)).owner, 'ada');
 
 // #region invalid-id
 try {
-  await board.set('task 1', { title: 'A space is not allowed in an id' });
+  await board.set('task 1', { title: 'A space is not allowed in a sid' });
 } catch (error) {
-  console.log(error.code); // 'ALX_ERR_INVALID_ID'
+  console.log(error.code); // 'ALX_ERR_INVALID_SID'
 }
 // #endregion invalid-id
-await assert.rejects(() => board.set('task 1', { title: 'x' }), { name: 'DataError', code: 'ALX_ERR_INVALID_ID' });
+await assert.rejects(() => board.set('task 1', { title: 'x' }), { name: 'DataError', code: 'ALX_ERR_INVALID_SID' });
 
 // #region lock
 try {
@@ -113,9 +113,9 @@ let n = 0;
 const counted = await createDatabase({
   path: 'counted',
   logger: false,
-  getId: () => `task-${Date.now().toString(36)}-${(++n).toString(36)}`,
+  getSid: () => `task-${Date.now().toString(36)}-${(++n).toString(36)}`,
 });
-console.log(await counted.insert({ title: 'Ids sort by creation time' })); // 'task-mwi2k3c4-1'
+console.log(await counted.insert({ title: 'Sids sort by creation time' })); // 'task-mwi2k3c4-1'
 // #endregion get-id
 assert.match(await counted.insert({ title: 'x' }), /^task-[0-9a-z]+-2$/);
 

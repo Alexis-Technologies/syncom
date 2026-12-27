@@ -28,7 +28,7 @@ assert.deepEqual(
 // #region execute
 const byName = new Map(tools.map((tool) => [tool.name, tool]));
 
-const { id } = await byName.get('Task_insert').execute({ data: { title: 'Write the docs', done: false } });
+const { sid } = await byName.get('Task_insert').execute({ data: { title: 'Write the docs', done: false } });
 await byName.get('Task_insert').execute({ data: { title: 'Ship it', done: false } });
 
 const open = await byName.get('Task_query').execute({ query: { done: false }, order: ['title'], limit: 10 });
@@ -40,7 +40,7 @@ assert.deepEqual(
   ['Ship it', 'Write the docs'],
 );
 assert.deepEqual(await byName.get('Task_count').execute({ query: { done: false } }), { count: 2 });
-assert.equal((await byName.get('Task_get').execute({ id })).record.title, 'Write the docs');
+assert.equal((await byName.get('Task_get').execute({ sid })).record.title, 'Write the docs');
 
 // #region annotations
 console.log(byName.get('Task_query').annotations);
@@ -114,8 +114,8 @@ await assert.rejects(query.execute({ query: { title: { $regex: '^(a+)+$' } } }),
   name: 'ArgumentError',
   message: 'args.query.title.$regex is not allowed: createTools({ regex: true })',
 });
-await assert.rejects(byName.get('Task_get').execute({}), { name: 'ArgumentError', message: 'args.id is required' });
-await assert.rejects(byName.get('Task_get').execute({ id: 'x', constructor: 1 }), {
+await assert.rejects(byName.get('Task_get').execute({}), { name: 'ArgumentError', message: 'args.sid is required' });
+await assert.rejects(byName.get('Task_get').execute({ sid: 'x', constructor: 1 }), {
   name: 'ArgumentError',
   message: 'args.constructor is not a member',
 });
@@ -124,34 +124,34 @@ await assert.rejects(byName.get('Task_get').execute({ id: 'x', constructor: 1 })
 import { checkArgs } from '@alexify/syncom/mcp';
 
 const schema = byName.get('Task_get').inputSchema;
-checkArgs(schema, { id }); // passes: nothing happens
+checkArgs(schema, { sid }); // passes: nothing happens
 try {
-  checkArgs(schema, { id: 42 });
+  checkArgs(schema, { sid: 42 });
 } catch (error) {
-  console.log(error.message); // args.id: string expected, number given
+  console.log(error.message); // args.sid: string expected, number given
 }
 // #endregion check-args
-assert.throws(() => checkArgs(schema, { id: 42 }), { message: 'args.id: string expected, number given' });
+assert.throws(() => checkArgs(schema, { sid: 42 }), { message: 'args.sid: string expected, number given' });
 
 // #region changes
 const changes = byName.get('Task_changes');
 const { eventId } = await changes.execute(); // no `since`: where to start from
-await board.Task.update(id, { done: true });
+await board.Task.update(sid, { done: true });
 const page = await changes.execute({ since: eventId });
-console.log(page.changes, page.more); // [ { id: '…', deleted: false } ] false
+console.log(page.changes, page.more); // [ { sid: '…', deleted: false } ] false
 // next time: changes.execute({ since: page.eventId })
 // #endregion changes
-assert.deepEqual(page.changes, [{ id, deleted: false }]);
+assert.deepEqual(page.changes, [{ sid, deleted: false }]);
 assert.equal(page.more, false);
 assert.deepEqual((await changes.execute({ since: page.eventId })).changes, []);
 
 // #region wait
 const waiting = byName.get('Task_wait_changes').execute({ since: page.eventId, timeout: 10_000 });
-await board.Task.delete(id); // a write from the app, a peer, or another tool call
-console.log((await waiting).changes); // [ { id: '…', deleted: true } ]
+await board.Task.delete(sid); // a write from the app, a peer, or another tool call
+console.log((await waiting).changes); // [ { sid: '…', deleted: true } ]
 // #endregion wait
-assert.deepEqual((await waiting).changes, [{ id, deleted: true }]);
-assert.deepEqual(await byName.get('Task_delete').execute({ id }), { id, deleted: false });
+assert.deepEqual((await waiting).changes, [{ sid, deleted: true }]);
+assert.deepEqual(await byName.get('Task_delete').execute({ sid }), { sid, deleted: false });
 
 // #region handlers
 // What an MCP server answers at tools/list and runs at tools/call.
@@ -182,7 +182,7 @@ assert.deepEqual(answer, { content: [{ type: 'text', text: '{"count":1}' }] });
 const wrong = await callTool({ params: { name: 'Task_get', arguments: {} } });
 assert.deepEqual(wrong, {
   isError: true,
-  content: [{ type: 'text', text: 'ALX_ERR_INVALID_ARGUMENT: args.id is required' }],
+  content: [{ type: 'text', text: 'ALX_ERR_INVALID_ARGUMENT: args.sid is required' }],
 });
 
 // A stand-in for the browser's WebMCP registry, so the recipe below runs in Node.

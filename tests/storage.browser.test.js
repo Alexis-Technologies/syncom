@@ -88,7 +88,7 @@ describe('Storage telemetry on the browser halves', () => {
     const span = exporter.getFinishedSpans().find((candidate) => candidate.name === 'syncom.commit');
     assert.ok(span);
     assert.strictEqual(span.attributes['syncom.op.type'], 'write');
-    assert.strictEqual(span.attributes['syncom.record.id'], id);
+    assert.strictEqual(span.attributes['syncom.record.sid'], id);
     assert.strictEqual(span.attributes['syncom.result'], 'applied');
   });
 });

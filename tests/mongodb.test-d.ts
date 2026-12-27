@@ -23,12 +23,25 @@ expectType<Promise<void>>(engine.destroy());
 await createDatabase({ engine });
 
 mongoEngine({ db, changes: false });
+// The engine's own bound of a transaction the driver runs again: ms.
+mongoEngine({ client, transactions: true, transactionTimeout: 30_000 });
+expectError(mongoEngine({ client, transactionTimeout: '30s' }));
 // A duck-typed client: a database by name and a session.
 const duck: MongoLikeClient = {
   db: () => db,
   startSession: () => ({ withTransaction: async (fn) => fn(duck.startSession!()), endSession: async () => {} }),
 };
 mongoEngine({ client: duck });
+// A duck-typed Db that answers the server's version and makes `records` keep its pre-images (change streams, 6.0).
+const asked: MongoLikeDb = {
+  collection: () => ({}),
+  dropDatabase: async () => true,
+  admin: () => ({ serverInfo: async () => ({ version: '7.0.12' }) }),
+  command: async () => ({ ok: 1 }),
+  createCollection: async () => ({}),
+};
+mongoEngine({ db: asked });
+expectError(mongoEngine({ db: { ...asked, admin: () => ({ serverInfo: async () => ({ version: 7 }) }) } }));
 
 // The shared log over MongoDB: the contract `sync.sharedLog` takes, with a trim and a head.
 const log = mongoSharedLog({ client, name: 'app', collection: 'shared', poll: 100, retention: { maxEntries: 10_000 } });

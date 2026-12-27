@@ -41,8 +41,8 @@ other nodes sync from later.
 
 ### Insert a task
 
-`insert()` stores a record and returns a live [document](./document) for it, with an `id` that syncom
-generates unless you pass one.
+`insert()` stores a record and returns a live [document](./document) for it. Every record has a `sid`, the
+string that names it, which syncom generates unless you pass one.
 
 <<< @/examples/quickstart.mjs#insert
 
@@ -61,7 +61,7 @@ operators.
 A field written with `update()` keeps the last value written. Some fields should merge instead: `inc()`
 makes a counter, so votes cast on two devices at the same time add up, and `add()` makes a set, so tags
 added on two devices are all kept. You pick the behavior per field by the call that first writes it. These
-calls address the record by id on the database itself (`board.inc`, `board.add`), so they work the same for a
+calls address the record by sid on the database itself (`board.inc`, `board.add`), so they work the same for a
 record in a collection or outside one.
 
 <<< @/examples/quickstart.mjs#update

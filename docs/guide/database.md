@@ -1,6 +1,6 @@
 ---
 title: Database
-description: Open a syncom database, choose where it stores data, read and write records by id, make writes atomic, and close it safely.
+description: Open a syncom database, choose where it stores data, read and write records by sid, make writes atomic, and close it safely.
 ---
 
 # Database
@@ -46,14 +46,14 @@ options](../reference/api#createdatabase-options) lists all of them with their d
 
 ## Read and write records by id
 
-Every record has an id, and the database itself reads and writes any record by it, in any collection or
-in none. Collections are a layer over these same calls.
+Every record has a sid: the string that names it, minted by syncom or given by you. The database itself reads
+and writes any record by its sid, in any collection or in none. Collections are a layer over these same calls.
 
 <<< @/examples/database.mjs#by-id
 
-`insert()` generates the id; `update()` changes the fields it names and leaves the rest; `set()` replaces
+`insert()` generates the sid; `update()` changes the fields it names and leaves the rest; `set()` replaces
 the record whole; `unset()` removes fields; `delete()` leaves a small [tombstone](./glossary#tombstone) so
-the deletion reaches other nodes. `get()` returns the record's fields, without the id you passed it, and
+the deletion reaches other nodes. `get()` returns the record's fields, without the sid you passed it, and
 as a copy: editing it changes nothing until you write it back.
 
 Each write is an op: it is applied here, appended to the log, and sent to other nodes when sync is on. A
@@ -83,23 +83,24 @@ the database's write queue so that two concurrent swaps cannot both pass. It res
 
 <<< @/examples/database.mjs#swap
 
-`update(id, delta, { ifMatch: query })` does the same with a [query](./query) as the condition. Both
+`update(sid, delta, { ifMatch: query })` does the same with a [query](./query) as the condition. Both
 protect against writers on this node; a concurrent write on another node is merged, not refused.
 
 ## Use your own ids
 
-By default `insert()` mints a UUID. Pass `getId` to mint your own: ULIDs, nanoids, or ids from your server.
+By default `insert()` mints a UUID as the sid. Pass `getSid` to mint your own: ULIDs, nanoids, or keys from your
+server.
 The generator takes no arguments and may be async.
 
 <<< @/examples/database.mjs#get-id
 
-An id must be safe to store as a file name on every platform. UUIDs, ULIDs, CUID2s and nanoids all fit;
-an id with a space or a slash is refused before anything is written (the exact rule is under `getId` in
+A sid must be safe to store as a file name on every platform. UUIDs, ULIDs, CUID2s and nanoids all fit;
+a sid with a space or a slash is refused before anything is written (the exact rule is under `getSid` in
 [the options](../reference/api#createdatabase-options)):
 
 <<< @/examples/database.mjs#invalid-id
 
-A collection can also take the id from the record's own data, from one field or several;
+A collection can also take the sid from the record's own data, from one field or several;
 [Schema](./schema#choose-how-records-are-identified) shows how.
 
 ## Open one instance per path
@@ -107,12 +108,15 @@ A collection can also take the id from the record's own data, from one field or 
 Two instances writing to one database would number their ops the same way, and peers would drop
 one of them as a duplicate. So `createDatabase()` holds the path while it is open: through the Web Locks
 API in the browser, and through a lock file elsewhere. A second open of the same path rejects with
-`ALX_ERR_LOCKED`:
+`ALX_ERR_LOCKED`. The lock file lies in the storage, so one path in two storages is two databases; a Web Lock
+is the origin's, so in a browser one path is one database whatever stores it
+([IndexedDB](./storage-indexeddb) says more):
 
 <<< @/examples/database.mjs#lock
 
 `lock: 'wait'` waits until the other instance closes instead, and `lock: false` leaves coordination to
-you. A crashed process does not leave the path locked for good; the [`lock`
+you. A crashed process or worker thread does not leave the path locked for good: the holder renews its lock every
+10 seconds, and a lock nobody renewed for 30 is taken over. The [`lock`
 option](../reference/api#createdatabase-options) has the details.
 
 <<< @/examples/database.mjs#lock-wait
@@ -120,6 +124,27 @@ option](../reference/api#createdatabase-options) has the details.
 Two browser tabs are two instances, so the second tab sees `ALX_ERR_LOCKED` too. To work with one database from
 several tabs, let one tab lead and the others follow: [Leader election](./leader-election) shows how, and
 [SharedWorker](./storage-shared-worker) covers the alternatives.
+
+## Name a database
+
+A database's `path` says where it lives; its `name` says what it is called. Give one when several databases share a
+process or an engine, or when the path is long or changes between deployments: every log record carries it as `db`,
+every span and metric as `syncom.db`, and the `lease` event and error messages name it too. Without a name the
+database is called by its path.
+
+<<< @/examples/database-name.mjs#name
+
+The name is kept with the database at its first open. An open that names none takes it, a follower reads its
+writer's, and an open that names another rejects with `ALX_ERR_NAME_MISMATCH`, so two instances never disagree on
+what one database is called:
+
+<<< @/examples/database-name.mjs#kept
+
+A second writer of the same database in one process is refused at once with `ALX_ERR_LOCKED`, before its engine
+opens. A dev server that reloads the module that opened it would meet that refusal on every reload: pass
+`closeDuplicates: true`, and the instance before it is closed first.
+
+<<< @/examples/database-name.mjs#duplicates
 
 ## Know when a write is on disk
 
@@ -159,16 +184,17 @@ node to its peers.
 
 - One writer per path. A follower can read a database another instance writes, over an engine that allows
   it; it never writes ([Leader election](./leader-election)).
-- The catalog of every record (its id, collection and indexed fields) is kept in memory. That suits the
+- The catalog of every record (its sid, collection and indexed fields) is kept in memory. That suits the
   tens of thousands of records a local-first app holds, not millions.
 - The lock is per machine. On a network file system shared by several machines, coordinate yourself and
-  pass `lock: false`.
+  pass `lock: false`. A lock left by a process or a worker thread that died is taken over once nobody renewed it
+  for `lock.staleAfter` (30 seconds).
 
 ## Coming from RxDB
 
 `createRxDatabase({ name, storage })` becomes `createDatabase({ path })` or `createDatabase({ engine })`,
 and collections can be part of the open call. There is no `multiInstance` sharing of one store between
-tabs: a database is held by one instance and the others work through it. Ids can be generated for you,
+tabs: a database is held by one instance and the others work through it. Sids can be generated for you,
 and `transact()` gives you atomic writes across records, which RxDB does not have.
 
 ::: code-group
@@ -179,6 +205,6 @@ and `transact()` gives you atomic writes across records, which RxDB does not hav
 
 :::
 
-<FromRxdb page="rx-database" :rows="['exclusiveOpen', 'idGeneration', 'transactions', 'cas', 'deleteDatabase', 'docCache']" />
+<FromRxdb page="rx-database" :rows="['exclusiveOpen', 'duplicateOpen', 'idGeneration', 'transactions', 'cas', 'deleteDatabase', 'docCache']" />
 
 Every method and property of a database is in the [API reference](../reference/api#database).

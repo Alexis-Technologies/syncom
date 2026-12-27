@@ -34,37 +34,35 @@
 <text class="subtitle" x="20" y="56">The @alexify/syncom/undo manager: what capturing a commit costs a write, what one step back and forward costs.</text>
 <text class="subtitle" x="20" y="73">ops/s, log scale, higher is better.</text>
 <line class="grid" x1="206" y1="88" x2="206" y2="208"/>
-<text class="tick" x="206" y="224" text-anchor="middle">100</text>
-<line class="grid" x1="362.66666666666663" y1="88" x2="362.66666666666663" y2="208"/>
-<text class="tick" x="362.66666666666663" y="224" text-anchor="middle">1,000</text>
-<line class="grid" x1="519.3333333333333" y1="88" x2="519.3333333333333" y2="208"/>
-<text class="tick" x="519.3333333333333" y="224" text-anchor="middle">10k</text>
+<text class="tick" x="206" y="224" text-anchor="middle">1,000</text>
+<line class="grid" x1="441" y1="88" x2="441" y2="208"/>
+<text class="tick" x="441" y="224" text-anchor="middle">10k</text>
 <line class="grid" x1="676" y1="88" x2="676" y2="208"/>
 <text class="tick" x="676" y="224" text-anchor="middle">100k</text>
 <line class="axis" x1="206" y1="88" x2="206" y2="208"/>
 <g><title>update · no undo manager
-13,189 ops/s
-75.8 µs per operation</title>
+17,566 ops/s
+56.9 µs per operation</title>
 <text class="label primary" x="20" y="105">update</text>
 <text class="sublabel" x="20" y="120">no undo manager</text>
-<path class="bar primary" d="M206,101H534.1665260269415A4,4 0 0 1 538.1665260269415,105V111A4,4 0 0 1 534.1665260269415,115H206Z"/>
-<text class="value" x="544.1665260269415" y="114">13.2k</text>
+<path class="bar primary" d="M206,101H494.49812642778585A4,4 0 0 1 498.49812642778585,105V111A4,4 0 0 1 494.49812642778585,115H206Z"/>
+<text class="value" x="504.49812642778585" y="114">17.6k</text>
 </g>
 <g><title>update · captured by the undo manager
-12,492 ops/s
-80.1 µs per operation</title>
+16,928 ops/s
+59.1 µs per operation</title>
 <text class="label primary" x="20" y="145">update</text>
 <text class="sublabel" x="20" y="160">captured by the undo manager</text>
-<path class="bar primary" d="M206,141H530.4723428374452A4,4 0 0 1 534.4723428374452,145V151A4,4 0 0 1 530.4723428374452,155H206Z"/>
-<text class="value" x="540.4723428374452" y="154">12.5k</text>
+<path class="bar primary" d="M206,141H490.7223278334465A4,4 0 0 1 494.7223278334465,145V151A4,4 0 0 1 490.7223278334465,155H206Z"/>
+<text class="value" x="500.7223278334465" y="154">16.9k</text>
 </g>
 <g><title>undo + redo · one step of four kinds
-756 ops/s
-1.32 ms per operation</title>
+1,065 ops/s
+939 µs per operation</title>
 <text class="label primary" x="20" y="185">undo + redo</text>
 <text class="sublabel" x="20" y="200">one step of four kinds</text>
-<path class="bar primary" d="M206,181H339.635081295189A4,4 0 0 1 343.635081295189,185V191A4,4 0 0 1 339.635081295189,195H206Z"/>
-<text class="value" x="349.635081295189" y="194">756</text>
+<path class="bar primary" d="M206,181H208.42715782706776A4,4 0 0 1 212.42715782706776,185V191A4,4 0 0 1 208.42715782706776,195H206Z"/>
+<text class="value" x="218.42715782706776" y="194">1,065</text>
 </g>
-<text class="caption" x="20" y="249">pnpm bench --save · Apple M3 Max · 16 cores · Node v24.14.1 · 1 s per row · 2026-11-02</text>
+<text class="caption" x="20" y="249">pnpm bench --save · Apple M3 Max · 16 cores · Node v24.14.1 · 1 s per row · 2026-12-20</text>
 </svg>

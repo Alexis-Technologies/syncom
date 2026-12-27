@@ -5,7 +5,7 @@
 // up yet is kept here per node, by digest (the record and the name that named it), each a key of its own in the
 // `uploads` kv namespace:
 //
-//   uploads/<digest>.<node>     { "v": 1, "url": "<url>", "id": "<id>", "name": "<name>", "at": <n> }
+//   uploads/<digest>.<node>     { "v": 1, "url": "<url>", "sid": "<sid>", "name": "<name>", "at": <n> }
 //
 // `<node>` 20 characters of the SHA-256 of the node's url — a key names one entry of one node — and `at` its place
 // in the order noted. So a restart takes them up again at the next hello, where memory alone forgot them and the
@@ -35,8 +35,8 @@ const NODE_KEY = 20;
 const keyOf = (url, digest) => `${digest}.${hashText(url).slice(0, NODE_KEY).toLowerCase()}`;
 const byOrder = (a, b) => a.at - b.at;
 // An entry as the queue keeps it in memory: one shape, whoever made it.
-const entryOf = (id, name) => ({
-  id,
+const entryOf = (sid, name) => ({
+  sid,
   name,
   waiting: false,
   parked: false,
@@ -50,7 +50,7 @@ class UploadQueue {
   #kv;
   #logger;
   #frozen;
-  // By node url: a Map digest → `{ id, name, waiting, parked, pushed, landed, attempts, retryAt }`, in the order
+  // By node url: a Map digest → `{ sid, name, waiting, parked, pushed, landed, attempts, retryAt }`, in the order
   // noted. `parked`: the bytes cannot go over the peer's link as it is (too large for a message, and no stream) —
   // passed over until its next hello. `pushed`: the host answered the page that names the register, or a later push
   // whole — an entry is noted BEFORE its page is sent, and one whose page may not have reached the host is asked
@@ -69,7 +69,7 @@ class UploadQueue {
     this.#frozen = frozen;
   }
 
-  // The entry under `key` as `{ url, digest, id, name, at }`, or null: a text that does not read, a row that is
+  // The entry under `key` as `{ url, digest, sid, name, at }`, or null: a text that does not read, a row that is
   // none, one that lies under another's key — said (`sync.uploads.unreadable`) and left where it is.
   async #read(key) {
     let row = null;
@@ -81,14 +81,14 @@ class UploadQueue {
       return null;
     }
     if (row === null || typeof row !== 'object' || row.v !== UPLOADS_VERSION) return null;
-    const { url, id, name, at } = row;
+    const { url, sid, name, at } = row;
     const digest = key.slice(0, DIGEST_LENGTH);
-    const isRow = typeof url === 'string' && typeof id === 'string' && typeof name === 'string';
+    const isRow = typeof url === 'string' && typeof sid === 'string' && typeof name === 'string';
     if (!isRow || !Number.isSafeInteger(at) || at < 1 || !isDigest(digest) || keyOf(url, digest) !== key) {
       this.#logger.warn({ event: 'sync.uploads.unreadable', key, err: null });
       return null;
     }
-    return { url, digest, id, name, at };
+    return { url, digest, sid, name, at };
   }
 
   /**
@@ -112,8 +112,8 @@ class UploadQueue {
     }
     rows.sort(byOrder);
     for (let i = 0; i < rows.length; i++) {
-      const { url, digest, id, name, at } = rows[i];
-      this.of(url).set(digest, entryOf(id, name));
+      const { url, digest, sid, name, at } = rows[i];
+      this.of(url).set(digest, entryOf(sid, name));
       if (at >= this.#next) this.#next = at + 1;
     }
   }
@@ -130,15 +130,15 @@ class UploadQueue {
    * kept already is looked at again: the bytes it waited for may have come another way (a local put of the same
    * bytes).
    */
-  note(url, digest, id, name) {
+  note(url, digest, sid, name) {
     const queue = this.of(url);
     const kept = queue.get(digest);
     if (kept !== undefined) {
       kept.waiting = false;
       return false;
     }
-    queue.set(digest, entryOf(id, name));
-    const text = JSON.stringify({ v: UPLOADS_VERSION, url, id, name, at: this.#next++ });
+    queue.set(digest, entryOf(sid, name));
+    const text = JSON.stringify({ v: UPLOADS_VERSION, url, sid, name, at: this.#next++ });
     this.#chain(() => this.#kv.put(NAMESPACE, keyOf(url, digest), text, { atomic: true }));
     return true;
   }

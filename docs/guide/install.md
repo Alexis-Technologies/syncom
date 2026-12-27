@@ -54,13 +54,13 @@ registered.
 
 Everything beyond the core is a plugin, and a plugin works only on the database you open with it. The
 core alone keeps records with [registers, counters and sets](./fields), the
-[operation log](./operation-log), transactions and the explicit API by id. A local-first app that wants
-collections and queries adds two plugins:
+[operation log](./operation-log), transactions and the explicit API by sid (the record's id). A local-first app
+that wants collections and queries adds two plugins:
 
 <<< @/examples/install-lean.mjs#lean
 
 `db.Task.insert()` resolves to a [document](./document) of the new record, an object that carries its
-`id`; the database's own `db.insert()`, which the CommonJS example below uses, resolves to the id alone.
+`sid`; the database's own `db.insert()`, which the CommonJS example below uses, resolves to the sid alone.
 
 Nothing is registered for the whole process: two databases in one process can run with different
 plugins. Calling a method whose plugin the database was not opened with rejects with a `TypeError` whose
@@ -84,6 +84,8 @@ These are the plugins `/all` registers, and what each one adds:
 | `tree` | `@alexify/syncom/tree` | Tree fields ([Trees](./trees)) |
 | `versions` | `@alexify/syncom/versions` | A record's past, tags, diff and restore ([Versions](./versions)) |
 | `local` | `@alexify/syncom/local` | Local documents that never replicate ([Local documents](./local)) |
+| `locks` | `@alexify/syncom/locks` | Named locks: one instance at a time runs the work of a name ([Named locks](./locks)) |
+| `mql` | `@alexify/syncom/mql` | The MongoDB driver's methods on every collection: `find()`, `insertOne()`, `updateMany()`, `aggregate()` ([MongoDB syntax](./mongodb-syntax)) |
 | `telemetry` | `@alexify/syncom/telemetry` | OpenTelemetry spans and metrics ([Telemetry](./telemetry)) |
 | `signing` | `@alexify/syncom/signing` | An Ed25519 node identity and signed operations ([Signing](./signing)) |
 | `chain` | `@alexify/syncom/chain` | A hash-linked chain of every write ([Audit chain](./chain)) |
@@ -127,7 +129,7 @@ import { createDatabase } from '@alexify/syncom';
 
 A bundler that follows `package.json` `exports` (Vite, esbuild, webpack, Rollup) picks the browser build
 through the `browser` condition, with no configuration. The browser build swaps a few modules for their
-browser twins: the file backend becomes OPFS, ids come from `crypto.randomUUID()`, and hashing, signing
+browser twins: the file backend becomes OPFS, sids and node ids come from `crypto.randomUUID()`, and hashing, signing
 and sealing go through Web Crypto. Everything else, from the operation log to replication, is the same code
 on both platforms.
 
@@ -136,8 +138,9 @@ One consequence of Web Crypto shows in your code: the hashing, signing and encry
 return values in Node.js. Their browser types say so.
 
 Every entry is measured on each CI run against a size budget, and the build fails when one grows past
-it. Today the core is about 78 KB minified and gzipped, and `/all` about 182 KB; what you import is what
-you ship, and a block shares the core modules it stands on, so the numbers do not add up. The same check
+it. The [README's size table](https://github.com/Alexis-Technologies/syncom#bundle-size) lists every entry as
+last measured, minified and gzipped; what you import is what you ship, and a block shares the core modules it
+stands on, so the numbers do not add up. The same check
 fails on any bare import that reaches a browser bundle, so syncom cannot pick up a dependency unnoticed.
 
 ## Coming from RxDB

@@ -19,7 +19,14 @@ const openTemp = async (t, options = {}) => {
   return storage;
 };
 
-const remoteOp = (origin, seq, type, id, extra = {}) => ({ origin, seq, ts: Date.now() + seq, type, id, ...extra });
+const remoteOp = (origin, seq, type, id, extra = {}) => ({
+  origin,
+  seq,
+  ts: Date.now() + seq,
+  type,
+  sid: id,
+  ...extra,
+});
 const scope = (id, data) => data.$type ?? '*';
 
 describe('Hosting scopes', () => {
@@ -168,7 +175,7 @@ describe('Scopes bound the records an op writes', () => {
       schema: { entities: { Task: { schema: (data) => ({ tenant: 't1', ...data }) } } },
     });
     const task = await node.Task.insert({ title: 'x' });
-    const [{ op }] = node.log.entriesOf(task.id);
+    const [{ op }] = node.log.entriesOf(task.sid);
     assert.strictEqual(op.scope, 't1');
     assert.strictEqual(node.vector[`${node.nodeId}@t1`], 1);
     assert.strictEqual(node.vector[node.nodeId], undefined, 'nothing went to the global stream');
@@ -280,7 +287,7 @@ describe('Scopes bound the records an op writes', () => {
     t2.after(() => host.close().catch(() => {}));
     const page = await host.snapshot({ scopes: ['Other'] });
     assert.deepStrictEqual(
-      page.records.map((record) => record.id),
+      page.records.map((record) => record.sid),
       [fine],
     );
     assert.ok(warned.some((entry) => entry.event === 'snapshot.skipped' && entry.reason === 'scope'));

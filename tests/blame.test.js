@@ -8,9 +8,8 @@ const assert = require('node:assert/strict');
 const syncom = require('../src/all/all.js');
 const { memory } = require('../src/memory/memory.js');
 const { createMesh, settle } = require('./utils/mesh.js');
+const { later } = require('./utils/clock.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
-
-const tick = () => new Promise((resolve) => setTimeout(resolve, 3));
 
 describe('blame', () => {
   it('should name the node and the stamp in lastEditorOf, editorsOf and editorOf, by kind, the same on every node', async (t) => {
@@ -28,7 +27,7 @@ describe('blame', () => {
     await a.splice(id, 'body', 0, 0, 'hello');
     await a.treeMove(id, 'outline', 'r');
     await settle([a, b]);
-    await tick();
+    await later(a, b);
     await b.update(id, { title: 'b' });
     await b.inc(id, 'hits', 1);
     await b.add(id, 'tags', ['y']);
@@ -67,7 +66,7 @@ describe('blame', () => {
     await a.delete(id);
     assert.strictEqual(await a.lastEditorOf(id, 'title'), null);
     assert.deepStrictEqual(await a.editorsOf(id), []);
-    await assert.rejects(() => a.lastEditorOf('bad id!', 'title'), { code: 'ALX_ERR_INVALID_ID' });
+    await assert.rejects(() => a.lastEditorOf('bad id!', 'title'), { code: 'ALX_ERR_INVALID_SID' });
     await assert.rejects(() => a.lastEditorOf(id, 7), INVALID_ARGUMENT);
     await assert.rejects(() => a.editorOf(id, 'body', -1), INVALID_ARGUMENT);
     // A list: the inserter of an element; a counter a single node bumped twice names it once.

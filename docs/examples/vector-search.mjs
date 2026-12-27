@@ -31,13 +31,13 @@ assert.deepEqual(
 
 // #region filter
 const english = await db.Doc.select({ lang: 'en' }).projection(['title']).nearest('embedding', question, 2);
-console.log(english.map(({ row }) => row)); // [ { id, title: 'Cats' }, { id, title: 'Kittens' } ]
+console.log(english.map(({ row }) => row)); // [ { sid, title: 'Cats' }, { sid, title: 'Kittens' } ]
 // #endregion filter
 assert.deepEqual(
   english.map(({ row }) => row.title),
   ['Cats', 'Kittens'],
 );
-assert.deepEqual(Object.keys(english[0].row).sort(), ['id', 'title']);
+assert.deepEqual(Object.keys(english[0].row).sort(), ['sid', 'title']);
 
 // #region distance
 await db.Doc.select().nearest('embedding', question, 3, { distance: 'euclidean' });

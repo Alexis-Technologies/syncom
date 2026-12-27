@@ -41,7 +41,7 @@ console.log(await laptop.Task.select({ done: false }).count()); // 1: the server
 assert.deepEqual(laptop.plugins, ['schema', 'query', 'sync']);
 assert.equal(await laptop.Task.select({ done: false }).count(), 1);
 const mine = await laptop.Task.insert({ title: 'Written on the laptop', done: false });
-await waitUntil(async () => (await board.Task.get(mine.id)) !== null);
+await waitUntil(async () => (await board.Task.get(mine.sid)) !== null);
 
 await laptop.close();
 await board.close();

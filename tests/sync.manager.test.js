@@ -279,7 +279,7 @@ describe('SyncManager edges', () => {
       }
 
       async *stream() {
-        for (;;) yield `${JSON.stringify({ id: 'x', data: { pad: 'p'.repeat(1000) }, meta: {} })}\n`;
+        for (;;) yield `${JSON.stringify({ sid: 'x', data: { pad: 'p'.repeat(1000) }, meta: {} })}\n`;
       }
     }
     assert.strictEqual(await reasons(Endless, { maxPageBytes: 64 * 1024 }), 'bytes');

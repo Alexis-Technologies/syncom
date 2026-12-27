@@ -87,7 +87,7 @@ is not a collection file is refused, never overwritten.
 | `fetch` | the global `fetch` | The `fetch` the adapter calls |
 | `endpoint` | `'https://www.googleapis.com'` | The API's base url |
 
-The adapter also answers `fileId()`, the file's id once found or made, and `positionOf(id)`, a document's position as
+The adapter also answers `fileId()`, the file's id once found or made, and `positionOf(sid)`, a document's position as
 the file was last read. A pull downloads the file only when its ETag moved since the last read.
 
 ## Limitations

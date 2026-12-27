@@ -111,9 +111,9 @@ class OpLog {
   #pending = [];
   #pendingHead = 0;
   #sealApplied;
-  // Record id → the seqs of its entries: what a scrub rewrites, found
+  // Record sid → the seqs of its entries: what a scrub rewrites, found
   // without a walk over everything retained.
-  #byId = new Map();
+  #bySid = new Map();
   // The entries held for a newer schema version, by seq, in log order: few, and asked for by every page of a snapshot.
   #held = new Map();
   // Whether the log is past its retention for a pin's sake, and that was said.
@@ -123,6 +123,9 @@ class OpLog {
   #keepProofs = null;
   // Set by `readOnly()`: the medium refuses, close() writes nothing.
   #isFrozen = false;
+  // Several writers (src/slot.js): the rest of a group's landing — `batchOf(entries)`, the records the group made —
+  // rides with it into the medium as one transaction, and `landed(entries, answer)` lays what the medium answered.
+  #land = null;
 
   constructor(basePath, options = {}) {
     this.#log = options.logger ?? null;
@@ -149,6 +152,7 @@ class OpLog {
     // Told the moment a group fails, with the first seq taken back — before
     // any ticket rejects — so the owner drops what it built on those seqs.
     this.#onFail = typeof options.onFail === 'function' ? options.onFail : null;
+    this.#land = options.land ?? null;
     return this.#init();
   }
 
@@ -206,7 +210,7 @@ class OpLog {
   }
 
   // The entries the store loaded — sorted, unique — taken in: the counter,
-  // the vector, the clock, the index by id and the fingerprints.
+  // the vector, the clock, the index by sid and the fingerprints.
   #take(entries) {
     for (let i = 0; i < entries.length; i++) {
       const entry = entries[i];
@@ -276,21 +280,21 @@ class OpLog {
 
   #indexEntry(entry) {
     if (entry.held !== undefined) this.#held.set(entry.seq, entry);
-    const id = entry.op?.id;
-    if (typeof id !== 'string') return;
-    let seqs = this.#byId.get(id);
-    if (!seqs) this.#byId.set(id, (seqs = new Set()));
+    const sid = entry.op?.sid;
+    if (typeof sid !== 'string') return;
+    let seqs = this.#bySid.get(sid);
+    if (!seqs) this.#bySid.set(sid, (seqs = new Set()));
     seqs.add(entry.seq);
   }
 
   #unindexEntry(entry) {
     this.#held.delete(entry.seq);
-    const id = entry.op?.id;
-    if (typeof id !== 'string') return;
-    const seqs = this.#byId.get(id);
+    const sid = entry.op?.sid;
+    if (typeof sid !== 'string') return;
+    const seqs = this.#bySid.get(sid);
     if (!seqs) return;
     seqs.delete(entry.seq);
-    if (seqs.size === 0) this.#byId.delete(id);
+    if (seqs.size === 0) this.#bySid.delete(sid);
   }
 
   // An entry joins its stream: last, as seqs run up a stream in log order —
@@ -506,6 +510,16 @@ class OpLog {
     return formatEventId(this.#epoch, this.#next - 1);
   }
 
+  /**
+   * The id of the newest entry up to which every entry is reflected in the records (`applied`): what the catalog is
+   * saved as of, so a record held, or in the deferred window, is read again at the next open rather than taken from a
+   * row the catalog saved before it landed. `lastEventId` without `sealApplied`.
+   */
+  get appliedEventId() {
+    const unapplied = this.#unappliedFrom;
+    return formatEventId(this.#epoch, unapplied === Infinity ? this.#next - 1 : unapplied - 1);
+  }
+
   formatId(seq) {
     return formatEventId(this.#epoch, seq);
   }
@@ -693,13 +707,23 @@ class OpLog {
     // The medium writes the group — a journal line, a file of its own, rows —
     // and tells `#fail` at once when it cannot: its seqs go to the next group,
     // and what the failed write left behind never comes back at a reopen.
-    const landed = await this.#store.append(entries, group.headers, {
+    const options = {
       first,
       last,
       sealedTo: this.#sealedTo,
       onFail: (error) => this.#fail(group, error),
       entriesBetween: (from, to) => this.#between(from, to),
-    });
+    };
+    // The rest of the landing, with several writers: the group and the records it made are one transaction, which
+    // fails whole where another instance moved a record first (ALX_ERR_WRITE_CONFLICT) — a group that failed.
+    if (this.#land !== null) {
+      try {
+        options.with = await this.#land.batchOf(entries);
+      } catch (error) {
+        return void this.#fail(group, error);
+      }
+    }
+    const landed = await this.#store.append(entries, group.headers, options);
     if (!landed) return;
     // The group is on disk: from here on its callers are answered whatever
     // happens — a throw past this point would leave them, and every write
@@ -714,6 +738,8 @@ class OpLog {
         if (seqs !== null) seqs.push(entry.seq);
       }
       if (seqs !== null) this.#hold(seqs);
+      // The records the group carried, laid once the medium has both — before a roll, which seals what is applied.
+      if (this.#land !== null) await this.#land.landed(entries, landed);
       // A roll is what makes one append slow every `rollAfter` groups: its
       // callers wait for it, as they did before groups. A roll that fails
       // (the disk full as a segment is written) seals nothing: the groups
@@ -747,9 +773,20 @@ class OpLog {
   // heads put back to before the first of them, so the seqs are handed out
   // again and the next op of a stream chains to what is durable.
   #fail(group, error) {
-    this.#appendFailures++;
-    this.#otel.recordAppendFailure();
-    this.#log?.error?.({ event: 'log.append.failed', from: group.from, ops: group.entries.length, err: error });
+    // Several writers: another instance moved a record the group's landing was based on — no failure of the medium,
+    // the write is made again (src/commit.js); said at debug, never counted.
+    if (error?.code === 'ALX_ERR_WRITE_CONFLICT') {
+      this.#log?.debug?.({
+        event: 'log.append.conflict',
+        from: group.from,
+        ops: group.entries.length,
+        sids: error.sids,
+      });
+    } else {
+      this.#appendFailures++;
+      this.#otel.recordAppendFailure();
+      this.#log?.error?.({ event: 'log.append.failed', from: group.from, ops: group.entries.length, err: error });
+    }
     const later = this.#group;
     this.#group = null;
     this.#next = group.from;
@@ -997,9 +1034,9 @@ class OpLog {
     return { journaled, open, unapplied, torn, lost, appendFailures: this.#appendFailures };
   }
 
-  /** Every record id the retained entries name, unsorted. */
-  ids() {
-    return [...this.#byId.keys()];
+  /** Every record sid the retained entries name, unsorted. */
+  sids() {
+    return [...this.#bySid.keys()];
   }
 
   /**
@@ -1029,7 +1066,7 @@ class OpLog {
   }
 
   /**
-   * Strips the payload of every entry of `id` — `data`, `meta`, `key`,
+   * Strips the payload of every entry of `sid` — `data`, `meta`, `key`,
    * `value`, and the `nonce` that salted their digest — in memory and in
    * the files that hold them, flagging each `scrubbed`; the op keeps its
    * position, origin, seq and stamp, its signature and digest, so the
@@ -1038,11 +1075,11 @@ class OpLog {
    * crash in the middle tears it — a torn segment is skipped at the next
    * open (what it held is gone from `since`, and a peer resuming through it
    * bootstraps), a torn open file is dropped — the price of forgetting over
-   * a backend with no rename. Takes one id or an array of them: a file
+   * a backend with no rename. Takes one sid or an array of them: a file
    * holding entries of several is rewritten once.
    */
-  scrub(ids, { skip = false } = {}) {
-    const list = typeof ids === 'string' ? [ids] : ids;
+  scrub(sids, { skip = false } = {}) {
+    const list = typeof sids === 'string' ? [sids] : sids;
     return this.#serialize(() => {
       const otel = this.#otel;
       if (!otel.enabled) return this.#scrub(list, skip);
@@ -1057,25 +1094,25 @@ class OpLog {
   }
 
   // `skip`: the entries are flagged `skipped` too — never applied here again, by a replay or a fold
-  // (`forget(id)`: the record is gone from this node, its ops stay in the stream as headers).
-  async #scrub(ids, skip = false) {
-    // Every entry of each id (from the index, not a walk), for the files to
+  // (`forget(sid)`: the record is gone from this node, its ops stay in the stream as headers).
+  async #scrub(sids, skip = false) {
+    // Every entry of each sid (from the index, not a walk), for the files to
     // rewrite; the ones still holding a payload, for the count. A rewrite
-    // that failed last time left the files behind memory: the id stays
+    // that failed last time left the files behind memory: the sid stays
     // marked torn, and the next scrub rewrites them whether or not
     // anything is fresh.
     // The files to rewrite are the ones holding what this scrub takes —
-    // every file of an id only after a rewrite that failed: a file whose
-    // entries of the id were scrubbed before is as it should be, and a peer
-    // that sends op after op for a purged id must not cost a rewrite of
+    // every file of a sid only after a rewrite that failed: a file whose
+    // entries of the sid were scrubbed before is as it should be, and a peer
+    // that sends op after op for a purged sid must not cost a rewrite of
     // every segment that ever held it.
     const taken = [];
     let fresh = 0;
-    for (let k = 0; k < ids.length; k++) {
-      const id = ids[k];
-      const seqs = this.#byId.get(id);
+    for (let k = 0; k < sids.length; k++) {
+      const sid = sids[k];
+      const seqs = this.#bySid.get(sid);
       if (seqs === undefined) continue;
-      const isTorn = this.#torn.has(id);
+      const isTorn = this.#torn.has(sid);
       for (const seq of seqs) {
         const entry = this.#entryAt(seq);
         if (!entry) continue;
@@ -1090,19 +1127,19 @@ class OpLog {
       }
     }
     if (taken.length === 0) return 0;
-    for (let k = 0; k < ids.length; k++) this.#torn.add(ids[k]);
+    for (let k = 0; k < sids.length; k++) this.#torn.add(sids[k]);
     // The lane is this scrub's: no append or roll changes `seqs` meanwhile.
     // The medium writes the files (or rows) holding what was taken again, as
     // the entries are now, each once; a copy kept as evidence that names one
-    // of the ids goes whole.
+    // of the sids goes whole.
     taken.sort(ascending);
     await this.#store.scrub(taken, {
-      id: ids.length === 1 ? ids[0] : null,
-      ids: ids.slice(),
+      sid: sids.length === 1 ? sids[0] : null,
+      sids: sids.slice(),
       sealedTo: this.#sealedTo,
       entriesBetween: (from, to) => this.#between(from, to),
     });
-    for (let k = 0; k < ids.length; k++) this.#torn.delete(ids[k]);
+    for (let k = 0; k < sids.length; k++) this.#torn.delete(sids[k]);
     return fresh;
   }
 
@@ -1156,9 +1193,9 @@ class OpLog {
     yield* this.#entries;
   }
 
-  /** Every retained entry of the record `id`, oldest first — what `repair()` rebuilds from. */
-  entriesOf(id) {
-    const seqs = this.#byId.get(id);
+  /** Every retained entry of the record `sid`, oldest first — what `repair()` rebuilds from. */
+  entriesOf(sid) {
+    const seqs = this.#bySid.get(sid);
     if (!seqs) return [];
     const entries = [];
     const sorted = [...seqs];

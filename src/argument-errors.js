@@ -6,15 +6,20 @@
 // a module that throws nothing else requires this file alone, so a small subpath stays small.
 //
 // Every class takes `(message, options = {})`, as Error does: `options` holds `cause` and the class's own fields
-// (a DataError's `code` and `details`), and goes to `super` whole, so `cause` is set only when given.
+// (an ArgumentError's `details`, a DataError's `code` and `details`), and goes to `super` whole, so `cause` is set
+// only when given.
 
 const INVALID_ARGUMENT = 'ALX_ERR_INVALID_ARGUMENT';
 
+// `details` null but where a refusal says more than its message: which setting of the database refused the call
+// (`{ setting }`, /mql's).
 class ArgumentError extends TypeError {
   constructor(message, options = {}) {
+    const { details = null } = options;
     super(message, options);
     this.name = 'ArgumentError';
     this.code = INVALID_ARGUMENT;
+    this.details = details;
   }
 }
 
@@ -26,7 +31,7 @@ class ArgumentRangeError extends RangeError {
   }
 }
 
-// One shape for every code: `details` is null where the code documents nothing (`{ entity, field }` of an id a
+// One shape for every code: `details` is null where the code documents nothing (`{ entity, field }` of a sid a
 // collection refused, `{ length, max }` of a blob past the cap).
 class DataError extends TypeError {
   constructor(message, options = {}) {

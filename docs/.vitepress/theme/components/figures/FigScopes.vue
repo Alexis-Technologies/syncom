@@ -13,7 +13,7 @@ const steps = [
   "Your scope function puts every record in a scope: t1 and t2 in team:1, t3 in team:2, the board's settings in the global scope '*', which every node receives.",
   "The phone is registered with scopes: ['team:1']. Its hello asks for them and the server grants them; your authorize rule could refuse the hello instead.",
   'The snapshot and the feed carry team:1 and the global scope only: the phone gets t1, t2 and the settings. t3 never reaches it.',
-  'You update t3 on the phone by its id. The phone holds no t3, so its op looks global, but the server scopes t3 as it holds it, in team:2, and refuses the op as outOfScope.',
+  'You update t3 on the phone by its sid. The phone holds no t3, so its op looks global, but the server scopes t3 as it holds it, in team:2, and refuses the op as outOfScope.',
   "Later you call sync.revoke() on the server for the phone's team:1. The feed opened under the old grant ends, and the server tells the phone which scopes it took back.",
   'The phone reports REVOKED and forgets t1 and t2: their files, catalog rows and log payloads, with no op, so nothing reaches the server. The settings stay.',
 ];

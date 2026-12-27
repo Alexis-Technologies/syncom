@@ -143,6 +143,18 @@
         {
           "id": "leader",
           "title": "Leader election"
+        },
+        {
+          "id": "manyWriters",
+          "title": "Several processes writing one database"
+        },
+        {
+          "id": "namedLocks",
+          "title": "Named locks for application code"
+        },
+        {
+          "id": "duplicateOpen",
+          "title": "A second open of one database in a process"
         }
       ]
     },
@@ -597,6 +609,10 @@
         {
           "id": "queryLanguage",
           "title": "Query language"
+        },
+        {
+          "id": "mongoSyntax",
+          "title": "MongoDB driver syntax"
         },
         {
           "id": "queryBuilder",
@@ -1644,7 +1660,7 @@
         },
         "storageContract": {
           "mark": "✅",
-          "text": "an engine: a factory of databases, each a set of stores — `kv` by namespace and key, `records` by id with their `pieces`, a tag's `copies`, the op log's medium, `write(batch)` one write set — with `capabilities`; the five-function `fsi` is the files engine's backend (`filesEngine(fsi)`)",
+          "text": "an engine: a factory of databases, each a set of stores — `kv` by namespace and key, `records` by sid with their `pieces`, a tag's `copies`, the op log's medium, `write(batch)` one write set — with `capabilities`; the five-function `fsi` is the files engine's backend (`filesEngine(fsi)`)",
           "source": "src/engine.js; src/files/files.js; index.d.ts (Engine, EngineDb, EngineCapabilities)"
         },
         "customBackend": {
@@ -1680,7 +1696,7 @@
         },
         "sqlite": {
           "mark": "✅",
-          "text": "`sqliteEngine()` over `node:sqlite` or a driver with `exec`/`prepare` (better-sqlite3 as is, expo-sqlite through a few lines of adapter): nine tables in one file, one transaction per write set and per log group, WAL; MIT, no row limit",
+          "text": "`sqliteEngine()` over `node:sqlite` or a driver with `exec`/`prepare` (better-sqlite3 as is, expo-sqlite through a few lines of adapter): eleven tables in one file, one transaction per write set and per log group, WAL; MIT, no row limit",
           "source": "src/sqlite/sqlite.js; docs/guide/storage-sqlite.md; docs/guide/storage-expo.md"
         },
         "expoFs": {
@@ -1690,7 +1706,7 @@
         },
         "mongodbStorage": {
           "mark": "✅",
-          "text": "`mongoEngine({ client })`, the driver injected: nine collections and a lease document keyed by the database's path, a bulk write per collection per write set (one session transaction on a replica set), change streams for followers, a lease per database; an attachment's bytes in parts of 4 MiB, or out of MongoDB in a store of their own",
+          "text": "`mongoEngine({ client })`, the driver injected: ten collections, a lease document keyed by the database's path and the named locks with their waiters beside them, a bulk write per collection per write set (one session transaction on a replica set), change streams for followers, a lease per database; an attachment's bytes in parts of 4 MiB, or out of MongoDB in a store of their own",
           "source": "src/mongodb/mongodb.js; src/blobs/engine.js; docs/reference/engines.md"
         },
         "foundationdb": {
@@ -1735,14 +1751,14 @@
         },
         "openCost": {
           "mark": "",
-          "text": "the catalog (every id, indexed values) and the retained log, into memory",
+          "text": "the catalog (every sid, indexed values) and the retained log, into memory",
           "source": "src/database.js:224-263,317-345; src/log.js:33,92-131",
           "detail": "A missing or unresumable catalog is rebuilt by reading every file in data/. The log keeps 10,000 ops by default."
         },
         "durability": {
           "mark": "✅",
           "text": "log batch first, then the record; `durable: true` fsyncs each file (node:fs)",
-          "note": "Record files are rewritten in place, with no temp file and rename: on node:fs a crash mid-write can tear a record file, which then fails to parse until `repair(id)`. The log index, its segments, `node.json`, `tags.json`, the catalog and the registry are written atomically.",
+          "note": "Record files are rewritten in place, with no temp file and rename: on node:fs a crash mid-write can tear a record file, which then fails to parse until `repair(sid)`. The log index, its segments, `node.json`, `tags.json`, the catalog and the registry are written atomically.",
           "source": "src/fsi.js:16-31,64-73; src/database.js:155-161; docs/reference/engines.md",
           "detail": "`durable` fsyncs the file, not its directory. OPFS writables apply on close(); IndexedDB writes resolve on transaction complete. Without `durable`, the order in which the log file and the record file reach the disk is the OS's."
         },
@@ -1754,15 +1770,15 @@
         },
         "exclusiveOpen": {
           "mark": "✅",
-          "text": "Web Locks or `lock.json` (pid); `'fail'` → `ALX_ERR_LOCKED`, `'wait'`, `false`",
+          "text": "Web Locks or `lock.json` (a lease); `'fail'` → `ALX_ERR_LOCKED`, `'wait'`, `false`",
           "note": "Two browser tabs are two instances: the second sees `ALX_ERR_LOCKED`, so one tab or a worker must own the storage.",
-          "source": "src/lock.js:83-131; docs/guide/database.md#one-instance-per-directory",
-          "detail": "A lockfile is stale when its pid is gone, or after 30 minutes when that cannot be told; per machine only."
+          "source": "src/lock.js; docs/guide/database.md#open-one-instance-per-path",
+          "detail": "A lockfile is a lease its holder beats every 10 s: stale when its process is gone or after 30 s without a beat (a terminated worker thread, a container restarted under the same pid); per machine only."
         },
         "integrityRepair": {
           "mark": "✅",
-          "text": "cold reads re-verified against the chain, torn files too (`ALX_ERR_INTEGRITY`); `repair(id)` replays the log",
-          "note": "`repair(id)` rebuilds a record while the log keeps a whole-record op for it; otherwise it is `ALX_ERR_UNRECOVERABLE`, and a peer's snapshot is the way back.",
+          "text": "cold reads re-verified against the chain, torn files too (`ALX_ERR_INTEGRITY`); `repair(sid)` replays the log",
+          "note": "`repair(sid)` rebuilds a record while the log keeps a whole-record op for it; otherwise it is `ALX_ERR_UNRECOVERABLE`, and a peer's snapshot is the way back.",
           "source": "src/entries.js (load); src/database.js (repair); tests/storage.fsi.test.js",
           "detail": "`integrity: 'lazy'` or `chain: false` turn the per-read check off. `repair` needs a whole-record op still in the log, otherwise `ALX_ERR_UNRECOVERABLE`."
         },
@@ -1773,7 +1789,7 @@
         },
         "onDiskFormat": {
           "mark": "✅",
-          "text": "the files engine: plain JSON files (`data/<id>.json`, log journals and segments, chain blocks, keys); a native engine: its own stores keyed by the database's path — object stores, tables, collections — the record as JSON, the log a row per entry",
+          "text": "the files engine: plain JSON files (`data/<sid>.json`, log journals and segments, chain blocks, keys); a native engine: its own stores keyed by the database's path — object stores, tables, collections — the record as JSON, the log a row per entry",
           "source": "src/files/files.js; src/idb/engine.js; src/sqlite/sqlite.js; src/mongodb/mongodb.js; docs/reference/wire.md#in-an-engine"
         },
         "writeFootprint": {
@@ -1831,9 +1847,9 @@
         },
         "model": {
           "mark": "",
-          "text": "JSON records addressed by id; collections optional (`$type`)",
+          "text": "JSON records addressed by sid; collections optional (`$type`)",
           "source": "docs/guide/database.md#collections; src/document.js:160-215",
-          "detail": "`Collection.get(id)` is `storage.get(id)` with no `$type` filter: `storage.Post.get(authorId)` returned the Author record (checked by running)."
+          "detail": "`Collection.get(sid)` is `storage.get(sid)` with no `$type` filter: `storage.Post.get(authorId)` returned the Author record (checked by running)."
         },
         "schemaless": {
           "mark": "✅",
@@ -1853,18 +1869,18 @@
         },
         "primaryKey": {
           "mark": "✅",
-          "text": "the record id, outside the data; the validator sees it under `idField`",
+          "text": "the record's sid, outside the data; the validator sees it under `sidField`",
           "source": "src/schema/define.js; docs/guide/database.md#validation",
-          "detail": "A collection's `insert({ id, … })` takes the `id` as the record id; `db.insert()` mints one and `set(id, data)` chooses it. The validator sees the id under `idField`."
+          "detail": "A collection's `insert({ sid, … })` takes the `sid` as the record's sid; `db.insert()` mints one and `set(sid, data)` chooses it. The validator sees the sid under `sidField`."
         },
         "compositeKey": {
           "mark": "✅",
-          "text": "`id: { fields, separator }` derives the id on insert, the fields kept; `idField` for one field, left out of the data",
-          "source": "src/schema/define.js (compositeId); src/schema/entity.js (namedId); docs/guide/database.md#composite-ids"
+          "text": "`sid: { fields, separator }` derives the sid on insert, the fields kept; `sidField` for one field, left out of the data",
+          "source": "src/schema/define.js (compositeSid); src/schema/entity.js (namedSid); docs/guide/database.md#composite-ids"
         },
         "idGeneration": {
           "mark": "✅",
-          "text": "`getId`: UUID by default; sync or async generator of your own",
+          "text": "`getSid`: UUID by default; sync or async generator of your own",
           "source": "src/database.js:118-120,861-871; docs/guide/database.md#custom-identifiers"
         },
         "idRules": {
@@ -1874,14 +1890,14 @@
         },
         "immutableFields": {
           "mark": "⚠️",
-          "text": "only `$type` (the collection) and the id",
+          "text": "only `$type` (the collection) and the sid",
           "source": "src/commit.js:26-38; docs/guide/database.md#collections"
         },
         "schemaFormat": {
           "mark": "✅",
           "text": "none of its own: a Standard Schema, a function, or `validator.compile()`",
           "source": "src/schema/define.js; docs/guide/schema.md#other-validators",
-          "detail": "metaschema is the first-class fit (indexes, unique keys and the id field read off it); zod, valibot, arktype through `~standard`; JSON Schema or TypeBox through an injected Ajv."
+          "detail": "metaschema is the first-class fit (indexes, unique keys and the sid field read off it); zod, valibot, arktype through `~standard`; JSON Schema or TypeBox through an injected Ajv."
         },
         "validators": {
           "mark": "✅",
@@ -1892,7 +1908,7 @@
           "mark": "✅",
           "text": "on for every entity with a `schema`; `validate: false` opts out",
           "source": "src/commit.js:153-202; docs/guide/database.md#validation",
-          "detail": "A record written without `$type` (outside any collection) has no validator: `storage.set(id, …)` bypasses a collection's schema (checked by running)."
+          "detail": "A record written without `$type` (outside any collection) has no validator: `storage.set(sid, …)` bypasses a collection's schema (checked by running)."
         },
         "validatorOutput": {
           "mark": "✅",
@@ -1947,33 +1963,33 @@
         },
         "bulk": {
           "mark": "✅",
-          "text": "`bulkInsert`, `bulkUpsert`, `bulkRemove` on a collection: one transaction, `{ success, error }` with the index, id and error of every record refused",
+          "text": "`bulkInsert`, `bulkUpsert`, `bulkRemove` on a collection: one transaction, `{ success, error }` with the index, sid and error of every record refused",
           "source": "src/collection.js (#bulk); tests/suites/collections.js; docs/guide/database.md#bulk-writes"
         },
         "upsert": {
           "mark": "✅",
-          "text": "`set(id, data)` replaces the record wholesale; `Collection.set()`",
+          "text": "`set(sid, data)` replaces the record wholesale; `Collection.set()`",
           "source": "src/database.js:906-909; src/document.js:194-197",
           "detail": "A whole-record write resets the record's counters and sets (docs/guide/sync.md#whole-record-writes-and-deletes)."
         },
         "insertIfAbsent": {
           "mark": "✅",
-          "text": "`insertIfAbsent(data)` hands the live record back; `insert()` of a taken id is `ALX_ERR_EXISTS`, decided inside the queue",
+          "text": "`insertIfAbsent(data)` hands the live record back; `insert()` of a taken sid is `ALX_ERR_EXISTS`, decided inside the queue",
           "source": "src/collection.js (insertIfAbsent); src/database.js (insertNamed); docs/guide/database.md#composite-ids"
         },
         "patch": {
           "mark": "✅",
-          "text": "`update(id, delta)`; `record.field = v` then `save()`",
+          "text": "`update(sid, delta)`; `record.field = v` then `save()`",
           "source": "src/database.js:927-931; src/document.js:131-136"
         },
         "unsetField": {
           "mark": "✅",
-          "text": "`unset(id, fields)`: an `unset` op, a tombstone an older concurrent `set` loses to",
+          "text": "`unset(sid, fields)`: an `unset` op, a tombstone an older concurrent `set` loses to",
           "source": "src/database.js (unset); docs/guide/database.md"
         },
         "modifyFn": {
           "mark": "✅",
-          "text": "`modify(id, fn)` over a copy inside the write queue, written as one transaction; two calls on one record compose",
+          "text": "`modify(sid, fn)` over a copy inside the write queue, written as one transaction; two calls on one record compose",
           "source": "src/database.js (modifyIn); docs/guide/database.md#update-operators"
         },
         "operators": {
@@ -1988,7 +2004,7 @@
         },
         "cas": {
           "mark": "✅",
-          "text": "`swap(id, changes, prev)` compares field values inside the write queue",
+          "text": "`swap(sid, changes, prev)` compares field values inside the write queue",
           "source": "src/database.js:993-1003; src/commit.js:53-61",
           "detail": "Local only: a peer's concurrent write is merged, not refused."
         },
@@ -2004,7 +2020,7 @@
         },
         "changeAndDelete": {
           "mark": "✅",
-          "text": "`delete(id, { data })`: the tombstone carries the fields, one op; a cursor's `delete({ data })` too",
+          "text": "`delete(sid, { data })`: the tombstone carries the fields, one op; a cursor's `delete({ data })` too",
           "source": "src/commit.js (opOf); src/ops.js (the delete branch); docs/guide/database.md#change-and-delete"
         },
         "counters": {
@@ -2056,7 +2072,7 @@
         },
         "conditionalOps": {
           "mark": "⚠️",
-          "text": "`update(id, delta, { ifMatch: query })` is checked inside the write queue on this node; from a peer the op model merges — nothing is re-evaluated on replay",
+          "text": "`update(sid, delta, { ifMatch: query })` is checked inside the write queue on this node; from a peer the op model merges — nothing is re-evaluated on replay",
           "source": "src/database.js (operate); docs/guide/database.md#update-operators"
         },
         "deltaHelpers": {
@@ -2078,12 +2094,12 @@
         },
         "documentObjects": {
           "mark": "✅",
-          "text": "`document(id)`: one live, editable `Document` per id, refreshed on any change",
+          "text": "`document(sid)`: one live, editable `Document` per sid, refreshed on any change",
           "source": "src/document.js:28-158; src/database.js:1005-1013; docs/guide/database.md#documents"
         },
         "identity": {
           "mark": "✅",
-          "text": "one `Document` per id while referenced (WeakRef); `get()` returns new copies",
+          "text": "one `Document` per sid while referenced (WeakRef); `get()` returns new copies",
           "source": "src/database.js:141-145,370-376"
         },
         "returnedData": {
@@ -2135,10 +2151,10 @@
           "detail": "`{ priority: { $gt: '2' } }` over numbers matches nothing (verified). On an array field, any element may match."
         },
         "opSet": {
-          "mark": "⚠️",
-          "text": "`$in`, `$nin`; no `$all` (an `$and` of equalities instead)",
-          "source": "src/query/cursor.js",
-          "detail": "`{ tags: { $all: [...] } }` is `TypeError: select(): unknown operator $all` (verified)."
+          "mark": "✅",
+          "text": "`$in`, `$nin`, `$all`",
+          "source": "src/query/cursor.js; src/mql/filter.js",
+          "detail": "`$all: []` matches every array in syncom's query; `/mql` takes MongoDB's, where an empty `$all` matches nothing."
         },
         "opExistence": {
           "mark": "✅",
@@ -2157,9 +2173,9 @@
         },
         "opLogical": {
           "mark": "✅",
-          "text": "`$and`, `$or`, and `$not` over a whole query; no `$nor`, no field-level `$not`",
-          "source": "src/query/cursor.js",
-          "detail": "`$nor: [a, b]` is written `$not: { $or: [a, b] }`; `{ f: { $not: { $gt: 5 } } }` is `$not: { f: { $gt: 5 } }`. A field-level `$not` is `unknown operator` (verified)."
+          "text": "`$and`, `$or`, `$nor`, and `$not` over a whole query; a field-level `$not` through `/mql`",
+          "source": "src/query/cursor.js; src/mql/filter.js",
+          "detail": "`{ f: { $not: { $gt: 5 } } }` is `$not: { f: { $gt: 5 } }` in syncom's query, and MongoDB's field-level `$not` in `/mql`'s filter (a `$nor` of the condition)."
         },
         "opMod": {
           "mark": "✅",
@@ -2184,7 +2200,7 @@
         },
         "typedQueries": {
           "mark": "✅",
-          "text": "`MangoQuery<R>` names the record's fields, `id` or a dotted path; rows are `QueryRow<R>`",
+          "text": "`MangoQuery<R>` names the record's fields, `sid` or a dotted path; rows are `QueryRow<R>`",
           "source": "index.d.ts (MangoQuery, QueryRow); docs/guide/typescript.md"
         },
         "immutableQueries": {
@@ -2201,7 +2217,7 @@
           "mark": "✅",
           "text": "`order()`/`desc()`: several keys, any field, dotted; stable",
           "source": "src/query/cursor.js; docs/guide/query.md#the-cursor",
-          "detail": "Order: absent/null, booleans, numbers, strings; arrays and objects keep their place. With no `order()`, rows come in id order, or `$text` rank."
+          "detail": "Order: absent/null, booleans, numbers, strings; arrays and objects keep their place. With no `order()`, rows come in sid order, or `$text` rank."
         },
         "sortIndex": {
           "mark": "✅",
@@ -2233,14 +2249,14 @@
         },
         "findById": {
           "mark": "✅",
-          "text": "`get(id)` (a copy), `document(id)` (a live Document); `hasRecord(id)`; a collection's `get` only its own",
+          "text": "`get(sid)` (a copy), `document(sid)` (a live Document); `hasRecord(sid)`; a collection's `get` only its own",
           "source": "src/database.js:879-899; src/document.js:179-181,210-212"
         },
         "findByIds": {
           "mark": "✅",
-          "text": "`findByIds(ids)` → `Map` of the live records of the collection among `ids`, one read each; not live",
-          "source": "src/collection.js (findByIds); src/entries.js (loadMany)",
-          "detail": "`id` is not posted in the catalog; verified 39 of 40 records read for three ids."
+          "text": "`findBySids(sids)` → `Map` of the live records of the collection among `sids`, one read each; not live",
+          "source": "src/collection.js (findBySids); src/entries.js (loadMany)",
+          "detail": "`sid` is not posted in the catalog; verified 39 of 40 records read for three sids."
         },
         "findOne": {
           "mark": "✅",
@@ -2254,9 +2270,9 @@
         },
         "resultObjects": {
           "mark": "",
-          "text": "plain JSON copies `{ id, ...data }`, the lens applied; new objects per `fetch()`",
+          "text": "plain JSON copies `{ ...data, sid }`, the lens applied; new objects per `fetch()`",
           "source": "src/query/cursor.js; docs/guide/query.md#the-cursor",
-          "detail": "A cursor does not run `beforeRead`/`afterRead`; `get(id)` does."
+          "detail": "A cursor does not run `beforeRead`/`afterRead`; `get(sid)` does."
         },
         "aggregation": {
           "mark": "⚠️",
@@ -2377,7 +2393,7 @@
         },
         "liveDistinct": {
           "mark": "✅",
-          "text": "emitted only when an id came, went or moved, or a row reads as another (the projection applied)",
+          "text": "emitted only when a sid came, went or moved, or a row reads as another (the projection applied)",
           "source": "src/query/live.js (#emit); tests/suites/query.js",
           "detail": "Verified: updating a record outside the result called the listener with the same rows."
         },
@@ -2390,7 +2406,7 @@
           "mark": "✅",
           "text": "`collection.on('change' | 'insert' | 'update' | 'remove')` off the catalog's action stream; the database's `change` and `transaction` events",
           "source": "src/collection.js (#listen); src/catalog.js (subscribe); index.d.ts (CollectionEvents)",
-          "detail": "A `set`, `inc` or `delete` op names the record id, not its collection; the listener looks the record up."
+          "detail": "A `set`, `inc` or `delete` op names the record's sid, not its collection; the listener looks the record up."
         },
         "documentObservable": {
           "mark": "✅",
@@ -2486,8 +2502,8 @@
         },
         "scaleOut": {
           "mark": "✅",
-          "text": "hubs dial each other, or share one log on a broker (`sync.sharedLog`, read-only hubs over one writer); a client resumes on any hub of a shared log",
-          "source": "src/sync/shared.js; docs/guide/server-scaling.md",
+          "text": "hubs dial each other, or share one log on a broker (`sync.sharedLog`): read-only hubs over one writer, or hubs that all write (`writers: 'many'`); a client resumes on any hub of a shared log",
+          "source": "src/sync/shared.js; docs/guide/server-scaling.md; docs/guide/several-writers.md",
           "detail": "Without a shared log a client moved to another hub bootstraps from it."
         },
         "webrtc": {
@@ -2529,12 +2545,12 @@
         },
         "couchdb": {
           "mark": "✅",
-          "text": "`@alexify/syncom/connector/couchdb`: `_changes` with the documents as the pull, a long poll from the checkpoint as the stream, `_bulk_docs` with the revisions last seen as the push, a conflict read back as the database holds it, a probe read back and written nothing, an id CouchDB refuses that row's `{ id, error }`",
+          "text": "`@alexify/syncom/connector/couchdb`: `_changes` with the documents as the pull, a long poll from the checkpoint as the stream, `_bulk_docs` with the revisions last seen as the push, a conflict read back as the database holds it, a probe read back and written nothing, a sid CouchDB refuses that row's `{ sid, error }`",
           "source": "src/connector/couchdb.js; docs/guide/connectors.md; tests/connector.adapters.test.js"
         },
         "firestore": {
           "mark": "✅",
-          "text": "`@alexify/syncom/connector/firestore`: the injected modular SDK — the server stamp and a tombstone the adapter's fields, one cursor `{ seconds, nanoseconds, id }` after the checkpoint (the stamp whole: milliseconds skipped a commit's documents), a transaction per 500 rows whose own reads decide a conflict, `onSnapshot` the signal and its error `END`",
+          "text": "`@alexify/syncom/connector/firestore`: the injected modular SDK — the server stamp and a tombstone the adapter's fields, one cursor `{ seconds, nanoseconds, sid }` after the checkpoint (the stamp whole: milliseconds skipped a commit's documents), a transaction per 500 rows whose own reads decide a conflict, `onSnapshot` the signal and its error `END`",
           "source": "src/connector/firestore.js; docs/guide/connectors.md; tests/connector.adapters.test.js"
         },
         "supabase": {
@@ -2544,12 +2560,12 @@
         },
         "appwrite": {
           "mark": "✅",
-          "text": "`@alexify/syncom/connector/appwrite`: the injected `Databases`, `Query` and client — `$updatedAt` the position, a boolean attribute the tombstone, a read then a write the push (Appwrite has no compare-and-set: said), a 400 (an id past 36 letters) that row's `{ id, error }`, Realtime the signal; Node and the browser alike",
+          "text": "`@alexify/syncom/connector/appwrite`: the injected `Databases`, `Query` and client — `$updatedAt` the position, a boolean attribute the tombstone, a read then a write the push (Appwrite has no compare-and-set: said), a 400 (a sid past 36 letters) that row's `{ sid, error }`, Realtime the signal; Node and the browser alike",
           "source": "src/connector/appwrite.js; docs/guide/connectors.md; tests/connector.adapters.test.js"
         },
         "mongodb": {
           "mark": "✅",
-          "text": "`@alexify/syncom/connector/mongodb`: one collection of the injected driver — `_rev`, `_deleted`, `_updated` the adapter's fields, a `(stamp, id)` cursor, a change stream the signal and its error or close `END` — beside the engine and the hubs' shared log over the same driver",
+          "text": "`@alexify/syncom/connector/mongodb`: one collection of the injected driver — `_rev`, `_deleted`, `_updated` the adapter's fields, a `(stamp, sid)` cursor, a change stream the signal and its error or close `END` — beside the engine and the hubs' shared log over the same driver",
           "source": "src/connector/mongodb.js; docs/guide/connectors.md; tests/connector.adapters.test.js"
         },
         "nats": {
@@ -2685,7 +2701,7 @@
         },
         "revoke": {
           "mark": "✅",
-          "text": "`sync.revoke(node, scopes)`: the peer's live feeds end, `syncom/revoke` reaches it, its next hello grants less; the peer forgets the records of those scopes (`forget(id)`, no op) unless `onRevoke` decides otherwise. Revocations are durable (`revoked.json`) and shared (appended to the shared log, folded by every hub); a session goes with its socket, so every live one is one a revoke reaches (`sync.sessions()`)",
+          "text": "`sync.revoke(node, scopes)`: the peer's live feeds end, `syncom/revoke` reaches it, its next hello grants less; the peer forgets the records of those scopes (`forget(sid)`, no op) unless `onRevoke` decides otherwise. Revocations are durable (`revoked.json`) and shared (appended to the shared log, folded by every hub); a session goes with its socket, so every live one is one a revoke reaches (`sync.sessions()`)",
           "source": "src/sync/manager.js (revoke, adoptRevocation, #saveRevoked, sessions); src/sync/rules.js (remember); src/sync/shared.js (revoke); tests/sync.rules.test.js",
           "detail": "A grant of everything ('*') is not narrowed by a scope: revoke what hello granted."
         },
@@ -2713,7 +2729,7 @@
         },
         "awaitSync": {
           "mark": "✅",
-          "text": "`awaitInitialReplication()`, `awaitInSync()`, `awaitDocumentPushed(id)` — the host's feed says when it is read to its end (an idle page), `peers()[i].caughtUp`",
+          "text": "`awaitInitialReplication()`, `awaitInSync()`, `awaitDocumentPushed(sid)` — the host's feed says when it is read to its end (an idle page), `peers()[i].caughtUp`",
           "source": "src/sync/manager.js; src/sync/hosting.js; tests/sync.direction.test.js",
           "detail": "In sync means: every enabled node greeted, nothing left to push to it, its feed read to its end; a signal cuts a wait short."
         },
@@ -2772,9 +2788,9 @@
         },
         "encScope": {
           "mark": "",
-          "text": "the record's whole data; its id, collection and timestamps stay readable",
+          "text": "the record's whole data; its sid, collection and timestamps stay readable",
           "source": "src/entries.js:135-142; src/encryption/encryption.js (the plugin); src/encryption/rsa.js",
-          "detail": "Checked by running: the record file is `{ data: <envelope>, meta: null, encrypted: true, timestamp, block }`; the file name is the id, the catalog row keeps `$type`, the chain block keeps the ciphertext's hash."
+          "detail": "Checked by running: the record file is `{ data: <envelope>, meta: null, encrypted: true, timestamp, block }`; the file name is the sid, the catalog row keeps `$type`, the chain block keeps the ciphertext's hash."
         },
         "cipher": {
           "mark": "✅",
@@ -2831,7 +2847,7 @@
           "text": "hash-linked chain of what this node applied, unsigned (optional)",
           "note": "Whoever can write the directory can rebuild it: a read checks a record against the block its file names, not that the block is on the chain, so a planted block passes and `validate()` still answers true (checked). The ops in the log are what is signed.",
           "source": "src/chain/chain.js (the plugin); src/database.js:833-866; src/entries.js:86-89; docs/guide/chain.md",
-          "detail": "Script: change a record's data, write a block `{ prev: '0', data: { id, hash } }` under its own hash, point the record at it: `get()` returns the forged data. `chain: false` keeps no chain."
+          "detail": "Script: change a record's data, write a block `{ prev: '0', data: { sid, hash } }` under its own hash, point the record at it: `get()` returns the forged data. `chain: false` keeps no chain."
         },
         "authn": {
           "mark": "✅",
@@ -2874,7 +2890,7 @@
         },
         "purge": {
           "mark": "✅",
-          "text": "`purge(id)`: a `purge` op that wins at any stamp, then a scrub of the op log",
+          "text": "`purge(sid)`: a `purge` op that wins at any stamp, then a scrub of the op log",
           "note": "The chain keeps an unsalted SHA-256 of every version this node wrote or applied, so whoever holds the directory can confirm a guessed record; until the next catalog save, `index/catalog.json` may still hold its indexed fields.",
           "source": "src/database.js:921-925; src/log.js:485; src/ops.js:427-458; docs/guide/database.md#purge",
           "detail": "A scrub rewrites log files in place: a crash mid-scrub tears the file, and `purge()` is idempotent. The scrubbed op keeps origin, seq, stamp, `actor`, `sig` and the salted digest."
@@ -2887,7 +2903,7 @@
         },
         "history": {
           "mark": "✅",
-          "text": "`history(id)`, `get(id, { at })`, `diff`/`restore`, tags of the whole storage",
+          "text": "`history(sid)`, `get(sid, { at })`, `diff`/`restore`, tags of the whole storage",
           "source": "src/versions/history.js; src/versions/api.js; src/versions/tags.js; docs/guide/versions.md",
           "detail": "A version is a fold of the retained log: exact from the last whole-record write above what retention dropped, otherwise `ALX_ERR_HISTORY_GONE`. `retention.ops` defaults to 10 000; a tag keeps the whole storage as it was, copy-on-write."
         },
@@ -2907,7 +2923,7 @@
           "mark": "✅",
           "text": "`isWellFormed` before anything is read; counted `malformed`, never logged or relayed",
           "source": "src/shape.js:60-77; src/apply.js:159-172",
-          "detail": "Checked by running: an origin with `@`, an id with `../` and a stamp three days ahead were all counted malformed; payloads are `applyOp`'s and taken as no-ops when garbage."
+          "detail": "Checked by running: an origin with `@`, a sid with `../` and a stamp three days ahead were all counted malformed; payloads are `applyOp`'s and taken as no-ops when garbage."
         },
         "skew": {
           "mark": "✅",
@@ -2971,9 +2987,9 @@
         },
         "diagPII": {
           "mark": "✅",
-          "text": "no id, origin, scope or key as a metric label; `includeIdentity: false` for spans",
+          "text": "no sid, origin, scope or key as a metric label; `includeIdentity: false` for spans",
           "source": "src/telemetry/writer.js:28-31,93-122; docs/guide/telemetry.md#metrics",
-          "detail": "Log lines name record ids and origins, never payloads; `error` events carry the op as a field."
+          "detail": "Log lines name sids and origins, never payloads; `error` events carry the op as a field."
         },
         "react": {
           "mark": "✅",
@@ -3076,7 +3092,7 @@
         },
         "importFromOtherDbs": {
           "mark": "⚠️",
-          "text": "`importJSON(db, { records: [{ id, data }] }, { mode: 'insert' })` takes any JSON of ids and data; no per-database importer or guide",
+          "text": "`importJSON(db, { records: [{ sid, data }] }, { mode: 'insert' })` takes any JSON of sids and data; no per-database importer or guide",
           "source": "src/dump/dump.js (importJSON); docs/guide/import-export.md"
         },
         "benchmarks": {
@@ -3094,6 +3110,30 @@
           "mark": "✅",
           "text": "`llms.txt` on the docs site; `CLAUDE.md` in the repository",
           "source": "docs/public/llms.txt; CLAUDE.md"
+        },
+        "duplicateOpen": {
+          "mark": "✅",
+          "text": "a second writer of the same path over the same engine is `ALX_ERR_LOCKED` before its engine opens; `closeDuplicates: true` closes the one before it; `lock: 'wait'` waits for it",
+          "source": "src/registry.js; src/database.js (#checkDuplicate); tests/database-name.test.js",
+          "detail": "A follower and `lock: false` are never counted; the lock refuses a second instance of another process the same way."
+        },
+        "namedLocks": {
+          "mark": "✅",
+          "text": "`@alexify/syncom/locks`: `db.locks.request(name, fn)` among the instances, a fencing token at every grant",
+          "source": "src/locks/locks.js; src/named-lock.js; docs/guide/locks.md",
+          "detail": "Web Locks in a browser, the engine’s own mutex over MongoDB, a lease in the database elsewhere; a lost lock aborts `lock.signal`."
+        },
+        "manyWriters": {
+          "mark": "✅",
+          "text": "`writers: 'many'` over SQLite, MongoDB or IndexedDB: a write checked by `rev`, made again on a conflict",
+          "source": "src/database.js (#initMany); src/slot.js; docs/guide/several-writers.md",
+          "detail": "Each instance holds a slot (its node and op log) and hears the others through the engine’s change stream; the files and memory engines take one writer; tags, branches, `drop()` and encrypted records are refused there."
+        },
+        "mongoSyntax": {
+          "mark": "✅",
+          "text": "`@alexify/syncom/mql`: `insertOne`, `find().toArray()`, `updateMany`, `bulkWrite`, `aggregate` on every collection",
+          "source": "src/mql/mql.js; docs/guide/mongodb-syntax.md; docs/reference/mql.md",
+          "detail": "A filter, an update and a pipeline are translated to the write API; `$where`, `$lookup`, `$out` and their kind are refused by name."
         }
       }
     },
@@ -4181,8 +4221,8 @@
           "mark": "⚠️",
           "text": "processes share one storage; branch servers replicate to a root",
           "source": "https://rxdb.info/rx-server-scaling.html; rxdb@17.6.0 src/rx-storage-multiinstance.ts:98-160",
-          "note": "On the MongoDB and FoundationDB storages a process sees only its own writes (the change-stream relay is a commented-out TODO), so a live stream misses writes made through another process until its next `RESYNC`.",
-          "detail": "Code reading: rxdb@17.6.0 src/plugins/storage-mongodb/rx-storage-instance-mongodb.ts:124-156; storage-foundationdb/rx-storage-instance-foundationdb.ts:209, 266-268. The scaling page's sample calls `startRxServer()`, which does not exist (`createRxServer` with an `adapter`)."
+          "note": "On the MongoDB and FoundationDB storages a process sees only its own writes (MongoDB's change-stream relay is a commented-out TODO; FoundationDB has no change stream), so a live stream misses writes made through another process until its next `RESYNC`.",
+          "detail": "Code reading: rxdb@17.6.0 src/plugins/storage-mongodb/rx-storage-instance-mongodb.ts:124-156; storage-foundationdb/rx-storage-instance-foundationdb.ts:209, 266-268; docs-src/docs/rx-storage-foundationdb.md:70-72. The scaling page's sample calls `startRxServer()`, which does not exist (`createRxServer` with an `adapter`)."
         },
         "webrtc": {
           "mark": "✅",
@@ -4827,6 +4867,30 @@
           "source": "rxdb@17.6.0 docs-src/docusaurus.config.ts:152-178; scripts/generate-error-messages.mjs:15,32; npm rxdb@17.6.0 ERROR-MESSAGES.md; https://rxdb.info/releases/17.0.0.html",
           "note": "In the 17.6.0 tarball all 215 entries of ERROR-MESSAGES.md are headed `## undefined`, and COL23 states a limit of 16 collections where the code enforces 13.",
           "detail": "The 17.0.0 notes say errors carry `cause`, `fix` and `docs` properties. In the code `RxError` has `code`, `message`, `url` and `parameters`; dev-mode appends cause, fix and docs to the message text (src/rx-error.ts:51-69; src/plugins/dev-mode/index.ts:100-122)."
+        },
+        "duplicateOpen": {
+          "mark": "✅",
+          "text": "a name already used with that storage throws `DB8`; `closeDuplicates: true` closes the earlier instances first; `ignoreDuplicate` allows a second one, in dev-mode only (`DB9` otherwise)",
+          "source": "rxdb@17.6.0 src/rx-database.ts:717-718, 812-877"
+        },
+        "namedLocks": {
+          "mark": "⚠️",
+          "text": "one leader per database (`leader-election`); a named election only via `broadcast-channel`",
+          "source": "rxdb@17.6.0 src/plugins/leader-election/index.ts:43-100; src/rx-storage-multiinstance.ts:65-79; src/rx-database.ts:528-533; broadcast-channel@7.4.0 src/leader-election.js:308-322; src/leader-election-web-lock.js:29",
+          "detail": "The elector sits on the one BroadcastChannel named after the storage and database; `lockedRun()` is the database's in-process idle queue. The `broadcast-channel` package (same author, a dependency, not re-exported) elects per channel: `createLeaderElection(new BroadcastChannel(name))`, a Web Lock named after the channel where there is one. Checked by running: on Node 24.14.1 two processes held one `navigator.locks` name at once, so Node processes may each lead."
+        },
+        "manyWriters": {
+          "mark": "⚠️",
+          "text": "tabs: `_rev` 409s and events; across Node processes the free storages fail (Mongo, SQLite)",
+          "source": "rxdb@17.6.0 src/plugins/storage-dexie/rx-storage-instance-dexie.ts:143-165,361; src/plugins/storage-mongodb/rx-storage-instance-mongodb.ts:124-157,177-206,265-298; src/plugins/storage-sqlite/sqlite-helpers.ts:161-182,224-251; docs-src/docs/rx-storage-mongodb.md:22; docs-src/docs/rx-storage-filesystem-node.md:17",
+          "detail": "Dexie storage: the revision check runs inside the IndexedDB readwrite transaction and events cross tabs over BroadcastChannel. Checked by running, MongoDB storage (mongo:7, two RxDatabase instances): a write landing between the other's read and its `_rev`-filtered `findOneAndReplace` matched nothing, the driver returned `ok: 1`, so `!writeResult.ok` missed it: the patch resolved, RxDB showed n=7, MongoDB held the other's n=5; neither instance saw the other's writes. Checked by running, SQLite trial on node:sqlite, two processes: writes in turns got 409 and events both ways; overlapping writes threw `database is locked` and every later write of both processes failed. Premium `storage-filesystem-node` claims several processes (docs; closed source). Code: rxdb@17.6.0 src/plugins/storage-mongodb/rx-storage-instance-mongodb.ts:268-280 (`findOneAndReplace` with `includeResultMetadata`, then `if (!writeResult.ok)`).",
+          "note": "Over the MongoDB storage a replace whose `_rev` no longer matches finds nothing, and the driver's `ok: 1` reads as success: a write another process overtook between its read and its replace is dropped while the call resolves."
+        },
+        "mongoSyntax": {
+          "mark": "⚠️",
+          "text": "Mango selectors in `find()`; `$set`/`$inc` via the `update` plugin; no driver methods",
+          "source": "rxdb@17.6.0 src/rx-collection.ts:389-418,834-900; src/plugins/update/index.ts:1-57; src/types/rx-query.d.ts:114",
+          "detail": "The update plugin runs mingo. `insert`, `bulkInsert`, `upsert`, `find().exec()`, `count()`, `doc.update({ $inc })`, `query.update({ $set })`; no `insertOne`, `toArray()`, `updateMany` or `aggregate`. `storage-mongodb` and `replication-mongodb` store in or sync with MongoDB behind RxDB's own API."
         }
       }
     }

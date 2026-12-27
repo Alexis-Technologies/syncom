@@ -27,7 +27,7 @@ class DeferredWindow {
   #cost = 0;
 
   /**
-   * `window` in ms; `host`: `hold(id, entry)` (the cache and the catalog),
+   * `window` in ms; `host`: `hold(sid, entry)` (the cache and the catalog),
    * `landing(task)` (a step of the landings, in log order), `land(touched,
    * from, to)` (the files and one block; true when they landed),
    * `applied(position)` (the log told), `saveCatalog()`, `recordFlush(ms,
@@ -52,22 +52,22 @@ class DeferredWindow {
   }
 
   /**
-   * A local write of `id` waits for the window: `positions` the op's, or a
+   * A local write of `sid` waits for the window: `positions` the op's, or a
    * transaction's ops of the record. Done at once — a promise only where the
    * host's hold waits (a lens over the catalog row).
    */
-  write(id, entry, positions) {
-    const held = this.#host.hold(id, entry);
+  write(sid, entry, positions) {
+    const held = this.#host.hold(sid, entry);
     if (held !== null && typeof held === 'object' && typeof held.then === 'function') {
-      return held.then(() => this.#enter(id, entry, positions));
+      return held.then(() => this.#enter(sid, entry, positions));
     }
-    this.#enter(id, entry, positions);
+    this.#enter(sid, entry, positions);
     return undefined;
   }
 
-  #enter(id, entry, positions) {
-    let slot = this.#slots.get(id);
-    if (slot === undefined) this.#slots.set(id, (slot = { entry, positions: [] }));
+  #enter(sid, entry, positions) {
+    let slot = this.#slots.get(sid);
+    if (slot === undefined) this.#slots.set(sid, (slot = { entry, positions: [] }));
     else slot.entry = entry;
     if (typeof positions === 'number') slot.positions.push(positions);
     else {
@@ -93,17 +93,17 @@ class DeferredWindow {
   }
 
   /**
-   * Another landing wrote record `id` as of `toSeq` (a peer's page, a
+   * Another landing wrote record `sid` as of `toSeq` (a peer's page, a
    * replay): its slot is settled when that covers every position of it — an
    * older deferred entry is never laid over a newer file.
    */
-  settle(id, toSeq) {
-    const slot = this.#slots.get(id);
+  settle(sid, toSeq) {
+    const slot = this.#slots.get(sid);
     if (slot === undefined) return;
     for (let i = 0; i < slot.positions.length; i++) {
       if (!(slot.positions[i] <= toSeq)) return;
     }
-    this.#slots.delete(id);
+    this.#slots.delete(sid);
     // Its positions wait no more: the count the overflow flush reads goes down with them.
     this.#positions -= slot.positions.length;
     for (const position of slot.positions) this.#host.applied(position);
@@ -148,9 +148,9 @@ class DeferredWindow {
     let from = Infinity;
     let to = -Infinity;
     for (const pair of pending) {
-      const id = pair[0];
+      const sid = pair[0];
       const slot = pair[1];
-      touched.set(id, slot.entry);
+      touched.set(sid, slot.entry);
       for (const position of slot.positions) {
         positions.push(position);
         if (position < from) from = position;

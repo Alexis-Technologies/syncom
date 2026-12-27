@@ -33,7 +33,7 @@ database at a moment; diff, restore, an [undo stack](./undo) and [branches](./br
 build on that.
 
 **Integrity and operations.** A [hash-linked chain](./chain) is checked again when a record is read.
-[`purge()`](./purge) removes a payload from the log, and `repair(id)` rebuilds a record from it.
+[`purge()`](./purge) removes a payload from the log, and `repair(sid)` rebuilds a record from it.
 [Hooks](./hooks) run inside a write, events report everything, [OpenTelemetry](./telemetry) is injected,
 and every operational failure is an [error with a code](./errors).
 

@@ -9,10 +9,9 @@
 const { it } = require('node:test');
 const { createMesh, settle, waitUntil, prng } = require('../utils/mesh.js');
 const { applyChanges, comparable } = require('../utils/changes.js');
-
-// Two nodes' clocks are independent: a write on B one tick after a write on
-// A is only "later" once the millisecond has moved on.
-const tick = () => new Promise((resolve) => setTimeout(resolve, 3));
+// Two nodes' clocks are independent: a write on B is "later" than one on A once the wall clock is past every stamp
+// either holds (`later`), never after a timer.
+const { later } = require('../utils/clock.js');
 
 const runSyncEngineTests = (assert, createStorage) => {
   const dump = async (storage) => {
@@ -104,7 +103,7 @@ const runSyncEngineTests = (assert, createStorage) => {
     // Partition, then write on both sides.
     link.disconnect();
     await a.update(id, { title: 'from A', tag: 'a' });
-    await tick();
+    await later(a, b);
     await b.update(id, { title: 'from B' });
     await a.inc(id, 'hits', 2);
     await b.inc(id, 'hits', 3);
@@ -130,7 +129,7 @@ const runSyncEngineTests = (assert, createStorage) => {
     link.disconnect();
     await a.add(id, 'tags', ['p']);
     await a.remove(id, 'tags', ['x', 'shared']);
-    await tick();
+    await later(a, b);
     // B, cut off, drops x too, then adds it back: A's remove never observed
     // that add, so x survives everywhere; shared, removed on both, is gone.
     await b.add(id, 'tags', ['q']);
@@ -162,14 +161,14 @@ const runSyncEngineTests = (assert, createStorage) => {
     await settle([a, b]);
     link.disconnect();
     await a.delete(first);
-    await tick();
+    await later(a, b);
     await b.update(first, { n: 10 }); // newer than the delete, a field op: delete wins
     await b.inc(first, 'hits', 1); // the same
     await b.delete(second);
-    await tick();
+    await later(a, b);
     await a.set(second, { n: 20 }); // newer than B's delete, a whole-record write: revives
     await a.delete(third);
-    await tick();
+    await later(a, b);
     await b.add(third, 'tags', ['t']); // newer, a field op: delete wins
     await link.reconnect();
     await settle([a, b]);
@@ -213,7 +212,7 @@ const runSyncEngineTests = (assert, createStorage) => {
     link.disconnect();
     // Apart: both change the first marker, B later; A cuts the embed while B types beside it.
     await a.updateBlock(id, 'body', 0, { type: 'heading', attrs: { level: 1 } });
-    await tick();
+    await later(a, b);
     await b.updateBlock(id, 'body', 0, { type: 'heading', attrs: { level: 2 } });
     await a.splice(id, 'body', 6, 1);
     await b.splice(id, 'body', 7, 0, '!');
@@ -261,7 +260,7 @@ const runSyncEngineTests = (assert, createStorage) => {
     // Apart: A types on at the end, B types at the end too and cuts the
     // start; both edit the list at one spot.
     for (const ch of ' AAA') await a.push(id, 'body', ch);
-    await tick();
+    await later(a, b);
     for (const ch of ' BBB') await b.push(id, 'body', ch);
     await b.splice(id, 'body', 0, 1);
     await a.splice(id, 'items', 1, 1, ['a']);
@@ -276,7 +275,7 @@ const runSyncEngineTests = (assert, createStorage) => {
       JSON.stringify(state[id].items),
     );
     // The blocks agree too, not only the readings.
-    const blocks = async (storage) => (await storage.snapshot()).records.find((r) => r.id === id).meta.blocks;
+    const blocks = async (storage) => (await storage.snapshot()).records.find((r) => r.sid === id).meta.blocks;
     assert.deepStrictEqual(await blocks(a), await blocks(b));
     // Live again: a cut on one side, typing on the other, in one spot.
     await a.splice(id, 'body', 0, 4);
@@ -289,7 +288,7 @@ const runSyncEngineTests = (assert, createStorage) => {
     const before = (await a.get(id)).items;
     link.disconnect();
     await a.move(id, 'items', before.indexOf('x'), before.length - 1);
-    await tick();
+    await later(a, b);
     await b.move(id, 'items', before.indexOf('x'), 0);
     await b.setAt(id, 'items', 0, 'X');
     await link.reconnect();
@@ -306,20 +305,20 @@ const runSyncEngineTests = (assert, createStorage) => {
     await settle([a, b]);
     link.disconnect();
     await a.treeMove(id, 'outline', 'x', 'y');
-    await tick();
+    await later(a, b);
     await b.treeMove(id, 'outline', 'y', 'x');
     await link.reconnect();
     await settle([a, b]);
     const leaf = (name) => ({ id: name, children: [] });
     const cyc = await assertConverged([a, b]);
     assert.deepStrictEqual(cyc[id].outline, [{ id: 'r', children: [{ id: 'y', children: [leaf('x')] }] }]);
-    const trees = async (storage) => (await storage.snapshot()).records.find((r) => r.id === id).meta.blocks;
+    const trees = async (storage) => (await storage.snapshot()).records.find((r) => r.sid === id).meta.blocks;
     assert.deepStrictEqual(await trees(a), await trees(b), 'the move logs agree too');
     // A removal on one side, a move into the removed subtree on the other:
     // the mover is hidden with it, and comes back with it.
     link.disconnect();
     await a.treeRemove(id, 'outline', 'y');
-    await tick();
+    await later(a, b);
     await b.treeMove(id, 'outline', 'z', 'x');
     await link.reconnect();
     await settle([a, b]);
@@ -336,7 +335,7 @@ const runSyncEngineTests = (assert, createStorage) => {
     await settle([a, b]);
     link.disconnect();
     await a.splice(id, 'body', 5, 0, '!');
-    await tick();
+    await later(a, b);
     await b.splice(id, 'body', 5, 0, '?');
     await b.mark(id, 'body', 7, 12, 'em', true, { expand: 'none' }); // 'world' in B's 'hello? world'
     await link.reconnect();
@@ -367,7 +366,7 @@ const runSyncEngineTests = (assert, createStorage) => {
     await settle([a, b]);
     link.disconnect();
     await a.updateText(id, 'body', 'ONE two three');
-    await tick();
+    await later(a, b);
     await b.updateText(id, 'body', 'one two THREE');
     await link.reconnect();
     await settle([a, b]);
@@ -422,7 +421,7 @@ const runSyncEngineTests = (assert, createStorage) => {
     const id = await a.insert({ title: 'doc' });
     await a.splice(id, 'body', 0, 0, 'hello');
     await settle([a, b]);
-    const record = (await a.snapshot()).records.find((r) => r.id === id);
+    const record = (await a.snapshot()).records.find((r) => r.sid === id);
     const run = Object.keys(record.meta.blocks.body.runs)[0];
     const forged = (edit) => {
       const copy = JSON.parse(JSON.stringify(record));
@@ -444,11 +443,11 @@ const runSyncEngineTests = (assert, createStorage) => {
     const errors = [];
     b.on('error', (error) => errors.push(`${error.code}:${error.rejected?.[0]?.reason}`));
     // A cut of a run stamped after the record's insert (below it, the reset rule would prune it as moot).
-    const late = { origin: 'late', seq: 1, ts: Date.now() + 2000, type: 'splice', id, key: 'body' };
+    const late = { origin: 'late', seq: 1, ts: Date.now() + 2000, type: 'splice', sid: id, key: 'body' };
     late.value = { cut: [[`${Date.now() + 1000}:Q`, 0, 1]], content: '' };
     assert.strictEqual((await b.applyRemote([late])).applied, 1, 'an honest op that ran ahead still waits here');
     // A stranger extending A's run: refused, counted, never applied; A's own extension lands.
-    const stranger = { origin: 'stranger', seq: 1, ts: Date.now() + 2, type: 'splice', id, key: 'body' };
+    const stranger = { origin: 'stranger', seq: 1, ts: Date.now() + 2, type: 'splice', sid: id, key: 'body' };
     stranger.value = { run, from: 5, content: 'XX' };
     await b.applyRemote([stranger]);
     assert.strictEqual((await b.get(id)).body, 'hello');
@@ -478,7 +477,7 @@ const runSyncEngineTests = (assert, createStorage) => {
       storage.on('change', (op, via, { changes }) => {
         if (op.type === 'advance') return;
         const own = shadows.get(storage);
-        own.set(op.id, applyChanges(own.has(op.id) ? own.get(op.id) : null, changes));
+        own.set(op.sid, applyChanges(own.has(op.sid) ? own.get(op.sid) : null, changes));
       });
     }
     // r1–r3 take every kind of write, resets included; c1 is never reset, so
@@ -505,7 +504,7 @@ const runSyncEngineTests = (assert, createStorage) => {
       const origin = `migrator${storages.indexOf(storage)}`;
       const seq = (migrators.get(origin) ?? 0) + 1;
       migrators.set(origin, seq);
-      const op = { origin, seq, ts: Date.now(), id };
+      const op = { origin, seq, ts: Date.now(), sid: id };
       // Two migrations, then a write of the older version, and again.
       if ((said.version + said.write) % 3 !== 2) {
         Object.assign(op, { type: 'version', v: 2, value: [`f${step % 3}`], data: { shape: step } });
@@ -617,7 +616,7 @@ const runSyncEngineTests = (assert, createStorage) => {
     const blocks = async (storage) => {
       const out = {};
       for (const record of (await storage.snapshot()).records) {
-        out[record.id] = { blocks: record.meta.blocks ?? {}, v: record.meta.v, vs: record.meta.vs };
+        out[record.sid] = { blocks: record.meta.blocks ?? {}, v: record.meta.v, vs: record.meta.vs };
       }
       return out;
     };
@@ -659,7 +658,7 @@ const runSyncEngineTests = (assert, createStorage) => {
     await assertConverged([a, b]);
     const records = (await a.snapshot()).records;
     let runs = 0;
-    for (const record of records) if (record.id === id) runs = Object.keys(record.meta.blocks.body.runs).length;
+    for (const record of records) if (record.sid === id) runs = Object.keys(record.meta.blocks.body.runs).length;
     assert.ok(runs >= PIECES_MIN, `${runs} runs: in pieces`);
     assert.strictEqual((await b.get(id)).body, (await a.get(id)).body);
   });
@@ -778,7 +777,7 @@ const runSyncEngineTests = (assert, createStorage) => {
     // A holds state stamped by a peer whose clock runs an hour ahead; it
     // reaches B only through the snapshot, never as an op B could observe.
     const ahead = Date.now() + 3_600_000;
-    await a.applyRemote([{ origin: 'fast', seq: 1, ts: ahead, type: 'write', id: 'skewed', data: { v: 'fast' } }]);
+    await a.applyRemote([{ origin: 'fast', seq: 1, ts: ahead, type: 'write', sid: 'skewed', data: { v: 'fast' } }]);
 
     const b = mesh.get('B');
     const events = [];
@@ -983,6 +982,49 @@ const runSyncEngineTests = (assert, createStorage) => {
     await assert.rejects(() => solo.sync.start(), /connect/);
   });
 
+  it("should take no _id from a peer as a field: a write lands without it, an op of a kind on it is malformed, a snapshot's record loses it", async (t2) => {
+    const a = await createStorage(t2, 'A');
+    const honest = await a.insert({ name: 'honest' });
+    const errors = [];
+    a.on('error', (error) => errors.push(`${error.code}:${error.rejected?.[0]?.reason ?? ''}`));
+    let seq = 0;
+    const from = (more) => ({ origin: 'peer', seq: ++seq, ts: Date.now() + seq, ...more });
+    // A whole record that names the storage's id of another, a set of the field and of a path under it, and the
+    // ops of the other kinds on it.
+    const page = [
+      from({ type: 'write', sid: 'evil', data: { name: 'evil', _id: 1, '_id/x': 2 } }),
+      from({ type: 'set', sid: 'evil', data: { _id: 'aaaaaaaaaaaaaaaaaaaaaaaa', '_id/y': 1, name: 'evil2' } }),
+      from({ type: 'inc', sid: 'evil', key: '_id', value: 5 }),
+      from({ type: 'add', sid: 'evil', key: '_id/set', value: ['x'] }),
+      from({ type: 'unset', sid: 'evil', value: ['_id'] }),
+    ];
+    const result = await a.applyRemote(page);
+    // Every op is the stream's — logged, none a gap — and what names `_id` alone changes nothing.
+    assert.strictEqual(result.gaps, 0);
+    assert.deepStrictEqual(await a.get('evil'), { name: 'evil2' });
+    assert.strictEqual(
+      Object.keys((await a.snapshot()).records.find((record) => record.sid === 'evil').meta.clock).join(),
+      'name',
+    );
+    assert.deepStrictEqual(
+      errors.filter((line) => line.startsWith('ALX_ERR_OP_REFUSED')),
+      ['ALX_ERR_OP_REFUSED:malformed', 'ALX_ERR_OP_REFUSED:malformed'],
+      'the counter’s and the set’s op on it',
+    );
+    assert.strictEqual(a.vector.peer, 5, 'the stream went on past them');
+    // A record joined as state: its meta's maps lose the field, so its data never comes along.
+    const record = JSON.parse(JSON.stringify((await a.snapshot()).records.find((entry) => entry.sid === honest)));
+    const stamp = [Date.now() + 100, 'peer'];
+    record.sid = 'joined';
+    record.data = { name: 'joined', _id: 7 };
+    record.meta.clock = { name: stamp, _id: stamp, '_id/z': stamp };
+    record.meta.counters = { _id: { peer: [5, 5, 0] } };
+    await a.mergeSnapshot([record]);
+    assert.deepStrictEqual(await a.get('joined'), { name: 'joined' });
+    // And the owner is never left with a field it cannot take off: there is none.
+    await assert.rejects(a.unset('evil', '_id'), { name: 'ArgumentError' });
+  });
+
   it('should refuse a merge op whose meta is stamped beyond maxSkew as SKEW, the clock staying below the horizon', async (t2) => {
     const a = await createStorage(t2, 'A');
     const errors = [];
@@ -997,7 +1039,7 @@ const runSyncEngineTests = (assert, createStorage) => {
       seq: 1,
       ts: Date.now(),
       type: 'merge',
-      id,
+      sid: id,
       data: { title: origin },
       meta,
     });

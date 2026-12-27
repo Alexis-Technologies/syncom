@@ -149,6 +149,60 @@ const runCryptoKeysTests = (assert, cryptoMod, { getKeysBase, fsi } = {}) => {
     await assert.rejects(() => Promise.resolve(cryptoMod.loadKeys(base)), { code: 'ALX_ERR_KEYS_INCOMPLETE' });
   });
 
+  it('should make a pair again where its making was cut short between the two halves, and leave no mark of a making that finished', async (t2) => {
+    const base = await getKeysBase(t2);
+    // A process that died after the public half of a NEW pair: the half and the mark of the making are there.
+    const born = await Promise.resolve(cryptoMod.loadSigningKeys(base));
+    assert.strictEqual(await fsi.exists(base, 'sign-public.pem.making'), false, 'a finished making leaves no mark');
+    await fsi.remove(base, 'sign-private.pem');
+    await fsi.write(base, 'sign-public.pem.making', '1');
+    // Nothing was signed by that pair — the open that made it never finished: another is made, whole.
+    const again = await Promise.resolve(cryptoMod.loadSigningKeys(base));
+    assert.notStrictEqual(again.id, born.id, 'another pair');
+    assert.strictEqual(await fsi.exists(base, 'sign-private.pem'), true);
+    assert.strictEqual(await fsi.exists(base, 'sign-public.pem.making'), false);
+    assert.deepStrictEqual(await Promise.resolve(cryptoMod.loadSigningKeys(base)), again, 'stable from here on');
+    // The sealing pair the same, cut short before either half: the mark alone.
+    await fsi.write(base, 'public.pem.making', '1');
+    const rsa = await Promise.resolve(cryptoMod.loadKeys(base));
+    assert.strictEqual(await fsi.exists(base, 'public.pem.making'), false);
+    assert.deepStrictEqual(await Promise.resolve(cryptoMod.loadKeys(base)), rsa);
+    // Half a pair with no mark is still half a pair: a key that was lost, not one that was never made.
+    await fsi.remove(base, 'private.pem');
+    await assert.rejects(() => Promise.resolve(cryptoMod.loadKeys(base)), { code: 'ALX_ERR_KEYS_INCOMPLETE' });
+  });
+
+  it('should take away the mark of a making a crash left beside a whole pair: a half lost later is refused, not made again', async (t2) => {
+    const base = await getKeysBase(t2);
+    const pair = await Promise.resolve(cryptoMod.loadKeys(base));
+    // A process that died after both halves were written and before it took its mark away.
+    await fsi.write(base, 'public.pem.making', '1');
+    assert.deepStrictEqual(await Promise.resolve(cryptoMod.loadKeys(base)), pair);
+    assert.strictEqual(await fsi.exists(base, 'public.pem.making'), false, 'the mark goes with the pair whole');
+    await fsi.remove(base, 'private.pem');
+    await assert.rejects(() => Promise.resolve(cryptoMod.loadKeys(base)), { code: 'ALX_ERR_KEYS_INCOMPLETE' });
+  });
+
+  it('should tell a pair’s two halves and the mark of its making from one listing of the store', async (t2) => {
+    const base = await getKeysBase(t2);
+    const pair = await Promise.resolve(cryptoMod.loadKeys(base));
+    // The calls an open of the pair makes, counted: three questions a pair once, one listing now.
+    const asked = { exists: 0, list: 0 };
+    const counted = {
+      ...fsi,
+      exists: (...args) => {
+        asked.exists++;
+        return fsi.exists(...args);
+      },
+      list: (...args) => {
+        asked.list++;
+        return fsi.list(...args);
+      },
+    };
+    assert.deepStrictEqual(await Promise.resolve(cryptoMod.loadKeys(base, { fsi: counted })), pair);
+    assert.deepStrictEqual(asked, { exists: 0, list: 1 });
+  });
+
   it('should refuse half a pair in loadKeys instead of minting a new one', async (t2) => {
     const base = await getKeysBase(t2);
     const keys1 = await Promise.resolve(cryptoMod.loadKeys(base));

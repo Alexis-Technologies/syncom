@@ -43,12 +43,13 @@
 // (`by`), so a hub passes its own without parsing them. The cursor, the inbox
 // cursor and the relay's watermark are one kv text (`shared/cursor.json`),
 // written coalesced; a read-only hub writes none and reads the topic whole.
-// Requires wire.js, protocol.js, shared-log.js, vector.js, shape.js, errors.js,
-// hooks.js, random.js and symbols.js only.
+// Requires wire.js, protocol.js, shared-log.js, vector.js, shape.js, errors.js, hooks.js, random.js, symbols.js and
+// sleep.js only.
 
 const { packOps, unpackOps } = require('./wire.js');
 const { DEFAULT_PAGE_SIZE, untoldOf, refusedFor } = require('./protocol.js');
 const { isSharedLog } = require('./shared-log.js');
+const { idle } = require('../sleep.js');
 const { vectorAdvance, opKey, parseEventId, vectorMerge, seqAt } = require('../vector.js');
 const { isPlainObject, isWellFormed } = require('../shape.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
@@ -75,6 +76,11 @@ const LANDED_BACKOFF = 250;
 const MAX_APPLY_RETRIES = 3;
 // How long a snapshot waits for the consumer to reach its marker.
 const REACH_TIMEOUT = 30_000;
+// How often a hub saves its cursors and the relay's watermark at most, in ms: every entry it passed was a write of
+// its own — a fenced transaction of every instance at every write of any over MongoDB — and a position a second
+// behind costs the next start a second of entries read again (the watermark: appended again, every consumer drops
+// them). A stop saves at once.
+const SAVE_EVERY = 1000;
 // A writer trims the inbox past its cursor every so many inbox entries passed (`log.trimBefore`, where the log has it).
 const INBOX_TRIM_EVERY = 64;
 // The entries of the topic the consumer passed last, kept for the feeds: a feed whose cursor is among them reads
@@ -96,20 +102,6 @@ const MAX_EXPECTED = 1024;
 const NOOP = () => {};
 
 const token = () => `${Date.now().toString(36)}${randomText(8)}`;
-
-/** A pause of `ms`, cut short by `signal`. */
-const sleep = (ms, signal = null) =>
-  new Promise((resolve) => {
-    if (signal?.aborted) return void resolve();
-    const done = () => {
-      clearTimeout(timer);
-      signal?.removeEventListener?.('abort', done);
-      resolve();
-    };
-    const timer = setTimeout(done, ms);
-    timer.unref?.();
-    signal?.addEventListener?.('abort', done, { once: true });
-  });
 
 /** `createDatabase({ sync: { sharedLog } })` checked: `{ log, topic, inbox, stopWait }`, or null when none was given. */
 const normalizeShared = (value) => {
@@ -215,6 +207,20 @@ const parseEntry = (text) => {
 
 // A failure of the shared log as the manager reports it: `reason` names the half.
 // The newest stamp among the ops of an entry, 0 for none.
+// The records the ops of an entry name, each once (`parsed` as `parseEntry` answers: none for a marker or no entry).
+const sidsOf = (parsed) => {
+  const sids = [];
+  if (parsed === null || parsed === undefined) return sids;
+  const seen = new Set();
+  for (let i = 0; i < parsed.ops.length; i++) {
+    const { sid } = parsed.ops[i];
+    if (typeof sid !== 'string' || seen.has(sid)) continue;
+    seen.add(sid);
+    sids.push(sid);
+  }
+  return sids;
+};
+
 const newestTs = (ops) => {
   let newest = 0;
   for (let i = 0; i < ops.length; i++) {
@@ -261,6 +267,7 @@ class SharedHub {
   #isLoaded = false;
   #saving = Promise.resolve();
   #isSaveQueued = false;
+  #saveTimer = null;
   #recent = [];
   #recentSet = new Set();
   #waiters = new Set();
@@ -289,6 +296,9 @@ class SharedHub {
   // A writing hub's vector as its reads reflect it: every op offered (announced, so landed), none merely reserved —
   // what a hello and a snapshot's first page answer, so a client takes as seen nothing a page could lack.
   #relayed;
+  // Several writers (`writers: 'many'`): what another instance appended it landed in the records they share — the
+  // topic is shadowed, never applied; this hub relays its own and answers the two vectors joined.
+  #isMany = false;
   #stats = { relayed: 0, appendFailures: 0, entries: 0, applied: 0, forwarded: 0, malformed: 0, holes: 0, dropped: 0 };
 
   constructor(
@@ -309,6 +319,7 @@ class SharedHub {
     this.#pageSize = pageSize;
     // Nothing is in flight at the open: what the log holds is what the records show.
     this.#relayed = { ...storage.vector };
+    this.#isMany = storage.stats?.().writers?.mode === 'many';
   }
 
   get topic() {
@@ -318,6 +329,14 @@ class SharedHub {
   /** The inbox topic a read-only hub forwards pushes to, or false. */
   get inbox() {
     return this.#inbox;
+  }
+
+  /**
+   * Whether a push this hub cannot land goes to a writer through the inbox: never under several writers, where no
+   * instance reads it (each lands its own) — a follower of them refuses a push, as a hub without an inbox does.
+   */
+  get forwards() {
+    return this.#inbox !== false && !this.#isMany;
   }
 
   /** What a hub over this log answers at hello as its epoch: the same on every hub, so a client keeps its cursor. */
@@ -356,7 +375,8 @@ class SharedHub {
       this.#recover();
     }
     this.#loops = [this.#consume('topic', this.#topic)];
-    if (!readOnly && this.#inbox !== false) this.#loops.push(this.#consume('inbox', this.#inbox));
+    // Several writers take a push themselves: no follower forwards one, no inbox is read.
+    if (!readOnly && !this.#isMany && this.#inbox !== false) this.#loops.push(this.#consume('inbox', this.#inbox));
   }
 
   stop() {
@@ -392,9 +412,11 @@ class SharedHub {
     // next start appends it again — on a chain of its own, never behind the one that hung.
     // The loser's timer goes with the race: a stop that the append beat left a timer behind once.
     const waited = new AbortController();
-    await Promise.race([this.#appending, sleep(this.#stopWait, waited.signal)]);
+    await Promise.race([this.#appending, idle(this.#stopWait, waited.signal)]);
     waited.abort();
     this.#appending = Promise.resolve();
+    // A save waiting for its time is made now: the next start reads on from here.
+    if (this.#saveTimer !== null) this.#flushCursor();
     await this.#saving;
   }
 
@@ -440,8 +462,17 @@ class SharedHub {
     return this.#appendedSeq > 0 ? this.#storage.log.formatId(this.#appendedSeq) : null;
   }
 
+  // A save of the cursors asked for: made once SAVE_EVERY ms from the first ask, whatever moved meanwhile.
   #saveCursor() {
-    if (this.#storage.readOnly || this.#isSaveQueued) return;
+    if (this.#storage.readOnly || this.#isSaveQueued || this.#saveTimer !== null) return;
+    this.#saveTimer = setTimeout(() => this.#flushCursor(), SAVE_EVERY);
+    this.#saveTimer.unref?.();
+  }
+
+  #flushCursor() {
+    if (this.#saveTimer !== null) clearTimeout(this.#saveTimer);
+    this.#saveTimer = null;
+    if (this.#isSaveQueued) return;
     this.#isSaveQueued = true;
     this.#saving = this.#saving.then(() => this.#writeCursor());
   }
@@ -509,8 +540,7 @@ class SharedHub {
     }
   }
 
-  async #appendPages(ops) {
-    const node = this.#storage.nodeId;
+  async #appendPages(ops, node = this.#storage.nodeId) {
     const headers = { by: this.#token };
     for (let i = 0; i < ops.length; i += this.#pageSize) {
       await this.#log.append(this.#topic, entryText(node, ops.slice(i, i + this.#pageSize)), { headers });
@@ -622,6 +652,42 @@ class SharedHub {
     }
   }
 
+  /**
+   * The tail of ANOTHER slot's log — a slot no instance holds, whose hub never appended what its process wrote before
+   * it went — appended to the topic under that slot's `node`, on this hub's chain, and that slot's watermark moved past
+   * it (decision 3 of review №12: the maintenance leader's, src/database.js `#relaySlot`). `log` is the slot's log,
+   * read only; `kv` the slot's kv, where its hub keeps the cursor. Answers how many ops went.
+   */
+  async relayOf({ node, log, kv }) {
+    if (!this.#isRunning) return 0;
+    let saved = null;
+    try {
+      const text = await kv.get(SHARED, CURSOR);
+      if (text !== null) saved = JSON.parse(text);
+    } catch {
+      saved = null;
+    }
+    const appended = isPlainObject(saved) ? parseEventId(saved.appended) : null;
+    const from = appended !== null && appended.epoch === log.epoch ? log.formatId(appended.seq) : null;
+    // A watermark the slot's log no longer reaches: what it retains goes, as a start of its own hub would send it.
+    const entries = log.since(from) ?? log.since(log.formatId(log.floor - 1)) ?? [];
+    if (entries.length === 0) return 0;
+    const ops = [];
+    let last = 0;
+    for (let i = 0; i < entries.length; i++) {
+      ops.push(entries[i].op);
+      if (entries[i].seq > last) last = entries[i].seq;
+    }
+    const run = this.#appending.then(() => this.#appendPages(ops, node));
+    this.#appending = run.catch(NOOP);
+    await run;
+    const cursor = isPlainObject(saved) ? saved : { topic: null, inbox: null };
+    await kv.put(SHARED, CURSOR, JSON.stringify({ ...cursor, appended: log.formatId(last) }), { atomic: true });
+    this.#stats.relayed += ops.length;
+    if (this.#otel.enabled) this.#otel.recordShared('relayed', ops.length);
+    return ops.length;
+  }
+
   // The consumer
 
   async #consume(name, topic) {
@@ -652,7 +718,7 @@ class SharedHub {
       }
       if (!this.#isRunning) return;
       backoff = backoff === 0 ? BACKOFF : Math.min(backoff * 2, MAX_BACKOFF);
-      await sleep(backoff * (0.75 + Math.random() / 2), this.#controller.signal);
+      await idle(backoff * (0.75 + Math.random() / 2), this.#controller.signal);
     }
   }
 
@@ -706,7 +772,7 @@ class SharedHub {
           if (typeof this.#manager.adoptRevocation === 'function') {
             this.#manager.adoptRevocation(parsed.revoke.node, parsed.revoke.scopes);
           }
-        } else if (this.#storage.readOnly) {
+        } else if (this.#storage.readOnly || this.#isMany) {
           if (name === 'inbox') return false;
           await this.#shadowAdvance(parsed.ops, parsed.node);
         } else if (parsed.landed !== undefined) {
@@ -793,7 +859,7 @@ class SharedHub {
             );
             return false;
           }
-          await sleep(BACKOFF * attempt, this.#controller.signal);
+          await idle(BACKOFF * attempt, this.#controller.signal);
           continue;
         }
         if (!this.#retrying[name]) {
@@ -807,7 +873,7 @@ class SharedHub {
           );
         }
         backoff = backoff === 0 ? BACKOFF : Math.min(backoff * 2, MAX_BACKOFF);
-        await sleep(backoff * (0.75 + Math.random() / 2), this.#controller.signal);
+        await idle(backoff * (0.75 + Math.random() / 2), this.#controller.signal);
       }
     }
   }
@@ -897,7 +963,8 @@ class SharedHub {
     this.#wakeFeeds();
   }
 
-  // Where the entry `id` sits in the ring, -1 for none: behind it, ahead of what the consumer passed, or not of the topic.
+  // Where the entry `id` sits in the ring, -1 for none: behind it, ahead of what the consumer passed, or not of the
+  // topic.
   #ringIndex(id) {
     const ordinal = this.#ringOrdinal.get(id);
     return ordinal === undefined ? -1 : ordinal - this.#ringBase;
@@ -948,7 +1015,9 @@ class SharedHub {
         continue;
       }
       let isCaught = false;
-      for await (const entry of this.#log.read(this.#topic, { after: cursor, signal })) {
+      // No cursor: the topic from its oldest entry (a pipeline that has no position yet).
+      const from = cursor === null ? { from: 'earliest', signal } : { after: cursor, signal };
+      for await (const entry of this.#log.read(this.#topic, from)) {
         if (signal?.aborted) return;
         cursor = entry.id;
         yield entry;
@@ -980,6 +1049,12 @@ class SharedHub {
    * a writing hub's as its reads reflect it — every op announced, none merely reserved in the log.
    */
   vector() {
+    if (this.#isMany && !this.#storage.readOnly) {
+      // What this hub relayed and what the others did, which it shadowed: the records hold both.
+      const joined = { ...this.#relayed };
+      if (this.#shadow !== null) vectorMerge(joined, this.#shadow);
+      return joined;
+    }
     if (!this.#storage.readOnly) return this.#relayed;
     return this.#shadow ?? (this.#shadow = { ...this.#storage.vector });
   }
@@ -991,6 +1066,39 @@ class SharedHub {
    */
   read(after, signal) {
     return { ready: Promise.resolve(), [Symbol.asyncIterator]: () => this.#feed(after, signal) };
+  }
+
+  /** The last entry of the topic this hub's consumer passed, or null: a position nothing landed later sits before. */
+  get cursor() {
+    return this.#cursor.topic;
+  }
+
+  /**
+   * The topic as a pipeline follows it under several writers: from the position `after` (as `turns` yielded it; null
+   * for the oldest entry) on, live, an entry a time as `{ id, node, sids }` — the appender's node id and the records
+   * its ops name, each once; none for a marker, a hole, an entry of no ops or a text that is no entry. A position
+   * that is not the log's rejects ALX_ERR_SHARED_LOG_FAILED `gone`; a read that ends ends the turns, read again from
+   * the last id.
+   */
+  async *turns(after, signal) {
+    const cursor = after === null ? null : this.#log.parseId(after);
+    const gone = (cause) => {
+      const message = `The shared log ${this.#topic} no longer has ${after}`;
+      return failed('gone', message, { topic: this.#topic, cursor: after, cause });
+    };
+    if (after !== null && (cursor === null || cursor === undefined)) throw gone(undefined);
+    try {
+      for await (const entry of this.#feed(cursor, signal)) {
+        const parsed = entry.value === null ? null : parseEntry(entry.value);
+        // `ts`: the newest stamp of its ops — how far behind the writes a pipeline handles them (its lag).
+        const ts = parsed === null || parsed === undefined ? 0 : newestTs(parsed.ops);
+        yield { id: entry.id, node: parsed?.node ?? null, sids: sidsOf(parsed), ts: ts > 0 ? ts : null };
+      }
+    } catch (error) {
+      // Trimmed past, or another log's: the codes wrpc's brokers and `mongoSharedLog` answer.
+      if (error?.code === 410 || error?.code === 400) throw gone(error);
+      throw error;
+    }
   }
 
   /**
@@ -1065,7 +1173,7 @@ class SharedHub {
    * waits — its next hello to the host that waits for them.
    */
   landed(digest) {
-    if (!this.#storage.readOnly || this.#inbox === false) return;
+    if (!this.#storage.readOnly || !this.forwards) return;
     void this.#tellLanded(digest);
   }
 
@@ -1074,7 +1182,7 @@ class SharedHub {
     let failure = null;
     for (let attempt = 0, backoff = LANDED_BACKOFF; attempt < LANDED_TRIES; attempt++, backoff *= 2) {
       const signal = this.#controller?.signal ?? null;
-      if (attempt > 0) await sleep(backoff * (0.75 + Math.random() / 2), signal);
+      if (attempt > 0) await idle(backoff * (0.75 + Math.random() / 2), signal);
       if (signal?.aborted) break;
       try {
         await this.#log.append(this.#inbox, text, { headers: { by: this.#token } });
@@ -1201,4 +1309,4 @@ class SharedHub {
   }
 }
 
-module.exports = { DEFAULT_TOPIC, sleep, normalizeShared, parseEntry, SharedHub };
+module.exports = { DEFAULT_TOPIC, normalizeShared, parseEntry, SharedHub };

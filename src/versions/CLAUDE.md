@@ -9,14 +9,14 @@ src/versions/history.js  the past out of the log: a version (event id / stamp / 
 src/versions/tags.js     Tags — named versions kept locally: tags.json, a catalog per tag, copy-on-write record files in the newest tag
 src/versions/versions.js @alexify/syncom/versions — the versions plugin: setup hands the core its Tags (`versions` hook), `methods`
                           are the facade's stubs (getAt, diff, restore, tag, untag, tags, at, history)
-src/versions/api.js      the versions API — get(id, { at }), history, diff/restore, tag/untag/at — over the lent core
+src/versions/api.js      the versions API — get(sid, { at }), history, diff/restore, tag/untag/at — over the lent core
 ```
 
 ## Rules
 
 - **A version is folded, a fork at one is paged.** `atVersion` in
-  src/versions/api.js folds every id the log retains entries for (`log.ids()`)
-  and every catalog id through `versionEntry`, and computes the vector at the
+  src/versions/api.js folds every sid the log retains entries for (`log.sids()`)
+  and every catalog sid through `versionEntry`, and computes the vector at the
   version per stream from the retained entries (a stream with nothing retained
   was dropped whole below the floor — inside the version; one retained only
   past the version is `ALX_ERR_HISTORY_GONE compacted`); its `snapshot` is `pageOf`
@@ -28,7 +28,7 @@ src/versions/api.js      the versions API — get(id, { at }), history, diff/res
   `droppedTs`.** The model is the header of `src/versions/history.js`; the glue is
   `src/versions/api.js` (`past`/`applied`/`present`), the versions plugin's,
   outside the queue:
-  `log.entriesOf(id)` filtered by `isAppliedHere` (skipped out, held in once
+  `log.entriesOf(sid)` filtered by `isAppliedHere` (skipped out, held in once
   the node runs the version), folded with `applyOp`. With `droppedTs > 0` the
   fold of everything retained must `deepEqual` the present (`present`) — the
   counter straddle `repair()` also has — or it is `ALX_ERR_HISTORY_GONE compacted` /
@@ -40,7 +40,7 @@ src/versions/api.js      the versions API — get(id, { at }), history, diff/res
   of `src/versions/tags.js` (the versions plugin's: without the plugin
   `core.tags` is null, `stats().tags` null, and a directory with tags is
   refused at open — `#hasTags`). What crosses modules: a record's copy is taken by
-  `EntryStore.#changing` (`before(id, file)` → `{ copy, done }`) and rides in the
+  `EntryStore.#changing` (`before(sid, file)` → `{ copy, done }`) and rides in the
   write set of `write`/`writeSealed`/`remove` ahead of the record — `done()` marks
   it once the set is down — into the NEWEST tag only, once per record,
   only for a record the tag's catalog holds live — so the newest tag is read
@@ -64,7 +64,7 @@ src/versions/api.js      the versions API — get(id, { at }), history, diff/res
   The vocabulary and the per-kind diff are the header of `src/patch.js`;
   `realize(patch)` maps to `[type, payload]` for `commit()`. `applyPatches`
   (`src/patches.js`, the core's) rehearses, then runs them in ONE `#run` turn;
-  `restore(id, at)` = `applyPatches(diff(id, undefined, at))` — never rewrite
+  `restore(sid, at)` = `applyPatches(diff(sid, undefined, at))` — never rewrite
   the log or the file. A `remove` patch with `removals` goes out as given
   (`prepareOp` takes `payload.removals` over `observedTags`), one with `own:
 true` keeps this node's tags alone (`ownTags`): an undo revokes this node's

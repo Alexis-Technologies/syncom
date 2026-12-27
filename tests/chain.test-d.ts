@@ -11,9 +11,9 @@ expectType<Promise<boolean>>(storage.validate());
 expectType<Promise<Blockchain>>(new Blockchain('base'));
 expectType<Promise<Blockchain>>(new Blockchain('base', { fsi: memory() }));
 declare const instance: Blockchain;
-expectType<Promise<string>>(instance.addBlock({ id: 'r1', hash: 'h' }));
+expectType<Promise<string>>(instance.addBlock({ sid: 'r1', hash: 'h' }));
 // The block as a write set's kv puts, committed once the engine landed them.
-const next = await instance.block({ id: 'r1', hash: 'h' });
+const next = await instance.block({ sid: 'r1', hash: 'h' });
 expectType<string>(next.hash);
 expectType<string>(next.puts[0][0]);
 expectType<string>(next.puts[0][2]);

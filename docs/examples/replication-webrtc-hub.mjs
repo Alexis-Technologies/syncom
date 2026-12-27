@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createDatabase } from '@alexify/syncom/all';
 
 const schema = { entities: { Task: {} } };
-const hub = await createDatabase({ path: 'hub', schema, sync: { scope: (id, data) => data.board ?? '*' } });
+const hub = await createDatabase({ path: 'hub', schema, sync: { scope: (sid, data) => data.board ?? '*' } });
 
 // #region hub
 import { Server, defineRouter } from '@alexify/wrpc';
@@ -40,7 +40,7 @@ const laptop = await createDatabase({
 await laptop.sync.addNode({ url: 'ws://127.0.0.1:8204/api' });
 const task = await laptop.Task.insert({ title: 'Through the hub', board: 'design' });
 await settle([hub, laptop], { timeout: 10_000 });
-assert.deepEqual(await hub.Task.get(task.id), { title: 'Through the hub', board: 'design', $type: 'Task' });
+assert.deepEqual(await hub.Task.get(task.sid), { title: 'Through the hub', board: 'design', $type: 'Task' });
 await laptop.close();
 await hub.close();
 await server.close();

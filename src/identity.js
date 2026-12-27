@@ -2,7 +2,7 @@
 
 // Which node a directory is, read from and written to `node.json`: the
 // signing plugin's key id where it runs (the id IS the Ed25519 public key),
-// else what node.json names, else what `getId` mints for a fresh directory
+// else what node.json names, else what `getSid` mints for a fresh directory
 // (a UUID by default). The node's own sequence numbers live in the log's
 // vector, which survives compaction, so a seq is durable the moment its op
 // is appended. A directory from before signing (a UUID in node.json) is
@@ -50,10 +50,12 @@ const corruptFile = (file, cause) =>
 
 /**
  * The node id of the storage at `path`: `keyId` the signing plugin's key
- * (null without it), `kinds` the kind plugins it runs, `getId()` what mints
- * a fresh id. Writes node.json when it changed.
+ * (null without it), `kinds` the kind plugins it runs, `getSid()` what mints
+ * a fresh id. Writes node.json when it changed — never where `readOnly` (a
+ * follower: of several writers, whose root may name no node, an id of its own
+ * minted for the while, written nowhere).
  */
-const loadIdentity = async ({ store, keyId, kinds, getId, logger }) => {
+const loadIdentity = async ({ store, keyId, kinds, getSid, logger, readOnly = false }) => {
   await moved(store);
   let nodeId = null;
   const text = await store.get(NODE_FILE);
@@ -94,15 +96,15 @@ const loadIdentity = async ({ store, keyId, kinds, getId, logger }) => {
   } else if (keyId !== null) {
     nodeId = keyId;
   } else {
-    const minted = await getId();
+    const minted = await getSid();
     if (!isStreamName(minted)) {
       throw new ArgumentError(
-        `createDatabase({ getId }): ${JSON.stringify(minted)} cannot be a node id (a short name without '@')`,
+        `createDatabase({ getSid }): ${JSON.stringify(minted)} cannot be a node id (a short name without '@')`,
       );
     }
     nodeId = minted;
   }
-  await store.put(NODE_FILE, JSON.stringify({ id: nodeId, plugins: kinds }), { atomic: true });
+  if (!readOnly) await store.put(NODE_FILE, JSON.stringify({ id: nodeId, plugins: kinds }), { atomic: true });
   return nodeId;
 };
 

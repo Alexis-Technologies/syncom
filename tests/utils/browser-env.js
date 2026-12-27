@@ -106,12 +106,22 @@ const requireBrowserAll = () => {
 };
 
 // A Web Locks API on the mock navigator: exclusive, by name, with the
-// `ifAvailable` answer of `null` — what src/lock.js reads of the real one.
+// `ifAvailable` answer of `null`, `steal` (the holder's request rejects with an
+// AbortError, its callback runs on), and `query()`'s snapshot of what is held —
+// what src/lock.js reads of the real one.
 const installMockLocks = () => {
   const held = new Map();
+  // The rejection of each holder's request, by name: what a steal calls.
+  const holders = new Map();
   const request = async (name, options, callback) => {
     if (typeof options === 'function') {
       [options, callback] = [{}, options];
+    }
+    if (options.steal && held.has(name)) {
+      const holder = holders.get(name);
+      held.delete(name);
+      holders.delete(name);
+      holder?.(Object.assign(new Error('The lock was stolen'), { name: 'AbortError' }));
     }
     while (held.has(name)) {
       if (options.ifAvailable) {
@@ -127,15 +137,27 @@ const installMockLocks = () => {
     }
     let release = null;
     held.set(name, new Promise((resolve) => (release = resolve)));
+    const stolen = Promise.withResolvers();
+    holders.set(name, stolen.reject);
+    const mine = held.get(name);
     try {
-      return await callback({ name, mode: 'exclusive' });
+      return await Promise.race([callback({ name, mode: 'exclusive' }), stolen.promise]);
     } finally {
-      held.delete(name);
+      // A request stolen from lets go of nothing: the name is the thief's.
+      if (held.get(name) === mine) {
+        held.delete(name);
+        holders.delete(name);
+      }
       release();
     }
   };
   const previous = Object.getOwnPropertyDescriptor(globalThis.navigator, 'locks');
-  globalThis.navigator.locks = { request, held: () => [...held.keys()] };
+  const query = async () => {
+    const snapshot = { held: [], pending: [] };
+    for (const name of held.keys()) snapshot.held.push({ name, mode: 'exclusive' });
+    return snapshot;
+  };
+  globalThis.navigator.locks = { request, query, held: () => [...held.keys()] };
   // What tells src/lock.js it is in a browser (Node has navigator.locks too).
   const hadSelf = Object.hasOwn(globalThis, 'self');
   if (!hadSelf) {

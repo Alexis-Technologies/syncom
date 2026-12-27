@@ -13,7 +13,7 @@
 // Two nodes that insert between the same two keys at once mint the same key;
 // `{ jitter: n }` appends n random digits, which makes that unlikely and
 // keeps the order (the digits before them already decide it). A clash is
-// still only an equal sort key — the records keep their ids.
+// still only an equal sort key — the records keep their sids.
 
 const { ArgumentError, ArgumentRangeError } = require('../argument-errors.js');
 

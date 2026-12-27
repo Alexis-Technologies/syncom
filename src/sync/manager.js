@@ -33,9 +33,10 @@ const { NodeRegistry } = require('./registry.js');
 const { BlobTransfers } = require('./blobs/transfers.js');
 const { SharedHub, normalizeShared } = require('./shared.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
+const { manyWritersSaying } = require('../many-writers.js');
 const { isWellFormed, VERDICT, isPlainObject, isStreamName } = require('../shape.js');
 const { withholdOp } = require('../header.js');
-const { SIGNER, REWIND, DB, SOURCE, LISTEN } = require('../symbols.js');
+const { SIGNER, REWIND, DB, SOURCE, LISTEN, TOPIC } = require('../symbols.js');
 const { isDigest } = require('../blobs/door.js');
 
 // A page that fails this many times in a row leaves its peer `stuck`.
@@ -257,6 +258,8 @@ class SyncManager extends Emitter {
   async addNode(nodeData) {
     const { url, token, scopes, direction = 'both' } = nodeData ?? {};
     if (typeof url !== 'string' || url.length === 0) throw new ArgumentError('Node URL is required');
+    // The nodes a node dials are its own: under several writers, its slot's (told once where the slot is no named one).
+    this.#storage[SOURCE].slotBound('a registered node');
     if (this.#nodes.has(url)) {
       throw new SyncomError(`Node with URL ${url} already exists`, { code: 'ALX_ERR_NODE_EXISTS', url });
     }
@@ -456,17 +459,17 @@ class SyncManager extends Emitter {
   }
 
   /**
-   * Resolves once the newest op this node made for the record `id` is acknowledged by every enabled node it
+   * Resolves once the newest op this node made for the record `sid` is acknowledged by every enabled node it
    * goes to (a node of the op's scope that takes pushes) — at once when this node made none.
    */
-  awaitDocumentPushed(id, { signal = null } = {}) {
-    // A promise either way: a wrong id rejects, never throws.
-    if (typeof id !== 'string') {
-      return Promise.reject(new ArgumentError('awaitDocumentPushed(id): id must be a string'));
+  awaitDocumentPushed(sid, { signal = null } = {}) {
+    // A promise either way: a wrong sid rejects, never throws.
+    if (typeof sid !== 'string') {
+      return Promise.reject(new ArgumentError('awaitDocumentPushed(sid): sid must be a string'));
     }
     const own = this.#storage.nodeId;
     let newest = null;
-    const entries = this.#storage.log.entriesOf(id);
+    const entries = this.#storage.log.entriesOf(sid);
     for (let i = entries.length - 1; i >= 0; i--) {
       if (entries[i].op.origin === own) {
         newest = entries[i].op;
@@ -1227,19 +1230,19 @@ class SyncManager extends Emitter {
     const storage = this.#storage;
     const scopeOf = this.#options.scope;
     if (typeof scopeOf !== 'function') return;
-    const ids = await storage.list();
-    for (let i = 0; i < ids.length; i++) {
-      const id = ids[i];
+    const sids = await storage.list();
+    for (let i = 0; i < sids.length; i++) {
+      const sid = sids[i];
       let scope = undefined;
       try {
-        const data = await storage.get(id);
+        const data = await storage.get(sid);
         if (data === null) continue;
-        scope = scopeOf(id, data);
+        scope = scopeOf(sid, data);
       } catch (error) {
-        storage.logger.warn({ event: 'sync.revoke.unread', id, err: error });
+        storage.logger.warn({ event: 'sync.revoke.unread', sid, err: error });
         continue;
       }
-      if (taken.has(scope)) await storage.forget(id);
+      if (taken.has(scope)) await storage.forget(sid);
     }
   }
 
@@ -1502,9 +1505,9 @@ class SyncManager extends Emitter {
   async #refused(peer, refused) {
     const storage = this.#storage;
     for (let i = 0; i < refused.length; i++) {
-      const { origin, seq, scope, id, current, actor, kinds } = refused[i];
+      const { origin, seq, scope, sid, current, actor, kinds } = refused[i];
       const reason = REFUSALS.has(refused[i].reason) ? refused[i].reason : 'rule';
-      const isOwn = origin === storage.nodeId && typeof id === 'string';
+      const isOwn = origin === storage.nodeId && typeof sid === 'string';
       const held = isOwn
         ? storage.log.entryOf(typeof scope === 'string' ? `${origin}@${scope}` : origin, seq)
         : undefined;
@@ -1515,11 +1518,11 @@ class SyncManager extends Emitter {
       const revert =
         isOwn && reason === 'rule' && current !== undefined && actor !== 'revert' && held?.op.type !== 'purge';
       const what = refusalNote(revert, current, reason);
-      const message = `${peer.node.url} refused ${origin}:${seq} on ${id}${what}`;
+      const message = `${peer.node.url} refused ${origin}:${seq} on ${sid}${what}`;
       const fields = {
         origin,
         seq,
-        id,
+        sid,
         current: reason === 'rule' ? (current ?? null) : null,
         own: isOwn,
         touched,
@@ -1529,9 +1532,9 @@ class SyncManager extends Emitter {
       if (!revert) continue;
       try {
         const options = { actor: 'revert', kinds: isPlainObject(kinds) ? kinds : {} };
-        await storage[SOURCE].revert(id, current ?? null, touched, options);
+        await storage[SOURCE].revert(sid, current ?? null, touched, options);
       } catch (error) {
-        storage.logger.warn({ event: 'sync.revert.failed', url: peer.node.url, id, err: error });
+        storage.logger.warn({ event: 'sync.revert.failed', url: peer.node.url, sid, err: error });
       }
     }
   }
@@ -1751,7 +1754,7 @@ class SyncManager extends Emitter {
     let pages = 0;
     let total = 0;
     // The host pages; this node checks it moves on: a cursor that does not
-    // pass the last one (record ids, in order) would page for ever.
+    // pass the last one (record sids, in order) would page for ever.
     const bad = (reason, message) =>
       new SyncomError(`${node.url}: ${message}`, { code: 'ALX_ERR_BAD_PAGE', url: node.url, reason });
     do {
@@ -1810,7 +1813,7 @@ class SyncManager extends Emitter {
 
   /**
    * The transfers of a blob's bytes under way, to and from the peers this node dials: `[{ direction, url, digest,
-   * id, attachment, via, bytes, size }]` — what the `transfer` event tells of each, as it stands now.
+   * sid, attachment, via, bytes, size }]` — what the `transfer` event tells of each, as it stands now.
    */
   transfers() {
     return this.#transfers.transfers();
@@ -1825,7 +1828,7 @@ class SyncManager extends Emitter {
     return this.#transfers.fetchBytes(digest, named);
   }
 
-  // A streamed page: NDJSON, one `{ id, data, meta }` per line, parsed line
+  // A streamed page: NDJSON, one `{ sid, data, meta }` per line, parsed line
   // by line as the chunks arrive; the records are collected and handed to
   // mergeSnapshot as one page — a page is bounded by the host's `pageSize`.
   async #readSnapshot(link, page, bad) {
@@ -2006,12 +2009,18 @@ class SyncManager extends Emitter {
     // pushes forwarded to the inbox.
     if (this.#storage.readOnly && this.#shared === null) {
       const { path } = this.#storage;
-      throw new SyncomError(`Storage at ${path} is read-only: it does not host without a shared log`, {
+      throw new SyncomError(`Database at ${path} is read-only: it does not host without a shared log`, {
         code: 'ALX_ERR_READ_ONLY',
         path,
         lease: this.#storage.stats().lock !== null,
         reason: 'hosting',
       });
+    }
+    // Several writers: an instance's log holds its own slot's ops alone, and a feed served from it would hand a
+    // client one instance's writes as the database — a record another instance made never comes, an update of it
+    // comes without its `write`. Over a shared log every instance appends, and the feed is the log's.
+    if (this.#shared === null && this.#storage.stats().writers?.mode === 'many') {
+      throw manyWritersSaying("sync.unit(): writers: 'many' hosts over a shared log alone — sync.sharedLog", 'hosting');
     }
     return createUnit(this, options, {
       storage: this.#storage,
@@ -2026,7 +2035,8 @@ class SyncManager extends Emitter {
       shared: this.#shared,
       sessions: this.#sessions,
       revoked: this.#revocations,
-      scopeOf: (id, data) => (typeof this.#options.scope === 'function' ? this.#options.scope(id, data) : GLOBAL_SCOPE),
+      scopeOf: (sid, data) =>
+        typeof this.#options.scope === 'function' ? this.#options.scope(sid, data) : GLOBAL_SCOPE,
       // Bytes a peer uploaded here go on to the hosts this node dials; a follower, which dials none, tells its writer.
       landed: (digest) => {
         this.#transfers.blobLanded(digest);
@@ -2038,6 +2048,11 @@ class SyncManager extends Emitter {
   /** The shared log as this hub stands to it — its cursors, the relay's watermark, the counts — or null without one. */
   shared() {
     return this.#shared === null ? null : this.#shared.stats();
+  }
+
+  // The hub itself, for the storage's seam (a pipeline of several writers follows the topic): never a public door.
+  [TOPIC]() {
+    return this.#shared;
   }
 
   /**

@@ -77,15 +77,15 @@ describe('@alexify/syncom/mcp', () => {
   it('should write through the writers and read through the readers: insert, upsert by the id given or the data’s, get, query ordered and windowed, count, delete', async (t2) => {
     const db = await open(t2);
     const tools = named(createTools(db, { collections: ['Task'], limit: 10 }));
-    const { id: a } = await tools.Task_insert.execute({ data: { title: 'a', done: false } });
-    const { id: b } = await tools.Task_insert.execute({ data: { title: 'b', done: true } });
-    assert.deepStrictEqual(await tools.Task_upsert.execute({ id: 'task-c', data: { title: 'c', done: false } }), {
-      id: 'task-c',
+    const { sid: a } = await tools.Task_insert.execute({ data: { title: 'a', done: false } });
+    const { sid: b } = await tools.Task_insert.execute({ data: { title: 'b', done: true } });
+    assert.deepStrictEqual(await tools.Task_upsert.execute({ sid: 'task-c', data: { title: 'c', done: false } }), {
+      sid: 'task-c',
     });
-    assert.deepStrictEqual(await tools.Task_get.execute({ id: 'task-c' }), {
+    assert.deepStrictEqual(await tools.Task_get.execute({ sid: 'task-c' }), {
       record: { title: 'c', done: false, $type: 'Task' },
     });
-    assert.deepStrictEqual(await tools.Task_get.execute({ id: 'task-none' }), { record: null });
+    assert.deepStrictEqual(await tools.Task_get.execute({ sid: 'task-none' }), { record: null });
     assert.deepStrictEqual(await tools.Task_count.execute({ query: { done: false } }), { count: 2 });
     assert.deepStrictEqual(await tools.Task_count.execute(), { count: 3 });
     const { rows } = await tools.Task_query.execute({ query: { done: false }, order: ['-title'] });
@@ -98,17 +98,17 @@ describe('@alexify/syncom/mcp', () => {
       page.rows.map((row) => row.title),
       ['b'],
     );
-    assert.deepStrictEqual(await tools.Task_delete.execute({ id: b }), { id: b, deleted: true });
-    assert.deepStrictEqual(await tools.Task_delete.execute({ id: b }), { id: b, deleted: false }, 'deleted already');
-    assert.deepStrictEqual(await tools.Task_delete.execute({ id: 'task-none' }), { id: 'task-none', deleted: false });
+    assert.deepStrictEqual(await tools.Task_delete.execute({ sid: b }), { sid: b, deleted: true });
+    assert.deepStrictEqual(await tools.Task_delete.execute({ sid: b }), { sid: b, deleted: false }, 'deleted already');
+    assert.deepStrictEqual(await tools.Task_delete.execute({ sid: 'task-none' }), { sid: 'task-none', deleted: false });
     assert.deepStrictEqual(await tools.Task_count.execute(), { count: 2 });
     assert.strictEqual(a.length > 0, true);
-    // The id field of the data names the record for upsert without an id.
-    const dbNamed = await open(t2, { path: 'named', schema: { entities: { User: { id: { fields: ['code'] } } } } });
+    // The sid field of the data names the record for upsert without a sid.
+    const dbNamed = await open(t2, { path: 'named', schema: { entities: { User: { sid: { fields: ['code'] } } } } });
     const users = named(createTools(dbNamed));
-    const { id } = await users.User_upsert.execute({ data: { code: 'u42', name: 'X' } });
+    const { sid: id } = await users.User_upsert.execute({ data: { code: 'u42', name: 'X' } });
     assert.strictEqual(id, 'u42');
-    assert.deepStrictEqual(await users.User_get.execute({ id }), {
+    assert.deepStrictEqual(await users.User_get.execute({ sid: id }), {
       record: { code: 'u42', name: 'X', $type: 'User' },
     });
   });
@@ -119,21 +119,21 @@ describe('@alexify/syncom/mcp', () => {
     const sealed = await db.insert({ $type: 'Task', title: 'SEALED', done: false }, { encrypted: true });
     const tools = named(createTools(db, { collections: ['Task'] }));
     assert.deepStrictEqual(
-      (await tools.Task_query.execute()).rows.map((row) => row.id),
+      (await tools.Task_query.execute()).rows.map((row) => row.sid),
       [plain],
     );
     assert.deepStrictEqual((await tools.Task_query.execute({ query: { title: 'SEALED' } })).rows, []);
     assert.deepStrictEqual(await tools.Task_count.execute(), { count: 1 });
     assert.deepStrictEqual(await tools.Task_count.execute({ query: { done: false } }), { count: 1 });
-    assert.deepStrictEqual(await tools.Task_get.execute({ id: sealed }), { record: null });
-    assert.deepStrictEqual(await tools.Task_get.execute({ id: plain }), {
+    assert.deepStrictEqual(await tools.Task_get.execute({ sid: sealed }), { record: null });
+    assert.deepStrictEqual(await tools.Task_get.execute({ sid: plain }), {
       record: { title: 'plain', done: false, $type: 'Task' },
     });
     // Asked for: the agent is a reader at the key holder.
     const asked = named(createTools(db, { collections: ['Task'], sealed: true }));
     assert.strictEqual((await asked.Task_query.execute()).rows.length, 2);
     assert.deepStrictEqual(await asked.Task_count.execute(), { count: 2 });
-    assert.deepStrictEqual(await asked.Task_get.execute({ id: sealed }), {
+    assert.deepStrictEqual(await asked.Task_get.execute({ sid: sealed }), {
       record: { title: 'SEALED', done: false, $type: 'Task' },
     });
     assert.throws(() => createTools(db, { sealed: 1 }), { name: 'ArgumentError' });
@@ -142,12 +142,12 @@ describe('@alexify/syncom/mcp', () => {
   it('should check every argument against the tool’s inputSchema before anything runs: a wrong type, a member not named, a required one missing, a window past the cap', async (t2) => {
     const db = await open(t2);
     const tools = named(createTools(db, { collections: ['Task'], limit: 10 }));
-    await assert.rejects(tools.Task_get.execute({}), { name: 'ArgumentError', message: /args\.id is required/ });
-    await assert.rejects(tools.Task_get.execute({ id: 7 }), {
+    await assert.rejects(tools.Task_get.execute({}), { name: 'ArgumentError', message: /args\.sid is required/ });
+    await assert.rejects(tools.Task_get.execute({ sid: 7 }), {
       name: 'ArgumentError',
-      message: /args\.id: string expected, number given/,
+      message: /args\.sid: string expected, number given/,
     });
-    await assert.rejects(tools.Task_get.execute({ id: 'a', extra: 1 }), {
+    await assert.rejects(tools.Task_get.execute({ sid: 'a', extra: 1 }), {
       name: 'ArgumentError',
       message: /args\.extra is not a member/,
     });
@@ -186,7 +186,7 @@ describe('@alexify/syncom/mcp', () => {
     checkArgs({ type: 'object', properties: { n: { type: 'number' } } }, { n: 1.5, other: true });
     // The collection's own refusals come through as they are, with their code: a Note is not a Task.
     const note = await db.Note.insert({ text: 'n' });
-    await assert.rejects(tools.Task_delete.execute({ id: note.id }), { code: 'ALX_ERR_NOT_FOUND' });
+    await assert.rejects(tools.Task_delete.execute({ sid: note.sid }), { code: 'ALX_ERR_NOT_FOUND' });
   });
 
   it('should answer changes with the eventId to start from, the collection’s records changed since one, null where the log cannot resume; wait_changes resolves on a change or at its timeout', async (t2) => {
@@ -200,18 +200,18 @@ describe('@alexify/syncom/mcp', () => {
       changes: [],
       more: false,
     });
-    const { id: a } = await tools.Task_insert.execute({ data: { title: 'a', done: false } });
-    const { id: n } = await tools.Note_insert.execute({ data: { text: 'not a task' } });
+    const { sid: a } = await tools.Task_insert.execute({ data: { title: 'a', done: false } });
+    const { sid: n } = await tools.Note_insert.execute({ data: { text: 'not a task' } });
     await db.Task.update(a, { done: true });
     const after = await tools.Task_changes.execute({ since: start.eventId });
-    assert.deepStrictEqual(after.changes, [{ id: a, deleted: false }], 'the task once; the note is Note’s');
+    assert.deepStrictEqual(after.changes, [{ sid: a, deleted: false }], 'the task once; the note is Note’s');
     assert.notStrictEqual(after.eventId, start.eventId);
     assert.deepStrictEqual((await tools.Note_changes.execute({ since: start.eventId })).changes, [
-      { id: n, deleted: false },
+      { sid: n, deleted: false },
     ]);
-    await tools.Task_delete.execute({ id: a });
+    await tools.Task_delete.execute({ sid: a });
     assert.deepStrictEqual((await tools.Task_changes.execute({ since: after.eventId })).changes, [
-      { id: a, deleted: true },
+      { sid: a, deleted: true },
     ]);
     assert.deepStrictEqual(
       (await tools.Task_changes.execute({ since: '999.1' })).changes,
@@ -264,7 +264,7 @@ describe('@alexify/syncom/mcp', () => {
     const db = await open(t2);
     const tools = named(createTools(db, { collections: ['Task'] }));
     for (const key of ['constructor', 'toString', 'hasOwnProperty', '__proto__']) {
-      const args = JSON.parse(`{"id":"a","${key}":{"polluted":true}}`);
+      const args = JSON.parse(`{"sid":"a","${key}":{"polluted":true}}`);
       await assert.rejects(tools.Task_get.execute(args), {
         name: 'ArgumentError',
         message: new RegExp(`args\\.${key} is not a member`),
@@ -284,13 +284,13 @@ describe('@alexify/syncom/mcp', () => {
     const start = await tools.Task_changes.execute();
     assert.strictEqual(start.more, false);
     const ids = [];
-    for (let i = 0; i < 25; i++) ids.push((await db.Task.insert({ title: `t${i}`, done: false })).id);
+    for (let i = 0; i < 25; i++) ids.push((await db.Task.insert({ title: `t${i}`, done: false })).sid);
     await db.Note.insert({ text: 'not a task' });
-    // Paged: ten, ten, five — every id once, in the log's order, `more` until the end.
+    // Paged: ten, ten, five — every sid once, in the log's order, `more` until the end.
     const seen = [];
     let page = await tools.Task_changes.execute({ since: start.eventId, limit: 10 });
     while (true) {
-      for (const change of page.changes) seen.push(change.id);
+      for (const change of page.changes) seen.push(change.sid);
       if (!page.more) break;
       assert.strictEqual(page.changes.length, 10);
       page = await tools.Task_changes.execute({ since: page.eventId, limit: 10 });
@@ -310,7 +310,7 @@ describe('@alexify/syncom/mcp', () => {
     const after = await tools.Task_changes.execute({ since: page.eventId, limit: 10 });
     assert.deepStrictEqual(after, {
       eventId: db.log.lastEventId,
-      changes: [{ id: ids[0], deleted: false }],
+      changes: [{ sid: ids[0], deleted: false }],
       more: false,
     });
     // wait_changes pages the same way.

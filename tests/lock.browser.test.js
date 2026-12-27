@@ -77,4 +77,18 @@ describe('Exclusive open (browser halves)', () => {
     await assert.rejects(() => browser.createDatabase({ path: 'web', logger: false, fsi }), /nope/);
     assert.deepStrictEqual(globalThis.navigator.locks.held(), []);
   });
+
+  it('should lose its lock, read-only from then on, when another context takes the Web Lock with steal', async (t2) => {
+    const locks = installMockLocks();
+    t2.after(() => locks.uninstall());
+    const db = await browser.createDatabase({ path: 'stolen', logger: false, defer: 0 });
+    t2.after(() => db.close());
+    const sid = await db.insert({ n: 1 });
+    const lost = new Promise((resolve) => db.on('error', resolve));
+    void globalThis.navigator.locks.request('syncom:stolen', { steal: true }, () => new Promise(() => {}));
+    const error = await lost;
+    assert.deepStrictEqual([error.code, error.reason, error.path], ['ALX_ERR_LEASE_LOST', 'taken', 'stolen']);
+    await assert.rejects(db.update(sid, { n: 2 }), { code: 'ALX_ERR_READ_ONLY' });
+    assert.deepStrictEqual(await db.get(sid), { n: 1 }, 'what it wrote before is read');
+  });
 });

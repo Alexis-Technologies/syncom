@@ -94,7 +94,7 @@ const cursorsOf = (scope, presence, { field = 'cursor', label = null, color = nu
   if (!presence || typeof presence.states !== 'function' || typeof presence.set !== 'function') {
     throw new ArgumentError('cursors() takes a presence');
   }
-  const { storage, id, path } = scope;
+  const { storage, sid, path } = scope;
   // By node, the name and the colour its cursor was made with.
   const shown = new Map();
   let isStopped = false;
@@ -120,7 +120,7 @@ const cursorsOf = (scope, presence, { field = 'cursor', label = null, color = nu
     if (isStopped) return;
     const report = scope.failed('editor.cursors', onError);
     const { binding } = scope;
-    follow = followCursors({ presence, storage, id, path, key: field, binding, selection, draw, report });
+    follow = followCursors({ presence, storage, sid, path, key: field, binding, selection, draw, report });
     scope.editor().on('editor-change', moved);
     follow.share();
   };
@@ -200,18 +200,18 @@ const adapterOf = (shown) => {
 };
 
 /**
- * Binds a Quill editor to text field `path` of record `id`: `attach(quill)` starts the binding over the editor.
+ * Binds a Quill editor to text field `path` of record `sid`: `attach(quill)` starts the binding over the editor.
  * `options` are `createTextBinding`'s, `formats` (`{ lines, marks, embeds }`) what the document maps beyond
  * `DEFAULT_FORMATS` and `onUnfit` what hears the structure Quill cannot hold.
  */
-const createQuill = (storage, id, path, modules, options = {}) => {
+const createQuill = (storage, sid, path, modules, options = {}) => {
   checkModules(modules);
   const { Quill } = modules;
   const { formats, onUnfit, ...bindingOptions } = options ?? {};
   // The formats checked here; what an editor's registry holds is known once there is one (`attach`).
   createModel({ formats });
   const source = bindingOptions.source ?? Symbol('quill');
-  const failed = failureReporter(storage, id, path);
+  const failed = failureReporter(storage, sid, path);
   const started = [];
   let quill = null;
   let text = null;
@@ -225,12 +225,12 @@ const createQuill = (storage, id, path, modules, options = {}) => {
     registerPlaceholders(Quill, quill.scroll.registry);
     const model = createModel({ formats, ...registryOf(Quill, quill.scroll) });
     // What Quill could not hold goes to every peer with the editor's next edit: said, never silent.
-    const tell = unfitReporter(storage, id, path, 'quill', onUnfit);
+    const tell = unfitReporter(storage, sid, path, 'quill', onUnfit);
     shown = new QuillDocument(quill, Quill.import('delta'), model, tell);
     // Quill's history records what it hears, a silent change too: undone, a peer's text went with this editor's.
     if (quill.history?.options !== undefined) quill.history.options.userOnly = true;
     for (const name of Object.keys(listeners)) quill.on(name, listeners[name]);
-    text = createTextBinding(storage, id, path, adapter, { ...bindingOptions, source });
+    text = createTextBinding(storage, sid, path, adapter, { ...bindingOptions, source });
     for (const start of started) start();
     return text;
   };
@@ -243,7 +243,7 @@ const createQuill = (storage, id, path, modules, options = {}) => {
   const toQuill = (index) => shown.toQuill(index);
   const editor = () => quill;
   const binding = () => text;
-  const scope = { storage, id, path, failed, started, toField, toQuill, editor, binding };
+  const scope = { storage, sid, path, failed, started, toField, toQuill, editor, binding };
 
   return Object.freeze({
     source,

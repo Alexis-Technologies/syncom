@@ -12,16 +12,23 @@
 // removed last), so one cut short by a crash is taken away by the next copy;
 // a source moved elsewhere by rotateAtRest (`moved.json`) is refused (ALX_ERR_MOVED).
 // The log's sealed entries go as one segment, `batch` entries a group; the
-// open groups as they were. Requires
-// engine.js, errors.js, lock.js, crypto/keys.js (the keys' file mode) and crypto/hasher.js only. A
+// open groups as they were. A record's `_id` is not carried: it is the source
+// medium's own name of the record, and the target names it its own way; nor is
+// a unique key's reservation (the `uniques` store and kv namespace): derived from
+// the records, made again by the target's open. Requires
+// engine.js, local-id.js, errors.js, lock.js, concurrent.js, crypto/keys.js (the keys' file mode),
+// crypto/hasher.js and many-writers.js only. A
 // target without a blobs store while the source holds blobs is refused
 // (ALX_ERR_BLOBS_UNSUPPORTED) before anything is written.
 
 const { checkEngine, checkEngineDb, kvNamespace, KV_NAMESPACES } = require('../engine.js');
+const { withoutLocalId } = require('../local-id.js');
 const { KEY_FILE_MODE } = require('../crypto/keys.js');
 const { createHasher } = require('../crypto/hasher.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
-const { acquireLock, LOCK_FILE } = require('./../lock.js');
+const { acquireLock, isLockKey, LOCKS_NAMESPACE, WAITS_NAMESPACE } = require('../lock.js');
+const { isMarkedMany } = require('../concurrent.js');
+const { manyWriters } = require('../many-writers.js');
 
 const NODE_FILE = 'node.json';
 // The mark of a copy in flight on its target (written first, taken away last): a target that carries one and no
@@ -29,6 +36,8 @@ const NODE_FILE = 'node.json';
 const COPY_FILE = 'copy.json';
 const MOVED_FILE = 'moved.json';
 const KEYS = 'keys';
+// The reservations of the unique keys and the marker of the keys reserved: derived, made again at the target's open.
+const UNIQUES = 'uniques';
 const TAGS_FILE = 'tags.json';
 const PENDING = '.pending';
 
@@ -64,7 +73,7 @@ const lost = (path, cause) =>
 // The database held the way createDatabase() holds it: the engine's lease, or the lock key.
 const hold = async (db, path, onLost) => {
   if (db.capabilities.lock === 'native' && typeof db.lock === 'function') return db.lock({ mode: 'fail', onLost });
-  return acquireLock({ store: kvNamespace(db.kv, ''), path, mode: 'fail' });
+  return acquireLock({ store: kvNamespace(db.kv, ''), path, mode: 'fail', onLost });
 };
 
 // The tags a database holds, from tags.json (none when it does not read).
@@ -100,15 +109,15 @@ const piecesOf = (stored) => {
   return names;
 };
 
-// A record of a page as a row of the target's write set: the object the page read, or its text where the page did
-// not read whole; null where it is gone.
-const rowOf = async (source, id, found) => {
+// A record of a page as a row of the target's write set: the object the page read — its `_id` left behind, the
+// source's own — or its text where the page did not read whole; null where it is gone.
+const rowOf = async (source, sid, found) => {
   if (found !== null) {
-    const stored = found.get(id) ?? null;
-    return stored === null ? null : { id, stored };
+    const stored = found.get(sid) ?? null;
+    return stored === null ? null : { sid, stored: withoutLocalId(stored) };
   }
-  const text = await source.records.raw(id);
-  return text === null ? null : { id, text };
+  const text = await source.records.raw(sid);
+  return text === null ? null : { sid, text };
 };
 
 // What a row's record holds, for the pieces it names: its object, or its text parsed (null where it does not parse).
@@ -122,8 +131,8 @@ const storedOf = (row) => {
 };
 
 // The pieces named that the source holds, as a write set's puts: `[name, text]`.
-const piecesMade = async (source, id, names) => {
-  const pieces = await source.pieces.getMany(id, names);
+const piecesMade = async (source, sid, names) => {
+  const pieces = await source.pieces.getMany(sid, names);
   const made = [];
   for (let k = 0; k < names.length; k++) {
     const piece = pieces.get(names[k]);
@@ -137,13 +146,14 @@ const rethrow = (error) => {
   throw error;
 };
 
-// The kv texts of `ns`, as puts: the lock key is the holder's, the identity is kept for last.
+// The kv texts of `ns`, as puts: the lock's keys (the lock, a claim on it, a holder's beat) are the holder's, the identity
+// is kept for last.
 const kvPuts = async (source, ns, { identity }) => {
   const puts = [];
   const keys = await source.kv.list(ns);
   for (let k = 0; k < keys.length; k++) {
     const key = keys[k];
-    if (ns === '' && (key === LOCK_FILE || key === COPY_FILE || key === MOVED_FILE)) continue;
+    if (ns === '' && (isLockKey(key) || key === COPY_FILE || key === MOVED_FILE)) continue;
     if (ns === '' && (key === NODE_FILE) !== identity) continue;
     const value = await source.kv.get(ns, key);
     if (value === null) continue;
@@ -236,6 +246,12 @@ const copyEngine = async (from, to, { path, targetPath = path, batch = 500, blob
   if (!Number.isInteger(batch) || batch < 1) throw new ArgumentError('copyEngine(): batch must be a positive integer');
   if (blobs !== 'verify' && blobs !== 'carry') throw new ArgumentError("copyEngine(): blobs is 'verify' or 'carry'");
   const source = checkEngineDb(await from.open(path, {}), 'copyEngine(from)');
+  // A database several instances write is no one writer's to copy: its nodes are its slots', and the lease taken to
+  // hold it fenced every instance of it over MongoDB. Refused before anything is held.
+  if (await isMarkedMany(source)) {
+    await source.close();
+    throw manyWriters(`copyEngine() of the database at ${path}`, 'copy', { path });
+  }
   let target = checkEngineDb(await to.open(targetPath, {}), 'copyEngine(to)');
   const held = [];
   const counts = { records: 0, pieces: 0, copies: 0, kv: 0, entries: 0, blobs: 0 };
@@ -269,7 +285,7 @@ const copyEngine = async (from, to, { path, targetPath = path, batch = 500, blob
       lock = await hold(target, targetPath, onLost);
     }
     held.push(lock);
-    if ((await target.kv.has('', NODE_FILE)) || (await target.records.ids({ limit: 1 })).length > 0) {
+    if ((await target.kv.has('', NODE_FILE)) || (await target.records.sids({ limit: 1 })).length > 0) {
       throw empty(targetPath);
     }
     // A target that cannot keep the attachments' bytes the source holds: refused before anything is written —
@@ -285,7 +301,10 @@ const copyEngine = async (from, to, { path, targetPath = path, batch = 500, blob
     const tags = await tagNames(source);
     const namespaces = [];
     for (let i = 0; i < KV_NAMESPACES.length; i++) {
-      if (KV_NAMESPACES[i] !== KEYS) namespaces.push(KV_NAMESPACES[i]);
+      // A named lock is its holder's and a ticket its waiter's, never the copy's (the lock key of the root namespace
+      // is left out the same); the reservations are the records', and the target reserves again what it holds.
+      const ns = KV_NAMESPACES[i];
+      if (ns !== KEYS && ns !== LOCKS_NAMESPACE && ns !== WAITS_NAMESPACE && ns !== UNIQUES) namespaces.push(ns);
     }
     for (let i = 0; i < tags.length; i++) namespaces.push(`tags/${tags[i]}/index`);
     for (let i = 0; i < namespaces.length; i++) {
@@ -302,26 +321,26 @@ const copyEngine = async (from, to, { path, targetPath = path, batch = 500, blob
         if (await copyBlob(source.blobs, target.blobs, digests[i], check, hasher)) counts.blobs++;
       }
     }
-    // The records with their pieces, `batch` per write set, in id order.
+    // The records with their pieces, `batch` per write set, in sid order.
     let after = null;
     for (;;) {
-      const ids = await source.records.ids({ after, limit: batch });
-      if (ids.length === 0) break;
+      const sids = await source.records.sids({ after, limit: batch });
+      if (sids.length === 0) break;
       // The page's records in one read; a record the medium holds that is no record (ALX_ERR_INTEGRITY) goes as its
       // text, as it is — a copy carries what it finds — read one by one then.
       let found = null;
       try {
-        found = await source.records.getMany(ids);
+        found = await source.records.getMany(sids);
       } catch (error) {
         if (error?.code !== 'ALX_ERR_INTEGRITY') throw error;
       }
       const rows = [];
-      for (let i = 0; i < ids.length; i++) {
-        const row = await rowOf(source, ids[i], found);
+      for (let i = 0; i < sids.length; i++) {
+        const row = await rowOf(source, sids[i], found);
         if (row === null) continue;
         const names = piecesOf(storedOf(row));
         if (names.length > 0) {
-          const made = await piecesMade(source, ids[i], names);
+          const made = await piecesMade(source, sids[i], names);
           row.pieces = { put: made };
           counts.pieces += made.length;
         }
@@ -329,17 +348,17 @@ const copyEngine = async (from, to, { path, targetPath = path, batch = 500, blob
       }
       await write({ records: rows });
       counts.records += rows.length;
-      after = ids[ids.length - 1];
+      after = sids[sids.length - 1];
     }
     // A tag's copies, and the pending ones.
     const tagged = tags.slice();
     tagged.push(PENDING);
     for (let i = 0; i < tagged.length; i++) {
-      const ids = await source.copies.ids(tagged[i]);
+      const sids = await source.copies.sids(tagged[i]);
       const copied = [];
-      for (let k = 0; k < ids.length; k++) {
-        const text = await source.copies.get(tagged[i], ids[k]);
-        if (text !== null) copied.push([tagged[i], ids[k], text]);
+      for (let k = 0; k < sids.length; k++) {
+        const text = await source.copies.get(tagged[i], sids[k]);
+        if (text !== null) copied.push([tagged[i], sids[k], text]);
       }
       if (copied.length > 0) await write({ copies: { put: copied } });
       counts.copies += copied.length;

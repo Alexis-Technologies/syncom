@@ -13,6 +13,7 @@
 
 const { bench } = require('./support/harness.js');
 const { Catalog } = require('../src/catalog.js');
+const { fsiNamespace } = require('../src/engine.js');
 const { normalizeSchema } = require('../src/schema/define.js');
 const { memory } = require('../src/memory/memory.js');
 const { createDatabase, memoryEngine } = require('../src/all/all.js');
@@ -27,7 +28,7 @@ const main = async () => {
   console.log(`Sealed records benchmark — Node ${process.version}\n`);
 
   const schema = { entities: { Note: { index: ['tag', 'n'] } } };
-  const catalog = new Catalog({ fsi: memory(), path: 'bench', entities: entitiesOf(schema) });
+  const catalog = new Catalog({ store: fsiNamespace(memory(), 'bench/index'), entities: entitiesOf(schema) });
   for (let i = 0; i < ROWS; i++) catalog.put(idOf(i), { type: 'Note', v: 1, data: { tag: `t${i % 50}`, n: i } });
   catalog.put('sealed-1', { type: 'Note', encrypted: true });
 

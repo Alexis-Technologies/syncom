@@ -7,9 +7,8 @@
 
 const { it } = require('node:test');
 const { createMesh, settle } = require('../utils/mesh.js');
+const { later } = require('../utils/clock.js');
 const { INVALID_ARGUMENT } = require('../utils/errors.js');
-
-const tick = () => new Promise((resolve) => setTimeout(resolve, 3));
 
 const runPatchTests = (assert, createStorage) => {
   it('should name in diff() what turns one version into another, per field by kind', async (t2) => {
@@ -112,10 +111,10 @@ const runPatchTests = (assert, createStorage) => {
     await storage.tag('v2');
     await storage.purge(purged);
     assert.deepStrictEqual(await storage.diff(purged, { tag: 'v2' }), [{ action: 'purge' }]);
-    // A copy, raw, no hooks; errors as get(id, { at }) raises them.
+    // A copy, raw, no hooks; errors as get(sid, { at }) raises them.
     await assert.rejects(() => storage.diff(id, { tag: 'nope' }), { code: 'ALX_ERR_TAG_NOT_FOUND' });
     await assert.rejects(() => storage.diff(id, true), { code: 'ALX_ERR_INVALID_VERSION' });
-    await assert.rejects(() => storage.diff('bad id!', { tag: 'v1' }), { code: 'ALX_ERR_INVALID_ID' });
+    await assert.rejects(() => storage.diff('bad id!', { tag: 'v1' }), { code: 'ALX_ERR_INVALID_SID' });
     const sealed = await storage.insert({ pin: '1' }, { encrypted: true });
     await assert.rejects(() => storage.diff(sealed), { code: 'ALX_ERR_ENCRYPTED' });
   });
@@ -142,10 +141,10 @@ const runPatchTests = (assert, createStorage) => {
     await a.treeRemove(id, 'outline', 'a');
     await a.delete(id);
     await a.set(id, { title: 'c' });
-    const later = (await a.history(id)).versions;
+    const newer = (await a.history(id)).versions;
     // Back to each earlier version in turn — oldest first, then the newest
     // back to the oldest; the record reads as it did then.
-    const all = [...versions, ...later];
+    const all = [...versions, ...newer];
     for (const version of [...all.reverse(), ...all.reverse()]) {
       await a.restore(id, version.eventId);
       assert.deepStrictEqual(await a.get(id), version.data, `${version.type} @ ${version.seq}`);
@@ -153,7 +152,7 @@ const runPatchTests = (assert, createStorage) => {
     await settle([a, b]);
     assert.deepStrictEqual(await b.get(id), await a.get(id), 'a restore is ops like any other');
     // A restore is a version of its own: the history grows, nothing is rewritten.
-    await a.restore(id, later[0].eventId);
+    await a.restore(id, newer[0].eventId);
     const before = (await a.history(id, { limit: Infinity })).versions.length;
     const ops = await a.restore(id, versions.at(-1).eventId);
     assert.ok(ops > 0);
@@ -167,7 +166,7 @@ const runPatchTests = (assert, createStorage) => {
   // What field `f` of a record is: its kind by the record's meta — a reading does not tell a counter's 3 from a
   // 3 — and what it reads as.
   const fieldOf = async (storage, id, field = 'f') => {
-    const { meta, data } = (await storage.snapshot()).records.find((record) => record.id === id);
+    const { meta, data } = (await storage.snapshot()).records.find((record) => record.sid === id);
     let kind = Object.hasOwn(data, field) ? 'register' : 'absent';
     if (meta.counters[field] !== undefined) kind = 'counter';
     else if (meta.sets[field] !== undefined) kind = 'set';
@@ -303,7 +302,7 @@ const runPatchTests = (assert, createStorage) => {
     a.on('commit', (event) => commits.push(event));
     await a.add(id, 'tags', ['x']);
     const added = commits.at(-1).op;
-    await tick();
+    await later(a, b);
     await b.add(id, 'tags', ['x']);
     // Undo A's add alone: B's concurrent add of the same element survives.
     const ops = await a.applyPatches(
@@ -398,7 +397,7 @@ const runPatchTests = (assert, createStorage) => {
       await assert.rejects(() => storage.applyPatches(other, bad), TypeError, JSON.stringify(bad));
     }
     assert.strictEqual(ops.length, count, 'nothing written');
-    await assert.rejects(() => storage.applyPatches('bad id!', []), { code: 'ALX_ERR_INVALID_ID' });
+    await assert.rejects(() => storage.applyPatches('bad id!', []), { code: 'ALX_ERR_INVALID_SID' });
     // The kind rule still holds inside a patch.
     await assert.rejects(() => storage.applyPatches(other, [{ action: 'inc', field: 'n', value: 1 }]), {
       code: 'ALX_ERR_FIELD_KIND',
@@ -461,7 +460,9 @@ const runPatchTests = (assert, createStorage) => {
     // A no-op commit raises nothing; a peer's op raises nothing.
     const count = events.length;
     await storage.remove(id, 'tags', ['nope']);
-    await storage.applyRemote([{ origin: 'peer', seq: 1, ts: Date.now() + 1, type: 'set', id, data: { peer: true } }]);
+    await storage.applyRemote([
+      { origin: 'peer', seq: 1, ts: Date.now() + 1, type: 'set', sid: id, data: { peer: true } },
+    ]);
     assert.strictEqual(events.length, count);
   });
 
@@ -548,7 +549,7 @@ const runPatchTests = (assert, createStorage) => {
     for (let i = 0; i < 20; i++) await a.treeMove(id, 'outline', `n${i % 5}`, 'r');
     await settle([a, b]);
     const before = await a.get(id);
-    const blocks = async (storage) => (await storage.snapshot()).records.find((r) => r.id === id).meta;
+    const blocks = async (storage) => (await storage.snapshot()).records.find((r) => r.sid === id).meta;
     const was = await blocks(a);
     assert.strictEqual(Object.keys(was.blocks.body.runs).length, 5);
     assert.ok(Object.values(was.blocks.outline.moves).flat().length > 20, 'a move log worth compacting');

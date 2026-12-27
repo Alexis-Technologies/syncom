@@ -27,6 +27,7 @@ const pm = optional(PACKAGES, () => ({
 const skip = pm === null ? 'prosemirror-* is not installed' : false;
 const PM = require('../src/prosemirror/prosemirror.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
+const { turn } = require('./utils/clock.js');
 
 const schemaOf = () =>
   new pm.model.Schema({
@@ -47,8 +48,6 @@ const createDatabase = async (t, name, options = {}) => {
   t.after(() => storage.close().catch(() => {}));
   return storage;
 };
-
-const tick = () => new Promise((resolve) => setTimeout(resolve, 3));
 
 // Where the text `word` starts in the document, plus `offset`.
 const posOf = (doc, word, offset = 0) => {
@@ -215,7 +214,7 @@ describe('ProseMirror', { skip }, () => {
       const random = prng(seed);
       for (let i = 0; i < 40; i++) {
         randomEdit(random() < 0.5 ? va : vb, random, random() < 0.5 ? 'a' : 'b');
-        if (random() < 0.3) await tick();
+        if (random() < 0.3) await turn();
       }
       await Promise.all([a.binding.flush(), b.binding.flush()]);
       await settle([sa, sb]);
@@ -270,7 +269,7 @@ describe('ProseMirror', { skip }, () => {
     await settle([sa, sb, sc]);
     const read = async () => PM.spansToDoc(await sc.spans(id, 'body'), schema);
     await waitUntil(async () => (await read()).eq(va.state.doc) && (await read()).eq(vb.state.doc));
-    for (let i = 0; i < 5; i++) await tick();
+    for (let i = 0; i < 5; i++) await turn();
     await settle([sa, sb, sc]);
     assert.deepStrictEqual(own(), quiet, 'neither editor answered with an edit');
     assert.strictEqual(va.state.doc.childCount, 2, 'a paragraph and a list');
@@ -282,7 +281,7 @@ describe('ProseMirror', { skip }, () => {
     await waitUntil(async () => (await read()).eq(va.state.doc) && (await read()).eq(vb.state.doc));
     const after = own();
     assert.ok(after[0] > quiet[0] && after[1] > quiet[1], 'each sent its edit');
-    for (let i = 0; i < 5; i++) await tick();
+    for (let i = 0; i < 5; i++) await turn();
     await settle([sa, sb, sc]);
     assert.deepStrictEqual(own(), after, 'nothing answered the edits');
     assert.ok(va.state.doc.textContent.includes('A') && va.state.doc.textContent.includes('B'));
@@ -365,7 +364,7 @@ describe('ProseMirror', { skip }, () => {
     // Another node's cursor, over a range: a caret and a highlight.
     // Index 0 is the paragraph's marker: `hello` is indices 1 to 6, positions 1 to 6.
     const tokens = {
-      id,
+      sid: id,
       field: 'body',
       anchor: await storage.cursor(id, 'body', 1),
       head: await storage.cursor(id, 'body', 6),

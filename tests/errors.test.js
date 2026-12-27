@@ -66,13 +66,13 @@ describe('SyncomError', () => {
       'a cause passed on as undefined is none',
     );
 
-    const data = new DataError('Invalid record id', {
-      code: 'ALX_ERR_INVALID_ID',
+    const data = new DataError('Invalid record sid', {
+      code: 'ALX_ERR_INVALID_SID',
       details: { entity: 'Task', field: 'key' },
     });
     assert.ok(data instanceof TypeError);
     assert.strictEqual(data.name, 'DataError');
-    assert.strictEqual(data.code, 'ALX_ERR_INVALID_ID');
+    assert.strictEqual(data.code, 'ALX_ERR_INVALID_SID');
     assert.deepStrictEqual(data.details, { entity: 'Task', field: 'key' });
     assert.strictEqual(new DataError('no chain', { code: 'ALX_ERR_NO_CHAIN' }).details, null);
     const wrong = new ArgumentError('createDatabase(): path is a string', { cause: data });
@@ -87,7 +87,7 @@ describe('SyncomError', () => {
     let store = null;
     const hooks = {
       beforeWrite: async (ctx) => {
-        if (ctx.id === 'from-hook') await store.set('other', { a: 1 });
+        if (ctx.sid === 'from-hook') await store.set('other', { a: 1 });
       },
     };
     const storage = await openTemp(t2, { hooks });
@@ -120,7 +120,7 @@ describe('SyncomError', () => {
     await assert.rejects(() => storage.treeMove(id, 'outline', 'n', 'm'), {
       name: 'SyncomError',
       code: 'ALX_ERR_CYCLE',
-      id,
+      sid: id,
       field: 'outline',
       node: 'n',
       parent: 'm',
@@ -129,7 +129,7 @@ describe('SyncomError', () => {
     await assert.rejects(() => storage.treeMove(id, 'outline', 'n', null, { after: 'zz' }), {
       name: 'SyncomError',
       code: 'ALX_ERR_NOT_FOUND',
-      id,
+      sid: id,
       field: 'outline',
       node: 'zz',
       message: /is not under the root/,
@@ -151,7 +151,7 @@ describe('SyncomError', () => {
     await assert.rejects(() => storage.splice(id, 'body', 9, 0, 'x'), {
       name: 'SyncomError',
       code: 'ALX_ERR_OUT_OF_RANGE',
-      id,
+      sid: id,
       field: 'body',
       index: 9,
       count: 0,

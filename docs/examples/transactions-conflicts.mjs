@@ -41,61 +41,61 @@ const phone = await open('phone');
 
 // #region transact
 const task = await laptop.Task.insert({ title: 'Write the docs', slug: 'docs', done: false, assignee: null });
-await laptop.Stats.insert({ id: 'stats', name: 'Board totals' }); // `closed` is born below, as a counter
+await laptop.Stats.insert({ sid: 'stats', name: 'Board totals' }); // `closed` is born below, as a counter
 
 await laptop.transact(
   async (tx) => {
-    await tx.update(task.id, { done: true });
+    await tx.update(task.sid, { done: true });
     await tx.inc('stats', 'closed', 1);
-    console.log((await tx.get(task.id)).done); // true: the transaction reads its own writes
+    console.log((await tx.get(task.sid)).done); // true: the transaction reads its own writes
   },
   { message: 'Close the docs task' }, // rides on both ops, to every node
 );
 // #endregion transact
-assert.equal((await laptop.Task.get(task.id)).done, true);
+assert.equal((await laptop.Task.get(task.sid)).done, true);
 assert.equal((await laptop.Stats.get('stats')).closed, 1);
-assert.equal((await laptop.history(task.id)).versions[0].message, 'Close the docs task');
+assert.equal((await laptop.history(task.sid)).versions[0].message, 'Close the docs task');
 
 // A throw leaves nothing written (the Database page shows it).
 await assert.rejects(
   laptop.transact(async (tx) => {
-    await tx.update(task.id, { done: false });
+    await tx.update(task.sid, { done: false });
     throw new Error('changed my mind');
   }),
   /changed my mind/,
 );
-assert.equal((await laptop.Task.get(task.id)).done, true);
+assert.equal((await laptop.Task.get(task.sid)).done, true);
 
 // #region swap
 // Claim the task only if nobody has: the comparison runs in the write queue.
-const claimed = await laptop.swap(task.id, { assignee: 'ada' }, { assignee: null });
-const again = await laptop.swap(task.id, { assignee: 'bob' }, { assignee: null });
+const claimed = await laptop.swap(task.sid, { assignee: 'ada' }, { assignee: null });
+const again = await laptop.swap(task.sid, { assignee: 'bob' }, { assignee: null });
 console.log(claimed, again); // true false
 // #endregion swap
 assert.equal(claimed, true);
 assert.equal(again, false);
-assert.equal((await laptop.Task.get(task.id)).assignee, 'ada');
+assert.equal((await laptop.Task.get(task.sid)).assignee, 'ada');
 
 // #region if-match
 // Reopen the task only if it is still Ada's and still closed.
-const reopened = await laptop.Task.update(task.id, { done: false }, { ifMatch: { assignee: 'ada', done: true } });
+const reopened = await laptop.Task.update(task.sid, { done: false }, { ifMatch: { assignee: 'ada', done: true } });
 console.log(reopened); // true: written, because the record matched
-console.log(await laptop.Task.update(task.id, { done: true }, { ifMatch: { assignee: 'bob' } })); // false
+console.log(await laptop.Task.update(task.sid, { done: true }, { ifMatch: { assignee: 'bob' } })); // false
 // #endregion if-match
 assert.equal(reopened, true);
-assert.equal((await laptop.Task.get(task.id)).done, false);
+assert.equal((await laptop.Task.get(task.sid)).done, false);
 
 await settle([server, laptop, phone]);
 
 // The offline merge the page summarizes (Fields that merge shows it with code).
 links.phone.disconnect();
-await phone.Task.update(task.id, { done: true });
-await phone.inc(task.id, 'votes', 1);
-await phone.add(task.id, 'tags', ['urgent']);
-await laptop.Task.update(task.id, { title: 'Write the sync docs' });
-await laptop.inc(task.id, 'votes', 1);
-await laptop.add(task.id, 'tags', ['docs']);
-await laptop.sync.awaitDocumentPushed(task.id);
+await phone.Task.update(task.sid, { done: true });
+await phone.inc(task.sid, 'votes', 1);
+await phone.add(task.sid, 'tags', ['urgent']);
+await laptop.Task.update(task.sid, { title: 'Write the sync docs' });
+await laptop.inc(task.sid, 'votes', 1);
+await laptop.add(task.sid, 'tags', ['docs']);
+await laptop.sync.awaitDocumentPushed(task.sid);
 await links.phone.reconnect();
 await phone.sync.awaitInSync();
 const merged = {
@@ -107,9 +107,9 @@ const merged = {
   votes: 2,
   tags: ['docs', 'urgent'],
 };
-assert.deepEqual(await phone.Task.get(task.id), merged);
+assert.deepEqual(await phone.Task.get(task.sid), merged);
 await settle([server, laptop, phone]);
-assert.deepEqual(await laptop.Task.get(task.id), merged);
+assert.deepEqual(await laptop.Task.get(task.sid), merged);
 
 // #region conflict
 laptop.on('conflict', (event) => {
@@ -123,16 +123,16 @@ laptop.on('conflict', (event) => lost.push(event));
 
 // #region same-field
 links.phone.disconnect();
-await phone.Task.update(task.id, { assignee: 'bob' }); // made first, offline
+await phone.Task.update(task.sid, { assignee: 'bob' }); // made first, offline
 await new Promise((resolve) => setTimeout(resolve, 5)); // a moment later, on the laptop
-await laptop.Task.update(task.id, { assignee: 'cy' }); // made later, online
-await laptop.sync.awaitDocumentPushed(task.id);
+await laptop.Task.update(task.sid, { assignee: 'cy' }); // made later, online
+await laptop.sync.awaitDocumentPushed(task.sid);
 await links.phone.reconnect();
 // on the laptop: assignee kept cy over bob
 // #endregion same-field
 await settle([server, laptop, phone]);
-assert.equal((await phone.Task.get(task.id)).assignee, 'cy');
-assert.equal((await laptop.Task.get(task.id)).assignee, 'cy');
+assert.equal((await phone.Task.get(task.sid)).assignee, 'cy');
+assert.equal((await laptop.Task.get(task.sid)).assignee, 'cy');
 assert.equal(lost.length, 1);
 assert.equal(lost[0].kind, 'register');
 assert.equal(lost[0].field, 'assignee');
@@ -141,14 +141,14 @@ assert.equal(lost[0].loser.value, 'bob');
 
 // #region remove
 links.phone.disconnect();
-await phone.remove(task.id, 'tags', ['urgent']); // Bob takes 'urgent' off
-await laptop.add(task.id, 'tags', ['urgent']); // Ada adds it again at the same time
-await laptop.sync.awaitDocumentPushed(task.id);
+await phone.remove(task.sid, 'tags', ['urgent']); // Bob takes 'urgent' off
+await laptop.add(task.sid, 'tags', ['urgent']); // Ada adds it again at the same time
+await laptop.sync.awaitDocumentPushed(task.sid);
 await links.phone.reconnect();
 await phone.sync.awaitInSync();
-console.log((await phone.Task.get(task.id)).tags); // [ 'docs', 'urgent' ]: Ada's add was not seen by Bob's remove
+console.log((await phone.Task.get(task.sid)).tags); // [ 'docs', 'urgent' ]: Ada's add was not seen by Bob's remove
 // #endregion remove
-assert.deepEqual((await phone.Task.get(task.id)).tags, ['docs', 'urgent']);
+assert.deepEqual((await phone.Task.get(task.sid)).tags, ['docs', 'urgent']);
 await settle([server, laptop, phone]);
 
 // #region unique-local
@@ -162,17 +162,17 @@ await assert.rejects(laptop.Task.insert({ title: 'Docs again', slug: 'docs', don
 links.phone.disconnect();
 const fromPhone = await phone.Task.insert({ title: 'Release notes', slug: 'notes', done: false });
 const fromLaptop = await laptop.Task.insert({ title: 'Notes for the release', slug: 'notes', done: false });
-await laptop.sync.awaitDocumentPushed(fromLaptop.id);
+await laptop.sync.awaitDocumentPushed(fromLaptop.sid);
 await links.phone.reconnect();
 // on the laptop, once the phone's task arrives:
-// conflict { kind: 'unique', entity: 'Task', fields: [ 'slug' ], id: <the phone's task>, other: <the laptop's> }
+// conflict { kind: 'unique', entity: 'Task', fields: [ 'slug' ], sid: <the phone's task>, other: <the laptop's> }
 // #endregion unique-remote
 await settle([server, laptop, phone]);
 const uniques = lost.filter((event) => event.kind === 'unique');
 assert.ok(uniques.length >= 1);
 assert.equal(uniques[0].entity, 'Task');
-assert.equal(uniques[0].id, fromPhone.id);
-assert.equal(uniques[0].other, fromLaptop.id);
+assert.equal(uniques[0].sid, fromPhone.sid);
+assert.equal(uniques[0].other, fromLaptop.sid);
 assert.equal((await laptop.Task.select({ slug: 'notes' }).fetch()).length, 2); // both kept
 
 await phone.close();

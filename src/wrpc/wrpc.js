@@ -111,6 +111,21 @@ const createWrpcLink = (client, { unit = UNIT } = {}) => {
   return link;
 };
 
+// A call wrpc never sent: its transport refused the packet at once — `ClosedError`, the cause of the 503 the client
+// answers with (wrpc 3.1: "A dead transport throws synchronously"). A call cut by a connection that closed UNDER it
+// is a 503 with no such cause, and may have reached the other side.
+const isUnsent = (error) => error?.code === 503 && error.cause?.name === 'ClosedError';
+
+// The transport's own error, told as unsent: the word a shared database's follower reads (`sent: false`).
+const unsent = (error) => {
+  try {
+    error.sent = false;
+  } catch {
+    // An error that takes no property says nothing more: read as "may have been sent".
+  }
+  return error;
+};
+
 /**
  * The channel a follower of `@alexify/syncom/shared` carries its writes over: a WrpcClient (or anything with its
  * `call` and `close`) to the leader's server, where `defineRouter({ [unit]: shared.serve() })` mounts the writers —
@@ -125,7 +140,16 @@ const createSharedChannel = (client, { unit = 'syncom-db' } = {}) => {
     throw new ArgumentError('createSharedChannel: unit must be a name');
   }
   return {
-    call: (method, args) => client.call(`${unit}/${method}`, args),
+    // A call that never left is told so (`sent: false`): the follower took every rejection for a call that may have
+    // reached the leader, and a write made after the leader's socket had closed — which went nowhere — ended as
+    // ALX_ERR_LEADER_LOST with `maybeApplied`.
+    call: async (method, args) => {
+      try {
+        return await client.call(`${unit}/${method}`, args);
+      } catch (error) {
+        throw isUnsent(error) ? unsent(error) : error;
+      }
+    },
     close: () => client.close(),
     client,
   };

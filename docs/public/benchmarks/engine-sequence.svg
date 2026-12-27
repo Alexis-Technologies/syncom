@@ -47,252 +47,252 @@
 <text class="tick" x="676" y="1344" text-anchor="middle">1M</text>
 <line class="axis" x1="372" y1="88" x2="372" y2="1328"/>
 <g><title>applyOp · append one char to a 1 000-char text (one run)
-641,021 ops/s
-1.56 µs per operation</title>
+831,182 ops/s
+1.2 µs per operation</title>
 <text class="label primary" x="20" y="105">applyOp</text>
 <text class="sublabel" x="20" y="120">append one char to a 1 000-char text (one run)</text>
-<path class="bar primary" d="M372,101H660.2578332464001A4,4 0 0 1 664.2578332464001,105V111A4,4 0 0 1 660.2578332464001,115H372Z"/>
-<text class="value" x="670.2578332464001" y="114">641k</text>
+<path class="bar primary" d="M372,101H667.1175246802937A4,4 0 0 1 671.1175246802937,105V111A4,4 0 0 1 667.1175246802937,115H372Z"/>
+<text class="value" x="677.1175246802937" y="114">831k</text>
 </g>
 <g><title>applyOp · insert one char at a random index of a 1 000-char text (one run)
-109,490 ops/s
-9.13 µs per operation</title>
+127,337 ops/s
+7.85 µs per operation</title>
 <text class="label primary" x="20" y="145">applyOp</text>
 <text class="sublabel" x="20" y="160">insert one char at a random index of a 1 000-char text (…</text>
-<path class="bar primary" d="M372,141H613.5939669107232A4,4 0 0 1 617.5939669107232,145V151A4,4 0 0 1 613.5939669107232,155H372Z"/>
-<text class="value" x="623.5939669107232" y="154">109k</text>
+<path class="bar primary" d="M372,141H617.5812405235414A4,4 0 0 1 621.5812405235414,145V151A4,4 0 0 1 617.5812405235414,155H372Z"/>
+<text class="value" x="627.5812405235414" y="154">127k</text>
 </g>
 <g><title>applyOp · replace one char at a random index of a 1 000-char text (a cut, an insert)
-168,098 ops/s
-5.95 µs per operation</title>
+193,214 ops/s
+5.18 µs per operation</title>
 <text class="label primary" x="20" y="185">applyOp</text>
 <text class="sublabel" x="20" y="200">replace one char at a random index of a 1 000-char text…</text>
-<path class="bar primary" d="M372,181H624.9142028157685A4,4 0 0 1 628.9142028157685,185V191A4,4 0 0 1 624.9142028157685,195H372Z"/>
-<text class="value" x="634.9142028157685" y="194">168k</text>
+<path class="bar primary" d="M372,181H628.5911463664784A4,4 0 0 1 632.5911463664784,185V191A4,4 0 0 1 628.5911463664784,195H372Z"/>
+<text class="value" x="638.5911463664784" y="194">193k</text>
 </g>
 <g><title>applyOp · prepend one char to a 1 000-run text
-177,912 ops/s
-5.62 µs per operation</title>
+217,932 ops/s
+4.59 µs per operation</title>
 <text class="label primary" x="20" y="225">applyOp</text>
 <text class="sublabel" x="20" y="240">prepend one char to a 1 000-run text</text>
-<path class="bar primary" d="M372,221H626.4124787034675A4,4 0 0 1 630.4124787034675,225V231A4,4 0 0 1 626.4124787034675,235H372Z"/>
-<text class="value" x="636.4124787034675" y="234">178k</text>
+<path class="bar primary" d="M372,221H631.7699170716935A4,4 0 0 1 635.7699170716935,225V231A4,4 0 0 1 631.7699170716935,235H372Z"/>
+<text class="value" x="641.7699170716935" y="234">218k</text>
 </g>
 <g><title>applyOp · append one char to an older block (a fork: the rope re-hinted)
-604,760 ops/s
-1.65 µs per operation</title>
+779,248 ops/s
+1.28 µs per operation</title>
 <text class="label primary" x="20" y="265">applyOp</text>
 <text class="sublabel" x="20" y="280">append one char to an older block (a fork: the rope re-h…</text>
-<path class="bar primary" d="M372,261H658.7202499484855A4,4 0 0 1 662.7202499484855,265V271A4,4 0 0 1 658.7202499484855,275H372Z"/>
-<text class="value" x="668.7202499484855" y="274">605k</text>
+<path class="bar primary" d="M372,261H665.4138823350447A4,4 0 0 1 669.4138823350447,265V271A4,4 0 0 1 665.4138823350447,275H372Z"/>
+<text class="value" x="675.4138823350447" y="274">779k</text>
 </g>
 <g><title>applyOp · merge two pictures of a 1 000-char text
-410 ops/s
-2.44 ms per operation</title>
+571 ops/s
+1.75 ms per operation</title>
 <text class="label primary" x="20" y="305">applyOp</text>
 <text class="sublabel" x="20" y="320">merge two pictures of a 1 000-char text</text>
-<path class="bar primary" d="M372,301H466.0572584885599A4,4 0 0 1 470.0572584885599,305V311A4,4 0 0 1 466.0572584885599,315H372Z"/>
-<text class="value" x="476.0572584885599" y="314">410</text>
+<path class="bar primary" d="M372,301H474.80347538134754A4,4 0 0 1 478.80347538134754,305V311A4,4 0 0 1 474.80347538134754,315H372Z"/>
+<text class="value" x="484.80347538134754" y="314">571</text>
 </g>
 <g><title>hydrate + render · a 1 000-char text from its JSON
-599,341 ops/s
-1.67 µs per operation</title>
+790,073 ops/s
+1.27 µs per operation</title>
 <text class="label primary" x="20" y="345">hydrate + render</text>
 <text class="sublabel" x="20" y="360">a 1 000-char text from its JSON</text>
-<path class="bar primary" d="M372,341H658.4825784784963A4,4 0 0 1 662.4825784784963,345V351A4,4 0 0 1 658.4825784784963,355H372Z"/>
-<text class="value" x="668.4825784784963" y="354">599k</text>
+<path class="bar primary" d="M372,341H665.7781670030856A4,4 0 0 1 669.7781670030856,345V351A4,4 0 0 1 665.7781670030856,355H372Z"/>
+<text class="value" x="675.7781670030856" y="354">790k</text>
 </g>
 <g><title>hydrate + render · a 100 KB text (one run) from its JSON
-24,101 ops/s
-41.5 µs per operation</title>
+33,101 ops/s
+30.2 µs per operation</title>
 <text class="label primary" x="20" y="385">hydrate + render</text>
 <text class="sublabel" x="20" y="400">a 100 KB text (one run) from its JSON</text>
-<path class="bar primary" d="M372,381H573.627731813311A4,4 0 0 1 577.627731813311,385V391A4,4 0 0 1 573.627731813311,395H372Z"/>
-<text class="value" x="583.627731813311" y="394">24.1k</text>
+<path class="bar primary" d="M372,381H582.0063397468095A4,4 0 0 1 586.0063397468095,385V391A4,4 0 0 1 582.0063397468095,395H372Z"/>
+<text class="value" x="592.0063397468095" y="394">33.1k</text>
 </g>
 <g><title>applyOp · insert one char at a random index of a 100 KB text (one run)
-93,558 ops/s
-10.7 µs per operation</title>
+108,340 ops/s
+9.23 µs per operation</title>
 <text class="label primary" x="20" y="425">applyOp</text>
 <text class="sublabel" x="20" y="440">insert one char at a random index of a 100 KB text (one…</text>
-<path class="bar primary" d="M372,421H609.4417204998497A4,4 0 0 1 613.4417204998497,425V431A4,4 0 0 1 609.4417204998497,435H372Z"/>
-<text class="value" x="619.4417204998497" y="434">93.6k</text>
+<path class="bar primary" d="M372,421H613.315160940072A4,4 0 0 1 617.315160940072,425V431A4,4 0 0 1 613.315160940072,435H372Z"/>
+<text class="value" x="623.315160940072" y="434">108k</text>
 </g>
 <g><title>applyOp · insert one char at a random index of a 100 KB text (10 000 runs)
-87,176 ops/s
-11.5 µs per operation</title>
+105,907 ops/s
+9.44 µs per operation</title>
 <text class="label primary" x="20" y="465">applyOp</text>
 <text class="sublabel" x="20" y="480">insert one char at a random index of a 100 KB text (10 0…</text>
-<path class="bar primary" d="M372,461H607.5761338236533A4,4 0 0 1 611.5761338236533,465V471A4,4 0 0 1 607.5761338236533,475H372Z"/>
-<text class="value" x="617.5761338236533" y="474">87.2k</text>
+<path class="bar primary" d="M372,461H612.7154196967535A4,4 0 0 1 616.7154196967535,465V471A4,4 0 0 1 612.7154196967535,475H372Z"/>
+<text class="value" x="622.7154196967535" y="474">106k</text>
 </g>
 <g><title>applyOp · prepend one char to a 10 000-run text
-156,147 ops/s
-6.4 µs per operation</title>
+230,928 ops/s
+4.33 µs per operation</title>
 <text class="label primary" x="20" y="505">applyOp</text>
 <text class="sublabel" x="20" y="520">prepend one char to a 10 000-run text</text>
-<path class="bar primary" d="M372,501H622.9668455972726A4,4 0 0 1 626.9668455972726,505V511A4,4 0 0 1 622.9668455972726,515H372Z"/>
-<text class="value" x="632.9668455972726" y="514">156k</text>
+<path class="bar primary" d="M372,501H633.2993769321116A4,4 0 0 1 637.2993769321116,505V511A4,4 0 0 1 633.2993769321116,515H372Z"/>
+<text class="value" x="643.2993769321116" y="514">231k</text>
 </g>
 <g><title>applyOp · replace one char at a random index of a 100 KB text (10 000 runs)
-109,992 ops/s
-9.09 µs per operation</title>
+139,456 ops/s
+7.17 µs per operation</title>
 <text class="label primary" x="20" y="545">applyOp</text>
 <text class="sublabel" x="20" y="560">replace one char at a random index of a 100 KB text (10…</text>
-<path class="bar primary" d="M372,541H613.7147548165486A4,4 0 0 1 617.7147548165486,545V551A4,4 0 0 1 613.7147548165486,555H372Z"/>
-<text class="value" x="623.7147548165486" y="554">110k</text>
+<path class="bar primary" d="M372,541H619.9817820171927A4,4 0 0 1 623.9817820171927,545V551A4,4 0 0 1 619.9817820171927,555H372Z"/>
+<text class="value" x="629.9817820171927" y="554">139k</text>
 </g>
 <g><title>hydrate + render · a 100 KB text (10 000 runs) from its JSON
-59 ops/s
-16.9 ms per operation</title>
+79 ops/s
+12.7 ms per operation</title>
 <text class="label primary" x="20" y="585">hydrate + render</text>
 <text class="sublabel" x="20" y="600">a 100 KB text (10 000 runs) from its JSON</text>
-<path class="bar primary" d="M372,581H414.86780230784234A4,4 0 0 1 418.86780230784234,585V591A4,4 0 0 1 414.86780230784234,595H372Z"/>
-<text class="value" x="424.86780230784234" y="594">59</text>
+<path class="bar primary" d="M372,581H422.5757271504588A4,4 0 0 1 426.5757271504588,585V591A4,4 0 0 1 422.5757271504588,595H372Z"/>
+<text class="value" x="432.5757271504588" y="594">79</text>
 </g>
 <g><title>spans · 1 000 chars, 50 overlapping marks
-6,025 ops/s
-166 µs per operation</title>
+9,207 ops/s
+109 µs per operation</title>
 <text class="label primary" x="20" y="625">spans</text>
 <text class="sublabel" x="20" y="640">1 000 chars, 50 overlapping marks</text>
-<path class="bar primary" d="M372,621H537.0213887158119A4,4 0 0 1 541.0213887158119,625V631A4,4 0 0 1 537.0213887158119,635H372Z"/>
-<text class="value" x="547.0213887158119" y="634">6,025</text>
+<path class="bar primary" d="M372,621H548.2183831036103A4,4 0 0 1 552.2183831036103,625V631A4,4 0 0 1 548.2183831036103,635H372Z"/>
+<text class="value" x="558.2183831036103" y="634">9,207</text>
 </g>
 <g><title>applyOp · insert one char mid-text into 20 000 chars under 5 000 marks
-49,531 ops/s
-20.2 µs per operation</title>
+62,892 ops/s
+15.9 µs per operation</title>
 <text class="label primary" x="20" y="665">applyOp</text>
 <text class="sublabel" x="20" y="680">insert one char mid-text into 20 000 chars under 5 000 m…</text>
-<path class="bar primary" d="M372,661H592.6485274493073A4,4 0 0 1 596.6485274493073,665V671A4,4 0 0 1 592.6485274493073,675H372Z"/>
-<text class="value" x="602.6485274493073" y="674">49.5k</text>
+<path class="bar primary" d="M372,661H598.9546006696132A4,4 0 0 1 602.9546006696132,665V671A4,4 0 0 1 598.9546006696132,675H372Z"/>
+<text class="value" x="608.9546006696132" y="674">62.9k</text>
 </g>
 <g><title>applyOp · a mark over 20 000 chars under 5 000 marks
-4,079 ops/s
-245 µs per operation</title>
+8,715 ops/s
+115 µs per operation</title>
 <text class="label primary" x="20" y="705">applyOp</text>
 <text class="sublabel" x="20" y="720">a mark over 20 000 chars under 5 000 marks</text>
-<path class="bar primary" d="M372,701H526.7216652832793A4,4 0 0 1 530.7216652832793,705V711A4,4 0 0 1 526.7216652832793,715H372Z"/>
-<text class="value" x="536.7216652832793" y="714">4,079</text>
+<path class="bar primary" d="M372,701H546.7682573999175A4,4 0 0 1 550.7682573999175,705V711A4,4 0 0 1 546.7682573999175,715H372Z"/>
+<text class="value" x="556.7682573999175" y="714">8,715</text>
 </g>
 <g><title>applyOp · setAt in a 50 000-element list
-154,115 ops/s
-6.49 µs per operation</title>
+189,842 ops/s
+5.27 µs per operation</title>
 <text class="label primary" x="20" y="745">applyOp</text>
 <text class="sublabel" x="20" y="760">setAt in a 50 000-element list</text>
-<path class="bar primary" d="M372,741H622.6209705657594A4,4 0 0 1 626.6209705657594,745V751A4,4 0 0 1 622.6209705657594,755H372Z"/>
-<text class="value" x="632.6209705657594" y="754">154k</text>
+<path class="bar primary" d="M372,741H628.1262518739866A4,4 0 0 1 632.1262518739866,745V751A4,4 0 0 1 628.1262518739866,755H372Z"/>
+<text class="value" x="638.1262518739866" y="754">190k</text>
 </g>
 <g><title>applyOp · move in a 50 000-element list
-34,983 ops/s
-28.6 µs per operation</title>
+44,496 ops/s
+22.5 µs per operation</title>
 <text class="label primary" x="20" y="785">applyOp</text>
 <text class="sublabel" x="20" y="800">move in a 50 000-element list</text>
-<path class="bar primary" d="M372,781H583.4665086442919A4,4 0 0 1 587.4665086442919,785V791A4,4 0 0 1 583.4665086442919,795H372Z"/>
-<text class="value" x="593.4665086442919" y="794">35k</text>
+<path class="bar primary" d="M372,781H589.8179150684211A4,4 0 0 1 593.8179150684211,785V791A4,4 0 0 1 589.8179150684211,795H372Z"/>
+<text class="value" x="599.8179150684211" y="794">44.5k</text>
 </g>
 <g><title>applyOp · push onto a 50 000-element list
-67,220 ops/s
-14.9 µs per operation</title>
+83,813 ops/s
+11.9 µs per operation</title>
 <text class="label primary" x="20" y="825">applyOp</text>
 <text class="sublabel" x="20" y="840">push onto a 50 000-element list</text>
-<path class="bar primary" d="M372,821H600.7119092945143A4,4 0 0 1 604.7119092945143,825V831A4,4 0 0 1 600.7119092945143,835H372Z"/>
-<text class="value" x="610.7119092945143" y="834">67.2k</text>
+<path class="bar primary" d="M372,821H606.5373322722862A4,4 0 0 1 610.5373322722862,825V831A4,4 0 0 1 606.5373322722862,835H372Z"/>
+<text class="value" x="616.5373322722862" y="834">83.8k</text>
 </g>
 <g><title>applyOp · insert at a random index of a 50 000-element list
-51,714 ops/s
-19.3 µs per operation</title>
+43,100 ops/s
+23.2 µs per operation</title>
 <text class="label primary" x="20" y="865">applyOp</text>
 <text class="sublabel" x="20" y="880">insert at a random index of a 50 000-element list</text>
-<path class="bar primary" d="M372,861H593.7873743705914A4,4 0 0 1 597.7873743705914,865V871A4,4 0 0 1 593.7873743705914,875H372Z"/>
-<text class="value" x="603.7873743705914" y="874">51.7k</text>
+<path class="bar primary" d="M372,861H588.9762180257725A4,4 0 0 1 592.9762180257725,865V871A4,4 0 0 1 588.9762180257725,875H372Z"/>
+<text class="value" x="598.9762180257725" y="874">43.1k</text>
 </g>
 <g><title>applyOp · type into a run 200 000 long, a char inside it read per keystroke
-486,861 ops/s
-2.05 µs per operation</title>
+640,562 ops/s
+1.56 µs per operation</title>
 <text class="label primary" x="20" y="905">applyOp</text>
 <text class="sublabel" x="20" y="920">type into a run 200 000 long, a char inside it read per…</text>
-<path class="bar primary" d="M372,901H652.9942231962302A4,4 0 0 1 656.9942231962302,905V911A4,4 0 0 1 652.9942231962302,915H372Z"/>
-<text class="value" x="662.9942231962302" y="914">487k</text>
+<path class="bar primary" d="M372,901H660.2389192260306A4,4 0 0 1 664.2389192260306,905V911A4,4 0 0 1 660.2389192260306,915H372Z"/>
+<text class="value" x="670.2389192260306" y="914">641k</text>
 </g>
 <g><title>applyOp · the first op on a record read from its JSON (20 000 edits)
-16 ops/s
-62.5 ms per operation</title>
+22 ops/s
+45.5 ms per operation</title>
 <text class="label primary" x="20" y="945">applyOp</text>
 <text class="sublabel" x="20" y="960">the first op on a record read from its JSON (20 000 edit…</text>
-<path class="bar primary" d="M372,941H380.41049494548025A4,4 0 0 1 384.41049494548025,945V951A4,4 0 0 1 380.41049494548025,955H372Z"/>
-<text class="value" x="390.41049494548025" y="954">16</text>
+<path class="bar primary" d="M372,941H388.8192989939901A4,4 0 0 1 392.8192989939901,945V951A4,4 0 0 1 388.8192989939901,955H372Z"/>
+<text class="value" x="398.8192989939901" y="954">22</text>
 </g>
 <g><title>diff · one keystroke in a 1 KB text
-306,426 ops/s
-3.26 µs per operation</title>
+383,370 ops/s
+2.61 µs per operation</title>
 <text class="label primary" x="20" y="985">diff</text>
 <text class="sublabel" x="20" y="1000">one keystroke in a 1 KB text</text>
-<path class="bar primary" d="M372,981H640.7685972133681A4,4 0 0 1 644.7685972133681,985V991A4,4 0 0 1 640.7685972133681,995H372Z"/>
-<text class="value" x="650.7685972133681" y="994">306k</text>
+<path class="bar primary" d="M372,981H646.6839819914051A4,4 0 0 1 650.6839819914051,985V991A4,4 0 0 1 646.6839819914051,995H372Z"/>
+<text class="value" x="656.6839819914051" y="994">383k</text>
 </g>
 <g><title>applyOp · the B4 editing trace, every version kept (259 778 edits)
-272,669 ops/s
-3.67 µs per operation</title>
+362,754 ops/s
+2.76 µs per operation</title>
 <text class="label primary" x="20" y="1025">applyOp</text>
 <text class="sublabel" x="20" y="1040">the B4 editing trace, every version kept (259 778 edits)</text>
-<path class="bar primary" d="M372,1021H637.6866545358461A4,4 0 0 1 641.6866545358461,1025V1031A4,4 0 0 1 637.6866545358461,1035H372Z"/>
-<text class="value" x="647.6866545358461" y="1034">273k</text>
+<path class="bar primary" d="M372,1021H645.2244223677353A4,4 0 0 1 649.2244223677353,1025V1031A4,4 0 0 1 645.2244223677353,1035H372Z"/>
+<text class="value" x="655.2244223677353" y="1034">363k</text>
 </g>
 <g><title>applyOp · the B4 trace's ops applied by a replica that starts empty
-297,198 ops/s
-3.36 µs per operation</title>
+384,178 ops/s
+2.6 µs per operation</title>
 <text class="label primary" x="20" y="1065">applyOp</text>
 <text class="sublabel" x="20" y="1080">the B4 trace's ops applied by a replica that starts empty</text>
-<path class="bar primary" d="M372,1061H639.9611896562919A4,4 0 0 1 643.9611896562919,1065V1071A4,4 0 0 1 639.9611896562919,1075H372Z"/>
-<text class="value" x="649.9611896562919" y="1074">297k</text>
+<path class="bar primary" d="M372,1061H646.7395754717265A4,4 0 0 1 650.7395754717265,1065V1071A4,4 0 0 1 646.7395754717265,1075H372Z"/>
+<text class="value" x="656.7395754717265" y="1074">384k</text>
 </g>
 <g><title>storage.push · one char (memory fsi, defer: 0)
-10,896 ops/s
-91.8 µs per operation</title>
+13,365 ops/s
+74.8 µs per operation</title>
 <text class="label primary" x="20" y="1105">storage.push</text>
 <text class="sublabel" x="20" y="1120">one char (memory fsi, defer: 0)</text>
-<path class="bar primary" d="M372,1101H552.6658393497776A4,4 0 0 1 556.6658393497776,1105V1111A4,4 0 0 1 552.6658393497776,1115H372Z"/>
-<text class="value" x="562.6658393497776" y="1114">10.9k</text>
+<path class="bar primary" d="M372,1101H558.0589129560274A4,4 0 0 1 562.0589129560274,1105V1111A4,4 0 0 1 558.0589129560274,1115H372Z"/>
+<text class="value" x="568.0589129560274" y="1114">13.4k</text>
 </g>
 <g><title>storage.updateText · one keystroke in a 1 KB text (memory fsi, defer: 0)
-5,343 ops/s
-187 µs per operation</title>
+6,428 ops/s
+156 µs per operation</title>
 <text class="label primary" x="20" y="1145">storage.updateText</text>
 <text class="sublabel" x="20" y="1160">one keystroke in a 1 KB text (memory fsi, defer: 0)</text>
-<path class="bar primary" d="M372,1141H533.8493385903207A4,4 0 0 1 537.8493385903207,1145V1151A4,4 0 0 1 533.8493385903207,1155H372Z"/>
-<text class="value" x="543.8493385903207" y="1154">5,343</text>
+<path class="bar primary" d="M372,1141H538.7310127799515A4,4 0 0 1 542.7310127799515,1145V1151A4,4 0 0 1 538.7310127799515,1155H372Z"/>
+<text class="value" x="548.7310127799515" y="1154">6,428</text>
 </g>
 <g><title>storage.move · in a 100-element list (memory fsi, defer: 0)
-2,858 ops/s
-350 µs per operation</title>
+4,062 ops/s
+246 µs per operation</title>
 <text class="label primary" x="20" y="1185">storage.move</text>
 <text class="sublabel" x="20" y="1200">in a 100-element list (memory fsi, defer: 0)</text>
-<path class="bar primary" d="M372,1181H517.3285832468611A4,4 0 0 1 521.3285832468611,1185V1191A4,4 0 0 1 517.3285832468611,1195H372Z"/>
-<text class="value" x="527.3285832468611" y="1194">2,858</text>
+<path class="bar primary" d="M372,1181H526.6113870793823A4,4 0 0 1 530.6113870793823,1185V1191A4,4 0 0 1 526.6113870793823,1195H372Z"/>
+<text class="value" x="536.6113870793823" y="1194">4,062</text>
 </g>
 <g><title>storage.push · one char into a 10 KB text (memory fsi, defer: 0)
-8,952 ops/s
-112 µs per operation</title>
+11,187 ops/s
+89.4 µs per operation</title>
 <text class="label primary" x="20" y="1225">storage.push</text>
 <text class="sublabel" x="20" y="1240">one char into a 10 KB text (memory fsi, defer: 0)</text>
-<path class="bar primary" d="M372,1221H547.4767404700339A4,4 0 0 1 551.4767404700339,1225V1231A4,4 0 0 1 547.4767404700339,1235H372Z"/>
-<text class="value" x="557.4767404700339" y="1234">8,952</text>
+<path class="bar primary" d="M372,1221H553.3617891953229A4,4 0 0 1 557.3617891953229,1225V1231A4,4 0 0 1 553.3617891953229,1235H372Z"/>
+<text class="value" x="563.3617891953229" y="1234">11.2k</text>
 </g>
 <g><title>storage.push · one char into a 10 KB text (memory fsi, defer: 16, the default)
-18,819 ops/s
-53.1 µs per operation</title>
+25,750 ops/s
+38.8 µs per operation</title>
 <text class="label primary" x="20" y="1265">storage.push</text>
 <text class="sublabel" x="20" y="1280">one char into a 10 KB text (memory fsi, defer: 16, the d…</text>
-<path class="bar primary" d="M372,1261H567.0954697692254A4,4 0 0 1 571.0954697692254,1265V1271A4,4 0 0 1 567.0954697692254,1275H372Z"/>
-<text class="value" x="577.0954697692254" y="1274">18.8k</text>
+<path class="bar primary" d="M372,1261H575.3752557893343A4,4 0 0 1 579.3752557893343,1265V1271A4,4 0 0 1 575.3752557893343,1275H372Z"/>
+<text class="value" x="585.3752557893343" y="1274">25.8k</text>
 </g>
 <g><title>storage.push · one char into a 10 KB text, pipelined by 1 000 (memory fsi)
-45,262 ops/s
-22.1 µs per operation</title>
+60,853 ops/s
+16.4 µs per operation</title>
 <text class="label primary" x="20" y="1305">storage.push</text>
 <text class="sublabel" x="20" y="1320">one char into a 10 KB text, pipelined by 1 000 (memory f…</text>
-<path class="bar primary" d="M372,1301H590.2686114096196A4,4 0 0 1 594.2686114096196,1305V1311A4,4 0 0 1 590.2686114096196,1315H372Z"/>
-<text class="value" x="600.2686114096196" y="1314">45.3k</text>
+<path class="bar primary" d="M372,1301H598.0843452008041A4,4 0 0 1 602.0843452008041,1305V1311A4,4 0 0 1 598.0843452008041,1315H372Z"/>
+<text class="value" x="608.0843452008041" y="1314">60.9k</text>
 </g>
-<text class="caption" x="20" y="1369">pnpm bench --save · Apple M3 Max · 16 cores · Node v24.14.1 · 1 s per row · 2026-11-02</text>
+<text class="caption" x="20" y="1369">pnpm bench --save · Apple M3 Max · 16 cores · Node v24.14.1 · 1 s per row · 2026-12-20</text>
 </svg>

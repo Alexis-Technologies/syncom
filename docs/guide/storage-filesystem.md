@@ -45,18 +45,21 @@ batching them for a frame.
 ```
 board/
 ├── node.json        { id, plugins }: this node's identity and the kinds it ran with
+├── name.json        { name }: what the database is called, kept from its first open
 ├── schema.json      { version, migrated, hash }: the schema this directory last ran
-├── lock.json        { pid, id, since }: present while an instance holds the directory
+├── lock.json        { id, pid, host, started, ttl, … }: present while an instance holds the directory, beaten in lock.<id>.beat
 ├── keys/            public.pem, private.pem (RSA, seals records); sign-public.pem, sign-private.pem (Ed25519, signs ops)
 ├── blockchain/      <hash>.json per block; .blockchain.json holds the tail
-├── data/            <id>.json per record (capitals marked: Task-1 is task-1^1.json); a list or text of 1 024 runs or more keeps its runs in <id>~<n>.json beside it
+├── data/            <sid>.json per record (capitals marked: Task-1 is task-1^1.json); a list or text of 1 024 runs or more keeps its runs in <sid>~<n>.json beside it
 ├── index/           catalog.json: the catalog of records and indexed values (derived, rebuilt when missing)
 ├── log/             index.json, seg-<from>.json per sealed segment, open/ for the groups not sealed yet
 ├── tags.json        { format, tags }: the tags taken here, and tags/<name>/ with what each tag keeps
 ├── remote/          <url>.json per node registered with sync.addNode()
 ├── local/           <key> per local document, never replicated
 ├── blobs/           <digest> per attachment's bytes
-└── …                pipeline/, connector/, shared/ and tombstones/ once those features write
+├── locks/           <name> per named lock held, <name>~gen its count of grants; waits/ holds a ticket per instance waiting for one
+├── uniques/         a file per value of a unique key the storage checks, named by its hash
+└── …                pipeline/, connector/, shared/, uploads/, proofs/ and tombstones/ once those features write
 ```
 
 A record file holds `{ data, meta, encrypted, timestamp, block }`: the value, the merge bookkeeping (a clock per
@@ -74,9 +77,12 @@ A write resolves once its operation is in the log. The record file and its chain
 order, up to 16 ms later by default (`defer`), so a burst of writes to one record becomes one file. A crash
 before the record lands loses nothing: the next open replays the logged operations onto the files. A log file
 torn by the crash is dropped before anyone was told of it, and the files the log does not replay (its index,
-`node.json`, `tags.json`, the catalog) are written to a temporary file and renamed into place.
+`node.json`, `tags.json`, the catalog) are written to a temporary file and renamed into place. A process killed
+between that write and the rename leaves the temporary file behind (`<name>.<process>-<n>.tmp~`, never listed and
+never read); the next open that takes the lock removes those files, in the background, and logs how many
+(`storage.temp.swept`). An open with `lock: false` removes none: another process may be writing the directory.
 
-A record file torn in the middle of a write reads as `ALX_ERR_INTEGRITY` until `repair(id)` rebuilds it. A disk that
+A record file torn in the middle of a write reads as `ALX_ERR_INTEGRITY` until `repair(sid)` rebuilds it. A disk that
 fills up after the log took a write does not fail it: the write resolves, the record stays readable from memory,
 and the database's `error` event carries `ALX_ERR_UNPERSISTED` until the next open lands it.
 
@@ -95,13 +101,20 @@ alone has no `sync`, so `durable` can do nothing there and says so at debug leve
 <<< @/examples/storage-filesystem.mjs#locked
 
 Two instances over one directory would hand out the same sequence number for two different operations, so the
-first instance holds the directory with `lock.json` and a second open rejects with `ALX_ERR_LOCKED`. A lock whose
-process is gone is stale, and the next open takes it over. To wait instead:
+first instance holds the directory with `lock.json` and a second open rejects with `ALX_ERR_LOCKED`. The holder
+renews its lock every 10 seconds; a lock whose process is gone, or that nobody renewed for 30 seconds (a worker
+thread that crashed, a container restarted under the same pid), is stale, and the next open takes it over. To wait
+instead:
 
 <<< @/examples/storage-filesystem.mjs#wait
 
-`lock: false` turns the lock off when you coordinate instances yourself. The lock is per machine, so on a
-network file system shared by several machines, coordinate them yourself.
+`lock: false` turns the lock off when you coordinate instances yourself. A process id means something on one
+machine and in one container only, so a lock made anywhere else is judged by its renewals alone: two containers
+that share a volume are told apart even under the same `hostname` (on Linux the lock names the kernel's boot and
+the pid namespace), and a container that crashed keeps the directory until its lease runs out, 30 seconds at most:
+the next one cannot see whether that process is gone. Renewals are compared
+across clocks, so machines that share a network file system keep their clocks within a third of the lease (10
+seconds) of each other, or you coordinate them yourself.
 
 ## Limitations
 

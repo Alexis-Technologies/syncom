@@ -59,7 +59,7 @@ write, deletions kept as `deleted` ([the format](./replication-google-drive#how-
 | `fetch` | the global `fetch` | The `fetch` the adapter calls |
 | `endpoint` | `'https://graph.microsoft.com/v1.0'` | Graph's base url |
 
-The adapter also answers `positionOf(id)`, a document's position as the file was last read. A pull downloads the file
+The adapter also answers `positionOf(sid)`, a document's position as the file was last read. A pull downloads the file
 only when its eTag moved since the last read.
 
 ## Limitations

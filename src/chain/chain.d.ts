@@ -19,7 +19,7 @@ export interface Block<T = unknown> {
 }
 
 export interface ChainDataEntry {
-  id: string;
+  sid: string;
   hash: string;
 }
 

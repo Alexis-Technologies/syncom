@@ -27,6 +27,11 @@ facts about the write. Returning a plain object replaces the fields of a `write`
 nothing lets the write go as it is. Returning an object for any other type of op is a `TypeError`,
 because an `inc` or an `add` has no fields to replace.
 
+With [several writers](./storage-mongodb) a write that meets another instance's write is made again from
+the start, so `beforeWrite` and the validator run once per try: `ctx.attempt` is 1 the first time and counts
+up, and `afterWrite` runs once, for the try that landed. Keep what a `beforeWrite` does repeatable, or do it
+only when `ctx.attempt === 1`.
+
 The hook names are checked when the database opens. An unknown name or a value that is not a function is
 a `TypeError` from `createDatabase()`, so a misspelled hook fails loudly instead of never running. The
 [events and hooks reference](../reference/events#database-hooks) lists every field of the context.

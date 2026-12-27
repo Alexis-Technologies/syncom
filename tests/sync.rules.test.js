@@ -5,7 +5,7 @@
 // withholds (`beforeSend`) goes as its header; a peer proves it holds the key
 // that is its id (`prove`); a host takes scopes back (`revoke`) and the peer
 // forgets what it held of them; a thin client queries a host (`query`,
-// `count`) in its scopes; `forget(id)` is a record gone here with no op.
+// `count`) in its scopes; `forget(sid)` is a record gone here with no op.
 
 const { describe, it, before } = require('node:test');
 const assert = require('node:assert/strict');
@@ -78,7 +78,7 @@ describe('Rules on the host and on the dialer', () => {
     assert.deepStrictEqual(await a.get(id), { title: 'kept', n: 1 }, 'A was set back to what the host holds');
     const [refusal] = errors.filter((error) => error.code === 'ALX_ERR_WRITE_REFUSED');
     assert.strictEqual(refusal.origin, a.nodeId);
-    assert.strictEqual(refusal.id, id);
+    assert.strictEqual(refusal.sid, id);
     assert.strictEqual(refusal.own, true);
     assert.deepStrictEqual(refusal.current, { title: 'kept', n: 1 });
     assert.deepStrictEqual(refusedAtHost, [{ node: a.nodeId, reason: 'rule', count: 1 }]);
@@ -361,7 +361,7 @@ describe('Rules on the host and on the dialer', () => {
     await a.sync.awaitInitialReplication();
     const errors = [];
     a.sync.on('error', (error) => errors.push(error));
-    const { id } = await h.Task.insert({ title: 'old', n: 1 });
+    const { sid: id } = await h.Task.insert({ title: 'old', n: 1 });
     await settle([h, a]);
     // A's first write to the record migrates it first: a `version` op (title out, name in), then the update.
     await a.Task.update(id, { n: 2 });
@@ -461,7 +461,7 @@ describe('Rules on the host and on the dialer', () => {
     a.sync.on('error', (error) => errors.push(error));
     // What a field is: its kind by the meta — a reading does not tell a counter's 5 from a 5 — and its reading.
     const fieldOf = async (storage, id, field) => {
-      const { meta, data } = (await storage.snapshot()).records.find((record) => record.id === id);
+      const { meta, data } = (await storage.snapshot()).records.find((record) => record.sid === id);
       let kind = Object.hasOwn(data, field) ? 'register' : 'absent';
       if (meta.counters[field] !== undefined) kind = 'counter';
       else if (meta.sets[field] !== undefined) kind = 'set';
@@ -550,7 +550,7 @@ describe('Rules on the host and on the dialer', () => {
   it('should log an op on a sealed record skipped under authorizeWrite, the rule not asked, nothing thrown', async (t2) => {
     const asked = [];
     const authorizeWrite = ({ op }) => {
-      asked.push(op.id);
+      asked.push(op.sid);
       return true;
     };
     const mesh = await createMesh(t2, ['H', 'A'], [['A', 'H']], createStorage, {
@@ -561,7 +561,7 @@ describe('Rules on the host and on the dialer', () => {
     const errors = [];
     a.sync.on('error', (error) => errors.push(error));
     h.sync.on('error', (error) => errors.push(error));
-    // The host holds a sealed record; a peer writes the same id (it never saw the record: sealed records do not
+    // The host holds a sealed record; a peer writes the same sid (it never saw the record: sealed records do not
     // replicate). The op is logged skipped at the host, the rule is never asked of it, the push lands.
     const sealed = await h.insert({ secret: 'host only' }, { encrypted: true });
     await a.set(sealed, { title: 'from A' });
@@ -582,19 +582,19 @@ describe('Rules on the host and on the dialer', () => {
     const unit = host.sync.unit({
       access: 'public',
       authorizeWrite: ({ op }) => {
-        if (op.id === 'boom') throw new Error('rule broke');
-        return op.id !== 'no';
+        if (op.sid === 'boom') throw new Error('rule broke');
+        return op.sid !== 'no';
       },
     });
     const link = new MemoryLink(unit);
     await link.call('syncom/hello', { node: 'peer', version: 1 });
-    const op = (seq, id) => ({ origin: 'other', seq, ts: Date.now() + seq, type: 'write', id, data: { n: seq } });
+    const op = (seq, id) => ({ origin: 'other', seq, ts: Date.now() + seq, type: 'write', sid: id, data: { n: seq } });
     await assert.rejects(() => link.call('syncom/push', { ops: packOps([op(1, 'boom')]) }), /rule broke/);
     const answer = await link.call('syncom/push', { ops: packOps([op(1, 'yes'), op(2, 'no'), op(3, 'also')]) });
     assert.strictEqual(answer.applied, 3, 'the refused op is accepted (logged, skipped): the stream moves on');
     assert.strictEqual(answer.skipped, 1);
     assert.deepStrictEqual(answer.refused, [
-      { origin: 'other', seq: 2, scope: null, id: 'no', current: null, actor: null, reason: 'rule' },
+      { origin: 'other', seq: 2, scope: null, sid: 'no', current: null, actor: null, reason: 'rule' },
     ]);
     assert.deepStrictEqual(answer.vector, { other: 3 });
     assert.deepStrictEqual(await host.get('yes'), { n: 1 });
@@ -646,7 +646,7 @@ describe('Rules on the host and on the dialer', () => {
     // The pusher is told, with no record: what the host holds of it is outside the grant, so nothing is reverted.
     const [refusal] = errors.filter((error) => error.code === 'ALX_ERR_WRITE_REFUSED');
     assert.strictEqual(refusal.reason, 'scope');
-    assert.strictEqual(refusal.id, x);
+    assert.strictEqual(refusal.sid, x);
     assert.strictEqual(refusal.own, true);
     assert.strictEqual(refusal.current, null);
     assert.deepStrictEqual(await c.get(x), { board: 'Other', title: 'edited offline' }, 'not reverted, not forgotten');
@@ -749,7 +749,7 @@ describe('Rules on the host and on the dialer', () => {
     const link = new MemoryLink(unit);
     const hello = await link.call('syncom/hello', { node: peer.id, version: 1 });
     assert.match(hello.challenge, /^[A-Za-z0-9_-]{43}$/);
-    const op = await peer.sign({ seq: 1, ts: Date.now(), type: 'write', id: 'p1', data: { n: 1 } });
+    const op = await peer.sign({ seq: 1, ts: Date.now(), type: 'write', sid: 'p1', data: { n: 1 } });
     const unproven = (error) => error.code === 403 && error.reason === 'UNPROVEN';
     await assert.rejects(() => link.call('syncom/push', { ops: packOps([op]) }), unproven);
     await assert.rejects(() => link.call('syncom/snapshot', { cursor: null }), unproven);
@@ -968,7 +968,7 @@ describe('Rules on the host and on the dialer', () => {
     await probe.call('syncom/hello', { node: 'empty', version: 1, scopes: [] });
     const asked = await probe.call('syncom/snapshot', { scopes: [] });
     const omitted = await probe.call('syncom/snapshot', {});
-    const ids = (page) => page.records.map((record) => record.id).sort();
+    const ids = (page) => page.records.map((record) => record.sid).sort();
     assert.deepStrictEqual(ids(asked), ids(omitted));
     assert.deepStrictEqual(ids(asked), [g1, g2].sort());
     await assert.rejects(probe.call('syncom/snapshot', { scopes: ['A'] }), { code: 403, reason: 'SCOPES' });
@@ -1009,7 +1009,7 @@ describe('Rules on the host and on the dialer', () => {
       rows.map((row) => row.priority),
       [5, 3],
     );
-    assert.ok(typeof rows[0].id === 'string');
+    assert.ok(typeof rows[0].sid === 'string');
     const page = await link.call('syncom/query', { entity: 'Task', order: ['priority'], limit: 2, offset: 2 });
     assert.deepStrictEqual(
       page.rows.map((row) => row.priority),
@@ -1255,7 +1255,7 @@ describe('Rules on the host and on the dialer', () => {
     await assert.rejects(
       () =>
         link.call('syncom/push', {
-          ops: packOps([{ origin: 'thin', seq: 1, ts: 1, type: 'write', id: 'x', data: {} }]),
+          ops: packOps([{ origin: 'thin', seq: 1, ts: 1, type: 'write', sid: 'x', data: {} }]),
         }),
       first,
     );
@@ -1310,40 +1310,40 @@ describe('Rules on the host and on the dialer', () => {
     const link = new MemoryLink(host.sync.unit({ access: 'public' }));
     await link.call('syncom/hello', { node: 'tenant-a', version: 1, scopes: ['A'] });
     const notFound = (error) => error.code === 404 && error.reason === 'BLOB_NOT_FOUND';
-    const served = await link.call('syncom/blob', { digest, id: inA, name: 'f' });
+    const served = await link.call('syncom/blob', { digest, sid: inA, name: 'f' });
     assert.strictEqual(served.size, 64);
     await assert.rejects(() => link.call('syncom/blob', { digest }), notFound, 'a digest alone');
-    await assert.rejects(() => link.call('syncom/blob', { digest, id: inB, name: 'f' }), notFound, 'out of scope');
-    await assert.rejects(() => link.call('syncom/blob', { digest, id: sealed, name: 'f' }), notFound, 'sealed');
-    await assert.rejects(() => link.call('syncom/blob', { digest, id: inA, name: 'g' }), notFound, 'another name');
-    await assert.rejects(() => link.call('syncom/blob', { digest, id: 'nope', name: 'f' }), notFound, 'no record');
+    await assert.rejects(() => link.call('syncom/blob', { digest, sid: inB, name: 'f' }), notFound, 'out of scope');
+    await assert.rejects(() => link.call('syncom/blob', { digest, sid: sealed, name: 'f' }), notFound, 'sealed');
+    await assert.rejects(() => link.call('syncom/blob', { digest, sid: inA, name: 'g' }), notFound, 'another name');
+    await assert.rejects(() => link.call('syncom/blob', { digest, sid: 'nope', name: 'f' }), notFound, 'no record');
     await assert.rejects(
-      () => link.call('syncom/blob', { digest: 'e'.repeat(64), id: inA, name: 'f' }),
+      () => link.call('syncom/blob', { digest: 'e'.repeat(64), sid: inA, name: 'f' }),
       notFound,
       'another digest than the record names',
     );
     await host.forget(inA);
-    await assert.rejects(() => link.call('syncom/blob', { digest, id: inA, name: 'f' }), notFound, 'forgotten');
+    await assert.rejects(() => link.call('syncom/blob', { digest, sid: inA, name: 'f' }), notFound, 'forgotten');
     // A grant of everything reads B's; `any` serves by digest alone; off refuses by code.
     const all = new MemoryLink(host.sync.unit({ access: 'public' }));
     await all.call('syncom/hello', { node: 'all', version: 1 });
-    assert.strictEqual((await all.call('syncom/blob', { digest, id: inB, name: 'f' })).size, 64);
+    assert.strictEqual((await all.call('syncom/blob', { digest, sid: inB, name: 'f' })).size, 64);
     await assert.rejects(() => all.call('syncom/blob', { digest }), notFound);
     const any = new MemoryLink(host.sync.unit({ access: 'public', allow: { blob: 'any' } }));
     await any.call('syncom/hello', { node: 'trusted', version: 1 });
     assert.strictEqual((await any.call('syncom/blob', { digest })).size, 64);
     assert.throws(() => host.sync.unit({ allow: { blob: 'nope' } }), { name: 'ArgumentError' });
-    // The dialer names the record for the host: fetchBlob(digest, { id, name }) through a mesh.
+    // The dialer names the record for the host: fetchBlob(digest, { sid, name }) through a mesh.
     const mesh = await createMesh(t2, ['H2', 'C'], [['C', 'H2']], createStorage, { sync: { scope } });
     const [h2, c] = ['H2', 'C'].map((name) => mesh.get(name));
     await h2[DB].blobs.put(digest, bytes);
     const named = await h2.insert({ $type: 'A', [`${FIELD}/f`]: register });
     await settle([h2, c]);
-    const fetched = await c.sync.fetchBlob(digest, { id: named, name: 'f' });
+    const fetched = await c.sync.fetchBlob(digest, { sid: named, name: 'f' });
     assert.deepStrictEqual(fetched, { size: 64, via: 'mem://H2' });
-    assert.strictEqual((await c.sync.fetchBytes(digest, { id: named, name: 'f' })).length, 64);
+    assert.strictEqual((await c.sync.fetchBytes(digest, { sid: named, name: 'f' })).length, 64);
     await assert.rejects(() => c.sync.fetchBlob(digest), { code: 'ALX_ERR_BLOB_NOT_FOUND' });
-    await assert.rejects(() => c.sync.fetchBlob(digest, { id: named }), { name: 'ArgumentError' });
+    await assert.rejects(() => c.sync.fetchBlob(digest, { sid: named }), { name: 'ArgumentError' });
   });
 
   it('should scrub an op flagged scrubbed that still carries a payload before it is logged or relayed', async (t2) => {
@@ -1355,7 +1355,7 @@ describe('Rules on the host and on the dialer', () => {
       seq: 1,
       ts: Date.now(),
       type: 'write',
-      id: 'x',
+      sid: 'x',
       data: { secret: 1 },
       scrubbed: true,
     };
@@ -1485,7 +1485,7 @@ describe('Rules on the host and on the dialer', () => {
     await sleep(30);
     assert.deepStrictEqual(await h.get(id), { n: 2 }, 'the host keeps it: nothing was sent');
     assert.deepStrictEqual(c.vector, h.vector);
-    await assert.rejects(() => c.forget('bad id!'), { code: 'ALX_ERR_INVALID_ID' });
+    await assert.rejects(() => c.forget('bad id!'), { code: 'ALX_ERR_INVALID_SID' });
     await c.forget(id);
     // A reopen replays the unsealed tail: the forgotten record stays forgotten.
     await c.close();

@@ -28,8 +28,8 @@ const checkSide = (side, value) => {
  * `{ pull, push }` for `replicate()`. `url` and `fetch` (the platform's
  * unless given) post `{ query, variables }` as JSON with `headers`; or
  * `request(query, variables)` is the application's client, answering the
- * `data`. `pull.read(data)` answers `{ documents: [{ id, data, deleted }],
- * checkpoint }`, `push.read(data)` the conflicts `[{ id, data, deleted }]`.
+ * `data`. `pull.read(data)` answers `{ documents: [{ sid, data, deleted }],
+ * checkpoint }`, `push.read(data)` the conflicts `[{ sid, data, deleted }]`.
  */
 const graphql = ({ url, fetch = globalThis.fetch, headers = {}, request = null, pull, push, stream = null } = {}) => {
   if (request === null) {

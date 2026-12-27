@@ -28,7 +28,7 @@ Three parties, three levels of trust:
   Ed25519 key, and a node's id is that key, so an op's header (`actor` among
   it) and content are bound to the key that made them through any relay; a
   node without the plugin signs nothing and checks nothing, and its id is
-  what `getId` mints. What is still a claim: that
+  what `getSid` mints. What is still a claim: that
   `actor` names a user (hold it to what `authorize` established, in
   `beforeApply`); that the node greeting is the holder of the key it names
   (unless the host asks for proof with `sync.unit({ prove: true })`, on by default under
@@ -82,7 +82,7 @@ These are the areas where a report matters most, roughly in order:
   (the unit's `access`, your `authorize(context, hello)`, the transport's own
   authentication) can write any record in those scopes. The host holds it to
   them — in `push`, `snapshot` and `changes` — and checks every op's shape
-  (`origin`, `seq`, `ts`, `type`, `scope`, the record id, the signature
+  (`origin`, `seq`, `ts`, `type`, `scope`, the record's sid, the signature
   fields) before reading it, then its signature (`src/signing/sign.js`: the header
   and a salted digest of the payload, verified against the origin, which is
   the key). In scope: a way to make a node apply an op whose header or
@@ -116,16 +116,24 @@ These are the areas where a report matters most, roughly in order:
   leaves the node (they are deliberately excluded from replication).
 - **Purge** (`storage.purge()`, `OpLog.scrub()`). A purged record must leave
   no payload in this node's `data/` and `log/`, and the purge must reach and
-  scrub every peer that holds the id. A way for purged data to survive here
+  scrub every peer that holds the sid. A way for purged data to survive here
   or to be resurrected by a later op is in scope; a peer that never
   reconnects, and a chain block (hashes only), are not.
 - **Filesystem access** (`src/fsi.js`, `src/fsi.browser.js`, `src/idb/idb.js`).
-  Paths are built from record ids and caller-supplied directory names. A
-  record id is checked at every entrance — the local writers, `getId`, a
+  Paths are built from record sids and caller-supplied directory names. A
+  record sid is checked at every entrance — the local writers, `getSid`, a
   peer's op, a snapshot record — against `[A-Za-z0-9_@-][A-Za-z0-9._@-]{0,127}`
-  and refused otherwise. Traversal out of the storage directory through an id
+  and refused otherwise. Traversal out of the storage directory through a sid
   that passes that check, or through a name the check does not cover, is in
   scope. (`src/idb/idb.js` keys by `[dir, name]` and has no path semantics.)
+- **An engine served over a port** (`serveEngine`, `src/engines/remote.js`). The other side of the port — a
+  renderer against Electron's main process, a tab against a worker — is trusted as the process is, no further:
+  every call names a store and a method of the contract and every argument is checked before a store sees it — a
+  key, a sid, a reservation, a write set (`checkWriteSet`, what the medium does not honour refused), a group's
+  append (`{ first, last, sealedTo }` and nothing else: a write set landed with the group, `with`, does not cross),
+  a scrub's seqs (positive safe integers: one past 2⁵³ once walked the served thread for good), a subscription id
+  (used once), a lease's options; a port holds 1 024 databases at most. A call that reaches a store with an
+  argument it did not check, or that makes the served side loop or hold without bound, is a vulnerability.
 - **A store for attachments** (`src/blobs/`, `src/s3/`, the
   `@alexify/syncom/blobs` and `/s3` subpaths). A blobs store keeps the bytes of
   attachments by their SHA-256, a keyspace per database. The S3 store asks the
@@ -198,7 +206,23 @@ These are the areas where a report matters most, roughly in order:
   as many uploads at once as its peers start, each holding a part's buffers
   of the store — so a host open to untrusted peers sets both; that it does
   not by default is documented behaviour.
-- Record ids and peer urls on telemetry spans while
+- A filter, an update, a projection or a pipeline of the driver syntax (`@alexify/syncom/mql`) built from an
+  untrusted caller's input. `/mql` is an API for the application's own code, as a collection's `select()` is: a
+  name in it cannot reach `Object.prototype`, an array index or a nested value cannot exhaust the process (those
+  are in scope: report one that can), but WHAT it reads and writes is the caller's to say — a filter matches any
+  record of the collection, an update writes any field, a `$regex` is run as given (a pattern that backtracks
+  costs the event loop: `/mcp` and a sync host's `query` gate patterns by default, `/mql` only where the database
+  says so), and a pipeline is held to the zone's bounds in every database — 100 stages, 100 000 rows a stage holds
+  and it hands out, 16 MiB of letters a value a stage makes — as an update to 1 000 nulls it pads arrays with. An
+  application that takes these from a request authorizes and shapes them first, and narrows what `/mql` takes:
+  `createDatabase({ mql: { regex: false, limits: { stageRows, text, stages, rowsOut, pattern, batch } } })` refuses
+  a pattern anywhere in a filter, an update, a projection or a pipeline and lowers the bounds. A pattern that gets through where `regex` is left on is not in scope.
+- Several instances over one medium (`writers: 'many'`, a follower, a shared database's tabs) are ONE trust
+  domain: each holds the medium's credentials and may write every record. A slot's lock, the `@maintenance` lock
+  and a named lock of `/locks` coordinate instances that cooperate — a named lock is advisory, its fencing token
+  is for the application's own resource to check — and none of them is a boundary against an instance that does
+  not.
+- Record sids and peer urls on telemetry spans while
   `telemetry.includeIdentity` is on (the default): documented behaviour.
 - Anything requiring an attacker to already have write access to the storage
   directory, except where it defeats `validate` (see Chain integrity above).

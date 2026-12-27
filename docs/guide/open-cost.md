@@ -15,7 +15,7 @@ and applies to browsers only.
 
 A syncom collection is a definition over one store, not a storage instance of its own, so there is no metadata per
 collection to fetch at open. What an open loads is the database itself: the lock, the node's identity and keys, the
-operation log the database retains (read whole), and the catalog of every record's id, collection and indexed
+operation log the database retains (read whole), and the catalog of every record's sid, collection and indexed
 values. The catalog is saved at `close()` and every so often while the database runs; an open reads it back and
 re-reads only the records the log changed since it was saved. When it cannot (a first open, an index set that
 changed, a save older than what the log retains), it rebuilds the catalog by reading every record once. Moving a few

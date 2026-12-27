@@ -22,7 +22,14 @@ const openTemp = async (t, options = {}) => {
   return storage;
 };
 
-const remoteOp = (origin, seq, type, id, extra = {}) => ({ origin, seq, ts: Date.now() + seq, type, id, ...extra });
+const remoteOp = (origin, seq, type, id, extra = {}) => ({
+  origin,
+  seq,
+  ts: Date.now() + seq,
+  type,
+  sid: id,
+  ...extra,
+});
 
 // A link whose `syncom/push` calls the test can fail, hang or slow down.
 const flaky = (unit, control) => {

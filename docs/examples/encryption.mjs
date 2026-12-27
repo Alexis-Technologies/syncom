@@ -11,10 +11,10 @@ const board = await createDatabase({
 });
 
 const review = await board.Task.insert({ title: 'Salary review', done: false }, { encrypted: true });
-console.log(await board.Task.get(review.id)); // { title: 'Salary review', done: false, $type: 'Task' }
+console.log(await board.Task.get(review.sid)); // { title: 'Salary review', done: false, $type: 'Task' }
 console.log((await board.Task.select({ done: false }).fetch()).length); // 1: found by a query here
 // #endregion sealed
-const file = JSON.parse(readFileSync(`board/data/${review.id}.json`, 'utf8'));
+const file = JSON.parse(readFileSync(`board/data/${review.sid}.json`, 'utf8'));
 assert.equal(file.encrypted, true);
 assert.equal(file.meta, null);
 assert.ok(!JSON.stringify(file).includes('Salary'), 'the record file holds no plaintext');
@@ -26,11 +26,11 @@ assert.deepEqual(readdirSync('board/keys').sort(), [
 ]);
 
 // #region refused
-await board.Task.update(review.id, { done: true }); // a plain field: fine, sealed again
-await board.inc(review.id, 'votes', 1).catch((error) => console.log(error.code)); // ALX_ERR_ENCRYPTED
+await board.Task.update(review.sid, { done: true }); // a plain field: fine, sealed again
+await board.inc(review.sid, 'votes', 1).catch((error) => console.log(error.code)); // ALX_ERR_ENCRYPTED
 // #endregion refused
-assert.equal((await board.Task.get(review.id)).done, true);
-assert.equal((await board.inc(review.id, 'votes', 1).catch((error) => error)).code, 'ALX_ERR_ENCRYPTED');
+assert.equal((await board.Task.get(review.sid)).done, true);
+assert.equal((await board.inc(review.sid, 'votes', 1).catch((error) => error)).code, 'ALX_ERR_ENCRYPTED');
 await board.close();
 
 // #region stays-local

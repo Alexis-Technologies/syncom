@@ -10,7 +10,7 @@ writes what you assigned; and the document follows every change to the record, w
 it came from another node. There is one document per record while you hold it, so every part of your app
 that asks for the task gets the same object.
 
-`insert()` resolves to the new record's document, and `document(id)` gives you the document of any record:
+`insert()` resolves to the new record's document, and `document(sid)` gives you the document of any record:
 
 <<< @/examples/document.mjs#open
 
@@ -22,12 +22,12 @@ writes all of it as one update.
 <<< @/examples/document.mjs#save
 
 The tracked properties come from the record's fields. Assigning a field the record does not have yet
-sets an ordinary property that `save()` ignores, so write a new field with `db.Task.update(id, { field })`;
+sets an ordinary property that `save()` ignores, so write a new field with `db.Task.update(sid, { field })`;
 the property appears once the write lands.
 
 ## Use counters and sets through the document
 
-A document has the database's field methods with the id already filled in: `inc()`, `add()`, `remove()`
+A document has the database's field methods with the sid already filled in: `inc()`, `add()`, `remove()`
 and `unset()`, plus the list, text and tree methods when their plugins are loaded. These write at once,
 without `save()`.
 
@@ -76,7 +76,7 @@ That is why the document can safely hold your unsaved edits over a peer's change
 `_rev` to send back with a write.
 
 A document stays in memory as long as your app holds a reference to it, and a document you hold is never
-evicted from the cache. When you no longer hold it, it is collected, and the next `document(id)` builds a
+evicted from the cache. When you no longer hold it, it is collected, and the next `document(sid)` builds a
 fresh one. What `get()` and queries return are plain copies instead; use them when you only want to read.
 
 ## More on documents

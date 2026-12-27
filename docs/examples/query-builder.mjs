@@ -7,12 +7,12 @@ const db = await createDatabase({
   path: 'board',
   schema: { entities: { Task: { index: ['done'], refs: { assignee: 'Member' } }, Member: {} } },
 });
-await db.Member.insert({ id: 'ada', name: 'Ada Lovelace' });
+await db.Member.insert({ sid: 'ada', name: 'Ada Lovelace' });
 await db.Task.bulkInsert([
-  { id: 't1', title: 'Write the docs', done: false, priority: 2, due: '2026-12-01', assignee: 'ada' },
-  { id: 't2', title: 'Ship it', done: false, priority: 3, due: '2026-11-20' },
-  { id: 't3', title: 'Set up the repo', done: true, priority: 1, due: '2026-10-01' },
-  { id: 't4', title: 'Answer issues', done: false, priority: 2, due: '2026-11-25', assignee: 'ada' },
+  { sid: 't1', title: 'Write the docs', done: false, priority: 2, due: '2026-12-01', assignee: 'ada' },
+  { sid: 't2', title: 'Ship it', done: false, priority: 3, due: '2026-11-20' },
+  { sid: 't3', title: 'Set up the repo', done: true, priority: 1, due: '2026-10-01' },
+  { sid: 't4', title: 'Answer issues', done: false, priority: 2, due: '2026-11-25', assignee: 'ada' },
 ]);
 
 // #region chain
@@ -23,22 +23,22 @@ const rows = await db.Task.select({ done: false, priority: { $gte: 2 } })
   .projection(['title', 'due'])
   .fetch();
 console.log(rows);
-// [ { id: 't2', title: 'Ship it', due: '2026-11-20' },
-//   { id: 't4', title: 'Answer issues', due: '2026-11-25' } ]
+// [ { sid: 't2', title: 'Ship it', due: '2026-11-20' },
+//   { sid: 't4', title: 'Answer issues', due: '2026-11-25' } ]
 // #endregion chain
 assert.deepEqual(rows, [
-  { id: 't2', title: 'Ship it', due: '2026-11-20' },
-  { id: 't4', title: 'Answer issues', due: '2026-11-25' },
+  { sid: 't2', title: 'Ship it', due: '2026-11-20' },
+  { sid: 't4', title: 'Answer issues', due: '2026-11-25' },
 ]);
 
 // #region reuse
 const open = db.Task.select({ done: false });
 const soonest = open.order('due').limit(1); // a new cursor
 const urgent = open.desc('priority').limit(1); // another one; `open` is unchanged
-console.log((await soonest.one()).id, (await urgent.one()).id, await open.count()); // t2 t2 3
+console.log((await soonest.one()).sid, (await urgent.one()).sid, await open.count()); // t2 t2 3
 // #endregion reuse
-assert.equal((await soonest.one()).id, 't2');
-assert.equal((await urgent.one()).id, 't2');
+assert.equal((await soonest.one()).sid, 't2');
+assert.equal((await urgent.one()).sid, 't2');
 assert.equal(await open.count(), 3);
 
 // #region compose
@@ -49,14 +49,14 @@ const find = ({ done, minPriority, assignee } = {}) => {
   if (assignee !== undefined) query.assignee = assignee;
   return db.Task.select(query).order('due');
 };
-console.log((await find({ done: false, assignee: 'ada' }).fetch()).map((row) => row.id)); // [ 't4', 't1' ]
+console.log((await find({ done: false, assignee: 'ada' }).fetch()).map((row) => row.sid)); // [ 't4', 't1' ]
 // #endregion compose
 assert.deepEqual(
-  (await find({ done: false, assignee: 'ada' }).fetch()).map((row) => row.id),
+  (await find({ done: false, assignee: 'ada' }).fetch()).map((row) => row.sid),
   ['t4', 't1'],
 );
 assert.deepEqual(
-  (await find({ minPriority: 3 }).fetch()).map((row) => row.id),
+  (await find({ minPriority: 3 }).fetch()).map((row) => row.sid),
   ['t2'],
 );
 
@@ -73,7 +73,7 @@ assert.deepEqual(
 
 // #region populate
 const withPeople = await db.Task.select({ assignee: 'ada' }).order('due').populate(['assignee']).fetch();
-console.log(withPeople[0].assignee); // { name: 'Ada Lovelace', $type: 'Member', id: 'ada' }
+console.log(withPeople[0].assignee); // { name: 'Ada Lovelace', $type: 'Member', sid: 'ada' }
 // #endregion populate
-assert.deepEqual(withPeople[0].assignee, { name: 'Ada Lovelace', $type: 'Member', id: 'ada' });
+assert.deepEqual(withPeople[0].assignee, { name: 'Ada Lovelace', $type: 'Member', sid: 'ada' });
 await db.close();

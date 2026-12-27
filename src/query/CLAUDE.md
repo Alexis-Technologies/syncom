@@ -26,21 +26,21 @@ src/query/safe-regex.js   safeRegex — whether a pattern's source has no nested
   `$regex` or `$text` past 1000 characters and a query nested past `MAX_QUERY_DEPTH` (32) levels — `$and`/`$or`/
   `$nor`/`$not`/`$elemMatch` within one another — as a TypeError, never a RangeError from the recursion.
 - **A cursor reads through `storage[SOURCE]`, not through `get()`.** The
-  seam hands it the catalog and a lensed, hook-free `load(id)` — like
+  seam hands it the catalog and a lensed, hook-free `load(sid)` — like
   `snapshot()` and `swap()`; the cursor itself is the query plugin's
   (`src/query/cursor.js`), made through `storage[CURSOR]` (a Collection's
   `select()`, a tag view's through `core.cursor`). `Cursor#matching` is the one place that reads
   records for a query: sixteen at a time, in candidate order, into a `TopK`
   when the cursor is ordered and limited (the rows come back sorted, `fetch`
   must not sort again) or an `Every` otherwise; `Catalog.candidates` narrows
-  through `$and`/`$or`, and `ids()`/`indexed()` hand out cached, shared
+  through `$and`/`$or`, and `sids()`/`indexed()` hand out cached, shared
   arrays and sets — never edit what they return. Indexed and unique values are
   keyed canonically (`keyOf`: object keys sorted at every depth), as the
   predicate compares them. Unique keys are checked after validation and
   the fold, before `#log.append` (local: throw) and after `applyOp` on the
   apply path (remote: `conflict` event, never a skip — both records stay).
 - **A cursor is planned over the catalog's sorted indexes.** An entity's `index` is a list of keys — a
-  field, or a compound key of fields — each a sorted index the catalog keeps (`Catalog#keyed`: a `SortedIndex` each — src/sorted.js, chunked sorted arrays in `compare` order then id — built
+  field, or a compound key of fields — each a sorted index the catalog keeps (`Catalog#keyed`: a `SortedIndex` each — src/sorted.js, chunked sorted arrays in `compare` order then sid — built
   once at load, a put re-keying only the indexes a changed field belongs to; `multi` counts the rows keyed per
   element of an array, `overflow` the rows whose array passed the cap, keyed whole and yielded by every scan)
   beside the equality postings of every field named. `plan()` (src/query/plan.js, pure) fits every index — the longest prefix of
@@ -57,7 +57,7 @@ plan)` reads the entries between two binary searches, forward or backward; where
   sealed row, the sorted listing built from it once and kept until a sealed record comes or goes — a plain write of
   the collection never rebuilds it, a collection without sealed records answers one frozen `EMPTY`) and `load`
   opens them (a copy of the data as the key here reads it, no meta to compose). `Cursor#matching` adds them to the
-  candidates of every plan over the collection (`withSealed`: every id once), lets them past `narrow`'s posting
+  candidates of every plan over the collection (`withSealed`: every sid once), lets them past `narrow`'s posting
   lists and reads them whole — in the covered loop too, where a plain row stays the catalog's. Where the rows come
   sorted by the index (`byIndex`) the page stays the index's (`merged`): the sealed records are read once
   (`loadMany`), matched and sorted as the result is (`sealedRows`), laid before the first plain row each precedes
@@ -71,16 +71,16 @@ plan)` reads the entries between two binary searches, forward or backward; where
   live row and a populated reference. The cost is the sealed records read, not the collection's rows — a blind
   index is not here yet.
 - **A cursor is immutable, a result has one order, a live query is kept, not run.** Every builder hands
-  back a new Cursor (`#clone`). A result is ordered by its keys then the id (`compareFully`; a `$text`
+  back a new Cursor (`#clone`). A result is ordered by its keys then the sid (`compareFully`; a `$text`
   query without keys keeps the index's ranking), so a page has an edge and a live result places a row
   where a run would. `watch()` and `watchCount()` are a `Live` (src/query/live.js) over the catalog's
-  `subscribe(type, fn(changed, id, action))`: the record that changed is read once (`rowOf`), matched
+  `subscribe(type, fn(changed, sid, action))`: the record that changed is read once (`rowOf`), matched
   and placed; a full window that lost a row, a row moved to the end of a full window, or a `$text`
-  query runs the cursor again (`top()`); it emits only when an id came, went or moved, or a row's view
+  query runs the cursor again (`top()`); it emits only when a sid came, went or moved, or a row's view
   (`row[VIEW]`, the object it was built from) is another; a failure goes to `onError` or the logger, and an `onError`
   that throws to the logger too (`#fail`), as does an advisor that throws (the seam's `planned`, `listener.error`)
   — and delivers a row that stayed as the copy it delivered
-  before (`#delivered`, by id and the row object; `deliverOne` of the spec, none where something is populated), so a
+  before (`#delivered`, by sid and the row object; `deliverOne` of the spec, none where something is populated), so a
   change is one copy. `nearest()` streams the rows into a `Nearest` sink (`#matching(…, into)`): `k` rows held,
   `MAX_NEAREST`/`MAX_VECTOR` bound what it takes. The plugin keeps one `QueryCache`
   (src/query/cache.js) per database: every `watch()` of a key (`keyOf([entity, query, order, window,

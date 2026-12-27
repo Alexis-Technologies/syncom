@@ -75,7 +75,7 @@ describe('schema as a plugin', () => {
     t2.after(() => storage.close().catch(() => {}));
     assert.deepStrictEqual([storage.plugins, storage.kinds], [['schema', 'query'], []]);
     assert.deepStrictEqual(storage.schemaInfo, { version: 2, hash: null, previous: null, held: null, waiting: null });
-    const { id } = await storage.Post.insert({ title: '  Hello  ' });
+    const { sid: id } = await storage.Post.insert({ title: '  Hello  ' });
     assert.deepStrictEqual(
       await storage.Post.get(id),
       { $type: 'Post', title: 'Hello' },
@@ -93,7 +93,7 @@ describe('schema as a plugin', () => {
     assert.deepStrictEqual(
       await storage.Post.select({ title: 'Hello' })
         .fetch()
-        .then((rows) => rows.map((r) => r.id)),
+        .then((rows) => rows.map((r) => r.sid)),
       [id],
     );
     // A record written under version 1 reads through the migration.
@@ -102,7 +102,7 @@ describe('schema as a plugin', () => {
       seq: 1,
       ts: Date.now(),
       type: 'write',
-      id: 'p1',
+      sid: 'p1',
       data: { $type: 'Post', name: 'Old' },
       v: 1,
     };

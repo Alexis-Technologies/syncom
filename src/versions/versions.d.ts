@@ -1,5 +1,5 @@
 // Versions as a plugin (@alexify/syncom/versions): `createDatabase({ plugins: [versions] })`
-// gives the storage its past — `get(id, { at })`, `history()`, `diff()`
+// gives the storage its past — `get(sid, { at })`, `history()`, `diff()`
 // between versions, `restore()` — and the tags (`tag`, `untag`, `tags`,
 // `at`). The present and its patches (`applyPatches`, `compact`) are the
 // core's. The version types are the core's (index.d.ts) and are re-exported

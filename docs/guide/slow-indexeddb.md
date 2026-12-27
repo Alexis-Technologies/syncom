@@ -52,18 +52,18 @@ records as one write set: two readwrite transactions however many records it hol
 memory that you make without awaiting each one share log groups too, so a burst of edits costs a few log
 transactions ([Performance tips](./performance-tips#keep-writes-in-flight-instead-of-awaiting-each-one)).
 
-An insert also asks the engine whether its id is free, which on IndexedDB is at least one small read-only
-transaction per new id, in a bulk call too. Keep that in mind for imports of many records: the batch saves the
+An insert also asks the engine whether its sid (the record's id) is free, which on IndexedDB is at least one small
+read-only transaction per new sid, in a bulk call too. Keep that in mind for imports of many records: the batch saves the
 writes, not those reads.
 
 ## Read from memory, not from IndexedDB
 
 <<< @/examples/slow-indexeddb.mjs#catalog
 
-syncom does not use IndexedDB's indexes or cursors for queries. Every record's id, collection and indexed values
+syncom does not use IndexedDB's indexes or cursors for queries. Every record's sid, collection and indexed values
 live in the catalog in memory, recent records in a cache, and the retained log in memory too. `list()`, a
 `count()` by indexed fields and a covered query read no store at all. A query that needs records reads the ones
-not in the cache, up to sixteen at a time. Where the engine does list (the ids during a catalog rebuild, the log
+not in the cache, up to sixteen at a time. Where the engine does list (the sids during a catalog rebuild, the log
 at open, a tag's copies) it asks once for a whole key range with `getAll` or `getAllKeys`, never walking a cursor.
 
 The catalog is saved back to IndexedDB as one value, off the write path: every 64 changes while it is small,

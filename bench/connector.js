@@ -56,7 +56,7 @@ const main = async () => {
       const backend = createFakeBackend();
       const replication = connect(db, backend);
       await replication.awaitInitialReplication();
-      for (let i = 0; i < PUSHED; i++) await db.Task.insert({ id: `t${i}`, title: `task ${i}` });
+      for (let i = 0; i < PUSHED; i++) await db.Task.insert({ sid: `t${i}`, title: `task ${i}` });
       await replication.awaitInSync();
       await replication.cancel();
       await db.close();
@@ -72,7 +72,7 @@ const main = async () => {
       const backend = createFakeBackend();
       const first = connect(db, backend);
       await first.awaitInitialReplication();
-      for (let i = 0; i < PUSHED; i++) await db.Task.insert({ id: `t${i}`, title: `task ${i}` });
+      for (let i = 0; i < PUSHED; i++) await db.Task.insert({ sid: `t${i}`, title: `task ${i}` });
       await first.awaitInSync();
       await first.cancel();
       for (let i = 0; i < PUSHED; i++) await db.Task.update(`t${i}`, { title: `task ${i} edited` });

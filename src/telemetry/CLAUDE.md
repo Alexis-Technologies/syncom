@@ -27,7 +27,7 @@ src/telemetry/writer.js   the telemetry writer contract: DISABLED, isWriter, wri
   guard with `otel.enabled` before allocating attributes or reading the
   clock). syncom never puts trace context into ops — `tp`/`ts` are wrpc's,
   ops are durable — and its spans nest under the active context instead.
-  Never mint a metric label from a record id, an origin, a peer url or a
+  Never mint a metric label from a sid, an origin, a peer url or a
   scope. Every `catch {}` in the writer has a hostile-implementation test in
   `tests/telemetry.test.js`; keep it that way or the branch threshold drops.
   The observable gauges are registered once, in `#open`, through

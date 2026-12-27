@@ -5,37 +5,43 @@
 // text (node.json, the lock, the keys, the catalog), every entry of the op
 // log and the log's index — under the one key of src/encryption/encryption.js
 // (AES-256-GCM, `enc1:`), bound to its place the way a file is bound to its
-// name — and to its database: `<path.length>:<path>/` then `data/<id>.json`,
-// `data/<piece>`, `tags/<tag>/data/<id>.json`, `<ns>/<key>`, `log/<seq>`,
+// name — and to its database: `<path.length>:<path>/` then `data/<sid>.json`,
+// `data/<piece>`, `tags/<tag>/data/<sid>.json`, `<ns>/<key>`, `log/<seq>`,
 // `log/index.json` — so a ciphertext opens nowhere else, not at the same
 // place in another database of the engine. The keys stay in the clear
-// — an id, a seq, a tag's name, a kv key — and so does the log index's
+// — a sid, a seq, a tag's name, a kv key — and so does the log index's
 // `floor`, which the medium reads to tell a sealed seq from an open one; a
 // native engine keeps no index of its own over it (`indexes: false` — the
-// core's catalog is saved sealed, as kv). A record goes in as text (the
-// medium keeps a text that is no JSON as it is, `raw(id)` hands it back); a
-// blob goes in as BYTES, sealed in segments under a key of its own that the
+// core's catalog is saved sealed, as kv). A record goes in as an object of
+// one member, `{ sealed }` — its text sealed — so the medium keeps it as it
+// keeps any record and answers it with the `_id` it gave it: an `_id` is the
+// medium's own name of the record, never sealed, and goes through both ways
+// (a read answers the medium's, a write set's row hands the core's on, and
+// `write` answers what the medium assigned); a blob goes in as BYTES, sealed
+// in segments under a key of its own that the
 // cipher's `sealBytes`/`openBytes` seal at the blob's place (./sealed-blobs.js)
 // — as a stream where the engine's blobs stream — and the files engine is not
 // wrapped this way: its journal reads the ops it writes, so it is the backend
-// that is wrapped there — `filesEngine(atRest(fsi))`. Requires engine.js,
+// that is wrapped there — `filesEngine(atRest(fsi))`. A unique key's
+// reservations are not kept (`uniques: false`): a value is a field's data, in
+// the clear wherever a medium keeps it. Requires engine.js,
 // sealed-blobs.js and errors.js only; the cipher is handed in.
 
 const { checkEngine, capabilitiesOf, unreadableRecord } = require('../engine.js');
 const { sealedKeyspace } = require('./sealed-blobs.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 
-const unreadable = (id) => unreadableRecord(SyncomError, id);
+const unreadable = (sid) => unreadableRecord(SyncomError, sid);
 
 // A record's text, decrypted: the object it parses to, or ALX_ERR_INTEGRITY.
-const parsed = (id, text) => {
+const parsed = (sid, text) => {
   let value = null;
   try {
     value = JSON.parse(text);
   } catch {
-    throw unreadable(id);
+    throw unreadable(sid);
   }
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw unreadable(id);
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw unreadable(sid);
   return value;
 };
 
@@ -45,9 +51,9 @@ const parsed = (id, text) => {
 const placeOf = (path) => {
   const at = `${path.length}:${path}/`;
   return {
-    record: (id) => `${at}data/${id}.json`,
+    record: (sid) => `${at}data/${sid}.json`,
     piece: (name) => `${at}data/${name}`,
-    copy: (tag, id) => `${at}tags/${tag}/data/${id}.json`,
+    copy: (tag, sid) => `${at}tags/${tag}/data/${sid}.json`,
     kv: (ns, key) => (ns === '' ? `${at}${key}` : `${at}${ns}/${key}`),
     blob: (digest) => `${at}blobs/${digest}`,
     log: (seq) => `${at}log/${seq}`,
@@ -78,7 +84,10 @@ const atRestEngine = (engine, cipher) => {
   if (typeof sealBytes !== 'function' || typeof openBytes !== 'function') {
     throw new ArgumentError('atRest(): the cipher seals bytes too — sealBytes(name, bytes), openBytes(name, bytes)');
   }
-  const capabilities = capabilitiesOf({ ...inner.capabilities, indexes: false });
+  // No index of the medium's own over the ciphertext, and no reservation of a unique key: its value is a field's data,
+  // which would lie in the clear — the core's catalog checks a key there. One writer: a record opened from its text
+  // has no `rev`, a claim is a reservation, and a log group's write set (`with`) would reach the medium unsealed.
+  const capabilities = capabilitiesOf({ ...inner.capabilities, indexes: false, uniques: false, concurrent: false });
 
   const openDb = (db) => {
     const {
@@ -95,7 +104,7 @@ const atRestEngine = (engine, cipher) => {
         return text === null ? null : open(kvKey(ns, key), text);
       },
       has: (ns, key) => db.kv.has(ns, key),
-      list: (ns) => db.kv.list(ns),
+      list: (ns, options) => db.kv.list(ns, options),
       put: async (ns, key, value, options) => db.kv.put(ns, key, await seal(kvKey(ns, key), `${value}`), options),
       remove: (ns, key) => db.kv.remove(ns, key),
     };
@@ -103,34 +112,43 @@ const atRestEngine = (engine, cipher) => {
       kv.create = async (ns, key, value) => db.kv.create(ns, key, await seal(kvKey(ns, key), `${value}`));
     }
 
+    // A record's text, opened: the `{ sealed }` the wrapper wrote — or, where the medium holds anything else (a
+    // plain record, a text), the medium's text as it is, which the cipher refuses as it refuses any it did not seal.
+    const opened = async (sid, held) =>
+      open(recordKey(sid), typeof held.sealed === 'string' ? held.sealed : await db.records.raw(sid));
+    // The record, its `_id` the medium's: laid on what the text opens to, over anything the text says.
+    const recordOf = async (sid, held) => {
+      const stored = parsed(sid, await opened(sid, held));
+      if (held._id !== undefined) stored._id = held._id;
+      return stored;
+    };
     const records = {
-      get: async (id) => {
-        const text = await db.records.raw(id);
-        return text === null ? null : parsed(id, await open(recordKey(id), text));
+      get: async (sid) => {
+        const held = await db.records.get(sid);
+        return held === null ? null : recordOf(sid, held);
       },
-      raw: async (id) => {
-        const text = await db.records.raw(id);
-        return text === null ? null : open(recordKey(id), text);
+      raw: async (sid) => {
+        const held = await db.records.get(sid);
+        return held === null ? null : opened(sid, held);
       },
-      has: (id) => db.records.has(id),
-      getMany: async (ids) => {
+      has: (sid) => db.records.has(sid),
+      // One read of the medium, each record opened in the order asked.
+      getMany: async (sids) => {
+        const held = await db.records.getMany(sids);
         const found = new Map();
-        for (let i = 0; i < ids.length; i++) {
-          const stored = await records.get(ids[i]);
-          if (stored !== null) found.set(ids[i], stored);
-        }
+        for (const entry of held) found.set(entry[0], await recordOf(entry[0], entry[1]));
         return found;
       },
-      ids: (options) => db.records.ids(options),
+      sids: (options) => db.records.sids(options),
     };
 
     const pieces = {
-      get: async (id, name) => {
-        const text = await db.pieces.get(id, name);
+      get: async (sid, name) => {
+        const text = await db.pieces.get(sid, name);
         return text === null ? null : open(pieceKey(name), text);
       },
-      getMany: async (id, names) => {
-        const sealed = await db.pieces.getMany(id, names);
+      getMany: async (sid, names) => {
+        const sealed = await db.pieces.getMany(sid, names);
         const found = new Map();
         for (const entry of sealed) {
           const name = entry[0];
@@ -139,18 +157,18 @@ const atRestEngine = (engine, cipher) => {
         }
         return found;
       },
-      remove: (id, name) => db.pieces.remove(id, name),
+      remove: (sid, name) => db.pieces.remove(sid, name),
     };
 
     const copies = {
-      get: async (tag, id) => {
-        const text = await db.copies.get(tag, id);
-        return text === null ? null : open(copyKey(tag, id), text);
+      get: async (tag, sid) => {
+        const text = await db.copies.get(tag, sid);
+        return text === null ? null : open(copyKey(tag, sid), text);
       },
-      has: (tag, id) => db.copies.has(tag, id),
-      ids: (tag) => db.copies.ids(tag),
-      put: async (tag, id, text) => db.copies.put(tag, id, await seal(copyKey(tag, id), text)),
-      remove: (tag, id) => db.copies.remove(tag, id),
+      has: (tag, sid) => db.copies.has(tag, sid),
+      sids: (tag) => db.copies.sids(tag),
+      put: async (tag, sid, text) => db.copies.put(tag, sid, await seal(copyKey(tag, sid), text)),
+      remove: (tag, sid) => db.copies.remove(tag, sid),
       drop: (tag) => db.copies.drop(tag),
     };
 
@@ -224,21 +242,24 @@ const atRestEngine = (engine, cipher) => {
       async saveIndex(index) {
         await db.log.saveIndex({ floor: index.floor, e: await seal(INDEX, JSON.stringify(index)) });
       },
-      // The entries at `seqs` as they are now, sealed before the medium writes them again.
-      async scrub(seqs, { id, sealedTo, entriesBetween }) {
+      // The entries at `seqs` as they are now, sealed before the medium writes them again; what else the log says
+      // of the scrub (the records it is of, `sealedTo`) goes on as it came.
+      async scrub(seqs, { entriesBetween, ...options }) {
         const bySeq = new Map();
         for (let i = 0; i < seqs.length; i++) {
           const held = entriesBetween(seqs[i], seqs[i]);
           if (held.length === 1) bySeq.set(seqs[i], await sealEntry(held[0]));
         }
+        // The sealed entries of `[from, to]`: the ones held walked, never every integer between.
         const sealedBetween = (from, to) => {
+          const held = [];
+          for (const seq of bySeq.keys()) if (seq >= from && seq <= to) held.push(seq);
+          held.sort((a, b) => a - b);
           const out = [];
-          for (let seq = from; seq <= to; seq++) {
-            if (bySeq.has(seq)) out.push(bySeq.get(seq));
-          }
+          for (let i = 0; i < held.length; i++) out.push(bySeq.get(held[i]));
           return out;
         };
-        await db.log.scrub(seqs, { id, sealedTo, entriesBetween: sealedBetween });
+        await db.log.scrub(seqs, { ...options, entriesBetween: sealedBetween });
       },
     };
 
@@ -257,8 +278,14 @@ const atRestEngine = (engine, cipher) => {
       return next;
     };
 
-    // One write set, every value sealed: a record as text, its pieces, the kv puts, the copies.
+    // One write set, every value sealed: a record as `{ sealed }` (its `_id` handed on as it is), its pieces, the kv
+    // puts, the copies. What the medium assigned is the answer. A reservation is refused, never dropped in silence.
     const write = async (batch) => {
+      if (batch.uniques !== undefined) {
+        throw new ArgumentError(
+          'atRest(): an engine at rest keeps no reservation of a unique key (capabilities.uniques)',
+        );
+      }
       const sealed = {};
       const puts = batch.kv?.put;
       const removals = batch.kv?.remove;
@@ -284,7 +311,10 @@ const atRestEngine = (engine, cipher) => {
         for (let i = 0; i < rows.length; i++) {
           const row = rows[i];
           const text = row.stored !== undefined ? JSON.stringify(row.stored) : row.text;
-          const next = { id: row.id, text: await seal(recordKey(row.id), text) };
+          const next = { sid: row.sid, stored: { sealed: await seal(recordKey(row.sid), text) } };
+          if (row._id !== undefined) next._id = row._id;
+          // A record read and found none of: the medium looks for no `_id` to keep (one fewer read a fresh insert).
+          if (row.fresh === true) next.fresh = true;
           if (row.pieces !== undefined) next.pieces = await sealedPieces(row.pieces);
           out.push(next);
         }
@@ -299,15 +329,15 @@ const atRestEngine = (engine, cipher) => {
           for (let i = 0; i < copied.length; i++) {
             const copy = copied[i];
             const tag = copy[0];
-            const id = copy[1];
+            const sid = copy[1];
             const text = copy[2];
-            out.push([tag, id, await seal(copyKey(tag, id), text)]);
+            out.push([tag, sid, await seal(copyKey(tag, sid), text)]);
           }
           sealed.copies.put = out;
         }
         if (batch.copies?.remove !== undefined) sealed.copies.remove = batch.copies.remove;
       }
-      await db.write(sealed);
+      return (await db.write(sealed)) ?? { assigned: new Map() };
     };
 
     const wrapped = { path: db.path, capabilities, kv, records, pieces, copies, log, write, close: () => db.close() };
@@ -315,6 +345,9 @@ const atRestEngine = (engine, cipher) => {
     if (typeof db.estimate === 'function') wrapped.estimate = () => db.estimate();
     if (db.blobs !== undefined) wrapped.blobs = sealedBlobs(db.blobs, db.path, sealBytes, openBytes);
     if (typeof db.lock === 'function') wrapped.lock = (options) => db.lock(options);
+    if (typeof db.mutex === 'function') wrapped.mutex = (name, options) => db.mutex(name, options);
+    if (typeof db.held === 'function') wrapped.held = (prefix) => db.held(prefix);
+    if (typeof db.sweep === 'function') wrapped.sweep = (options) => db.sweep(options);
     return Object.freeze(wrapped);
   };
 

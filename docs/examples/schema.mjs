@@ -36,10 +36,10 @@ const db = await createDatabase({
 });
 
 const task = await db.Task.insert({ name: 'Write the docs', key: 'T-1' });
-console.log(await db.Task.get(task.id));
+console.log(await db.Task.get(task.sid));
 // { title: 'Write the docs', key: 'T-1', done: false, $type: 'Task' }
 // #endregion model
-assert.deepEqual(await db.Task.get(task.id), { title: 'Write the docs', key: 'T-1', done: false, $type: 'Task' });
+assert.deepEqual(await db.Task.get(task.sid), { title: 'Write the docs', key: 'T-1', done: false, $type: 'Task' });
 
 // #region error
 import { ValidationError } from '@alexify/syncom';
@@ -66,14 +66,14 @@ assert.deepEqual(
 assert.equal(await db.Task.count(), 1);
 
 // #region kinds
-await db.inc(task.id, 'votes', 1); // validated as the record reads after it
-await db.add(task.id, 'tags', ['docs']);
-await db.add(task.id, 'tags', [42]).catch((error) => console.log(error.issues[0].path)); // [ 'tags', 1 ]
+await db.inc(task.sid, 'votes', 1); // validated as the record reads after it
+await db.add(task.sid, 'tags', ['docs']);
+await db.add(task.sid, 'tags', [42]).catch((error) => console.log(error.issues[0].path)); // [ 'tags', 1 ]
 // #endregion kinds
-const tagged = await db.Task.get(task.id);
+const tagged = await db.Task.get(task.sid);
 assert.equal(tagged.votes, 1);
 assert.deepEqual(tagged.tags, ['docs']);
-await assert.rejects(() => db.add(task.id, 'tags', [42]), { name: 'ValidationError' });
+await assert.rejects(() => db.add(task.sid, 'tags', [42]), { name: 'ValidationError' });
 
 // #region check
 const checked = await db.check('Task', { name: 'Plan the release', key: 'T-2' });
@@ -92,8 +92,32 @@ try {
 // #endregion unique
 const clash = await db.Task.insert({ title: 'x', key: 'T-1' }).catch((error) => error);
 assert.equal(clash.issues[0].code, 'unique');
-assert.equal(clash.issues[0].conflict, task.id);
+assert.equal(clash.issues[0].conflict, task.sid);
 await db.close();
+
+// #region unique-storage
+import { memoryEngine } from '@alexify/syncom/all';
+
+const engine = memoryEngine();
+const accounts = await createDatabase({
+  engine,
+  path: 'accounts',
+  unique: 'storage',
+  schema: { entities: { User: { unique: ['email', { fields: ['org', 'handle'], check: 'catalog' }] } } },
+});
+const ann = await accounts.User.insert({ email: 'ann@example.com', org: 'acme', handle: 'ann' });
+await accounts.flush();
+// Once the write landed, the engine holds a reservation per email: the value, and the record that holds it.
+const handle = await engine.open('accounts');
+console.log(await handle.uniques.list('User', 'email'));
+// [ [ '…ann@example.com…', '<ann's sid>' ] ]
+// #endregion unique-storage
+const reserved = await handle.uniques.list('User', 'email');
+assert.equal(reserved.length, 1);
+assert.equal(reserved[0][1], ann.sid);
+assert.deepEqual(await handle.uniques.list('User', 'org,handle'), [], "a key of the catalog's own check");
+await handle.close();
+await accounts.close();
 
 // #region standard
 const Member = {
@@ -151,18 +175,18 @@ const people = await createDatabase({
   path: 'people',
   schema: {
     entities: {
-      Board: { idField: 'slug' }, // the id is the value of `slug`
-      Member: { id: { fields: ['board', 'handle'], separator: '-' } }, // the id is built from two fields
+      Board: { sidField: 'slug' }, // the sid is the value of `slug`
+      Member: { sid: { fields: ['board', 'handle'], separator: '-' } }, // the sid is built from two fields
     },
   },
 });
 const board = await people.Board.insert({ slug: 'docs', title: 'Documentation' });
-console.log(board.id, await people.Board.get('docs')); // docs { title: 'Documentation', $type: 'Board' }
+console.log(board.sid, await people.Board.get('docs')); // docs { title: 'Documentation', $type: 'Board' }
 const member = await people.Member.insert({ board: 'docs', handle: 'ada' });
-console.log(member.id); // 'docs-ada'
+console.log(member.sid); // 'docs-ada'
 // #endregion ids
 assert.deepEqual(await people.Board.get('docs'), { title: 'Documentation', $type: 'Board' });
-assert.equal(member.id, 'docs-ada');
+assert.equal(member.sid, 'docs-ada');
 assert.deepEqual(await people.Member.get('docs-ada'), { board: 'docs', handle: 'ada', $type: 'Member' });
 
 // #region exists

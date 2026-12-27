@@ -36,10 +36,11 @@ document after this node last saw it, the push's read shows a state other than t
 answers the document as it stands and the connector sets the record to Appwrite's version, unless you pass `resolve`
 ([conflicts](./connectors#decide-what-wins-when-both-sides-changed-a-record)).
 
-### Keep ids within 36 characters
+### Keep sids within 36 characters
 
-Appwrite takes document ids of at most 36 characters that do not start with a special character. The ids syncom
-generates on `insert()` are UUIDs, 36 characters long, so they fit; an id you choose may not, and Appwrite refuses it:
+A record's sid, the string that names it, is its document ID in Appwrite, and Appwrite takes IDs of at most 36
+characters that do not start with a special character. The sids syncom generates on `insert()` are UUIDs, 36
+characters long, so they fit; a sid you choose may not, and Appwrite refuses it:
 
 <<< @/examples/replication-appwrite.mjs#long-id
 
@@ -57,15 +58,15 @@ generates on `insert()` are UUIDs, 36 characters long, so they fit; an id you ch
 | `stream` | `true` | Subscribe to Realtime when a `client` is given |
 | `lookback` | `0` | How far before its checkpoint each pull starts, in ms: [documents that appear late](#pull-documents-that-appear-late) |
 
-The pull's checkpoint is `{ updatedAt, id }`: the documents updated after `updatedAt`, or at it with a greater `$id`,
+The pull's checkpoint is `{ updatedAt, sid }`: the documents updated after `updatedAt`, or at it with a greater `$id`,
 in that order. A checkpoint of any other shape is no checkpoint: the pull starts from the beginning. A push lists the batch's documents in one query, then creates a document that is not there (a `409`
 meaning another client created it first: a conflict, read back), updates one that holds what the row assumed (a `404`
-meaning it was removed: a conflict), and answers any other as it stands. A `400` (an id Appwrite cannot carry, an
+meaning it was removed: a conflict), and answers any other as it stands. A `400` (a sid Appwrite cannot carry, an
 attribute the collection lacks) parks that row. Every Realtime event of the collection's documents is a `RESYNC`.
 
 ## Pull documents that appear late
 
-The pull reads past a checkpoint `{ updatedAt, id }`, so a document that becomes visible with an `$updatedAt`
+The pull reads past a checkpoint `{ updatedAt, sid }`, so a document that becomes visible with an `$updatedAt`
 already behind it is never pulled. Pass `lookback`, in milliseconds, and each pull starts that far before its
 checkpoint:
 
@@ -91,7 +92,7 @@ write, nothing counted in `stats().pulled`) and lands the late one. The checkpoi
 
 RxDB's Appwrite plugin also reads before it updates, without a compare-and-set, and marks deletions with a boolean
 attribute. This adapter runs in Node.js as well as in the browser, takes the SDK from your app as values (so it is
-never an undeclared import), answers a create that lost a race as a conflict, and parks an id Appwrite refuses
+never an undeclared import), answers a create that lost a race as a conflict, and parks a sid Appwrite refuses
 instead of failing the batch.
 
 <FromRxdb page="replication-appwrite" :rows="['appwrite', 'foreignBackend']" />

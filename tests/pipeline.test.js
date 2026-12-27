@@ -14,20 +14,46 @@ const { memoryEngine } = require('../src/memory/engine.js');
 const { createFakeLocks } = require('./utils/fake-locks.js');
 const { waitUntil } = require('./utils/mesh.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
+const { SOURCE, DB, LISTEN } = require('../src/symbols.js');
+const { SyncomError } = require('../src/errors.js');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const schema = { entities: { Order: { index: ['customer'] }, Total: {} } };
 
 describe('pipelines', () => {
+  it('should stop with its database: a batch waiting at the close is left for the next start, never a failure', async (t2) => {
+    const tasks = { entities: { Task: {} } };
+    const db = await syncom.createDatabase({ path: '/closing', fsi: memory(), defer: 0, logger: false, schema: tasks });
+    const errors = [];
+    db.on('error', (error) => errors.push(error.code));
+    const handled = [];
+    const pipeline = createPipeline(db, {
+      name: 'slow',
+      source: 'Task',
+      handler: async (batch) => {
+        handled.push(batch.sids.length);
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      },
+    });
+    await pipeline.start();
+    await db.Task.insert({ n: 1 });
+    await waitUntil(() => handled.length === 1);
+    await db.Task.insert({ n: 2 });
+    await db.close();
+    assert.deepStrictEqual(errors, [], 'no ALX_ERR_PIPELINE_FAILED for a database that closed');
+    assert.strictEqual(pipeline.stopped, true);
+    assert.deepStrictEqual(pipeline.errors, []);
+  });
+
   it('should resume a pipeline from its checkpoint after a reopen and handle every change once', async (t2) => {
     const fsi = memory();
     const openDb = async (options = {}) =>
       syncom.createDatabase({ path: '/p', fsi, defer: 0, logger: false, schema, ...options });
     // The handler keeps, per customer, the sum of the orders — a derived collection — and counts what it saw.
     const seen = [];
-    const handler = async ({ ids, changes, replay }, tx) => {
-      for (const id of ids) {
+    const handler = async ({ sids, changes, replay }, tx) => {
+      for (const id of sids) {
         seen.push(id);
         const order = await tx.get(id);
         const customer = order === null ? null : order.customer;
@@ -48,8 +74,8 @@ describe('pipelines', () => {
     await pipeline.start();
     await pipeline.awaitIdle();
     assert.strictEqual(pipeline.rebuilt, true, 'no checkpoint: a rebuild of nothing');
-    const a = (await db.Order.insert({ customer: 'ann', amount: 10 })).id;
-    const b = (await db.Order.insert({ customer: 'ann', amount: 5 })).id;
+    const a = (await db.Order.insert({ customer: 'ann', amount: 10 })).sid;
+    const b = (await db.Order.insert({ customer: 'ann', amount: 5 })).sid;
     await db.Total.insert({ customer: 'nobody', sum: 0 });
     await db.transact(async (tx) => {
       await tx.update(a, { amount: 20 });
@@ -64,16 +90,16 @@ describe('pipelines', () => {
       orders: { [a]: 20, [b]: 5 },
     });
     assert.strictEqual((await db.get('total.bob')).sum, 1);
-    assert.strictEqual(seen.length, 4, 'two inserts, then one turn with two ids: each once');
+    assert.strictEqual(seen.length, 4, 'two inserts, then one turn with two sids: each once');
     // The checkpoint is the last turn of the source; the handler's own writes (the totals) lie past it.
     assert.ok(pipeline.checkpoint !== null);
-    assert.ok(db.log.since(pipeline.checkpoint).every((entry) => entry.op.id.startsWith('total.')));
+    assert.ok(db.log.since(pipeline.checkpoint).every((entry) => entry.op.sid.startsWith('total.')));
     // Stopped: the changes meanwhile wait for the next start, in the log.
     pipeline.stop();
-    const c = (await db.Order.insert({ customer: 'ann', amount: 100 })).id;
+    const c = (await db.Order.insert({ customer: 'ann', amount: 100 })).sid;
     await db.Order.update(b, { amount: 6 });
     await db.close();
-    // Reopened: the turns since the checkpoint replayed — the ids, once each — then the live ones.
+    // Reopened: the turns since the checkpoint replayed — the sids, once each — then the live ones.
     db = await openDb();
     const again = createPipeline(db, { name: 'totals', source: 'Order', handler });
     await again.start();
@@ -93,8 +119,8 @@ describe('pipelines', () => {
     const broken = createPipeline(db, {
       name: 'broken',
       source: 'Order',
-      handler: async ({ ids }) => {
-        if (arm && ids.includes(c)) throw new Error('boom');
+      handler: async ({ sids }) => {
+        if (arm && sids.includes(c)) throw new Error('boom');
       },
     });
     assert.strictEqual(broken.stopped, true, 'not started');
@@ -127,7 +153,7 @@ describe('pipelines', () => {
     const third = createPipeline(db, {
       name: 'totals',
       source: 'Order',
-      handler: ({ ids, rebuilt: whole }) => rebuilt.push([ids.length, whole]),
+      handler: ({ sids, rebuilt: whole }) => rebuilt.push([sids.length, whole]),
     });
     await third.start();
     await third.awaitIdle();
@@ -167,13 +193,13 @@ describe('pipelines', () => {
     const pipeline = createPipeline(db, {
       name: 'pages',
       source: 'Order',
-      handler: async ({ ids, changes, replay, rebuilt }) => {
+      handler: async ({ sids, changes, replay, rebuilt }) => {
         if (replay) {
           if (batches.length === failAt) throw new Error(`page ${failAt + 1}`);
-          batches.push([ids.length, rebuilt]);
+          batches.push([sids.length, rebuilt]);
           return;
         }
-        live.push([ids.slice(), changes.length]);
+        live.push([sids.slice(), changes.length]);
         if (live.length === 1) firstLive();
       },
     });
@@ -196,13 +222,13 @@ describe('pipelines', () => {
     const after = pipeline.checkpoint;
     assert.ok(after !== null);
     // Live: the first turn is handled and its checkpoint held; the three turns that land meanwhile join as one
-    // batch — the ids each once, every change — handed over after it.
+    // batch — the sids each once, every change — handed over after it.
     let open = null;
     gate = new Promise((resolve) => (open = resolve));
-    const a = (await db.Order.insert({ customer: 'live', amount: 1 })).id;
+    const a = (await db.Order.insert({ customer: 'live', amount: 1 })).sid;
     await handled;
-    const b = (await db.Order.insert({ customer: 'live', amount: 2 })).id;
-    const c = (await db.Order.insert({ customer: 'live', amount: 3 })).id;
+    const b = (await db.Order.insert({ customer: 'live', amount: 2 })).sid;
+    const c = (await db.Order.insert({ customer: 'live', amount: 3 })).sid;
     await db.Order.update(b, { amount: 20 });
     open();
     await pipeline.awaitIdle();
@@ -237,13 +263,21 @@ describe('pipelines', () => {
     const db = await syncom.createDatabase({ path: '/u', fsi, defer: 0, logger, schema });
     await db.Order.insert({ customer: 'x', amount: 1 });
     const seen = [];
-    const first = createPipeline(db, { name: 'totals', source: 'Order', handler: ({ ids }) => seen.push(ids.length) });
+    const first = createPipeline(db, {
+      name: 'totals',
+      source: 'Order',
+      handler: ({ sids }) => seen.push(sids.length),
+    });
     await first.start();
     await first.awaitIdle();
     first.stop();
     assert.ok(first.checkpoint !== null);
     await fsi.write('/u/pipeline', 'totals', '{nope');
-    const again = createPipeline(db, { name: 'totals', source: 'Order', handler: ({ ids }) => seen.push(ids.length) });
+    const again = createPipeline(db, {
+      name: 'totals',
+      source: 'Order',
+      handler: ({ sids }) => seen.push(sids.length),
+    });
     await again.start();
     await again.awaitIdle();
     assert.strictEqual(again.rebuilt, true);
@@ -259,17 +293,17 @@ describe('pipelines', () => {
     const pipeline = createPipeline(db, {
       name: 'deletes',
       source: 'Order',
-      handler: ({ ids, changes }) => {
-        for (const id of ids) {
-          const actions = changes.filter((change) => change.id === id).map((change) => change.action);
+      handler: ({ sids, changes }) => {
+        for (const id of sids) {
+          const actions = changes.filter((change) => change.sid === id).map((change) => change.action);
           heard.push([id, actions]);
         }
       },
     });
     await pipeline.start();
-    const id = (await db.Order.insert({ customer: 'ann', amount: 1 })).id;
+    const id = (await db.Order.insert({ customer: 'ann', amount: 1 })).sid;
     await db.delete(id);
-    const other = (await db.Order.insert({ customer: 'bob', amount: 2 })).id;
+    const other = (await db.Order.insert({ customer: 'bob', amount: 2 })).sid;
     await db.purge(other);
     await db.Total.insert({ customer: 'nobody', sum: 0 });
     await pipeline.awaitIdle();
@@ -312,8 +346,8 @@ describe('pipelines', () => {
         name: 'orders',
         source: 'Order',
         leader: shared,
-        handler: async ({ ids, replay }, tx) => {
-          for (const id of ids) {
+        handler: async ({ sids, replay }, tx) => {
+          for (const id of sids) {
             seen[key].push(replay ? `replay:${id}` : id);
             await tx.set(`seen.${id}`, { $type: 'Total', order: id });
           }
@@ -381,7 +415,7 @@ describe('pipelines', () => {
       name: 'lead',
       source: 'Order',
       leader: handle,
-      handler: ({ ids, replay, rebuilt }) => void seen.push([ids.length, replay, rebuilt]),
+      handler: ({ sids, replay, rebuilt }) => void seen.push([sids.length, replay, rebuilt]),
     });
     await pipeline.start();
     await db.Order.insert({ customer: 'ann', amount: 1 });
@@ -425,5 +459,99 @@ describe('pipelines', () => {
     await assert.rejects(() => refused.start(), /closed/);
     assert.strictEqual(refused.stopped, true);
     await db.close();
+  });
+
+  it('should follow a shared topic under several writers: a failed read read again, a turn of another collection passed, a lost position rebuilt from', async (t2) => {
+    const inner = await syncom.createDatabase({ path: '/topic', fsi: memory(), defer: 0, logger: false, schema });
+    t2.after(() => inner.close());
+    const first = [
+      (await inner.Order.insert({ customer: 'a', amount: 1 })).sid,
+      (await inner.Order.insert({ customer: 'b', amount: 2 })).sid,
+    ];
+    // The topic, scripted: each read of it is the next step — a failure, a run of turns that then ends, or (none
+    // left) a tail that waits. `cursor` is what the hub's consumer passed: where a rebuild reads on from.
+    const script = [];
+    const reads = [];
+    const topic = {
+      topic: 'bus',
+      cursor: null,
+      async *turns(after, signal) {
+        reads.push(after);
+        const step = script.shift();
+        if (step instanceof Error) throw step;
+        if (step !== undefined) return yield* step;
+        await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+      },
+    };
+    // The database as a pipeline of several writers reads it: its seam with the topic, its records read again on
+    // demand (here they are this instance's own, nothing to read again).
+    const events = [];
+    const say = (record) => void events.push(record.event);
+    const seam = { ...inner[SOURCE], topic: () => topic, refresh: async () => {} };
+    const db = {
+      [SOURCE]: seam,
+      [DB]: inner[DB],
+      [LISTEN]: (name, listener) => inner[LISTEN](name, listener),
+      logger: { debug: say, info: say, warn: say, error: say },
+      stats: () => ({ writers: { mode: 'many', slot: '0', origin: 'me' } }),
+      transact: (fn, options) => inner.transact(fn, options),
+      on: (name, listener) => inner.on(name, listener),
+      off: (name, listener) => inner.off(name, listener),
+    };
+    const leader = { db, isLeader: () => true, live: (make) => make(db) };
+    const batches = [];
+    const handler = (batch) =>
+      void batches.push({ sids: [...batch.sids], replay: batch.replay, rebuilt: batch.rebuilt });
+    const pipe = createPipeline(db, { name: 'audit', source: 'Order', handler, leader });
+    t2.after(() => pipe.stop());
+    const saved = async () => JSON.parse(await inner[DB].kv.get('pipeline', 'audit'));
+
+    // No position: every record once, then the topic from where the hub stood — whose first read fails.
+    const third = (await inner.Order.insert({ customer: 'c', amount: 3 })).sid;
+    const other = (await inner.Total.insert({ customer: 'c', sum: 3 })).sid;
+    const passed = [];
+    for (let i = 0; i < 70; i++) passed.push({ id: `e.${i + 3}`, node: 'other', sids: [other] });
+    script.push(new Error('the broker is down'));
+    script.push([
+      { id: 'e.1', node: 'other', sids: [third] },
+      { id: 'e.2', node: 'me', sids: [other, 'unheard'] },
+      ...passed,
+    ]);
+    const gone = new SyncomError('The shared log bus no longer has e.72', {
+      code: 'ALX_ERR_SHARED_LOG_FAILED',
+      reason: 'gone',
+    });
+    script.push(gone);
+    await pipe.start();
+    await waitUntil(() => batches.length >= 1);
+    assert.deepStrictEqual(batches[0], { sids: [...first, third].sort(), replay: true, rebuilt: true });
+    // Saved once the page landed: the position the rebuild was taken at.
+    await waitUntil(async () => (await saved()) !== null);
+    assert.deepStrictEqual(await saved(), { topic: 'bus', at: null });
+    // The read that failed is read again from the same position; the turn of the source is handed over, and the
+    // turns that name another collection — or a record that is nowhere — move the position alone.
+    await waitUntil(() => batches.length >= 2, { timeout: 5000 });
+    assert.deepStrictEqual(batches[1], { sids: [third], replay: false, rebuilt: false });
+    assert.deepStrictEqual(reads.slice(0, 2), [null, null]);
+    assert.strictEqual(events.filter((event) => event === 'pipeline.read.failed').length, 1);
+    // Sixty-four turns passed with nothing handed over: the position saved (turns that joined one batch save its last).
+    await waitUntil(async () => Number(((await saved()).at ?? 'e.0').slice(2)) >= 65, { timeout: 5000 });
+    // The run of turns ended (a tail that ends): read again from the last, which the log no longer has — every
+    // record again, as where a log cannot resume.
+    await waitUntil(() => batches.length >= 3, { timeout: 5000 });
+    assert.deepStrictEqual(reads.slice(2, 3), ['e.72']);
+    assert.deepStrictEqual(batches[2], { sids: [...first, third].sort(), replay: true, rebuilt: true });
+    assert.strictEqual(events.filter((event) => event === 'pipeline.position.lost').length, 1);
+    assert.strictEqual(events.filter((event) => event === 'pipeline.rebuild').length, 2);
+    await waitUntil(() => reads.length === 4);
+    assert.strictEqual(pipe.stopped, false);
+    assert.strictEqual(pipe.errors.length, 0);
+    // A checkpoint of one writer's, or of another topic, is no position of this one.
+    pipe.stop();
+    await inner[DB].kv.put('pipeline', 'audit', JSON.stringify({ eventId: 'x.1' }));
+    batches.length = 0;
+    await pipe.start();
+    await waitUntil(() => batches.length >= 1);
+    assert.strictEqual(batches[0].rebuilt, true);
   });
 });

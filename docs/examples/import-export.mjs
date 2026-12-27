@@ -8,9 +8,9 @@ import { attachments } from '@alexify/syncom/attachments';
 const schema = { entities: { Task: {}, Note: {} } };
 const board = await createDatabase({ path: 'board', schema });
 const task = await board.Task.insert({ title: 'Write the docs', done: false });
-await board.inc(task.id, 'votes', 2);
+await board.inc(task.sid, 'votes', 2);
 const gone = await board.Task.insert({ title: 'Deleted', done: true });
-await board.Task.delete(gone.id);
+await board.Task.delete(gone.sid);
 await board.Note.insert({ text: 'not a task' });
 
 // #region export
@@ -26,10 +26,10 @@ assert.equal(dump.records.filter((record) => record.deleted).length, 1);
 
 // #region plain
 const tasks = await exportJSON(board, { collections: ['Task'], meta: false });
-console.log(tasks.records); // [ { id: '…', data: { title: 'Write the docs', done: false, $type: 'Task', votes: 2 } } ]
+console.log(tasks.records); // [ { sid: '…', data: { title: 'Write the docs', done: false, $type: 'Task', votes: 2 } } ]
 // #endregion plain
 assert.deepEqual(tasks.records, [
-  { id: task.id, data: { title: 'Write the docs', done: false, $type: 'Task', votes: 2 } },
+  { sid: task.sid, data: { title: 'Write the docs', done: false, $type: 'Task', votes: 2 } },
 ]);
 
 // #region pages
@@ -46,25 +46,25 @@ import { importJSON } from '@alexify/syncom/dump';
 
 const copy = await createDatabase({ engine: memoryEngine(), path: 'copy', schema });
 console.log(await importJSON(copy, dump)); // { mode: 'merge', records: 3, blobs: 0, missing: [] }
-console.log(await copy.Task.get(task.id)); // { title: 'Write the docs', done: false, $type: 'Task', votes: 2 }
+console.log(await copy.Task.get(task.sid)); // { title: 'Write the docs', done: false, $type: 'Task', votes: 2 }
 // #endregion merge
-assert.deepEqual(await copy.Task.get(task.id), { title: 'Write the docs', done: false, $type: 'Task', votes: 2 });
-assert.equal(await copy.get(gone.id), null);
-await copy.inc(task.id, 'votes', 1);
-assert.equal((await copy.get(task.id)).votes, 3, 'the counter merged as a counter');
+assert.deepEqual(await copy.Task.get(task.sid), { title: 'Write the docs', done: false, $type: 'Task', votes: 2 });
+assert.equal(await copy.get(gone.sid), null);
+await copy.inc(task.sid, 'votes', 1);
+assert.equal((await copy.get(task.sid)).votes, 3, 'the counter merged as a counter');
 
 // #region insert
 const fresh = await createDatabase({ engine: memoryEngine(), path: 'fresh', schema });
 console.log(await importJSON(fresh, dump, { mode: 'insert' })); // { mode: 'insert', records: 3, blobs: 0, missing: [] }
 // #endregion insert
-assert.equal((await fresh.get(task.id)).title, 'Write the docs');
-assert.equal(await fresh.get(gone.id), null);
+assert.equal((await fresh.get(task.sid)).title, 'Write the docs');
+assert.equal(await fresh.get(gone.sid), null);
 
 // #region foreign
 const fromElsewhere = {
   records: [
-    { id: 'legacy-1', data: { $type: 'Task', title: 'From the old app', done: false } },
-    { id: 'legacy-2', data: { $type: 'Task', title: 'Removed there' }, deleted: true },
+    { sid: 'legacy-1', data: { $type: 'Task', title: 'From the old app', done: false } },
+    { sid: 'legacy-2', data: { $type: 'Task', title: 'Removed there' }, deleted: true },
   ],
 };
 await importJSON(fresh, fromElsewhere, { mode: 'insert' });
@@ -85,10 +85,10 @@ const v2 = await createDatabase({
   },
 });
 await importJSON(v2, dump); // or { mode: 'insert' }: either way the records read as version 2
-console.log((await v2.Task.get(task.id)).name); // 'Write the docs'
+console.log((await v2.Task.get(task.sid)).name); // 'Write the docs'
 // #endregion older
-assert.equal((await v2.Task.get(task.id)).name, 'Write the docs');
-assert.equal((await v2.Task.get(task.id)).title, undefined);
+assert.equal((await v2.Task.get(task.sid)).name, 'Write the docs');
+assert.equal((await v2.Task.get(task.sid)).title, undefined);
 
 // #region newer
 await v2.Task.insert({ name: 'Written under version 2' });
@@ -103,7 +103,7 @@ const openWithFiles = (path) => createDatabase({ engine: memoryEngine(), path, s
 const laptop = await openWithFiles('laptop');
 const server = await openWithFiles('server');
 const bug = await laptop.Task.insert({ title: 'Fix the login page', done: false });
-await laptop.attachments.put(bug.id, 'screenshot.png', new Uint8Array([137, 80, 78, 71]), { type: 'image/png' });
+await laptop.attachments.put(bug.sid, 'screenshot.png', new Uint8Array([137, 80, 78, 71]), { type: 'image/png' });
 
 // #region blobs
 import { exportBlobs } from '@alexify/syncom/dump';
@@ -111,10 +111,10 @@ import { exportBlobs } from '@alexify/syncom/dump';
 const tasksDump = await exportJSON(laptop);
 const imported = await importJSON(server, tasksDump, { blobs: exportBlobs(laptop, tasksDump) });
 console.log(imported); // { mode: 'merge', records: 1, blobs: 1, missing: [] }
-console.log((await server.attachments.get(bug.id, 'screenshot.png')).bytes); // Uint8Array(4) [ 137, 80, 78, 71 ]
+console.log((await server.attachments.get(bug.sid, 'screenshot.png')).bytes); // Uint8Array(4) [ 137, 80, 78, 71 ]
 // #endregion blobs
 assert.deepEqual(imported, { mode: 'merge', records: 1, blobs: 1, missing: [] });
-assert.deepEqual([...(await server.attachments.get(bug.id, 'screenshot.png')).bytes], [137, 80, 78, 71]);
+assert.deepEqual([...(await server.attachments.get(bug.sid, 'screenshot.png')).bytes], [137, 80, 78, 71]);
 
 const phone = await openWithFiles('phone');
 // #region missing

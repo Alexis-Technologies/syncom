@@ -50,13 +50,13 @@ assert.equal((await loaded.ready).length, 3);
 
 // #region record
 const task = await board.Task.insert({ title: 'Review the guide', done: false });
-const title = toStore(board, task.id, { path: 'title' }); // one field, as get() reads it
+const title = toStore(board, task.sid, { path: 'title' }); // one field, as get() reads it
 const document = toStore(task); // a live document's data, a new copy per change
 
 const stopTitle = title.subscribe((value) => console.log('title:', value));
 // title: undefined          (at once: the first read has not answered yet)
 // title: Review the guide
-await board.Task.update(task.id, { title: 'Review the whole guide' });
+await board.Task.update(task.sid, { title: 'Review the whole guide' });
 // title: Review the whole guide
 // #endregion record
 await tick();
@@ -64,14 +64,14 @@ stopTitle();
 const titles = [];
 const stopTitles = title.subscribe((value) => titles.push(value));
 await tick();
-await board.Task.update(task.id, { title: 'Review it all' });
+await board.Task.update(task.sid, { title: 'Review it all' });
 await tick();
 assert.deepEqual(titles.slice(-2), ['Review the whole guide', 'Review it all']);
 stopTitles();
 const copies = [];
 const stopCopies = document.subscribe((data) => copies.push(data));
 await tick();
-await board.Task.update(task.id, { done: true });
+await board.Task.update(task.sid, { done: true });
 await tick();
 assert.equal(copies.at(-1).done, true);
 assert.notEqual(copies.at(-1), copies.at(-2));

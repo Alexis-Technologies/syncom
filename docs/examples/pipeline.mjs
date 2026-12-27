@@ -17,11 +17,11 @@ const activity = (db) =>
   createPipeline(db, {
     name: 'activity',
     source: 'Task',
-    async handler({ ids }, tx) {
-      for (const id of ids) {
-        const task = await tx.get(id);
-        if (task?.done) await tx.set(`done.${id}`, { $type: 'Activity', task: id, title: task.title });
-        else if (await tx.has(`done.${id}`)) await tx.delete(`done.${id}`);
+    async handler({ sids }, tx) {
+      for (const sid of sids) {
+        const task = await tx.get(sid);
+        if (task?.done) await tx.set(`done.${sid}`, { $type: 'Activity', task: sid, title: task.title });
+        else if (await tx.has(`done.${sid}`)) await tx.delete(`done.${sid}`);
       }
     },
   });
@@ -32,14 +32,14 @@ await pipeline.start();
 
 // #region write
 const task = await board.Task.insert({ title: 'Write the docs', done: false });
-await board.Task.update(task.id, { done: true });
+await board.Task.update(task.sid, { done: true });
 await pipeline.awaitIdle(); // the handler has caught up with every write so far
 
 console.log(await board.Activity.select({}).fetch());
-// [ { $type: 'Activity', task: '…', title: 'Write the docs', id: 'done.…' } ]
+// [ { $type: 'Activity', task: '…', title: 'Write the docs', sid: 'done.…' } ]
 // #endregion write
 assert.deepEqual(await board.Activity.select({}).fetch(), [
-  { id: `done.${task.id}`, task: task.id, title: 'Write the docs', $type: 'Activity' },
+  { sid: `done.${task.sid}`, task: task.sid, title: 'Write the docs', $type: 'Activity' },
 ]);
 
 // #region batch
@@ -47,16 +47,16 @@ const seen = [];
 const logger = createPipeline(board, {
   name: 'log',
   source: 'Task',
-  handler: ({ ids, changes, replay, rebuilt, eventId }) => {
-    seen.push({ ids, replay, rebuilt, eventId, changes: changes?.length ?? null });
+  handler: ({ sids, changes, replay, rebuilt, eventId }) => {
+    seen.push({ sids, replay, rebuilt, eventId, changes: changes?.length ?? null });
   },
 });
 await logger.start(); // no checkpoint yet: every task is handed over once, rebuilt: true
-await board.Task.update(task.id, { title: 'Write the guide' });
+await board.Task.update(task.sid, { title: 'Write the guide' });
 await logger.awaitIdle();
 console.log(seen);
-// [ { ids: [ '…' ], replay: true, rebuilt: true, eventId: '…', changes: null },
-//   { ids: [ '…' ], replay: false, rebuilt: false, eventId: '…', changes: 1 } ]
+// [ { sids: [ '…' ], replay: true, rebuilt: true, eventId: '…', changes: null },
+//   { sids: [ '…' ], replay: false, rebuilt: false, eventId: '…', changes: 1 } ]
 // #endregion batch
 assert.equal(seen.length, 2);
 assert.deepEqual(
@@ -134,7 +134,7 @@ const openTab = async (name) => {
     name: 'feed',
     source: 'Task',
     leader: tab,
-    handler: ({ ids, replay }) => console.log(`${name} handles ${ids.length} task(s)${replay ? ', replayed' : ''}`),
+    handler: ({ sids, replay }) => console.log(`${name} handles ${sids.length} task(s)${replay ? ', replayed' : ''}`),
   });
   await feed.start();
   return { tab, feed };

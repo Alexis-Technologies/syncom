@@ -11,7 +11,7 @@
 // each document — CouchDB's compare-and-set — and a `conflict` answer is the
 // document read back as the database holds it (a 404 a deletion); any other
 // refusal of a document (an id starting with `_`, a forbidden write) is that
-// row's `{ id, error }`. A probe (`assumed` undefined) is the document read
+// row's `{ sid, error }`. A probe (`assumed` undefined) is the document read
 // back, nothing written. The revisions live in memory for the connector's
 // life: a connector that starts anew learns them with its first pull, and a
 // push of a document whose revision it does not know lands as a new document
@@ -126,22 +126,22 @@ const couchdb = ({ url, fetch = globalThis.fetch, headers = {}, longpoll = DEFAU
       const doc = row.doc;
       const isDeleted = row.deleted === true || doc?._deleted === true;
       if (doc && typeof doc._rev === 'string') revs.set(row.id, doc._rev);
-      documents.push(isDeleted ? { id: row.id, deleted: true } : { id: row.id, data: doc ? strip(doc) : {} });
+      documents.push(isDeleted ? { sid: row.id, deleted: true } : { sid: row.id, data: doc ? strip(doc) : {} });
     }
     return { documents, checkpoint: body.last_seq ?? since ?? null };
   };
 
   // The document as the database holds it now: data, or a deletion (404, or `_deleted`).
-  const current = async (id) => {
-    const response = await request(`/${encodeURIComponent(id)}`);
+  const current = async (sid) => {
+    const response = await request(`/${encodeURIComponent(sid)}`);
     if (response.status === 404) {
-      revs.delete(id);
-      return { id, deleted: true };
+      revs.delete(sid);
+      return { sid, deleted: true };
     }
-    if (!response.ok) throw await failed(response, `GET ${id}`);
+    if (!response.ok) throw await failed(response, `GET ${sid}`);
     const doc = await response.json();
-    if (typeof doc._rev === 'string') revs.set(id, doc._rev);
-    return doc._deleted === true ? { id, deleted: true } : { id, data: strip(doc) };
+    if (typeof doc._rev === 'string') revs.set(sid, doc._rev);
+    return doc._deleted === true ? { sid, deleted: true } : { sid, data: strip(doc) };
   };
 
   return {
@@ -189,11 +189,11 @@ const couchdb = ({ url, fetch = globalThis.fetch, headers = {}, longpoll = DEFAU
           const row = rows[i];
           // A probe: the document as it stands, nothing written.
           if (row.assumed === undefined) {
-            answers.push(await current(row.id));
+            answers.push(await current(row.sid));
             continue;
           }
-          const doc = { _id: row.id, ...(row.deleted ? { _deleted: true } : row.data) };
-          const rev = revs.get(row.id);
+          const doc = { _id: row.sid, ...(row.deleted ? { _deleted: true } : row.data) };
+          const rev = revs.get(row.sid);
           if (rev !== undefined) doc._rev = rev;
           docs.push(doc);
         }
@@ -215,13 +215,13 @@ const couchdb = ({ url, fetch = globalThis.fetch, headers = {}, longpoll = DEFAU
             answers.push(await current(result.id));
             continue;
           }
-          answers.push({ id: result.id, error: { code: result.error ?? 'refused', message: result.reason ?? '' } });
+          answers.push({ sid: result.id, error: { code: result.error ?? 'refused', message: result.reason ?? '' } });
         }
         return answers;
       },
     },
     /** The revision this adapter last saw for a document, or undefined. */
-    revisionOf: (id) => revs.get(id),
+    revisionOf: (sid) => revs.get(sid),
   };
 };
 

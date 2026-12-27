@@ -72,15 +72,15 @@ expectError(sync.unit({ allow: { blob: 'maybe' } }));
 sync.unit({ direct: true });
 sync.unit({ direct: { get: true, put: false, expires: 30, maxExpires: 600 } });
 expectError(sync.unit({ direct: { expires: '60' } }));
-expectType<Promise<{ size: number; via: string }>>(sync.fetchBlob('a'.repeat(64), { id: 'r1', name: 'photo.bin' }));
+expectType<Promise<{ size: number; via: string }>>(sync.fetchBlob('a'.repeat(64), { sid: 'r1', name: 'photo.bin' }));
 expectType<Promise<{ url: string; expires: number | null; public: boolean; size: number; type: string; via: string }>>(
-  sync.blobLink('a'.repeat(64), { id: 'r1', name: 'photo.bin', expires: 60 }),
+  sync.blobLink('a'.repeat(64), { sid: 'r1', name: 'photo.bin', expires: 60 }),
 );
 expectError(sync.blobLink('a'.repeat(64), { expires: '60' }));
 sync.unit({
   direct: {
-    isPublic: ({ id, name, entry, data, node }) =>
-      name === 'avatar' && entry.length < 1e6 && id !== node && data !== null,
+    isPublic: ({ sid, name, entry, data, node }) =>
+      name === 'avatar' && entry.length < 1e6 && sid !== node && data !== null,
   },
 });
 expectError(sync.unit({ direct: { isPublic: true } }));
@@ -88,6 +88,7 @@ sync.on('transfer', (event) => {
   expectType<'upload' | 'download'>(event.direction);
   expectType<'link' | 'direct'>(event.via);
   expectType<string>(event.url);
+  expectType<string | null>(event.sid);
   expectType<string | null>(event.attachment);
   expectType<number>(event.bytes);
   expectType<number>(event.size);
@@ -96,7 +97,7 @@ sync.on('transfer', (event) => {
 });
 expectType<BlobTransfer[]>(sync.transfers());
 expectType<'link' | 'direct'>(sync.transfers()[0].via);
-expectType<Promise<Uint8Array>>(sync.fetchBytes('a'.repeat(64), { id: 'r1', name: 'photo.bin' }));
+expectType<Promise<Uint8Array>>(sync.fetchBytes('a'.repeat(64), { sid: 'r1', name: 'photo.bin' }));
 expectError(sync.unit({ query: { regex: 'maybe' } }));
 expectError(sync.unit({ allow: { hello: false } }));
 // The shared log as this hub stands to it, or null without one.

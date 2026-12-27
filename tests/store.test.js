@@ -63,7 +63,7 @@ describe('stores', () => {
       react.renders[1].map((row) => row.title),
       ['a', 'b'],
     );
-    await storage.Task.update(b.id, { done: true });
+    await storage.Task.update(b.sid, { done: true });
     await waitUntil(() => react.renders.length === 3);
     assert.deepStrictEqual(
       store.value.map((row) => row.title),

@@ -16,8 +16,9 @@ install `prosemirror-*`, `@codemirror/*` or `quill` next to it as you would anyw
 
 ## Bind any editor
 
-`createTextBinding(db, id, field, adapter)` asks three functions of the editor: replace its document,
-apply a delta without reporting it back, and report its own edits as deltas.
+`createTextBinding(db, sid, field, adapter)` binds text field `field` of the record whose sid (the string that
+names it) is `sid`. It asks three functions of the editor: replace its document, apply a delta without reporting
+it back, and report its own edits as deltas.
 
 <<< @/examples/editors.mjs#binding
 
@@ -83,7 +84,7 @@ leave CodeMirror's history out and use `cm.commands(undo)`, whose `keys` go into
 
 <<< @/examples/editors-quill.mjs#quill
 
-`createQuill(db, id, field, { Quill })` takes Quill 2's own class and `attach(quill)` starts the binding over an
+`createQuill(db, sid, field, { Quill })` takes Quill 2's own class and `attach(quill)` starts the binding over an
 editor. The field holds the document the way the [ProseMirror adapter](#bind-prosemirror) does: each line of Quill
 is a textblock marker (a paragraph, a heading with its level, a code block for a run of code lines), and the quote
 or the list a line stands in is a container marker, so a list keeps its items and its nesting. Inline formats are

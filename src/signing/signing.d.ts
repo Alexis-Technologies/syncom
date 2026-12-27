@@ -4,7 +4,7 @@
 // every op the node makes before it is appended, and verifies a peer's op
 // against its origin before it is admitted — `sync.signatures` 'verify' (the
 // default) checks what carries a signature, 'require' refuses what carries
-// none. Without the plugin the node id is what `createDatabase({ getId })` mints (a
+// none. Without the plugin the node id is what `createDatabase({ getSid })` mints (a
 // UUID by default), nothing is signed and nothing is checked; 'require'
 // without it is `ALX_ERR_PLUGIN_MISSING`. The key functions the plugin stands on are
 // exported for the application's own use (a message signed by the node, a

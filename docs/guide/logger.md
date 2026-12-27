@@ -7,8 +7,9 @@ description: Send syncom's log lines to the console, pino or nowhere, filter the
 
 A database runs work you did not call directly: it replays its log at open, applies the ops peers send, saves its
 catalog in the background, and calls your event listeners. When something goes wrong there, no promise of yours
-rejects, so syncom writes a log line instead. Every line is one object whose `event` field names what happened,
-such as `{ event: 'listener.error', name: 'change', err }`, and you choose where the lines go with the `logger`
+rejects, so syncom writes a log line instead. Every line is one object whose `event` field names what happened and
+whose `db` field names the database that said it ([its name](./database#name-a-database)), such as
+`{ db: 'tasks', event: 'listener.error', name: 'change', err }`, and you choose where the lines go with the `logger`
 option of `createDatabase()`: the console (the default, `warn` and `error` alone), a pino-shaped logger, or nowhere.
 
 ## See what the database logs

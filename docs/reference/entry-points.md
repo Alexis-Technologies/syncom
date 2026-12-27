@@ -23,7 +23,7 @@ importer sees the same names (`tests/package/esm.test.js`). Types sit beside eve
 | Import | What it is | Registered or called how |
 | --- | --- | --- |
 | `@alexify/syncom` | the core | — |
-| `@alexify/syncom/all` | the core with every shipped plugin registered: `text`, `tree`, `signing`, `chain`, `encryption`, `sync`, `schema`, `telemetry`, `query`, `versions`, `local`, ahead of the caller's (a plugin given twice is given once) | `createDatabase()` of `/all` |
+| `@alexify/syncom/all` | the core with every shipped plugin registered: `text`, `tree`, `signing`, `chain`, `encryption`, `sync`, `schema`, `telemetry`, `query`, `versions`, `local`, `locks`, `mql`, ahead of the caller's (a plugin given twice is given once) | `createDatabase()` of `/all` |
 | `@alexify/syncom/text` | the `list` and `text` kinds: Fugue runs, marks, cursors, `splice` … `move`, embeds and blocks, `openText()` | `createDatabase({ plugins: [text] })` |
 | `@alexify/syncom/tree` | the `tree` kind: a movable tree per field, `treeMove`, `treeRemove` | `createDatabase({ plugins: [tree] })` |
 | `@alexify/syncom/signing` | the identity as an Ed25519 key, every own op signed, a peer's verified (`sync.signatures`); the key functions | `createDatabase({ plugins: [signing] })` |
@@ -32,8 +32,10 @@ importer sees the same names (`tests/package/esm.test.js`). Types sit beside eve
 | `@alexify/syncom/sync` | the sync manager: nodes, links, pushes, the feed, the bootstrap, the hosting unit; the core keeps `applyRemote()` and `outbound()` | `createDatabase({ plugins: [sync] })` |
 | `@alexify/syncom/schema` | entity definitions: collections, validation, indexes, migrations and the lens, `migrate()`, `check()` | `createDatabase({ plugins: [schema], schema })` |
 | `@alexify/syncom/query` | the cursor behind `select()`, `count()` and `watch()` on a collection; the catalog stays in the core | `createDatabase({ plugins: [query] })` |
-| `@alexify/syncom/versions` | the past: `get(id, { at })`, `history()`, `diff()`, `restore()`, the tags; `applyPatches()` and `compact()` stay in the core | `createDatabase({ plugins: [versions] })` |
+| `@alexify/syncom/versions` | the past: `get(sid, { at })`, `history()`, `diff()`, `restore()`, the tags; `applyPatches()` and `compact()` stay in the core | `createDatabase({ plugins: [versions] })` |
 | `@alexify/syncom/local` | local documents: `db.local` and `collection.local`, JSON values beside the records that never become an op | `createDatabase({ plugins: [local] })` |
+| `@alexify/syncom/locks` | named locks: `db.locks.request()` holds a name among every instance over the database's medium (Web Locks in a browser, MongoDB's `mutexes`, else the `locks` kv namespace), a fencing token at every grant | `createDatabase({ plugins: [locks] })` |
+| `@alexify/syncom/mql` | the MongoDB driver's methods on every collection — `find()`, `insertOne()`, `updateMany()`, `bulkWrite()`, `aggregate()` — over syncom's query and write path | `createDatabase({ plugins: [query, mql] })` |
 | `@alexify/syncom/telemetry` | the OpenTelemetry adapter: `{ api }` or `{ tracer, meter }` into the writer the engine records through; `createTelemetry()` | `createDatabase({ plugins: [telemetry], telemetry })` |
 | `@alexify/syncom/attachments` | bytes beside a record in the engine's blobs store, named on it as a register that replicates; fetched from a peer on demand, checked by digest | `createDatabase({ plugins: [attachments({ compression })] })` |
 | `@alexify/syncom/state` | persistent app state by name and path, over a record (replicated, a path a register) or a local document | `createState(db, name)` |
@@ -89,7 +91,7 @@ importer sees the same names (`tests/package/esm.test.js`). Types sit beside eve
   `telemetry`, a directory that holds tags without `versions`. A directory keeps the key it was given as
   its id when opened without `signing`; one born without it is rekeyed once, with a warning, when the
   plugin arrives.
-- Without `signing` the node id is what `getId` mints (a UUID by default), ops go unsigned and unchecked;
+- Without `signing` the node id is what `getSid` mints (a UUID by default), ops go unsigned and unchecked;
   without `chain` no block is written and `validate()` is `ALX_ERR_NO_CHAIN`; without `sync`, `db.sync` is
   `ALX_ERR_PLUGIN_MISSING`. `db.plugins` lists the plugins a database runs with, `db.kinds` the kind plugins among
   them (what `hello` carries).
@@ -102,7 +104,7 @@ their twins; everything else is the same code on both platforms:
 | Node.js | Browser | Backed by |
 | --- | --- | --- |
 | `src/fsi.js` | `src/fsi.browser.js` | OPFS (`navigator.storage.getDirectory()`) |
-| `src/utils.js` | `src/utils.browser.js` | `crypto.randomUUID()`, the default `getId` |
+| `src/utils.js` | `src/utils.browser.js` | `crypto.randomUUID()`, the default `getSid` |
 | `src/crc32.js` | `src/crc32.browser.js` | a CRC-32 table in JavaScript |
 | `src/crypto/digest.js` | `src/crypto/digest.browser.js` | Web Crypto SHA-256 |
 | `src/signing/ed25519.js` | `src/signing/ed25519.browser.js` | Web Crypto Ed25519 (`@alexify/syncom/signing`) |
@@ -127,8 +129,8 @@ fails when one passes its budget or when a bare import reaches a browser bundle.
 carries the core modules it stands on, so the rows do not add up: in an app bundle those are counted once,
 and the script checks it (the core and every block bundled together weigh what `/all` weighs, within
 0.3 KB). The editor adapters carry the generic binding under them, and none bundles its editor. The
-numbers below were measured on 2026-12-15 (the editors on 2026-12-17); `pnpm size` prints the current ones with their
-budgets.
+numbers below were measured on 2026-12-15 (the editors on 2026-12-17, `/locks` and `/mql` on 2026-12-19); `pnpm size`
+prints the current ones with their budgets.
 
 | Entry | min+gzip | Entry | min+gzip |
 | --- | ---: | --- | ---: |
@@ -156,6 +158,7 @@ budgets.
 | `/attachments` | 12.1 KB | `/shared` | 9.5 KB |
 | `/testing` | 10.2 KB | `/mcp` | 3.1 KB |
 | `/blobs` | 7.0 KB | `/s3` | 8.0 KB |
-| `/quill` | 13.8 KB | | |
+| `/quill` | 13.8 KB | `/locks` | 6.4 KB |
+| `/mql` | 18.4 KB | | |
 
 `/sqlite` and `/mongodb` are Node only and carry no browser budget (8.1 KB and 11.7 KB bundled for Node).

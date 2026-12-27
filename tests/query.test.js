@@ -9,12 +9,12 @@ const { compileQuery, compareRows, fieldsOf, Cursor } = require('../src/query/cu
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const rows = [
-  { id: 'a', n: 1, s: 'apple', b: true, tags: ['x', 'y'], meta: { kind: 'k1', rank: 2 } },
-  { id: 'b', n: 2, s: 'banana', b: false, tags: ['y'], meta: { kind: 'k2', rank: 1 } },
-  { id: 'c', n: 3, s: 'cherry', b: true, tags: [], meta: null, extra: null },
-  { id: 'd', n: 'ten', s: null, meta: { kind: 'k1' } },
+  { sid: 'a', n: 1, s: 'apple', b: true, tags: ['x', 'y'], meta: { kind: 'k1', rank: 2 } },
+  { sid: 'b', n: 2, s: 'banana', b: false, tags: ['y'], meta: { kind: 'k2', rank: 1 } },
+  { sid: 'c', n: 3, s: 'cherry', b: true, tags: [], meta: null, extra: null },
+  { sid: 'd', n: 'ten', s: null, meta: { kind: 'k1' } },
 ];
-const ids = (query) => rows.filter(compileQuery(query)).map((row) => row.id);
+const ids = (query) => rows.filter(compileQuery(query)).map((row) => row.sid);
 
 describe('compileQuery', () => {
   it('should read a field path by own keys alone: constructor, toString and __proto__ are no field of a record', () => {
@@ -34,7 +34,7 @@ describe('compileQuery', () => {
     assert.deepStrictEqual(ids({ meta: { kind: 'k2', rank: 1 } }), ['b'], 'an object value is matched whole');
     assert.deepStrictEqual(ids({ meta: null }), ['c']);
     assert.deepStrictEqual(ids({ nope: undefined }), ['a', 'b', 'c', 'd'], 'undefined equals absent');
-    assert.deepStrictEqual(ids({ id: 'c' }), ['c']);
+    assert.deepStrictEqual(ids({ sid: 'c' }), ['c']);
     assert.deepStrictEqual(ids({}), ['a', 'b', 'c', 'd']);
     assert.deepStrictEqual(ids(undefined), ['a', 'b', 'c', 'd']);
   });
@@ -119,7 +119,7 @@ describe('compileQuery', () => {
 
 describe('compareRows', () => {
   it('should order by kind, then value, over several keys with desc per key, and keep the order stable', () => {
-    const sorted = (keys) => [...rows].sort(compareRows(keys)).map((row) => row.id);
+    const sorted = (keys) => [...rows].sort(compareRows(keys)).map((row) => row.sid);
     assert.deepStrictEqual(sorted([{ field: 'n', desc: false }]), ['a', 'b', 'c', 'd'], 'numbers before strings');
     assert.deepStrictEqual(sorted([{ field: 'n', desc: true }]), ['d', 'c', 'b', 'a']);
     assert.deepStrictEqual(sorted([{ field: 's', desc: false }]), ['d', 'a', 'b', 'c'], 'null first');
@@ -153,7 +153,7 @@ describe('Cursor over a fake source', () => {
       calls,
       logger: { debug() {} },
       candidates: () => null,
-      ids: () => Object.keys(records),
+      sids: () => Object.keys(records),
       row: (id) => rowsOf()[id] ?? null,
       indexed: () => new Set(indexed),
       searches: () => false,
@@ -175,18 +175,18 @@ describe('Cursor over a fake source', () => {
     assert.throws(() => cursor.projection('n'), /projection\(\) takes an array of field names/);
     assert.throws(() => cursor.watch('listener'), /watch\(\) takes a listener/);
     assert.deepStrictEqual(await cursor.desc('n').projection(['n']).fetch(), [
-      { id: 'b', n: 2 },
-      { id: 'a', n: 1 },
+      { sid: 'b', n: 2 },
+      { sid: 'a', n: 1 },
     ]);
     assert.strictEqual(await cursor.count(), 2);
     assert.strictEqual(src.calls.load, 0, 'covered: catalog rows only');
-    assert.deepStrictEqual(await new Cursor(src, 'T', { n: 2 }).one(), { id: 'b', n: 2 });
+    assert.deepStrictEqual(await new Cursor(src, 'T', { n: 2 }).one(), { sid: 'b', n: 2 });
     assert.strictEqual(await new Cursor(src, 'T', { n: 9 }).one(), null);
     assert.strictEqual(src.calls.load, 4, 'no projection: the records are loaded, up to the first match');
-    assert.deepStrictEqual(await new Cursor(src, 'T', { n: 1 }).one(), { id: 'a', n: 1 });
+    assert.deepStrictEqual(await new Cursor(src, 'T', { n: 1 }).one(), { sid: 'a', n: 1 });
     assert.strictEqual(src.calls.load, 5, 'one() stops at the first match');
     const seen = [];
-    for await (const row of new Cursor(src, 'T').order('n')) seen.push(row.id);
+    for await (const row of new Cursor(src, 'T').order('n')) seen.push(row.sid);
     assert.deepStrictEqual(seen, ['a', 'b']);
   });
 
@@ -198,30 +198,30 @@ describe('Cursor over a fake source', () => {
     src.candidates = (entity, query) => (query.$text === undefined ? null : new Set(['c', 'a']));
     const ranked = new Cursor(src, 'T', { $text: 'words' });
     assert.deepStrictEqual(
-      (await ranked.fetch()).map((row) => row.id),
+      (await ranked.fetch()).map((row) => row.sid),
       ['c', 'a'],
       'the index order, as it came',
     );
     assert.strictEqual(await ranked.count(), 2);
     assert.deepStrictEqual(
-      (await new Cursor(src, 'T', { $text: 'w' }).order('n').fetch()).map((r) => r.id),
+      (await new Cursor(src, 'T', { $text: 'w' }).order('n').fetch()).map((r) => r.sid),
       ['a', 'c'],
     );
     src.calls.load = 0;
     assert.deepStrictEqual(
-      (await new Cursor(src, 'T', { $text: 'w' }).limit(1).fetch()).map((r) => r.id),
+      (await new Cursor(src, 'T', { $text: 'w' }).limit(1).fetch()).map((r) => r.sid),
       ['c'],
     );
     assert.strictEqual(src.calls.load, 1, 'an unordered limit reads one record');
     src.calls.load = 0;
     const covered = await new Cursor(src, 'T', { $text: 'w' }).projection(['n']).fetch();
     assert.deepStrictEqual(covered, [
-      { id: 'c', n: 3 },
-      { id: 'a', n: 1 },
+      { sid: 'c', n: 3 },
+      { sid: 'a', n: 1 },
     ]);
     assert.strictEqual(src.calls.load, 0, 'covered: $text reads no field of its own');
     assert.deepStrictEqual(
-      (await new Cursor(src, 'T', { $text: 'w', n: 1 }).fetch()).map((r) => r.id),
+      (await new Cursor(src, 'T', { $text: 'w', n: 1 }).fetch()).map((r) => r.sid),
       ['a'],
     );
   });
@@ -288,7 +288,7 @@ describe('query guards', () => {
   it('should refuse a pattern the size of a document and a projection of __proto__', () => {
     assert.throws(() => compileQuery({ key: { $regex: 'a'.repeat(1001) } }), /longer than 1000/);
     assert.doesNotThrow(() => compileQuery({ key: { $regex: 'a'.repeat(1000) } }));
-    const source = { logger: null, candidates: () => null, ids: () => [], row: () => null, indexed: () => new Set() };
+    const source = { logger: null, candidates: () => null, sids: () => [], row: () => null, indexed: () => new Set() };
     assert.throws(() => new Cursor(source, 'T').projection(['__proto__']), INVALID_ARGUMENT);
   });
 });

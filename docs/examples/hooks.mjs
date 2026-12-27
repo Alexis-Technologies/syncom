@@ -26,10 +26,10 @@ const board = await createDatabase({
 });
 
 const task = await board.Task.insert({ title: 'Write the docs', done: false });
-console.log(await board.Task.get(task.id));
+console.log(await board.Task.get(task.sid));
 // { title: 'Write the docs', done: false, $type: 'Task', updatedAt: 1763200000000 }
 // #endregion before-write
-const stamped = await board.Task.get(task.id);
+const stamped = await board.Task.get(task.sid);
 assert.equal(typeof stamped.updatedAt, 'number');
 assert.equal(stamped.title, 'Write the docs');
 
@@ -54,30 +54,30 @@ assert.equal((await board.Task.select({}).fetch()).length, 1);
 // #region events
 // A listener watches; it cannot change or refuse the write it hears about.
 board.on('change', (op, via) => {
-  console.log(op.type, op.id, via === null ? 'made here' : `from ${via.node}`);
+  console.log(op.type, op.sid, via === null ? 'made here' : `from ${via.node}`);
 });
-board.Task.on('insert', ({ id }) => console.log('new task', id));
-const stopTitle = board.observe(task.id, 'title', (changes) => console.log('title:', changes));
+board.Task.on('insert', ({ sid }) => console.log('new task', sid));
+const stopTitle = board.observe(task.sid, 'title', (changes) => console.log('title:', changes));
 
-await board.Task.update(task.id, { title: 'Write the guide' });
-// set <id> made here
-// title: [ { id: <id>, action: 'put', field: 'title', value: 'Write the guide' } ]
+await board.Task.update(task.sid, { title: 'Write the guide' });
+// set <sid> made here
+// title: [ { sid: <sid>, action: 'put', field: 'title', value: 'Write the guide' } ]
 // #endregion events
 const heard = [];
 const off = (op, via) => heard.push([op.type, via]);
 board.on('change', off);
 const inserts = [];
-board.Task.on('insert', ({ id }) => inserts.push(id));
+board.Task.on('insert', ({ sid }) => inserts.push(sid));
 const titles = [];
-const stopTitles = board.observe(task.id, 'title', (changes) => titles.push(changes));
-await board.Task.update(task.id, { title: 'Write the guide, again' });
+const stopTitles = board.observe(task.sid, 'title', (changes) => titles.push(changes));
+await board.Task.update(task.sid, { title: 'Write the guide, again' });
 const second = await board.Task.insert({ title: 'Ship it', done: false });
 await tick();
 assert.deepEqual(heard, [
   ['set', null],
   ['write', null],
 ]);
-assert.deepEqual(inserts, [second.id]);
+assert.deepEqual(inserts, [second.sid]);
 assert.equal(titles.length, 1);
 assert.equal(titles[0][0].value, 'Write the guide, again');
 stopTitle();
@@ -98,10 +98,10 @@ const people = await createDatabase({
 });
 
 const ada = await people.Person.insert({ name: 'Ada', email: 'ada@example.com' });
-console.log((await people.Person.get(ada.id)).email); // '***'
+console.log((await people.Person.get(ada.sid)).email); // '***'
 console.log((await people.Person.select({}).fetch())[0].email); // 'ada@example.com': a query reads the record raw
 // #endregion after-read
-assert.equal((await people.Person.get(ada.id)).email, '***');
+assert.equal((await people.Person.get(ada.sid)).email, '***');
 assert.equal((await ada.data()).email, '***');
 assert.equal((await people.Person.select({}).fetch())[0].email, 'ada@example.com');
 await people.close();
@@ -142,18 +142,18 @@ await laptop.sync.addNode({ url: 'ws://127.0.0.1:8800/api' });
 const old = await laptop.Task.insert({ title: 'An old task', done: true });
 await laptop.sync.awaitInSync();
 await tick();
-assert.equal((await archive.Task.get(old.id)).title, 'An old task');
+assert.equal((await archive.Task.get(old.sid)).title, 'An old task');
 
 // #region skipped
-await laptop.Task.delete(old.id);
+await laptop.Task.delete(old.sid);
 await laptop.sync.awaitInSync();
 
-console.log(await laptop.Task.get(old.id)); // null
-console.log(await archive.Task.get(old.id)); // { title: 'An old task', done: true, $type: 'Task' }
+console.log(await laptop.Task.get(old.sid)); // null
+console.log(await archive.Task.get(old.sid)); // { title: 'An old task', done: true, $type: 'Task' }
 // #endregion skipped
 await tick();
-assert.equal(await laptop.Task.get(old.id), null);
-assert.deepEqual(await archive.Task.get(old.id), { title: 'An old task', done: true, $type: 'Task' });
+assert.equal(await laptop.Task.get(old.sid), null);
+assert.deepEqual(await archive.Task.get(old.sid), { title: 'An old task', done: true, $type: 'Task' });
 
 await laptop.close();
 await archive.close();

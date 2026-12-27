@@ -23,11 +23,11 @@ const createApi = () => {
   const refusing = new Map();
   let seq = 0;
   let failures = 0;
-  const put = (id, data) => {
-    docs.set(id, { data: copy(data), seq: ++seq });
+  const put = (sid, data) => {
+    docs.set(sid, { data: copy(data), seq: ++seq });
     for (const listener of [...listeners]) listener(seq);
   };
-  const held = (id) => docs.get(id)?.data ?? null;
+  const held = (sid) => docs.get(sid)?.data ?? null;
   return {
     async changes({ since, limit }) {
       if (failures > 0) {
@@ -37,26 +37,26 @@ const createApi = () => {
       const changed = [...docs].filter(([, doc]) => doc.seq > since).sort((a, b) => a[1].seq - b[1].seq);
       const rows = changed
         .slice(0, limit)
-        .map(([id, doc]) => (doc.data === null ? { id, deleted: true } : { id, data: copy(doc.data) }));
-      return { rows, last: rows.length > 0 ? docs.get(rows.at(-1).id).seq : since };
+        .map(([sid, doc]) => (doc.data === null ? { sid, deleted: true } : { sid, data: copy(doc.data) }));
+      return { rows, last: rows.length > 0 ? docs.get(rows.at(-1).sid).seq : since };
     },
-    async get(id) {
-      return held(id) === null ? { id, deleted: true } : { id, data: copy(held(id)) };
+    async get(sid) {
+      return held(sid) === null ? { sid, deleted: true } : { sid, data: copy(held(sid)) };
     },
     // Each row written where `assumed` is what the API holds; the rest answered as the API holds them.
     async bulk(rows) {
       const refused = [];
       for (const row of rows) {
-        if (refusing.has(row.id)) {
-          refused.push({ id: row.id, error: refusing.get(row.id) });
+        if (refusing.has(row.sid)) {
+          refused.push({ sid: row.sid, error: refusing.get(row.sid) });
           continue;
         }
-        const current = held(row.id);
+        const current = held(row.sid);
         if (row.assumed === undefined || !equal(current, row.assumed)) {
-          refused.push(current === null ? { id: row.id, deleted: true } : { id: row.id, data: copy(current) });
+          refused.push(current === null ? { sid: row.sid, deleted: true } : { sid: row.sid, data: copy(current) });
           continue;
         }
-        put(row.id, row.deleted ? null : row.data);
+        put(row.sid, row.deleted ? null : row.data);
       }
       return refused;
     },
@@ -64,10 +64,10 @@ const createApi = () => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    write: (id, data) => put(id, data),
-    read: (id) => copy(held(id)),
+    write: (sid, data) => put(sid, data),
+    read: (sid) => copy(held(sid)),
     failNext: (count) => (failures = count),
-    refuse: (id, error) => refusing.set(id, error),
+    refuse: (sid, error) => refusing.set(sid, error),
     get listeners() {
       return listeners.size;
     },
@@ -114,16 +114,16 @@ assert.deepEqual(await board.Task.get('t1'), { title: 'Plan the sprint', done: f
 // #region write
 const task = await board.Task.insert({ title: 'Write the docs', done: false });
 await replication.awaitInSync();
-console.log(api.read(task.id)); // { title: 'Write the docs', done: false }
+console.log(api.read(task.sid)); // { title: 'Write the docs', done: false }
 // #endregion write
-assert.deepEqual(api.read(task.id), { title: 'Write the docs', done: false });
+assert.deepEqual(api.read(task.sid), { title: 'Write the docs', done: false });
 
-await board.Task.update(task.id, { done: true });
+await board.Task.update(task.sid, { done: true });
 await replication.awaitInSync();
-assert.deepEqual(api.read(task.id), { title: 'Write the docs', done: true });
-await board.Task.delete(task.id);
+assert.deepEqual(api.read(task.sid), { title: 'Write the docs', done: true });
+await board.Task.delete(task.sid);
 await replication.awaitInSync();
-assert.equal(api.read(task.id), null, 'a deletion goes out as a deletion');
+assert.equal(api.read(task.sid), null, 'a deletion goes out as a deletion');
 
 // Without a stream, a live connector pulls every `retryTime` (5 s by default); reSync() pulls at once.
 api.write('t2', { title: 'Review the PR', done: false });
@@ -160,7 +160,7 @@ api.write('t2', { title: 'Review the PR today', done: false }); // another app e
 await board.Task.update('t2', { done: true }); // and so does this node, before it hears of that edit
 
 const back = replicate(board, { name: 'tasks-api', collection: 'Task', ...handlersFor(api) });
-back.on('conflict', ({ id, local, resolved }) => console.log(id, local.title, '->', resolved.title));
+back.on('conflict', ({ sid, local, resolved }) => console.log(sid, local.title, '->', resolved.title));
 await back.awaitInSync();
 // t2 Review the PR -> Review the PR today
 console.log(await board.Task.get('t2')); // { title: 'Review the PR today', done: false, $type: 'Task' }
@@ -218,7 +218,7 @@ await shaped.cancel();
 // #region events
 merging.on('received', ({ documents, applied }) => console.log(`pulled ${documents}, ${applied} changed a record`));
 merging.on('sent', ({ rows }) => console.log(`pushed ${rows}`));
-merging.on('refused', ({ direction, id, reason }) => console.log(`${direction} refused ${id}: ${reason}`));
+merging.on('refused', ({ direction, sid, reason }) => console.log(`${direction} refused ${sid}: ${reason}`));
 merging.on('error', (error) => console.log(error.code, error.direction, `retry in ${error.retryIn} ms`));
 // #endregion events
 const seen = { errors: [], refused: [] };
@@ -244,12 +244,12 @@ await board.Task.set('huge', { title: 'A task with a very long description', don
 await merging.awaitInSync();
 // push refused huge: too_large
 console.log(merging.stats().parked); // 1: set aside until the record changes again or reSync()
-console.log(merging.parked); // [ { id: 'huge', reason: 'too_large' } ]
+console.log(merging.parked); // [ { sid: 'huge', reason: 'too_large' } ]
 // #endregion refused
 assert.equal(merging.stats().parked, 1);
-assert.deepEqual(merging.parked, [{ id: 'huge', reason: 'too_large' }]);
+assert.deepEqual(merging.parked, [{ sid: 'huge', reason: 'too_large' }]);
 assert.deepEqual(
-  seen.refused.map(({ direction, id, reason }) => [direction, id, reason]),
+  seen.refused.map(({ direction, sid, reason }) => [direction, sid, reason]),
   [['push', 'huge', 'too_large']],
 );
 assert.equal(api.read('huge'), null);
@@ -265,10 +265,10 @@ const offline = await reopened.Task.insert({ title: 'Written offline', done: fal
 const resumed = replicate(reopened, { name: 'tasks-api', collection: 'Task', ...handlersFor(api) });
 await resumed.awaitInitialReplication();
 console.log(await reopened.Task.get('t5')); // pulled from the saved checkpoint
-console.log(api.read(offline.id)); // pushed from the log: { title: 'Written offline', done: false }
-console.log(resumed.parked); // [ { id: 'huge', reason: 'too_large' } ]: still set aside, and not pushed again
+console.log(api.read(offline.sid)); // pushed from the log: { title: 'Written offline', done: false }
+console.log(resumed.parked); // [ { sid: 'huge', reason: 'too_large' } ]: still set aside, and not pushed again
 // #endregion restart
-assert.deepEqual(resumed.parked, [{ id: 'huge', reason: 'too_large' }]);
+assert.deepEqual(resumed.parked, [{ sid: 'huge', reason: 'too_large' }]);
 assert.equal(resumed.stats().parked, 1);
 assert.equal(api.read('huge'), null);
 assert.deepEqual(await reopened.Task.get('t5'), {
@@ -276,7 +276,7 @@ assert.deepEqual(await reopened.Task.get('t5'), {
   done: false,
   $type: 'Task',
 });
-assert.deepEqual(api.read(offline.id), { title: 'Written offline', done: false });
+assert.deepEqual(api.read(offline.sid), { title: 'Written offline', done: false });
 assert.deepEqual(resumed.errors, []);
 
 // #region adapter
@@ -295,7 +295,7 @@ const tasksApi = ({ client }) => ({
       const writes = [];
       for (const row of rows) {
         // A probe asks what the backend holds: answer it as the backend holds it, and write nothing.
-        if (row.assumed === undefined) answers.push(await client.get(row.id));
+        if (row.assumed === undefined) answers.push(await client.get(row.sid));
         else writes.push(row);
       }
       if (writes.length > 0) answers.push(...(await client.bulk(writes)));

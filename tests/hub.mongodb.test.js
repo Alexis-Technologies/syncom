@@ -110,7 +110,7 @@ describe('A writer and a follower hub over one MongoDB database', () => {
     assert.strictEqual(hello.vector[writer.nodeId], writer.vector[writer.nodeId], 'as the writer’s log stands');
     assert.strictEqual(hello.vector[client1.nodeId], client1.vector[client1.nodeId]);
     // A push to the follower is forwarded; a duplicate and a gap are told apart by the shadow vector.
-    const op = (seq, id, data) => ({ origin: 'probe', seq, ts: Date.now() + seq, type: 'write', id, data });
+    const op = (seq, id, data) => ({ origin: 'probe', seq, ts: Date.now() + seq, type: 'write', sid: id, data });
     const first = await link.call('syncom/push', { ops: packOps([op(1, 'p1', { n: 1 }), op(2, 'p2', { n: 2 })]) });
     assert.strictEqual(first.forwarded, true);
     assert.strictEqual(first.applied, 2);
@@ -238,7 +238,7 @@ describe('A writer and a follower hub over one MongoDB database', () => {
     await waitUntil(() => follower.sync.shared().entries >= 1);
     // An appender that took a number and died before its insert: the next entry sits past a hole.
     const heads = client.db('syncom').collection('shared_heads');
-    await heads.updateOne({ _id: 'syncom' }, { $inc: { next: 1 } });
+    await heads.updateOne({ topic: 'syncom' }, { $inc: { next: 1 } });
     const b = await writer.insert({ n: 2 });
     await waitUntil(
       () => errors.follower.some((error) => error.code === 'ALX_ERR_SHARED_LOG_FAILED' && error.reason === 'hole'),
@@ -263,7 +263,7 @@ describe('A writer and a follower hub over one MongoDB database', () => {
       seq,
       ts: Date.now() + seq,
       type: 'write',
-      id: `p${seq}`,
+      sid: `p${seq}`,
       data: { n: seq },
     });
     for (let seq = 1; seq <= 70; seq++) await link.call('syncom/push', { ops: packOps([op(seq)]) });
@@ -305,7 +305,7 @@ describe('A writer and a follower hub over one MongoDB database', () => {
     seq,
     ts: Date.now() + seq,
     type: 'write',
-    id,
+    sid: id,
     data,
     ...more,
   });
@@ -364,9 +364,9 @@ describe('A writer and a follower hub over one MongoDB database', () => {
     // The proof of the key is another rule's (SEC-4): off here, so the signatures alone are under test.
     const link = new MemoryLink(follower.sync.unit({ access: 'public', prove: false }));
     await link.call('syncom/hello', { node: signer.id, version: 1 });
-    const good = await signer.sign({ seq: 1, ts: Date.now(), type: 'write', id: 'g1', data: { n: 1 } });
-    const forged = forge(await signer.sign({ seq: 2, ts: Date.now() + 1, type: 'write', id: 'f2', data: { n: 2 } }));
-    const unsigned = { origin: signer.id, seq: 3, ts: Date.now() + 2, type: 'write', id: 'u3', data: { n: 3 } };
+    const good = await signer.sign({ seq: 1, ts: Date.now(), type: 'write', sid: 'g1', data: { n: 1 } });
+    const forged = forge(await signer.sign({ seq: 2, ts: Date.now() + 1, type: 'write', sid: 'f2', data: { n: 2 } }));
+    const unsigned = { origin: signer.id, seq: 3, ts: Date.now() + 2, type: 'write', sid: 'u3', data: { n: 3 } };
     const answer = await link.call('syncom/push', { ops: packOps([good, forged, unsigned]) });
     assert.strictEqual(answer.forwarded, true);
     assert.strictEqual(answer.applied, 1, 'the signed op alone went to the inbox');
@@ -480,7 +480,7 @@ describe('A writer and a follower hub over one MongoDB database', () => {
     await assert.rejects(
       () =>
         link.call('syncom/push', {
-          ops: packOps([{ origin: 'probe', seq: 1, ts: Date.now(), type: 'write', id: 'x', data: {} }]),
+          ops: packOps([{ origin: 'probe', seq: 1, ts: Date.now(), type: 'write', sid: 'x', data: {} }]),
         }),
       (error) => error.code === 503 && error.reason === 'READ_ONLY',
     );
@@ -577,7 +577,8 @@ describe('A writer and a follower hub over one MongoDB database', () => {
     const successor = await syncom.createDatabase({
       ...base,
       path: 'hub',
-      engine,
+      // Another process over the same server: an engine of its own, which this process's registry does not hold.
+      engine: mongoEngine({ client, name: 'leased' }),
       plugins,
       sync: { sharedLog: log() },
     });
@@ -625,7 +626,7 @@ describe('A writer and a follower hub over one MongoDB database', () => {
     // Asked by hand, with the bytes or without: the same answer.
     const probe = new MemoryLink(unit);
     await probe.call('syncom/hello', { node: 'probe', version: 1 });
-    await assert.rejects(probe.call('syncom/blobPut', { digest: entry.digest, id, name: 'f.bin', size: 1 }), {
+    await assert.rejects(probe.call('syncom/blobPut', { digest: entry.digest, sid: id, name: 'f.bin', size: 1 }), {
       code: 403,
       reason: 'READ_ONLY',
     });

@@ -151,10 +151,10 @@ export declare const DEFAULT_FORMATS: {
   readonly embeds: Readonly<Record<string, QuillEmbedFormat>>;
 };
 
-/** Binds a Quill editor to text field `path` of record `id`. */
+/** Binds a Quill editor to text field `path` of record `sid`. */
 export declare function createQuill(
   storage: Database & TextMethods,
-  id: string,
+  sid: string,
   path: string,
   modules: QuillModules,
   options?: QuillOptions,

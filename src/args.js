@@ -7,7 +7,7 @@
 // anything itself): patch.js and the undo subpath ship with them, without the
 // op model.
 
-const { isPath, MAX_PATH_DEPTH, MAX_PATH } = require('./paths.js');
+const { isPath, isUnderLocalId, MAX_PATH_DEPTH, MAX_PATH } = require('./paths.js');
 const { ArgumentError } = require('./argument-errors.js');
 
 const MAX_NODE_ID = 128;
@@ -44,6 +44,7 @@ const fieldName = (method, key) => {
       `${method}() takes a field name or a path of them (${shown}): segments of at most ${MAX_PATH_DEPTH}, ${MAX_PATH} characters in all, none empty or __proto__`,
     );
   }
+  if (isUnderLocalId(key)) throw new ArgumentError(`${method}(): _id is the storage's own id of the record, read-only`);
 };
 
 // What unset() takes: a field name, or a non-empty array of them, each a
@@ -151,6 +152,10 @@ const setElements = (method, key, elements) => {
   return elements;
 };
 
+// What a write method hands the commit of its caller's options: who made the write, and the call's own tries
+// (`retries`, `retryFor`: how a write another instance moved first is made again, with several writers).
+const triesIn = (options) => ({ actor: options?.actor, retries: options?.retries, retryFor: options?.retryFor });
+
 module.exports = {
   isNodeId,
   isJsonValue,
@@ -162,4 +167,5 @@ module.exports = {
   treeArgs,
   markArgs,
   setElements,
+  triesIn,
 };

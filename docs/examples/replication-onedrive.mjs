@@ -77,20 +77,20 @@ const onPhone = replicate(phone, {
   ...onedrive({ token: accessToken, path: 'Apps/TaskBoard/tasks.json', poll: 30_000 }),
 });
 await onPhone.awaitInitialReplication();
-console.log(await phone.Task.get(task.id)); // { title: 'Write the docs', done: false, $type: 'Task' }
+console.log(await phone.Task.get(task.sid)); // { title: 'Write the docs', done: false, $type: 'Task' }
 // #endregion use
-assert.deepEqual(await phone.Task.get(task.id), { title: 'Write the docs', done: false, $type: 'Task' });
+assert.deepEqual(await phone.Task.get(task.sid), { title: 'Write the docs', done: false, $type: 'Task' });
 const file = JSON.parse(graph.files.get('Apps/TaskBoard/tasks.json').text);
-assert.deepEqual(file.docs[task.id], { n: 1, data: { title: 'Write the docs', done: false } });
+assert.deepEqual(file.docs[task.sid], { n: 1, data: { title: 'Write the docs', done: false } });
 
 // Both devices write before either read the other's write: the second PUT's eTag is stale (412), the adapter reads
 // the file again and writes both.
-await phone.Task.update(task.id, { done: true });
+await phone.Task.update(task.sid, { done: true });
 const fromLaptop = await laptop.Task.insert({ title: 'From the laptop', done: false });
 await Promise.all([replication.awaitInSync(), onPhone.awaitInSync()]);
 await Promise.all([replication.reSync(), onPhone.reSync()]);
-assert.deepEqual(await laptop.Task.get(task.id), { title: 'Write the docs', done: true, $type: 'Task' });
-assert.deepEqual(await phone.Task.get(fromLaptop.id), { title: 'From the laptop', done: false, $type: 'Task' });
+assert.deepEqual(await laptop.Task.get(task.sid), { title: 'Write the docs', done: true, $type: 'Task' });
+assert.deepEqual(await phone.Task.get(fromLaptop.sid), { title: 'From the laptop', done: false, $type: 'Task' });
 
 // A change made in the file while this node's edit waits: the file wins.
 await replication.cancel();
@@ -101,11 +101,11 @@ const quiet = replicate(laptop, {
   ...onedrive({ token: accessToken, path: 'Apps/TaskBoard/tasks.json' }),
 });
 await quiet.awaitInitialReplication();
-await phone.Task.update(task.id, { title: 'Write the docs today' });
+await phone.Task.update(task.sid, { title: 'Write the docs today' });
 await onPhone.awaitInSync();
-await laptop.Task.update(task.id, { done: false });
+await laptop.Task.update(task.sid, { done: false });
 await quiet.awaitInSync();
-assert.deepEqual(await laptop.Task.get(task.id), { title: 'Write the docs today', done: true, $type: 'Task' });
+assert.deepEqual(await laptop.Task.get(task.sid), { title: 'Write the docs today', done: true, $type: 'Task' });
 assert.equal(quiet.stats().conflicts, 1);
 
 await quiet.cancel();

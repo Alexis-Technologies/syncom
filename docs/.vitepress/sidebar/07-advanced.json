@@ -51,6 +51,10 @@
       "link": "/guide/leader-election"
     },
     {
+      "text": "Named locks",
+      "link": "/guide/locks"
+    },
+    {
       "text": "Hooks and events",
       "link": "/guide/hooks"
     },

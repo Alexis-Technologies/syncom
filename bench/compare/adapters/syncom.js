@@ -43,7 +43,7 @@ const builds = {
     const { sync } = src('sync/sync.js');
     return (options) => createDatabase({ ...options, plugins: [text, sync] });
   },
-  secure: () => src('all/all.js').open,
+  secure: () => src('all/all.js').createDatabase,
 };
 const memoryFsi = () => src('memory/memory.js').memory();
 const memoryLink = (unit) => {
@@ -137,7 +137,7 @@ const variant = (build, memory, handle = false) => {
       const seen = new Set();
       const done = new Promise((resolve) => {
         const onChange = (op) => {
-          seen.add(op.id);
+          seen.add(op.sid);
           if (seen.size >= want) {
             replica.storage.off('change', onChange);
             resolve();

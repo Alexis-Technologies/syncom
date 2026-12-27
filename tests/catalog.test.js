@@ -7,10 +7,12 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { Catalog, valueOf } = require('../src/catalog.js');
 const { memory } = require('../src/memory/memory.js');
+const { fsiNamespace } = require('../src/engine.js');
 const { normalizeSchema } = require('../src/schema/define.js');
 
 const entitiesOf = (schema) => normalizeSchema(schema).entities;
-const catalogOf = (schema, fsi = memory()) => new Catalog({ fsi, path: 'store', entities: entitiesOf(schema) });
+const catalogOf = (schema, fsi = memory()) =>
+  new Catalog({ store: fsiNamespace(fsi, 'store/index'), entities: entitiesOf(schema) });
 
 describe('Catalog', () => {
   const schema = {
@@ -20,6 +22,54 @@ describe('Catalog', () => {
     },
   };
 
+  it('should count a row put for a held record at its landing, once, and nothing in a catalog nobody saves', () => {
+    const view = (n) => ({ type: 'Tag', v: null, data: { name: `t${n}` } });
+    const catalog = catalogOf(schema);
+    catalog.put('a', view(1), true);
+    assert.strictEqual(catalog.dirty, 0, 'held: not counted');
+    assert.deepStrictEqual(catalog.sids('Tag'), ['a'], 'but kept, and read');
+    // Its landing: the same row put again, or the `_id` the landing gave it — counted there, once.
+    catalog.put('a', view(1));
+    catalog.adoptLocalId('a', undefined);
+    assert.strictEqual(catalog.dirty, 1);
+    catalog.put('b', view(2), true);
+    catalog.adoptLocalId('b', 7);
+    assert.strictEqual(catalog.dirty, 2, 'an `_id` given at the landing: counted once');
+    catalog.adoptLocalId('b', 7);
+    assert.strictEqual(catalog.dirty, 2, 'no landing twice');
+    // A follower's catalog and several writers' are never saved: they count nothing.
+    const unsaved = new Catalog({
+      store: fsiNamespace(memory(), 'store/index'),
+      entities: entitiesOf(schema),
+      saved: false,
+    });
+    for (let i = 0; i < 10; i++) unsaved.put(`s${i}`, view(i));
+    unsaved.put('s0', null);
+    unsaved.put('h', view(9), true);
+    unsaved.adoptLocalId('h', 3);
+    assert.strictEqual(unsaved.dirty, 0);
+    assert.strictEqual(unsaved.size, 10);
+  });
+
+  it('should keep nothing of what changed for a text store, which writes every row: a row put and taken away costs nothing', async () => {
+    // gc through the flag set at run time, as tests/storage.test.js does.
+    require('node:v8').setFlagsFromString('--expose-gc');
+    const gc = require('node:vm').runInNewContext('gc');
+    const catalog = catalogOf(schema);
+    gc();
+    const before = process.memoryUsage().heapUsed;
+    for (let i = 0; i < 100_000; i++) {
+      catalog.put(`s${i}`, { type: 'Tag', v: null, data: { name: `t${i}` } });
+      catalog.put(`s${i}`, null);
+    }
+    await catalog.save('e.1');
+    gc();
+    const grown = process.memoryUsage().heapUsed - before;
+    // Kept for good it was 6 MB of 100 000 sids, every one of them a record no more.
+    assert.ok(grown < 2_000_000, `${grown} bytes kept`);
+    assert.strictEqual(catalog.size, 0);
+  });
+
   it('should keep rows by id and by type, a put replacing and null removing', () => {
     const catalog = catalogOf(schema);
     catalog.put('p1', { type: 'Post', v: 1, data: { orgId: 'o1', slug: 'a', name: 'A', meta: { kind: 'k' } } });
@@ -28,9 +78,9 @@ describe('Catalog', () => {
     catalog.put('x1', { v: null, data: { loose: true } });
     catalog.put('e1', { type: 'Post', encrypted: true });
     assert.strictEqual(catalog.size, 5);
-    assert.deepStrictEqual(catalog.ids(), ['e1', 'p1', 'p2', 't1', 'x1']);
-    assert.deepStrictEqual(catalog.ids('Post'), ['e1', 'p1', 'p2']);
-    assert.deepStrictEqual(catalog.ids('Nope'), []);
+    assert.deepStrictEqual(catalog.sids(), ['e1', 'p1', 'p2', 't1', 'x1']);
+    assert.deepStrictEqual(catalog.sids('Post'), ['e1', 'p1', 'p2']);
+    assert.deepStrictEqual(catalog.sids('Nope'), []);
     assert.deepStrictEqual(catalog.row('p1'), {
       type: 'Post',
       v: 1,
@@ -46,7 +96,7 @@ describe('Catalog', () => {
     catalog.put('p2', null);
     catalog.put('never', null);
     assert.strictEqual(catalog.has('p2'), false);
-    assert.deepStrictEqual(catalog.ids('Post'), ['e1', 'p1']);
+    assert.deepStrictEqual(catalog.sids('Post'), ['e1', 'p1']);
     assert.deepStrictEqual(catalog.candidates('Post', { orgId: 'o1' }), new Set());
   });
 
@@ -128,13 +178,13 @@ describe('Catalog', () => {
       catalog.candidates('Post', { $and: [{ $or: [{ slug: 'b' }, { slug: 'c' }] }, { orgId: 'o1' }] }),
       new Set(['b']),
     );
-    // ids() is cached until the collection changes.
-    const before = catalog.ids('Post');
-    assert.strictEqual(catalog.ids('Post'), before, 'the same array while nothing changed');
-    assert.strictEqual(catalog.ids(), catalog.ids(), 'the whole list too');
+    // sids() is cached until the collection changes.
+    const before = catalog.sids('Post');
+    assert.strictEqual(catalog.sids('Post'), before, 'the same array while nothing changed');
+    assert.strictEqual(catalog.sids(), catalog.sids(), 'the whole list too');
     catalog.put('d', { type: 'Post', data: { orgId: 'o3', slug: 'd' } });
-    assert.notStrictEqual(catalog.ids('Post'), before);
-    assert.deepStrictEqual(catalog.ids('Post'), ['a', 'b', 'c', 'd']);
+    assert.notStrictEqual(catalog.sids('Post'), before);
+    assert.deepStrictEqual(catalog.sids('Post'), ['a', 'b', 'c', 'd']);
     assert.ok(catalog.indexed('Post').has('orgId'));
     assert.strictEqual(catalog.indexed('Post'), catalog.indexed('Post'), 'one set per collection');
     assert.strictEqual(catalog.indexed('Nope').size, 0);
@@ -154,12 +204,12 @@ describe('Catalog', () => {
     const fake = () => ({
       put: (id, text) => void calls.push(['put', id, text]),
       remove: (id) => void calls.push(['remove', id]),
-      query: () => [{ id: 'p2', score: 2 }, { id: 'p1', score: 1 }, { id: 'nope', score: 0 }, 'junk'],
+      query: () => [{ sid: 'p2', score: 2 }, { sid: 'p1', score: 1 }, { sid: 'nope', score: 0 }, 'junk'],
     });
     const fsi = memory();
     const searchable = { entities: { Post: { index: ['orgId'], search: ['title', 'tags'] }, Tag: {} } };
     const text = new Map([['Post', fake()]]);
-    const catalog = new Catalog({ fsi, path: 'store', entities: entitiesOf(searchable), text });
+    const catalog = new Catalog({ store: fsiNamespace(fsi, 'store/index'), entities: entitiesOf(searchable), text });
     assert.strictEqual(catalog.searches('Post'), true);
     assert.strictEqual(catalog.searches('Tag'), false);
     catalog.put('p1', { type: 'Post', v: 1, data: { orgId: 'o1', title: 'Hello', tags: ['x', 2, 'y'], n: 1 } });
@@ -209,8 +259,9 @@ describe('Catalog', () => {
     assert.deepStrictEqual(calls, [], 'a field the catalog does not hold changed: the row stayed');
     assert.strictEqual(catalog.dirty, dirty, 'nothing to save either');
     catalog.put('p4', null);
-    // The file: a sixth cell `false` and the text as the seventh; a tombstone's is `true`, then the stamp of
-    // its delete where the row holds one — and a tombstone's view without a type keeps the row's.
+    // The file: the sixth cell the record's `_id` (null where the row holds none and goes on), the seventh `false`
+    // and the text as the eighth; a tombstone's seventh is `true`, then the stamp of its delete where the row holds
+    // one — and a tombstone's view without a type keeps the row's.
     catalog.put('p1', { type: 'Post', v: 2, data: { orgId: 'o1', title: 'Again' } });
     catalog.put('p5', { type: 'Post', v: 1, data: { orgId: 'o2' } });
     catalog.put('p5', { v: 1, gone: true, deleted: [1_700_000_000_000, 'A'] });
@@ -218,16 +269,15 @@ describe('Catalog', () => {
     const file = JSON.parse(await fsi.read('store/index', 'catalog.json'));
     assert.strictEqual(file.format, 1);
     const rowsById = Object.fromEntries(file.rows.map((row) => [row[0], row]));
-    assert.deepStrictEqual(rowsById.p1, ['p1', 'Post', 2, false, { orgId: 'o1' }, false, 'Again']);
-    assert.deepStrictEqual(rowsById.p2, ['p2', 'Post', 1, false, {}, true]);
-    assert.deepStrictEqual(rowsById.p5, ['p5', 'Post', 1, false, {}, true, [1_700_000_000_000, 'A']]);
+    assert.deepStrictEqual(rowsById.p1, ['p1', 'Post', 2, false, { orgId: 'o1' }, null, false, 'Again']);
+    assert.deepStrictEqual(rowsById.p2, ['p2', 'Post', 1, false, {}, null, true]);
+    assert.deepStrictEqual(rowsById.p5, ['p5', 'Post', 1, false, {}, null, true, [1_700_000_000_000, 'A']]);
     assert.deepStrictEqual(rowsById.p3, ['p3', 'Post', null, true, {}]);
     assert.deepStrictEqual(rowsById.t1, ['t1', 'Tag', null, false, {}]);
     // A load replays the text into a fresh index, in row order.
     const replayed = [];
     const again = new Catalog({
-      fsi,
-      path: 'store',
+      store: fsiNamespace(fsi, 'store/index'),
       entities: entitiesOf(searchable),
       text: new Map([['Post', { put: (id, t) => void replayed.push([id, t]), remove() {}, query: () => [] }]]),
     });
@@ -245,7 +295,10 @@ describe('Catalog', () => {
     });
     // Other search fields make the file unusable: a rebuild.
     const other = { entities: { Post: { index: ['orgId'], search: ['title'] }, Tag: {} } };
-    assert.strictEqual(await new Catalog({ fsi, path: 'store', entities: entitiesOf(other) }).load(), null);
+    assert.strictEqual(
+      await new Catalog({ store: fsiNamespace(fsi, 'store/index'), entities: entitiesOf(other) }).load(),
+      null,
+    );
     // An index that throws is logged, and the row is there all the same.
     const warnings = [];
     const throwing = new Map([
@@ -261,15 +314,24 @@ describe('Catalog', () => {
       ],
     ]);
     const logger = { warn: (entry) => warnings.push(entry) };
-    const guarded = new Catalog({ fsi, path: 'guarded', entities: entitiesOf(searchable), text: throwing, logger });
+    const guarded = new Catalog({
+      store: fsiNamespace(fsi, 'guarded/index'),
+      entities: entitiesOf(searchable),
+      text: throwing,
+      logger,
+    });
     guarded.put('p9', { type: 'Post', v: 1, data: { title: 'x' } });
     assert.strictEqual(guarded.has('p9'), true);
     guarded.candidates('Post', { $text: 'x' });
     assert.deepStrictEqual(
-      warnings.map((entry) => [entry.event, entry.id, entry.err.message]),
+      warnings.map((entry) => [entry.event, entry.sid, entry.err.message]),
       [['catalog.search', 'p9', 'boom']],
     );
-    const quiet = new Catalog({ fsi, path: 'quiet', entities: entitiesOf(searchable), text: throwing });
+    const quiet = new Catalog({
+      store: fsiNamespace(fsi, 'quiet/index'),
+      entities: entitiesOf(searchable),
+      text: throwing,
+    });
     quiet.put('p9', { type: 'Post', v: 1, data: { title: 'x' } });
     quiet.candidates('Post', { $text: 'x' });
     assert.strictEqual(quiet.has('p9'), true, 'without a logger there is nowhere to say it');
@@ -317,7 +379,7 @@ describe('Catalog', () => {
     ]);
     const loaded = catalogOf(schema, fsi);
     assert.deepStrictEqual(await loaded.load(), { stamp: 'epoch.7' });
-    assert.deepStrictEqual(loaded.ids(), ['a', 'e', 'x']);
+    assert.deepStrictEqual(loaded.sids(), ['a', 'e', 'x']);
     assert.deepStrictEqual(loaded.candidates('Post', { orgId: 'o1' }), new Set(['a']));
     assert.deepStrictEqual(loaded.uniqueConflicts('Post', 'n', { slug: 'a' }), [{ fields: ['slug'], other: 'a' }]);
     assert.strictEqual(loaded.dirty, 0);
@@ -352,7 +414,7 @@ describe('Catalog', () => {
     );
     const tolerant = catalogOf(schema, fsi);
     assert.deepStrictEqual(await tolerant.load(), { stamp: 'epoch.7' });
-    assert.deepStrictEqual(tolerant.ids(), ['ok']);
+    assert.deepStrictEqual(tolerant.sids(), ['ok']);
   });
 
   it('should take the rows of a save at the start, puts that land during the write staying dirty', async () => {
@@ -368,7 +430,7 @@ describe('Catalog', () => {
       },
     };
     const { entities } = normalizeSchema({ entities: { Post: { index: ['slug'] } } });
-    const catalog = new Catalog({ fsi, path: 'store', entities });
+    const catalog = new Catalog({ store: fsiNamespace(fsi, 'store/index'), entities });
     catalog.put('a', { type: 'Post', v: null, data: { slug: 'a' } });
     const saving = catalog.save('e.1');
     catalog.put('b', { type: 'Post', v: null, data: { slug: 'b' } });
@@ -387,7 +449,7 @@ describe('Catalog', () => {
   it('should keep a tombstone as a row that is there but not listed, all() paging over every entry', async () => {
     const fsi = memory();
     const { entities } = normalizeSchema({ entities: { Post: { index: ['slug'], unique: ['slug'] } } });
-    const catalog = new Catalog({ fsi, path: 'store', entities });
+    const catalog = new Catalog({ store: fsiNamespace(fsi, 'store/index'), entities });
     const woken = [];
     catalog.subscribe('Post', () => woken.push('Post'));
     catalog.put('b', { type: 'Post', v: 1, data: { slug: 'b' } });
@@ -397,8 +459,8 @@ describe('Catalog', () => {
     assert.strictEqual(catalog.all(), catalog.all(), 'cached until the next put');
     catalog.put('b', { type: 'Post', v: 1, gone: true });
     assert.strictEqual(catalog.has('b'), false);
-    assert.deepStrictEqual(catalog.ids(), ['a', 'e']);
-    assert.deepStrictEqual(catalog.ids('Post'), ['a', 'e']);
+    assert.deepStrictEqual(catalog.sids(), ['a', 'e']);
+    assert.deepStrictEqual(catalog.sids('Post'), ['a', 'e']);
     assert.deepStrictEqual(catalog.all(), ['a', 'b', 'e'], 'the tombstone is still an entry');
     assert.strictEqual(catalog.size, 3);
     assert.deepStrictEqual(catalog.row('b'), { type: 'Post', v: 1, encrypted: false, gone: true, fields: {} });
@@ -406,14 +468,14 @@ describe('Catalog', () => {
     assert.deepStrictEqual(catalog.uniqueConflicts('Post', 'n', { slug: 'b' }), [], 'a tombstone holds no key');
     assert.deepStrictEqual(woken, ['Post', 'Post', 'Post', 'Post'], 'watchers hear a record go');
     await catalog.save('e.3');
-    const loaded = new Catalog({ fsi, path: 'store', entities });
+    const loaded = new Catalog({ store: fsiNamespace(fsi, 'store/index'), entities });
     await loaded.load();
     assert.deepStrictEqual(loaded.all(), ['a', 'b', 'e']);
-    assert.deepStrictEqual(loaded.ids(), ['a', 'e']);
+    assert.deepStrictEqual(loaded.sids(), ['a', 'e']);
     assert.strictEqual(loaded.has('b'), false);
     // A revival turns the tombstone back into a row of its type.
     loaded.put('b', { type: 'Post', v: 2, data: { slug: 'b2' } });
-    assert.deepStrictEqual(loaded.ids('Post'), ['a', 'b', 'e']);
+    assert.deepStrictEqual(loaded.sids('Post'), ['a', 'b', 'e']);
     loaded.put('e', null);
     assert.deepStrictEqual(loaded.all(), ['a', 'b'], 'no file, no entry');
   });
@@ -470,12 +532,12 @@ describe('Catalog', () => {
     const catalog = catalogOf({ entities: { Post: { index: ['a', 'b'], unique: ['slug'] } } });
     catalog.put('p', { type: 'Post', v: 1, data: { a: 1, b: 1, slug: 's1' } });
     catalog.put('q', { type: 'Post', v: 1, data: { a: 2, b: 2, slug: 's2' } });
-    const ids = catalog.ids('Post');
+    const ids = catalog.sids('Post');
     const all = catalog.all();
     const byA = { index: ['a'], prefix: [], range: null, desc: false };
     const byB = { index: ['b'], prefix: [], range: null, desc: false };
     catalog.put('p', { type: 'Post', v: 2, data: { a: 5, b: 1, slug: 's1' } });
-    assert.strictEqual(catalog.ids('Post'), ids, 'the id set did not move: the list stays');
+    assert.strictEqual(catalog.sids('Post'), ids, 'the id set did not move: the list stays');
     assert.strictEqual(catalog.all(), all);
     assert.deepStrictEqual(scanIds(catalog, 'Post', byA), ['q', 'p']);
     assert.deepStrictEqual(scanIds(catalog, 'Post', byB), ['p', 'q']);
@@ -490,10 +552,10 @@ describe('Catalog', () => {
     assert.deepStrictEqual(catalog.candidates('Post', { a: 5 }), new Set());
     assert.deepStrictEqual(scanIds(catalog, 'Post', byA), ['p', 'q'], 'p keyed under nothing sorts first');
     assert.deepStrictEqual(scanIds(catalog, 'Post', byB), ['q', 'p']);
-    assert.strictEqual(catalog.ids('Post'), ids);
+    assert.strictEqual(catalog.sids('Post'), ids);
     // Of another collection now, or gone: the lists move.
     catalog.put('p', { type: 'Post', v: 5, gone: true });
-    assert.notStrictEqual(catalog.ids('Post'), ids);
+    assert.notStrictEqual(catalog.sids('Post'), ids);
     assert.deepStrictEqual(scanIds(catalog, 'Post', byB), ['q']);
   });
 
@@ -524,7 +586,7 @@ describe('Catalog', () => {
     loaded.define('Post', def);
     const compound = { index: ['n', 'm'], prefix: [10], range: null, desc: false };
     assert.deepStrictEqual(scanIds(loaded, 'Post', compound), [], 'bare until indexed again');
-    for (const id of loaded.ids('Post').slice()) {
+    for (const id of loaded.sids('Post').slice()) {
       loaded.put(id, { type: 'Post', v: 1, data: { n: catalog.row(id).fields.n, m: 1 } });
     }
     assert.deepStrictEqual(scanIds(loaded, 'Post', { index: ['n', 'm'], prefix: [], range, desc: false }), expected);

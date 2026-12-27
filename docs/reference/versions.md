@@ -9,7 +9,7 @@ The specification of the `versions` plugin (`src/versions/`), the present's patc
 `src/patch.js`), the undo stack (`src/undo/`) and branches (`src/branch/`). The guide's
 [Versions and history](../guide/versions), [Undo and redo](../guide/undo) and [Branches](../guide/branches)
 pages teach them; this page records the rules. The methods are in the [API reference](./api#database)
-(`get(id, { at })`, `history()`, `tag()`, `at()`, `atVersion()`, `diff()`, `applyPatches()`, `restore()`,
+(`get(sid, { at })`, `history()`, `tag()`, `at()`, `atVersion()`, `diff()`, `applyPatches()`, `restore()`,
 `compact()`) and the subpaths' sections ([Versions](./api#versions-subpath), [Undo](./api#undo-subpath),
 [Branch](./api#branch-subpath)).
 
@@ -32,17 +32,17 @@ A fourth form, `{ tag }`, is not a cut of the log: it reads the record's file as
 
 `history()` on a node lists what that node applied, in its order. An op this node skipped — a `beforeApply`
 that answered `false`, an op invalid under its schema — is no version here; one held for a newer schema version
-becomes one, at its own event id, once the node runs that version. `history(id, { limit })` lists the newest
+becomes one, at its own event id, once the node runs that version. `history(sid, { limit })` lists the newest
 `limit` versions (50 by default, `Infinity` for all); `complete` is false when it leaves older ones out, and
-`history(id, { limit, before })` with the oldest version's `eventId` pages back from it. `before` is an event id
+`history(sid, { limit, before })` with the oldest version's `eventId` pages back from it. `before` is an event id
 of this log (another value is a `TypeError`, one of another incarnation `ALX_ERR_HISTORY_GONE` with `reason: 'epoch'`).
 Each version carries the op's `eventId`, `seq`, `type`, `origin`, `actor`, `message` and `ts`, the `fields` it
 changed (removed ones included), and `data` — the record as it read after the op, through the schema lens and
 the `afterRead` hook, `null` once deleted. A read at a version runs `beforeRead` and `afterRead` with
-`{ id, at }`, so what redacts the present redacts the past too; `history()` runs `beforeRead` once with
-`{ id, history: true }` and `afterRead` per version it hands out, with that version's event id as `at`.
+`{ sid, at }`, so what redacts the present redacts the past too; `history()` runs `beforeRead` once with
+`{ sid, history: true }` and `afterRead` per version it hands out, with that version's event id as `at`.
 
-`atVersion(at)` is the whole database at a version: every id the log retains entries for and every catalog id
+`atVersion(at)` is the whole database at a version: every sid the log retains entries for and every catalog sid
 folded to the version, and the vector of the ops within it, per stream — a stream with nothing retained was
 dropped whole below the floor and is inside the version; one retained only past the version is
 `ALX_ERR_HISTORY_GONE` (`reason: 'compacted'`). Its `snapshot()` pages the result the way `snapshot()` pages the
@@ -56,7 +56,7 @@ among what an open could not read). From then on a version is exact only when a 
 (`set()`, `insert()`), a `delete()` or a `purge()` — stamped above `droppedTs` is inside the cut: a reset
 discards everything stamped below it, and everything dropped was stamped at or below `droppedTs`. `history()`
 lists the versions from that reset on and reports `exact: false` (with whatever is retained) when there is none;
-`get(id, { at })` rejects with `ALX_ERR_HISTORY_GONE` and `reason: 'compacted'` for a cut it cannot give exactly, and
+`get(sid, { at })` rejects with `ALX_ERR_HISTORY_GONE` and `reason: 'compacted'` for a cut it cannot give exactly, and
 for a cut before anything retained of a record that exists. A record that never existed here reads as `null` at
 any version. Under `retention: 'all'` nothing is dropped and every version is exact.
 
@@ -94,14 +94,14 @@ In the engine's stores (under `<path>/` on the files engine):
 | --- | --- |
 | `tags.json` (the root kv namespace) | `{ format: 1, tags: [{ name, eventId, seq, ts, vector, createdAt }] }`, oldest first |
 | `tags/<name>/index/catalog.json` (a kv namespace of its own) | The catalog as of the tag, stamped with its event id |
-| `copies` by tag (`tags/<name>/data/<id>.json`) | A record's file as it was at the tag, copied before its first change |
+| `copies` by tag (`tags/<name>/data/<sid>.json`) | A record's file as it was at the tag, copied before its first change |
 | `tags.corrupt.json` (root) | An unreadable `tags.json`, kept aside for a repair by hand |
 | `copies` under `.pending` (`tags/.pending/data/`) | The copies taken while `tags.json` is unreadable |
 
 The order of writes: a tag's catalog, then `tags.json`, then the tag is registered; an untag moves the copies
 the older tag needs, then rewrites `tags.json`, then removes the files. A `tags/<name>` left without its line in
 `tags.json` — a crash in between — is unknown to every reader and is emptied when a tag of that name is taken
-again. A name is of the record-id form (another is a `TypeError`; a name in use is `ALX_ERR_TAG_EXISTS`, with `tag`),
+again. A name is of the sid form (another is a `TypeError`; a name in use is `ALX_ERR_TAG_EXISTS`, with `tag`),
 and so is every name `tags.json` holds — a line of another name is dropped at open, with a warning, never read
 as a path.
 
@@ -116,7 +116,7 @@ record written after the tag whose file still waits reads at the tag from that f
 and the copy is taken when the file lands. A purge reaches the tags: every copy of the record goes and every
 tag's catalog forgets its row, indexed values included. The read hooks run with `at: { tag }`.
 
-A tag is the whole database: `at(name).list()` is every live id then, `at(name).collection(entity)` queries the
+A tag is the whole database: `at(name).list()` is every live sid then, `at(name).collection(entity)` queries the
 collection as it was — `select()` and `count()` over the tag's own catalog, each row read from its copy or from
 the record as it is — and `at(name).snapshot()` pages the database as it was, so another database can
 `mergeSnapshot()` the pages and `adoptVector()` the vector and stand at the tag. A cursor at a tag has no
@@ -137,8 +137,8 @@ did. A directory that holds tags is refused at `createDatabase()` without the `v
 
 ## Patches
 
-`diff(id, from, to)` is the list of **patches** that turn the record at `from` into the record at `to` (the
-present when `to` is left out); `restore(id, at)` is `applyPatches()` of `diff(id, undefined, at)` — new ops
+`diff(sid, from, to)` is the list of **patches** that turn the record at `from` into the record at `to` (the
+present when `to` is left out); `restore(sid, at)` is `applyPatches()` of `diff(sid, undefined, at)` — new ops
 that lead back, so the step is a version of its own and merges like any write. A patch is plain JSON in the
 terms of the write API, one per field by its kind:
 
@@ -168,9 +168,9 @@ text or a tree that reads empty — no op makes an empty one — so where `to` h
 another kind, or none, the field is left out. And a list made again names its elements anew, so a diff that makes
 one again and also holds fields under its old elements is refused whole by `applyPatches()` (`ALX_ERR_NOT_FOUND`, nothing
 written): a diff does not rename them. A text's marks are not diffed. The diff reads both versions through the
-schema lens, raw, without the read hooks, and rejects as `get(id, { at })` would for either version.
+schema lens, raw, without the read hooks, and rejects as `get(sid, { at })` would for either version.
 
-`applyPatches(id, patches, { actor, source, message })` realizes a list as one transaction and resolves to how
+`applyPatches(sid, patches, { actor, source, message })` realizes a list as one transaction and resolves to how
 many ops it took. A patch is checked as the method of its name checks its arguments — the wrong shape is a
 `TypeError` and nothing is written — and every patch is first resolved and applied over a scratch record, so an
 index out of range, a kind clash, a cycle, a sibling not there or a type change refuses the whole list with the
@@ -226,7 +226,7 @@ inverted twice; within one record a refused op leaves nothing of that record app
 
 `scope` keeps the stack to one scope's ops (`'*'` the global one), `exclude(op)` leaves ops out, `actor` is the
 actor the undo's own ops carry; `trackedSources` keeps it to commits whose `source` is one of them, `records` to
-these ids (or a predicate on the id), `paths` to these fields and what hangs under them — a step's inverse then
+these sids (or a predicate on the sid), `paths` to these fields and what hangs under them — a step's inverse then
 keeps to those fields, and a whole-record change is none of the manager's business. Every step carries `meta`, the
 application's object, the same on every event of the step and carried to its redo step and back (a selection kept
 as cursor tokens, restored through `position()`). The stack is this process's: nothing of it is written, a peer's
@@ -270,7 +270,7 @@ nothing of it replicates as such, and a peer sees merged ops like any other.
 ## Compact
 
 A record whose past has grown — a tree moved thousands of times keeps every move, a text typed into from many
-places keeps a run per place, a field deleted from keeps its tombstones — is rewritten by `compact(id, { actor,
+places keeps a run per place, a field deleted from keeps its tombstones — is rewritten by `compact(sid, { actor,
 source, message })`: a whole-record write of the registers and one op per field of another kind (an `inc`, an
 `add`, a text or a list as one run, a tree as one move per node), so what lies under it goes by the reset rule on
 every node, and the fields read as they did. It resolves to how many ops it took — `0` for a record that is not

@@ -227,7 +227,7 @@ const createUndo = (storage, options = {}) => {
     throw new ArgumentError('createUndo(): trackedSources is a list of sources');
   }
   if (records !== null && typeof records !== 'function' && typeof records?.[Symbol.iterator] !== 'function') {
-    throw new ArgumentError('createUndo(): records is a list of ids, or a predicate');
+    throw new ArgumentError('createUndo(): records is a list of sids, or a predicate');
   }
   if (paths !== null && !isPathList(paths)) throw new ArgumentError('createUndo(): paths is a list of field paths');
   for (const entry of [
@@ -373,11 +373,11 @@ class UndoManager extends Emitter {
       return;
     }
     const { scope, exclude, trackedSources, records, paths } = this.#options;
-    if (op.type === 'purge') return this.#forget(op.id);
+    if (op.type === 'purge') return this.#forget(op.sid);
     if (scope !== undefined && (op.scope ?? GLOBAL) !== scope) return;
     if (exclude !== null && exclude(op)) return;
     if (trackedSources !== null && !trackedSources.has(event.source)) return;
-    if (records !== null && !(typeof records === 'function' ? records(op.id) : records.has(op.id))) return;
+    if (records !== null && !(typeof records === 'function' ? records(op.sid) : records.has(op.sid))) return;
     if (paths !== null && !reaches(event.changes ?? [], paths)) return;
     const top = this.#undo[this.#undo.length - 1];
     let step = top;
@@ -433,8 +433,8 @@ class UndoManager extends Emitter {
     const { op, seq } = event;
     step.lastSeq = Math.max(step.lastSeq, seq);
     step.seqs.add(seq);
-    const record = step.records.get(op.id);
-    if (record === undefined) step.records.set(op.id, new Kept(event));
+    const record = step.records.get(op.sid);
+    if (record === undefined) step.records.set(op.sid, new Kept(event));
     else {
       record.last = event;
       record.seqs.add(seq);
@@ -442,12 +442,12 @@ class UndoManager extends Emitter {
   }
 
   // A purged record is gone for good: nothing of it stays here.
-  #forget(id) {
+  #forget(sid) {
     for (const stack of [this.#undo, this.#redo]) {
       let kept = 0;
       for (let i = 0; i < stack.length; i++) {
         const step = stack[i];
-        step.records.delete(id);
+        step.records.delete(sid);
         if (step.records.size > 0) stack[kept++] = step;
       }
       stack.length = kept;
@@ -456,18 +456,18 @@ class UndoManager extends Emitter {
     this.#tell('change');
   }
 
-  // Per field of `id`, the types of the ops other than the step's own that
+  // Per field of `sid`, the types of the ops other than the step's own that
   // touched it since the step was made — null when a whole-record op (a
   // reset, a merge) landed. The manager's own ops do not count, nor do the
   // ops of steps already taken back (they sit on the redo stack): undoing
   // step after step is not a conflict with oneself.
-  #conflicts(step, id) {
+  #conflicts(step, sid) {
     const fields = new Map();
     const undone = new Set();
     for (const taken of this.#redo) {
       for (const seq of taken.taken) undone.add(seq);
     }
-    for (const entry of this.#storage.log.entriesOf(id)) {
+    for (const entry of this.#storage.log.entriesOf(sid)) {
       const { seq, op } = entry;
       if (seq <= step.lastSeq || step.seqs.has(seq) || this.#own.has(seq) || undone.has(seq) || entry.skipped) continue;
       const touched = touchedBy(op);
@@ -498,17 +498,17 @@ class UndoManager extends Emitter {
     this.#collecting = collected;
     const { paths } = this.#options;
     const left = new Map(step.records);
-    const took = (id, record) => {
-      left.delete(id);
+    const took = (sid, record) => {
+      left.delete(sid);
       for (const seq of record.seqs) collected.taken.add(seq);
     };
     let current = null;
     try {
       for (const pair of step.records) {
-        const id = pair[0];
+        const sid = pair[0];
         const record = pair[1];
-        current = id;
-        const conflicts = this.#conflicts(step, id);
+        current = sid;
+        const conflicts = this.#conflicts(step, sid);
         const plugins = this.#storage[PLUGINS];
         const patches = invert(record, true, plugins, paths);
         let kept = patches;
@@ -525,12 +525,12 @@ class UndoManager extends Emitter {
         }
         result.skipped += skipped;
         if (kept.length > 0) {
-          result.applied += await this.#storage.applyPatches(id, kept, {
+          result.applied += await this.#storage.applyPatches(sid, kept, {
             source: this.#token,
             actor: this.#options.actor,
           });
         }
-        took(id, record);
+        took(sid, record);
       }
     } catch (error) {
       // What was taken back stays taken back: the records already inverted
@@ -647,7 +647,7 @@ class UndoManager extends Emitter {
  * how many steps are kept, `scope` keeps to ops of one scope, `exclude(op)`
  * leaves ops out, `actor` is who the undo's ops say made them;
  * `trackedSources` (the `source` of a transaction or a Record's save),
- * `records` (ids, or a predicate) and `paths` (fields, with what hangs
+ * `records` (sids, or a predicate) and `paths` (fields, with what hangs
  * under them) keep the stack to the commits they name; `onPush(event)` and
  * `onPop(event)` are the `push` and `pop` listeners.
  */

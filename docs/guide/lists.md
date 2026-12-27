@@ -17,12 +17,12 @@ Lists come with the `text` plugin, which `@alexify/syncom/all` registers; with t
 
 <<< @/examples/lists.mjs#edit
 
-`splice(id, key, index, count, content)` removes `count` elements at `index` and inserts the array `content`
-there, and `push(id, key, content)` is a splice at the end. Elements are any JSON values. The first write
-that names a field decides what it is, so the first `push` above made `checklist` a list, and the record
-reads it back as a plain array.
+`splice(sid, key, index, count, content)` removes `count` elements at `index` and inserts the array `content`
+there (`sid` is the record's sid, the string that names it), and `push(sid, key, content)` is a splice at the
+end. Elements are any JSON values. The first write that names a field decides what it is, so the first `push`
+above made `checklist` a list, and the record reads it back as a plain array.
 
-A [document](./document) has the same methods with its own id:
+A [document](./document) has the same methods with its own sid:
 
 <<< @/examples/lists.mjs#document
 
@@ -61,7 +61,7 @@ A few consequences you can rely on:
 
 <<< @/examples/lists.mjs#move
 
-`setAt(id, key, index, value)` replaces the element at `index`, and `move(id, key, from, to)` puts the
+`setAt(sid, key, index, value)` replaces the element at `index`, and `move(sid, key, from, to)` puts the
 element at `from` where it reads as `to` once it is out of the way. Use them instead of a remove and an
 insert: an element moved this way keeps its identity, so a concurrent edit of it follows it to its new
 place instead of leaving a copy behind.
@@ -80,7 +80,7 @@ another, and two values set at once resolve by stamp, last writer wins.
 ## Give elements fields of their own
 
 An element can carry fields that merge on their own, named by a [path](./fields) through the element's name.
-`elements(id, key)` lists the names in order and `elementAt(id, key, index)` names one:
+`elements(sid, key)` lists the names in order and `elementAt(sid, key, index)` names one:
 
 <<< @/examples/lists.mjs#children
 
@@ -93,7 +93,7 @@ path under it keeps pointing at the same step. A write under an element that is 
 ## Keep a place in a list
 
 An index is only right until the next edit around it. A cursor is a place that survives edits:
-`cursor(id, key, index)` hands you a string you can store or send, and `index(id, key, cursor)` tells you
+`cursor(sid, key, index)` hands you a string you can store or send, and `index(sid, key, cursor)` tells you
 where it is now. In a list a cursor anchors the slot, not the element, so a move takes the element away and
 leaves the cursor where it was. Cursors matter most for text; [Text and rich text](./text#keep-a-caret-where-it-belongs)
 shows them in full.
@@ -120,7 +120,7 @@ which makes the field a register. Leave list and text fields out of the defaults
   [`@alexify/syncom/order`](../reference/api#order-subpath) key in a field you sort by.
 - A move adds a little metadata each time and leaves the old slot as a tombstone, so a list reordered
   thousands of times carries that history until the record is rewritten.
-  [`compact(id)`](./health#rewrite-a-record-that-has-grown) rewrites it as it reads today, on every node.
+  [`compact(sid)`](./health#rewrite-a-record-that-has-grown) rewrites it as it reads today, on every node.
 - Queries see a list as the array it reads as: an index on the field posts every element, so
   `select({ checklist: 'ship' })` finds a task whose checklist holds `'ship'`.
 - A run holds at most 2²⁰ elements and a field 2²² slots, tombstones included; the full list of bounds is

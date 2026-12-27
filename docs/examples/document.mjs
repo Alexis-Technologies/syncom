@@ -8,9 +8,9 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
 
 // #region open
 const task = await db.Task.insert({ title: 'Write the docs', done: false });
-console.log(task.id, task.title, task.done); // '…' 'Write the docs' false
+console.log(task.sid, task.title, task.done); // '…' 'Write the docs' false
 
-const again = await db.Task.document(task.id);
+const again = await db.Task.document(task.sid);
 console.log(again === task); // true: one live document per record
 // #endregion open
 assert.equal(again, task);
@@ -19,9 +19,9 @@ assert.equal(again, task);
 task.title = 'Write the guide';
 console.log(task.delta()); // { title: 'Write the guide' }: staged, not written yet
 await task.save(); // one write with every staged change
-console.log(await db.Task.get(task.id)); // { title: 'Write the guide', done: false, $type: 'Task' }
+console.log(await db.Task.get(task.sid)); // { title: 'Write the guide', done: false, $type: 'Task' }
 // #endregion save
-assert.deepEqual(await db.Task.get(task.id), { title: 'Write the guide', done: false, $type: 'Task' });
+assert.deepEqual(await db.Task.get(task.sid), { title: 'Write the guide', done: false, $type: 'Task' });
 assert.deepEqual(task.delta(), {});
 
 // #region kinds
@@ -46,7 +46,7 @@ assert.deepEqual(voted.delta(), { votes: 10 }); // a refused save keeps what was
 task.on('update', (data, delta) => console.log('update', delta));
 task.title = 'Write the user guide'; // update { title: 'Write the user guide' }
 await task.save();
-await db.Task.update(task.id, { done: true }); // a write from elsewhere: update { done: true }
+await db.Task.update(task.sid, { done: true }); // a write from elsewhere: update { done: true }
 // #endregion events
 await tick();
 assert.equal(task.done, true);
@@ -54,18 +54,18 @@ task.clear('update');
 
 // #region elsewhere
 task.title = 'Typed, not saved yet';
-await db.Task.update(task.id, { done: false }); // another part of the app, or a peer
+await db.Task.update(task.sid, { done: false }); // another part of the app, or a peer
 await tick();
 console.log(task.done, task.title); // false 'Typed, not saved yet': the staged edit stays on top
 await task.save();
 // #endregion elsewhere
 assert.equal(task.done, false);
-assert.equal((await db.Task.get(task.id)).title, 'Typed, not saved yet');
+assert.equal((await db.Task.get(task.sid)).title, 'Typed, not saved yet');
 
 // #region observe
 const stop = task.observe('votes', (changes) => console.log(changes));
-await db.inc(task.id, 'votes', 2);
-// [ { id: '…', action: 'inc', field: 'votes', value: 2 } ]
+await db.inc(task.sid, 'votes', 2);
+// [ { sid: '…', action: 'inc', field: 'votes', value: 2 } ]
 stop();
 // #endregion observe
 await tick();
@@ -74,7 +74,7 @@ assert.equal(task.votes, 3);
 // #region delete
 const doomed = await db.Task.insert({ title: 'Duplicate task', done: false });
 doomed.on('update', (data) => console.log('deleted:', data === null)); // deleted: true
-await db.Task.delete(doomed.id);
+await db.Task.delete(doomed.sid);
 console.log(await doomed.data()); // null
 // #endregion delete
 await tick();

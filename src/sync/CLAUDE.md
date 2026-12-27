@@ -33,8 +33,7 @@ src/sync/shared-log.js    isSharedLog — the shared-log contract (wrpc BrokerLo
 src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`): the relay (what this hub accepts → the topic, a batch an
                           entry), the consumer (the topic and the inbox → applyRemote; a read-only hub shadows the vector), the marker a
                           snapshot is positioned at, a read-only hub's forwarded push, what its pages named (expect/expects) and the
-                          bytes a follower kept (landed → the inbox); normalizeShared, parseEntry — requires wire.js,
-                          protocol.js, shared-log.js, vector.js, shape.js, errors.js, hooks.js, random.js, symbols.js only
+                          bytes a follower kept (landed → the inbox); normalizeShared, parseEntry — requires wire.js, protocol.js, shared-log.js, vector.js, shape.js, errors.js, hooks.js, random.js, symbols.js, sleep.js only
 ```
 
 ## Rules
@@ -120,7 +119,7 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   once per lull, before the wait — which is the dialer's `caughtUp` (`awaitInSync`); a feed over a shared log
   sends it after `IDLE_AFTER` ms of nothing. A page that failed on the dialer bumps `peer.feed` at once
   (`#pageFailed`), stuck or not, so an idle page queued behind it never moves the cursor past it.
-- **The shared log is a bus, never a second log.** What a hub appends to the topic (src/sync/shared.js) is what its
+- **The shared log is a bus, never a second log.** Several writers host over it alone (`unit()` without one is ALX_ERR_MANY_WRITERS `hosting`: a slot's log is one instance's writes). What a hub appends to the topic (src/sync/shared.js) is what its
   own log already holds — every op it accepted, per `#fanOut`, except what came FROM the topic (`via.shared`) — and
   what it applies from the topic goes through `applyRemote` like a push (`via`/`peer` the appending hub, `bound`
   the inbox entry's scopes; `adoptFrom` as the rule of a word above says). The topic's ids are the positions a client resumes by, so a hub
@@ -164,6 +163,15 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   one else's to read, and a second writer over the same inbox reads what it missed from the topic. The loops begin a turn after `start()` (setImmediate), so a listener
   attached right after the open hears the first read's failure. A read's 410/400 means the position is not the
   log's — the codes wrpc's brokers and `mongoSharedLog` answer; a log of another shape must answer them too.
+  `relayOf({ node, log, kv })` appends ANOTHER slot's tail — a slot no instance holds — under its node and moves its
+  watermark (src/database.js `#relaySlot`, the maintenance leader's), on this hub's chain.
+  Under several writers (`writers: 'many'`, `#isMany`) every hub writes, and what another instance appended is in
+  the records they share: the topic is SHADOWED as a read-only hub's is, never applied, no inbox is read, and
+  `vector()` answers this hub's relayed vector joined with the shadow. A pipeline there follows the topic through
+  the hub (`manager[TOPIC]()` → the storage's seam `topic()`): `turns(after, signal)` is `#feed`, an entry as its id,
+  its appender and the sids its ops name (a null position reads from the oldest entry; one the log no longer has is
+  `gone`), `ts` its newest op's stamp, and `cursor` what the consumer passed last. The cursors and the watermark are
+  saved once a second at most (`SAVE_EVERY`) and at a stop: once an entry, every instance wrote at every write of any.
 - **A rule never withholds an op; it scrubs it.** `beforeSend` on the dialer (`#outgoing`, a copy of the op) and
   `authorizeWrite` on the host (`refused` in src/apply.js, before `beforeApply`; the manager's rule —
   `sync.authorizeWrite` — is every unit's unless it names its own, and the writer's over the inbox) both end in
@@ -173,7 +181,7 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   what it refused in the push's answer (`refused`, `reason: 'rule'` with the record as it holds it; `'scope'` without
   it) and the dialer sets itself straight (`#refused`: the fields the op touched — `touchedBy`: a set's keys, an
   unset's names, a kind's op's `key`, the whole record for a write, a delete, a merge or an op the log compacted —
-  brought to the host's through the seam's `revert(id, current, fields, { actor: 'revert', kinds })` — a field AND
+  brought to the host's through the seam's `revert(sid, current, fields, { actor: 'revert', kinds })` — a field AND
   every path under it, an op at the field laying a floor the paths are made again above (`#revert`) — which diffs the
   reading by kind (`diffViews`: a counter by an inc, a set by adds and removes, a text by its splices) so what the
   host accepted since stands — `kinds`, the refusal's, says which of the host's fields are no registers (`refuse` in

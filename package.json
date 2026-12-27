@@ -9,6 +9,7 @@
     "./src/index.js": "./src/index.browser.js",
     "./src/fsi.js": "./src/fsi.browser.js",
     "./src/utils.js": "./src/utils.browser.js",
+    "./src/runtime.js": "./src/runtime.browser.js",
     "./src/crypto/digest.js": "./src/crypto/digest.browser.js",
     "./src/crypto/hasher.js": "./src/crypto/hasher.browser.js",
     "./src/sync/blobs/direct-body.js": "./src/sync/blobs/direct-body.browser.js",
@@ -167,6 +168,14 @@
       "types": "./src/local/local.d.ts",
       "default": "./src/local/local.js"
     },
+    "./locks": {
+      "types": "./src/locks/locks.d.ts",
+      "default": "./src/locks/locks.js"
+    },
+    "./mql": {
+      "types": "./src/mql/mql.d.ts",
+      "default": "./src/mql/mql.js"
+    },
     "./state": {
       "types": "./src/state/state.d.ts",
       "default": "./src/state/state.js"
@@ -241,9 +250,9 @@
     "test": "tests"
   },
   "scripts": {
-    "test": "node --test --test-timeout=120000 --test-force-exit",
-    "test:package": "node --test --test-timeout=120000 --test-force-exit tests/package/*.test.js",
-    "test:coverage": "c8 --all --include 'src/**' --check-coverage --lines 95 --statements 95 --branches 90 --functions 95 --reporter text --reporter lcov node --test --test-timeout=120000 --test-force-exit",
+    "test": "node --require ./tests/utils/whole-report.js --test --test-timeout=120000 --test-force-exit",
+    "test:package": "node --require ./tests/utils/whole-report.js --test --test-timeout=120000 --test-force-exit tests/package/*.test.js",
+    "test:coverage": "c8 --all --include 'src/**' --check-coverage --lines 95 --statements 95 --branches 90 --functions 95 --reporter text --reporter lcov node --require ./tests/utils/whole-report.js --test --test-timeout=120000 --test-force-exit",
     "test:types": "tsd && tsc -p tests/consumer",
     "test:smoke": "node tests/smoke/smoke.js",
     "bench": "node bench/run-all.js",
@@ -317,7 +326,10 @@
     "opentelemetry",
     "observability",
     "connector",
-    "mcp"
+    "mcp",
+    "locks",
+    "mongodb-syntax",
+    "multi-writer"
   ],
   "author": "Alex Dolid <dolid.sasha@gmail.com>",
   "license": "MIT",
@@ -395,7 +407,7 @@
     "quill": "^2.0.3",
     "quill-cursors": "^6.1.2",
     "tsd": "^0.33.0",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "vitepress": "^1.6.4",
     "vitepress-plugin-mermaid": "^2.0.17"
   },

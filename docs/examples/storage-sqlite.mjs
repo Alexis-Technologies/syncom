@@ -67,6 +67,25 @@ await temp.Task.insert({ title: 'Scratch', done: false });
 await temp.close();
 await scratch.close();
 
+// #region many
+// Several instances that all write one file: each takes a slot of its own (its own node, origin and log) over the
+// records they share. Two here share an engine; another process opens its own engine over the same file.
+const team = sqliteEngine({ file: 'team.sqlite' });
+const api = await createDatabase({ engine: team, path: 'board', writers: 'many' });
+const worker = await createDatabase({ engine: team, path: 'board', writers: 'many' });
+const card = await api.insert({ title: 'Ship it' });
+await Promise.all([api.inc(card, 'votes', 1), worker.inc(card, 'votes', 1)]);
+console.log(api.stats().writers.slot, worker.stats().writers.slot); // '0' '1'
+// #endregion many
+for (let tries = 0; (await api.get(card)).votes !== 2 && tries < 100; tries++) {
+  await new Promise((resolve) => setTimeout(resolve, 10));
+}
+assert.equal((await api.get(card)).votes, 2);
+assert.notEqual(api.stats().writers.slot, worker.stats().writers.slot);
+await worker.close();
+await api.close();
+await team.destroy();
+
 // #region destroy
 await engine.destroy(); // closes, then deletes board.sqlite with its -wal and -shm files
 // #endregion destroy

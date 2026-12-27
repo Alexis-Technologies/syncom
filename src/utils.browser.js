@@ -5,12 +5,10 @@
 // here: the browser storage layer goes through OPFS in ./fsi.browser.js.
 const { Emitter } = require('./emitter.js');
 const { createLogger } = require('./logger.js');
+// No async context in the browser (src/runtime.browser.js).
+const { taskScope } = require('./runtime.browser.js');
 
 const generateUUID = () => crypto.randomUUID();
-
-// No async context in the browser: a write from inside a transaction's function is not told apart
-// from one made meanwhile (it waits for the queue the function holds — the documented caveat).
-const taskScope = () => ({ run: (fn) => fn(), inside: () => false });
 
 // The storage estimate and the persistence request of the Storage API, where the browser has them.
 const estimateStorage = async () => {
@@ -25,4 +23,4 @@ const persistStorage = async () => {
   return (await storage.persist()) === true;
 };
 
-module.exports = { Emitter, createLogger, generateUUID, taskScope, estimateStorage, persistStorage };
+module.exports = { Emitter, createLogger, taskScope, generateUUID, estimateStorage, persistStorage };

@@ -7,14 +7,14 @@ A tombstone folded whole into the `tombstones` kv namespace. The rules of the co
 ```
 src/cleanup/cleanup.js    @alexify/syncom/cleanup — cleanup(db, { minimumDeletedTime, runEach, awaitSync, leader }): old, acknowledged
                           tombstones folded through [SOURCE].foldMany (EntryStore.foldMany), dropped through forgetMany
-                          (EntryStore.dropMany), BATCH ids a turn of the queue; a timer stopped with the database — requires symbols.js, vector.js, telemetry/writer.js and argument-errors.js only
+                          (EntryStore.dropMany), BATCH sids a turn of the queue; a timer stopped with the database — requires symbols.js, vector.js, telemetry/writer.js and argument-errors.js only
 ```
 
 ## Rules
 
 - **A folded tombstone is the whole tombstone, elsewhere.** `EntryStore.foldMany` writes `{ type, data, meta }` — the
   collection, the data a delete carried, the normalized meta as `applyBase` left it — to the `tombstones` kv namespace
-  (the key is the id) and removes the record file and its pieces in ONE write set (atomic where the engine has
+  (the key is the sid) and removes the record file and its pieces in ONE write set (atomic where the engine has
   transactions; the kv put before the file on files, so a crash leaves both, the file wins, and the next rebuild takes
   the entry). The catalog row does not change: the catalog is derived from the records AND the namespace
   (`EntryStore.open` lists it before the catalog loads; `#loadCatalog` rebuilds from both). `load`/`loadMany` fall back

@@ -38,7 +38,7 @@ const main = async () => {
     {
       const chain = await newChain();
       let i = 0;
-      await bench('addBlock — small payload', () => chain.addBlock({ id: `r${i++}`, hash: 'x' }));
+      await bench('addBlock — small payload', () => chain.addBlock({ sid: `r${i++}`, hash: 'x' }));
     }
     {
       const chain = await newChain();
@@ -47,13 +47,13 @@ const main = async () => {
     }
     {
       const chain = await newChain();
-      const hash = await chain.addBlock({ id: 'r0', hash: 'x' });
+      const hash = await chain.addBlock({ sid: 'r0', hash: 'x' });
       await bench('readBlock — single block', () => chain.readBlock(hash));
     }
 
     // One chain, deep enough that the `last` rows below differ meaningfully.
     const chain = await newChain();
-    for (let i = 0; i < 200; i++) await chain.addBlock({ id: `r${i}`, hash: 'x' });
+    for (let i = 0; i < 200; i++) await chain.addBlock({ sid: `r${i}`, hash: 'x' });
 
     await bench('validate — last 1 block', () => chain.validate({ last: 1 }));
     await bench('validate — last 10 blocks', () => chain.validate({ last: 10 }));

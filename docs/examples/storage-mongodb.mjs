@@ -70,6 +70,51 @@ const cleanup = process.env.MONGODB_URL ? await new MongoClient(process.env.MONG
 await mongoEngine({ client: cleanup, name: unique }).destroy();
 if (cleanup !== client) await cleanup.close();
 
+// #region many
+// Several instances that all write: each takes a slot of its own (its own node, origin and log) over the records
+// they share; a write lands with its log in one transaction, made again where another instance wrote first.
+const many = process.env.MONGODB_URL ? await new MongoClient(process.env.MONGODB_URL).connect() : createFakeMongo();
+const shared = mongoEngine({ client: many, name: `${unique}_many`, transactions: true });
+const api = await createDatabase({ engine: shared, path: 'board', writers: 'many' });
+const worker = await createDatabase({ engine: shared, path: 'board', writers: 'many' });
+const card = await api.insert({ title: 'Ship it' });
+await Promise.all([api.inc(card, 'votes', 1), worker.inc(card, 'votes', 1)]);
+console.log(api.stats().writers.slot, worker.stats().writers.slot); // '0' '1'
+// #endregion many
+await new Promise((resolve) => setTimeout(resolve, 100));
+assert.equal((await api.get(card)).votes, 2);
+assert.notEqual(api.stats().writers.slot, worker.stats().writers.slot);
+
+// #region retries
+// How a write is made again after a conflict is yours to say: for the database, and for one call over it.
+const batch = await createDatabase({
+  engine: shared,
+  path: 'board',
+  writers: {
+    mode: 'many',
+    retries: 12, // the tries of one write, the first included (8 by default)
+    backoff: { step: 2, max: 100 }, // the pause before a try: up to 2 ms, doubled at every try, 100 ms at most
+    retryFor: 2000, // no try starts 2 s after the first
+    onConflict: ({ kind, attempt }) => kind === 'write' || attempt < 3, // false gives the write up there
+  },
+});
+// One call's own bound: this function runs once, and a conflict rejects at once.
+const report = await batch.transact(
+  async (tx) => {
+    await tx.inc(card, 'votes', 1);
+    return 'sent once';
+  },
+  { retries: 1 },
+);
+// #endregion retries
+assert.equal(report, 'sent once');
+assert.equal((await batch.get(card)).votes, 3);
+await batch.close();
+await worker.close();
+await api.close();
+await shared.destroy();
+if (many !== client) await many.close();
+
 // #region standalone
 // A standalone server has neither transactions nor change streams.
 const standalone = mongoEngine({ client, name: 'board', changes: false });

@@ -23,6 +23,7 @@ const { createMesh, settle, waitUntil, prng } = require('./utils/mesh.js');
 const { installDom, composeIn } = require('./utils/dom.js');
 const { optional } = require('./utils/optional.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
+const { turn } = require('./utils/clock.js');
 
 const PACKAGES = ['quill', 'quill-cursors', 'prosemirror-schema-basic', 'prosemirror-schema-list', 'prosemirror-model'];
 // The DOM first: Quill listens on `document` as it loads.
@@ -50,8 +51,6 @@ const createDatabase = async (t, name, options = {}) => {
   t.after(() => storage.close().catch(() => {}));
   return storage;
 };
-
-const tick = () => new Promise((resolve) => setTimeout(resolve, 3));
 
 const editorOf = (t, options = {}) => {
   const element = env.window.document.createElement('div');
@@ -359,7 +358,7 @@ describe('Quill', { skip }, () => {
       const random = prng(seed);
       for (let i = 0; i < 40; i++) {
         edit(random() < 0.5 ? qa : qb, random, random() < 0.5 ? 'a' : 'b');
-        if (random() < 0.3) await tick();
+        if (random() < 0.3) await turn();
       }
       await Promise.all([a.binding.flush(), b.binding.flush()]);
       await settle([sa, sb]);
@@ -526,7 +525,7 @@ describe('Quill', { skip }, () => {
     assert.strictEqual(presence.local.cursor.field, 'notes');
     // Another node's selection over `hello`: its cursor in the module, at Quill's indices.
     const tokens = {
-      id,
+      sid: id,
       field: 'notes',
       anchor: await storage.cursor(id, 'notes', 1),
       head: await storage.cursor(id, 'notes', 6),
@@ -560,7 +559,7 @@ describe('Quill', { skip }, () => {
     early.cursors(presence).stop();
     const late = editorOf(t2, { modules: { cursors: true } });
     await early.attach(late).ready;
-    await tick();
+    await turn();
     assert.strictEqual(late.getModule('cursors').cursors().length, 0);
     // An editor without the cursors module: told, never thrown.
     const failures = [];
@@ -596,7 +595,7 @@ describe('Quill', { skip }, () => {
         for (let i = 0; i < peers; i++) await storage.splice(id, 'notes', 1 + i, 0, `${i}`);
         // A line of the peer's too: no edit inside a line.
         await storage.splitBlock(id, 'notes', 1, { type: 'paragraph' });
-        await tick();
+        await turn();
         const typed = ['top', 'hello'];
         typed[line] += 'n';
         // The DOM the IME writes in stands untouched; every index is the field's as the storage has it already.
@@ -606,7 +605,7 @@ describe('Quill', { skip }, () => {
         await ime.type('i');
         await ime.end();
         await qb.binding.flush();
-        await tick();
+        await turn();
         typed[line] += 'i';
         const digits = '012345'.slice(0, peers);
         assert.strictEqual(quill.getText(), `\n${digits}${typed[0]}\n${typed[1]}\n`);
@@ -629,7 +628,7 @@ describe('Quill', { skip }, () => {
     await storage.unset(id, 'notes');
     await storage.updateText(id, 'notes', 'anew');
     await storage.splice(id, 'notes', 4, 0, '!');
-    await tick();
+    await turn();
     await ime.end();
     await waitUntil(() => quill.getText() === 'anew!\n');
     assert.deepStrictEqual(await fieldOf(storage, id), [{ type: 'text', text: 'anew!', marks: {} }]);
@@ -683,7 +682,7 @@ describe('Quill', { skip }, () => {
         // From the end: every one right after `a`.
         for (const marker of markers.toReversed()) await storage.insertEmbed(id, 'notes', isOpen ? 2 : 1, marker);
         if (!isOpen) await qb.attach(quill).ready;
-        await tick();
+        await turn();
         const { ops } = quill.getContents();
         assert.strictEqual(ops[0].insert, 'a', name);
         assert.deepStrictEqual(
@@ -721,7 +720,7 @@ describe('Quill', { skip }, () => {
     await storage.splitBlock(id, 'notes', 6, { type: 'video', attrs: { src: 'https://example.test/' } });
     await storage.splitBlock(id, 'notes', 7, { type: 'video', attrs: { value: 'https://example.test/' } });
     await storage.applyDelta(id, 'notes', [{ retain: 2 }, { insert: { embed: null } }]);
-    await tick();
+    await turn();
     assert.strictEqual(quill.root.querySelectorAll('iframe').length, 0);
     assert.strictEqual(quill.root.querySelectorAll('.syncom-block').length, 2);
     assert.deepStrictEqual(
@@ -775,12 +774,12 @@ describe('Quill', { skip }, () => {
     await qb.binding.flush();
     throws = 1;
     await storage.insertEmbed(id, 'notes', 3, { type: 'fragile', attrs: { value: 'v' } });
-    await tick();
+    await turn();
     assert.deepStrictEqual(errors, ['fragile']);
     assert.deepStrictEqual(quill.getContents().ops[1], { insert: { fragile: 'v' } });
     // Quill's batch is closed: what is typed in the DOM is heard.
     quill.root.querySelector('p').lastChild.data = 'llo, typed';
-    await tick();
+    await turn();
     await qb.binding.flush();
     assert.ok(await isShown(storage, id, quill));
     assert.ok((await storage.get(id)).notes.endsWith('llo, typed'));
@@ -791,7 +790,7 @@ describe('Quill', { skip }, () => {
     let heard = 0;
     quill.on('text-change', () => heard++);
     quill.root.querySelector('p').lastChild.data += '!';
-    await tick();
+    await turn();
     assert.strictEqual(heard, 1);
   });
   it('should leave in the field the marks and attrs Quill has no format for or shows otherwise, whether they came before the editor or while it is open', async (t2) => {
@@ -888,7 +887,7 @@ describe('Quill', { skip }, () => {
       const retained = end > 0 ? [{ retain: end }] : [];
       await storage.applyDelta(id, 'notes', [...retained, ...markers, { insert: 'x' }]);
       end += markers.length + 1;
-      await tick();
+      await turn();
     }
     const opened = await bind();
     assert.deepStrictEqual(live.getContents().diff(opened.getContents()).ops, []);
@@ -970,9 +969,9 @@ describe('Quill', { skip }, () => {
     assert.deepStrictEqual(warned, []);
     await bind(id);
     await storage.splice(id, 'notes', 4, 0, 'a ');
-    await tick();
+    await turn();
     assert.deepStrictEqual(
-      warned.map(({ event, id: record, field }) => [event, record, field]),
+      warned.map(({ event, sid: record, field }) => [event, record, field]),
       [['editor.unfit', id, 'notes']],
       'once for a binding',
     );
@@ -1138,7 +1137,7 @@ describe('Quill', { skip }, () => {
         const ime = composeIn(env.window, pick(texts));
         await ime.type('i');
         await writeAsPeer().catch(late);
-        await tick();
+        await turn();
         await ime.end();
       };
       const type = async (side) => {
@@ -1156,12 +1155,12 @@ describe('Quill', { skip }, () => {
       const landed = async () => {
         await Promise.all(sides.map(({ binding }) => binding.binding.flush()));
         await settle(nodes);
-        await tick();
+        await turn();
       };
       for (let step = 0; step < 40; step++) {
         if (random() < 0.5) await writeAsPeer().catch(late);
         else await type(pick(sides));
-        if (random() < 0.3) await tick();
+        if (random() < 0.3) await turn();
       }
       await landed();
       // Each editor sends what it holds with an edit of its own.

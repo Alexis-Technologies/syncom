@@ -33,15 +33,15 @@ const db = await createDatabase({
 // #endregion open
 
 // #region typing
-const { id } = await db.Task.insert({ title: 'Plan the launch', done: false });
-for (const ch of 'agenda') await db.push(id, 'notes', ch); // six writes, each awaited
+const { sid } = await db.Task.insert({ title: 'Plan the launch', done: false });
+for (const ch of 'agenda') await db.push(sid, 'notes', ch); // six writes, each awaited
 await db.flush(); // or wait for the window to pass
 // #endregion typing
-assert.equal((await db.Task.get(id)).notes, 'agenda');
+assert.equal((await db.Task.get(sid)).notes, 'agenda');
 
 // Six awaited keystrokes: a log group each, and the record lands far fewer times than it was written.
 let cost = since();
-for (const ch of ' and dates') await db.push(id, 'notes', ch);
+for (const ch of ' and dates') await db.push(sid, 'notes', ch);
 await db.flush();
 let spent = cost();
 assert.equal(spent.log, 10);

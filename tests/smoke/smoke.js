@@ -9,7 +9,10 @@
 // subpath's link converge; the shared facade leads alone; an attachment's bytes
 // are put and read — whole in the engine, and as a stream into a store of their
 // own, in memory and over a bucket (the AWS SDK in memory of the repository's
-// tests). What fails here is the runtime's, not a test's.
+// tests); a named lock is held, a collection is read and written with MongoDB's
+// driver methods, and two instances write one database (over MongoDB's driver
+// in memory, the repository's tests' too). What fails here is the runtime's,
+// not a test's.
 
 const assert = require('node:assert/strict');
 const syncom = require('@alexify/syncom/all');
@@ -18,7 +21,9 @@ const { openShared } = require('@alexify/syncom/shared');
 const { attachments } = require('@alexify/syncom/attachments');
 const { blobsEngine, memoryBlobs } = require('@alexify/syncom/blobs');
 const { s3Blobs } = require('@alexify/syncom/s3');
+const { mongoEngine } = require('@alexify/syncom/mongodb');
 const { createFakeS3 } = require('../utils/fake-aws-sdk.js');
+const { createFakeMongo } = require('../utils/fake-mongo.js');
 
 // The runtime this smoke runs on, by name.
 const runtime = () => {
@@ -35,7 +40,27 @@ const main = async () => {
   assert.deepStrictEqual(await db.get(id), { $type: 'Task', title: 'runs here', done: true });
   assert.strictEqual(await db.Task.count({ done: true }), 1);
   assert.strictEqual((await db.Task.select({ done: true }).fetch())[0].title, 'runs here');
+  // A named lock (the locks plugin) and MongoDB's driver methods (the mql plugin), both in /all.
+  const token = await db.locks.request('report', (lock) => lock.token);
+  assert.ok(Number.isSafeInteger(token) && token > 0);
+  const inserted = await db.Task.insertOne({ title: 'by the driver', done: false });
+  await db.Task.updateOne({ _id: inserted.insertedId }, { $set: { done: true } });
+  assert.strictEqual(await db.Task.countDocuments({ done: true }), 2);
   await db.close();
+
+  // Two instances writing one database (`writers: 'many'`): what one writes, the other reads.
+  const client = createFakeMongo();
+  const mongo = mongoEngine({ client, name: 'smoke', transactions: true, changes: true });
+  const many = { engine: mongo, path: 'smoke/many', logger: false, defer: 0, schema };
+  const first = await syncom.createDatabase({ ...many, writers: { mode: 'many', instance: 'api-1' } });
+  const second = await syncom.createDatabase({ ...many, writers: { mode: 'many', instance: 'api-2' } });
+  const written = await first.insert({ $type: 'Task', title: 'from api-1', done: false });
+  for (let i = 0; i < 200 && (await second.get(written)) === null; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.deepStrictEqual(await second.get(written), { $type: 'Task', title: 'from api-1', done: false });
+  await first.close();
+  await second.close();
 
   // Two nodes over the testing subpath's link: an op made on one lands on the other.
   const createStorage = (name, options) =>

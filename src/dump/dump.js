@@ -9,9 +9,9 @@
 // `importJSON` takes a dump back: `merge` joins the records with their meta
 // as a bootstrap does (one op per record, this node's own, so peers that
 // resume from this node's log receive them too); `insert` writes each record
-// under the same id as a plain write — a new op, a new stamp — as it READS
+// under the same sid as a plain write — a new op, a new stamp — as it READS
 // here (its paths composed, through the lens from the version it is of), and
-// takes a foreign dump (`{ records: [{ id, data }] }`) the same way. So a dump
+// takes a foreign dump (`{ records: [{ sid, data }] }`) the same way. So a dump
 // of an older schema version comes in either way; what could not be read right
 // is refused whole before anything lands (ALX_ERR_SCHEMA_MISMATCH, `checkSchema`). `migrateStorage`
 // moves a database between engines: `copy` is `copyEngine` — the same node on
@@ -28,7 +28,7 @@
 // blobs/carry.js and blobs/register.js only.
 
 const { SOURCE } = require('../symbols.js');
-const { isPlainObject, isRecordId } = require('../shape.js');
+const { isPlainObject, isRecordSid } = require('../shape.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { letGo, copyEngine } = require('../engines/copy.js');
 const { isDigest } = require('../blobs/door.js');
@@ -58,9 +58,9 @@ const collectionSet = (collections) => {
 };
 
 /**
- * The records of `db` a page at a time, in id order: each `{ id, data,
+ * The records of `db` a page at a time, in sid order: each `{ sid, data,
  * meta, deleted }` as a snapshot hands it (tombstones included; `deleted`
- * whether the meta reads as dead), or — `meta: false` — `{ id, data }` of
+ * whether the meta reads as dead), or — `meta: false` — `{ sid, data }` of
  * the live records as they read. `collections` keeps
  * to those (by the catalog's row), `scopes` to the records in them.
  */
@@ -77,13 +77,13 @@ const exportPages = async function* (db, { collections, scopes = null, meta = tr
     for (let i = 0; i < page.records.length; i++) {
       const record = page.records[i];
       if (only !== null) {
-        const type = source.row(record.id)?.type ?? record.data?.$type;
+        const type = source.row(record.sid)?.type ?? record.data?.$type;
         if (!only.has(type)) continue;
       }
       if (meta) records.push({ ...record, deleted: !source.alive(record) });
       else {
-        const data = await source.load(record.id);
-        if (data !== null) records.push({ id: record.id, data });
+        const data = await source.load(record.sid);
+        if (data !== null) records.push({ sid: record.sid, data });
       }
     }
     if (records.length > 0) yield records;
@@ -115,15 +115,15 @@ const exportJSON = async (db, options = {}) => {
   };
 };
 
-// The dump's records, checked: an array of `{ id, data }`, the id an id.
+// The dump's records, checked: an array of `{ sid, data }`, the sid a record sid.
 const recordsOf = (dump, what = 'importJSON()') => {
   if (!isPlainObject(dump) || !Array.isArray(dump.records)) {
     throw new ArgumentError(`${what} takes a dump: { records }`);
   }
   for (let i = 0; i < dump.records.length; i++) {
     const record = dump.records[i];
-    if (!isPlainObject(record) || !isRecordId(record.id) || !isPlainObject(record.data)) {
-      throw new ArgumentError(`${what}: record ${i} is not { id, data }`);
+    if (!isPlainObject(record) || !isRecordSid(record.sid) || !isPlainObject(record.data)) {
+      throw new ArgumentError(`${what}: record ${i} is not { sid, data }`);
     }
   }
   return dump.records;
@@ -259,11 +259,11 @@ const mismatched = (message, reason, expected, given) =>
 const checkSchema = (source, records, { mode, force, given, mine, version }) => {
   if (mode === 'insert') {
     for (let i = 0; i < records.length; i++) {
-      const { id } = records[i];
+      const { sid } = records[i];
       const meta = metaOf(records[i]);
       const held = meta === null ? version : (meta.v ?? 1);
       if (!(held > mine.version) || !isLive(source, records[i])) continue;
-      const message = `record ${id} is of schema version ${held}, this database runs ${mine.version}: merge it, or upgrade this node`;
+      const message = `record ${sid} is of schema version ${held}, this database runs ${mine.version}: merge it, or upgrade this node`;
       throw mismatched(message, 'version', mine.version, held);
     }
   }
@@ -279,14 +279,14 @@ const insertPage = async (db, page, version) => {
   const source = db[SOURCE];
   const readings = [];
   for (let i = 0; i < page.length; i++) {
-    const { id, data } = page[i];
+    const { sid, data } = page[i];
     const isWritten = isLive(source, page[i]);
-    readings.push(isWritten ? laid(await source.reading({ id, data, meta: metaOf(page[i]) }, version)) : null);
+    readings.push(isWritten ? laid(await source.reading({ sid, data, meta: metaOf(page[i]) }, version)) : null);
   }
   await db.transact(async (tx) => {
     for (let i = 0; i < page.length; i++) {
-      if (readings[i] === null) await tx.delete(page[i].id);
-      else await tx.set(page[i].id, readings[i]);
+      if (readings[i] === null) await tx.delete(page[i].sid);
+      else await tx.set(page[i].sid, readings[i]);
     }
   });
 };
@@ -295,7 +295,7 @@ const insertPage = async (db, page, version) => {
  * A dump into `db`: `merge` joins the records with their meta as a
  * bootstrap does (every record needs its meta: a `meta: true` dump) —
  * what the source held, tombstones included, converged; `insert` writes
- * each record as it reads here, under its id as a plain write (a dead record
+ * each record as it reads here, under its sid as a plain write (a dead record
  * — by its meta, or `deleted: true` without one — is deleted; one revived
  * above its tombstone is alive) — new ops of this node — and takes a foreign
  * dump the same way. A dump of another format is a TypeError; one whose
@@ -335,7 +335,7 @@ const importJSON = async (db, dump, options = {}) => {
   if (mode === 'merge') {
     for (let i = 0; i < records.length; i++) {
       if (!isPlainObject(records[i].meta)) {
-        throw new ArgumentError(`importJSON(): record ${records[i].id} has no meta to merge`);
+        throw new ArgumentError(`importJSON(): record ${records[i].sid} has no meta to merge`);
       }
     }
   }

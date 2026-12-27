@@ -19,11 +19,11 @@ await board.close();
 // #region bottom
 // The disk alone holds everything the stack wrote.
 const plain = await createDatabase({ path: 'board', schema: { entities: { Task: {} } } });
-console.log(await plain.Task.get(task.id)); // { title: 'On both layers', $type: 'Task' }
+console.log(await plain.Task.get(task.sid)); // { title: 'On both layers', $type: 'Task' }
 await plain.close();
 // #endregion bottom
 const reread = await createDatabase({ path: 'board', logger: false });
-assert.deepEqual(await reread.get(task.id), { title: 'On both layers', $type: 'Task' });
+assert.deepEqual(await reread.get(task.sid), { title: 'On both layers', $type: 'Task' });
 await reread.close();
 
 // #region back

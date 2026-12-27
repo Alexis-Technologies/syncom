@@ -50,19 +50,19 @@ describe('Attachments', () => {
     const errors = [];
     a.sync.on('error', (error) => errors.push(error.code));
     const post = await a.Post.insert({ name: 'new' });
-    const { digest } = await a.attachments.put(post.id, 'f.txt', bytesOf('held'), { type: 'text/plain' });
+    const { digest } = await a.attachments.put(post.sid, 'f.txt', bytesOf('held'), { type: 'text/plain' });
     await settle([h, a]);
     await waitUntil(() => h[DB].blobs.has(digest));
     assert.deepStrictEqual(errors, []);
-    assert.strictEqual(await h.get(post.id), null, 'the record is held');
+    assert.strictEqual(await h.get(post.sid), null, 'the record is held');
     assert.strictEqual((await h.attachments.sweep()).removed, 0, 'named by what is held');
     await b.sync.addNode({ url: 'mem://H' });
     await settle([h, b]);
-    same((await b.attachments.get(post.id, 'f.txt')).bytes, bytesOf('held'));
+    same((await b.attachments.get(post.sid, 'f.txt')).bytes, bytesOf('held'));
     await h.close();
     const upgraded = await createStorage(t2, 'H', { schema: { ...schema, version: 2 } });
-    same((await upgraded.attachments.get(post.id, 'f.txt', { fetch: false })).bytes, bytesOf('held'));
-    await upgraded.attachments.remove(post.id, 'f.txt');
+    same((await upgraded.attachments.get(post.sid, 'f.txt', { fetch: false })).bytes, bytesOf('held'));
+    await upgraded.attachments.remove(post.sid, 'f.txt');
     assert.strictEqual((await upgraded.attachments.sweep()).removed, 1, 'landed, it is marked by its record alone');
   });
 
@@ -141,7 +141,7 @@ describe('Attachments', () => {
     });
     await assert.rejects(() => db.attachments.put('bad id!', 'x', bytesOf('x')), {
       name: 'DataError',
-      message: /record id/,
+      message: /record sid/,
     });
     await assert.rejects(() => db.attachments.put(id, 'x', 42), { name: 'ArgumentError', message: /bytes/ });
     await assert.rejects(() => db.attachments.put(id, 'x', bytesOf('x'), { type: '' }), {
@@ -154,7 +154,7 @@ describe('Attachments', () => {
     const held = (await db[DB].blobs.list()).length;
     await assert.rejects(() => db.attachments.put(sealed, 'y', bytesOf('never stored')), {
       code: 'ALX_ERR_ENCRYPTED',
-      id: sealed,
+      sid: sealed,
     });
     assert.strictEqual((await db[DB].blobs.list()).length, held, 'nothing stored for it');
     assert.throws(() => attachments({ compression: 'lz' }), { name: 'ArgumentError', message: /compression/ });
@@ -227,7 +227,7 @@ describe('Attachments', () => {
         () => db.attachments.get(id, name),
         (error) => {
           assert.strictEqual(error.code, 'ALX_ERR_ATTACHMENT_INVALID', name);
-          assert.strictEqual(error.id, id);
+          assert.strictEqual(error.sid, id);
           assert.strictEqual(error.attachment, name);
           assert.strictEqual(
             error.name,
@@ -249,7 +249,7 @@ describe('Attachments', () => {
     await db.attachments.list(id);
     const invalid = warnings.filter((w) => w.event === 'attachments.register.invalid');
     assert.strictEqual(invalid.length, Object.keys(bad).length, 'once each');
-    assert.ok(invalid.every((w) => w.id === id && typeof w.name === 'string'));
+    assert.ok(invalid.every((w) => w.sid === id && typeof w.name === 'string'));
     assert.deepStrictEqual([...(await db.attachments.get(id, 'ok.txt')).bytes], [...bytesOf('fine')]);
     // A register may name more bytes than a whole read holds: it is a register all the same — listed, its bytes
     // asked after — and a whole read of it is refused by the length it says, before the store is asked.
@@ -306,7 +306,7 @@ describe('Attachments', () => {
         (error) => {
           assert.strictEqual(error.code, 'ALX_ERR_BLOB_MISMATCH');
           assert.strictEqual(error.reason, 'length');
-          assert.strictEqual(error.id, id);
+          assert.strictEqual(error.sid, id);
           assert.strictEqual(error.attachment, name);
           assert.strictEqual(error.digest, entry.digest);
           return true;
@@ -431,7 +431,7 @@ describe('Attachments', () => {
       () => c.attachments.get(id, 'photo.bin'),
       (error) => {
         assert.strictEqual(error.code, 'ALX_ERR_BLOB_NOT_FOUND');
-        assert.strictEqual(error.id, id);
+        assert.strictEqual(error.sid, id);
         assert.strictEqual(error.digest, entry.digest);
         return true;
       },
@@ -464,7 +464,7 @@ describe('Attachments', () => {
       code: 404,
       reason: 'BLOB_NOT_FOUND',
     });
-    const answer = await open.call('syncom/blob', { digest: entry.digest, id, name: 'photo.bin' });
+    const answer = await open.call('syncom/blob', { digest: entry.digest, sid: id, name: 'photo.bin' });
     assert.strictEqual(answer.digest, entry.digest);
     assert.strictEqual(answer.size, 5000);
     const any = new MemoryLink(a.sync.unit({ access: 'public', allow: { blob: 'any' } }));
@@ -571,21 +571,21 @@ describe('Attachments', () => {
     assert.strictEqual(await s.attachments.has(big, 'big.bin'), false);
     const [failed] = errors.filter((error) => error.code === 'ALX_ERR_BLOB_UPLOAD_FAILED');
     assert.strictEqual(failed.digest, bigEntry.digest);
-    assert.strictEqual(failed.id, big);
+    assert.strictEqual(failed.sid, big);
     assert.strictEqual(failed.attachment, 'big.bin');
     assert.strictEqual(failed.cause.code, 413);
     assert.strictEqual(failed.retry, false, 'a refusal is final');
   });
 
   // What a node still has to upload, as the `uploads` namespace holds it (src/sync/blobs/uploads.js: a key an
-  // entry): by node, each `[digest, id, name]`, in the order noted.
+  // entry): by node, each `[digest, sid, name]`, in the order noted.
   const queued = async (db) => {
     const keys = await db[DB].kv.list('uploads');
     const rows = [];
     for (const key of keys) rows.push({ key, ...JSON.parse(await db[DB].kv.get('uploads', key)) });
     rows.sort((a, b) => a.at - b.at);
     const nodes = {};
-    for (const row of rows) (nodes[row.url] ??= []).push([row.key.slice(0, 64), row.id, row.name]);
+    for (const row of rows) (nodes[row.url] ??= []).push([row.key.slice(0, 64), row.sid, row.name]);
     return { v: 1, nodes };
   };
 
@@ -820,12 +820,12 @@ describe('Attachments', () => {
     // is registered no more.
     const raw = await engine.open(`${t2.name}/A`, { logger });
     const keyOf = (url, of) => `${of}.${hashText(url).slice(0, 20).toLowerCase()}`;
-    const row = (url, fields = {}) => JSON.stringify({ v: 1, url, id, name: 'f', at: 1, ...fields });
+    const row = (url, fields = {}) => JSON.stringify({ v: 1, url, sid: id, name: 'f', at: 1, ...fields });
     const stray = 'b'.repeat(64);
     await raw.kv.put('uploads', keyOf('mem://H', digest), row('mem://H'));
     await raw.kv.put('uploads', keyOf('mem://H', 'c'.repeat(64)), '{nope');
     await raw.kv.put('uploads', keyOf('mem://H', 'd'.repeat(64)), row('mem://H', { v: 2 }));
-    await raw.kv.put('uploads', keyOf('mem://H', 'e'.repeat(64)), row('mem://H', { id: 7 }));
+    await raw.kv.put('uploads', keyOf('mem://H', 'e'.repeat(64)), row('mem://H', { sid: 7 }));
     await raw.kv.put('uploads', keyOf('mem://H', 'f'.repeat(64)), row('mem://H', { at: 0 }));
     await raw.kv.put('uploads', keyOf('mem://elsewhere', stray), row('mem://H'));
     await raw.kv.put('uploads', keyOf('mem://gone', stray), row('mem://gone'));
@@ -961,14 +961,14 @@ describe('Attachments', () => {
       seq,
       ts: Date.now() + seq,
       type: 'write',
-      id: record,
+      sid: record,
       data,
     });
     const pushed = await probe.call('syncom/push', {
       ops: packOps([op(1, 'p1', { [`${FIELD}/f`]: r1 }), op(2, 'p2', { [`${FIELD}/f`]: r2 })]),
     });
     assert.strictEqual(pushed.forwarded, true);
-    const named = { digest: r1.digest, id: 'p1', name: 'f', size: held.length };
+    const named = { digest: r1.digest, sid: 'p1', name: 'f', size: held.length };
     const notYet = { code: 425, reason: 'NOT_YET' };
     await assert.rejects(probe.call('syncom/blobPut', named), notYet);
     await assert.rejects(probe.call('syncom/blobPut', { ...named, base64: toBase64(held) }), notYet);
@@ -986,14 +986,14 @@ describe('Attachments', () => {
     const now = Date.now;
     Date.now = () => now() + 31_000;
     try {
-      await assert.rejects(probe.call('syncom/blobPut', { digest: r2.digest, id: 'p2', name: 'f', size: 1 }), unnamed);
+      await assert.rejects(probe.call('syncom/blobPut', { digest: r2.digest, sid: 'p2', name: 'f', size: 1 }), unnamed);
       // The next page the follower forwards (an op that names nothing) lets go of every node whose registers lapsed.
-      const inc = { origin: 'other', seq: 1, ts: now(), type: 'inc', id: 'p1', key: 'n', value: 1 };
+      const inc = { origin: 'other', seq: 1, ts: now(), type: 'inc', sid: 'p1', key: 'n', value: 1 };
       assert.strictEqual((await other.call('syncom/push', { ops: packOps([inc]) })).forwarded, true);
     } finally {
       Date.now = now;
     }
-    await assert.rejects(probe.call('syncom/blobPut', { digest: r2.digest, id: 'p2', name: 'f', size: 1 }), unnamed);
+    await assert.rejects(probe.call('syncom/blobPut', { digest: r2.digest, sid: 'p2', name: 'f', size: 1 }), unnamed);
     await assert.rejects(probe.call('syncom/blobPut', named), unnamed);
     // And bounded: of 1030 registers one node pushed in a page, the follower remembers the newest 1024 — and what it
     // let go it FORGOT, never refused. A dialer's queue has no bound, so it asks for the six too: "not named" is
@@ -1005,11 +1005,14 @@ describe('Attachments', () => {
     const many = {};
     for (let i = 0; i < 1030; i++) many[`${FIELD}/f${i}`] = { digest: digestOf(i), type: 'x/y', length: 1 };
     await bulk.call('syncom/push', { ops: packOps([{ ...op(1, 'p3', many), origin: 'bulk' }]) });
-    const one = (n) => bulk.call('syncom/blobPut', { digest: digestOf(n), id: 'p3', name: `f${n}`, size: 1 });
+    const one = (n) => bulk.call('syncom/blobPut', { digest: digestOf(n), sid: 'p3', name: `f${n}`, size: 1 });
     await assert.rejects(one(5), notYet, 'forgotten, not refused');
     await assert.rejects(one(6), notYet);
     await assert.rejects(one(1029), notYet);
-    await assert.rejects(other.call('syncom/blobPut', { digest: digestOf(5), id: 'p3', name: 'f5', size: 1 }), unnamed);
+    await assert.rejects(
+      other.call('syncom/blobPut', { digest: digestOf(5), sid: 'p3', name: 'f5', size: 1 }),
+      unnamed,
+    );
     Date.now = () => now() + 31_000;
     try {
       await assert.rejects(one(5), unnamed, 'past its time, a register the writer did not land is not named');
@@ -1078,56 +1081,60 @@ describe('Attachments', () => {
     const put = await open(['A']);
     // A probe: not held — and this link carries no stream, so the bytes would come as base64.
     const size = bytes.length;
-    assert.deepStrictEqual(await put({ digest, id, name: 'f', size }), { digest, have: false, stream: false });
-    await assert.rejects(put({ digest: 'xyz', id, name: 'f', size }), { code: 400, reason: 'BAD_DIGEST' });
-    await assert.rejects(put({ digest, id, name: 'f', base64: 7 }), { code: 400, reason: 'BAD_BLOB' });
+    assert.deepStrictEqual(await put({ digest, sid: id, name: 'f', size }), { digest, have: false, stream: false });
+    await assert.rejects(put({ digest: 'xyz', sid: id, name: 'f', size }), { code: 400, reason: 'BAD_DIGEST' });
+    await assert.rejects(put({ digest, sid: id, name: 'f', base64: 7 }), { code: 400, reason: 'BAD_BLOB' });
     // A probe says the size of what would come where the dialer's store tells one without the bytes, so a host
     // refuses by it before a byte crosses. One that says none is a probe all the same — a store that keeps a blob
     // whole would read it whole to say — and one that says what is no size is no probe.
-    assert.deepStrictEqual(await put({ digest, id, name: 'f' }), { digest, have: false, stream: false });
+    assert.deepStrictEqual(await put({ digest, sid: id, name: 'f' }), { digest, have: false, stream: false });
     for (const none of [-1, 1.5, '9', null]) {
-      await assert.rejects(put({ digest, id, name: 'f', size: none }), { code: 400, reason: 'BAD_BLOB' });
+      await assert.rejects(put({ digest, sid: id, name: 'f', size: none }), { code: 400, reason: 'BAD_BLOB' });
     }
-    await assert.rejects(put({ digest, id, name: 'f', size, base64: toBase64(bytes).slice(0, 4), stream: 's1' }), {
+    await assert.rejects(put({ digest, sid: id, name: 'f', size, base64: toBase64(bytes).slice(0, 4), stream: 's1' }), {
       code: 400,
       reason: 'BAD_BLOB',
     });
     // The digest under another name, another digest, no record: one answer, nothing told.
-    await assert.rejects(put({ digest, id, name: 'g', base64: toBase64(bytes) }), {
+    await assert.rejects(put({ digest, sid: id, name: 'g', base64: toBase64(bytes) }), {
       code: 404,
       reason: 'NOT_NAMED',
     });
     const other = await hashBytes(bytesOf('other'));
-    await assert.rejects(put({ digest: other, id, name: 'f', base64: toBase64(bytesOf('other')) }), {
+    await assert.rejects(put({ digest: other, sid: id, name: 'f', base64: toBase64(bytesOf('other')) }), {
       code: 404,
       reason: 'NOT_NAMED',
     });
     await assert.rejects(put({ digest, name: 'f', base64: toBase64(bytes) }), { code: 404, reason: 'NOT_NAMED' });
     // A record outside the peer's scopes is none.
     const outsider = await open(['B']);
-    await assert.rejects(outsider({ digest, id, name: 'f', base64: toBase64(bytes) }), {
+    await assert.rejects(outsider({ digest, sid: id, name: 'f', base64: toBase64(bytes) }), {
       code: 404,
       reason: 'NOT_NAMED',
     });
     // Bytes that are not the digest.
-    await assert.rejects(put({ digest, id, name: 'f', base64: toBase64(bytesOf('forged!!!')) }), {
+    await assert.rejects(put({ digest, sid: id, name: 'f', base64: toBase64(bytesOf('forged!!!')) }), {
       code: 400,
       reason: 'BLOB_MISMATCH',
     });
     // Past the unit's limit.
     const small = await open(['A'], { limits: { bytesPerBlob: 4 } });
-    await assert.rejects(small({ digest, id, name: 'f', base64: toBase64(bytes) }), {
+    await assert.rejects(small({ digest, sid: id, name: 'f', base64: toBase64(bytes) }), {
       code: 413,
       reason: 'BYTES_PER_BLOB',
     });
     // By the size a probe says, before any byte: the unit's own limit, and without one 64 MiB.
-    await assert.rejects(small({ digest, id, name: 'f', size: 5 }), { code: 413, reason: 'BYTES_PER_BLOB' });
-    assert.deepStrictEqual(await small({ digest, id, name: 'f', size: 4 }), { digest, have: false, stream: false });
-    await assert.rejects(put({ digest, id, name: 'f', size: MAX_BLOB_BYTES + 1 }), {
+    await assert.rejects(small({ digest, sid: id, name: 'f', size: 5 }), { code: 413, reason: 'BYTES_PER_BLOB' });
+    assert.deepStrictEqual(await small({ digest, sid: id, name: 'f', size: 4 }), {
+      digest,
+      have: false,
+      stream: false,
+    });
+    await assert.rejects(put({ digest, sid: id, name: 'f', size: MAX_BLOB_BYTES + 1 }), {
       code: 413,
       reason: 'BLOB_TOO_LARGE',
     });
-    assert.deepStrictEqual(await put({ digest, id, name: 'f', size: MAX_BLOB_BYTES }), {
+    assert.deepStrictEqual(await put({ digest, sid: id, name: 'f', size: MAX_BLOB_BYTES }), {
       digest,
       have: false,
       stream: false,
@@ -1135,18 +1142,18 @@ describe('Attachments', () => {
     assert.throws(() => host.sync.unit({ limits: { bytesPerBlob: 0 } }), { name: 'ArgumentError' });
     // A unit that takes no pushes takes no bytes.
     const mirror = await open(['A'], { allow: { push: false } });
-    await assert.rejects(mirror({ digest, id, name: 'f', base64: toBase64(bytes) }), {
+    await assert.rejects(mirror({ digest, sid: id, name: 'f', base64: toBase64(bytes) }), {
       code: 403,
       reason: 'READ_ONLY',
     });
     assert.strictEqual(await host[DB].blobs.has(digest), false, 'nothing refused was kept');
     // Taken: kept, and a probe after says so.
-    assert.deepStrictEqual(await put({ digest, id, name: 'f', base64: toBase64(bytes) }), { digest, have: true });
+    assert.deepStrictEqual(await put({ digest, sid: id, name: 'f', base64: toBase64(bytes) }), { digest, have: true });
     same(await host[DB].blobs.get(digest), bytes);
-    assert.deepStrictEqual(await put({ digest, id, name: 'f', size }), { digest, have: true });
+    assert.deepStrictEqual(await put({ digest, sid: id, name: 'f', size }), { digest, have: true });
     // Before hello there is no peer to take bytes from.
     const stranger = new MemoryLink(host.sync.unit({ access: 'public' }));
-    await assert.rejects(stranger.call('syncom/blobPut', { digest, id, name: 'f' }), { code: 428 });
+    await assert.rejects(stranger.call('syncom/blobPut', { digest, sid: id, name: 'f' }), { code: 428 });
     // A host over an engine without a blobs store keeps none.
     const plain = syncom.memoryEngine();
     const without = Object.freeze({
@@ -1162,7 +1169,10 @@ describe('Attachments', () => {
     t2.after(() => bare.close().catch(() => {}));
     const none = new MemoryLink(bare.sync.unit({ access: 'public' }));
     await none.call('syncom/hello', { node: 'peer', version: 1 });
-    await assert.rejects(none.call('syncom/blobPut', { digest, id, name: 'f' }), { code: 403, reason: 'NOT_SERVED' });
+    await assert.rejects(none.call('syncom/blobPut', { digest, sid: id, name: 'f' }), {
+      code: 403,
+      reason: 'NOT_SERVED',
+    });
   });
 
   it('should carry the bytes as a stream where the link carries one: a blob larger than one message goes up and comes down in pieces through two hubs; a link down mid-way is tried again', async (t2) => {
@@ -1255,7 +1265,7 @@ describe('Attachments', () => {
     const held = await t1.insert({ title: 'held' });
     const kept = await t1.attachments.put(held, 'kept.bin', bytes.subarray(0, 70_000), { type: 'x/y' });
     await settle([t1, reader]);
-    const named = { id: held, name: 'kept.bin' };
+    const named = { sid: held, name: 'kept.bin' };
     for (const size of [kept.length + 1, kept.length - 1, 'many', -1]) {
       answer = (page) => ({ ...page, size });
       // A size that is none is no answer; a size that is not the stream's is bytes that are not what was said.
@@ -1303,7 +1313,7 @@ describe('Attachments', () => {
     };
     const peer = await open(['A']);
     const size = bytes.length;
-    const named = { digest, id, name: 'f' };
+    const named = { digest, sid: id, name: 'f' };
     assert.deepStrictEqual(
       await peer.call('syncom/blobPut', { ...named, size }),
       { digest, have: false, stream: true },
@@ -1348,7 +1358,7 @@ describe('Attachments', () => {
     const large = new Uint8Array(4 * 1024 * 1024 + 1).fill(7);
     const largeDigest = await hashBytes(large);
     await host.update(id, { [`${FIELD}/big`]: { digest: largeDigest, type: 'x/y', length: large.length } });
-    const big = { digest: largeDigest, id, name: 'big', size: large.length };
+    const big = { digest: largeDigest, sid: id, name: 'big', size: large.length };
     assert.deepStrictEqual(await send(peer, big, [large]), { digest: largeDigest, have: true });
     const again = send(peer, big, [], { end: false });
     assert.deepStrictEqual(await again, { digest: largeDigest, have: true });

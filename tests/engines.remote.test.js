@@ -15,6 +15,7 @@ const { memory } = require('../src/memory/memory.js');
 const { mongoEngine } = require('../src/mongodb/mongodb.js');
 const { createFakeMongo } = require('./utils/fake-mongo.js');
 const { serveEngine, remoteEngine, connectEngine } = require('../src/engines/engines.js');
+const { atRest } = require('../src/encryption/encryption.js');
 const { runEngineTests, stored } = require('./suites/engine.js');
 
 let n = 0;
@@ -61,6 +62,68 @@ describe('an engine over a message port', () => {
       },
       root: vroot,
     });
+  });
+
+  it('should carry a record’s _id across the port: in a read as the medium answered it, and write’s assigned as entries rebuilt into a Map', async () => {
+    const inner = memoryEngine();
+    const { port1, port2 } = new MessageChannel();
+    const answers = [];
+    const send = port1.postMessage.bind(port1);
+    port1.postMessage = (message, transfer) => {
+      if (message?.ok?.assigned !== undefined) answers.push(message.ok);
+      return send(message, transfer);
+    };
+    const server = serveEngine(inner, port1);
+    const engine = remoteEngine(port2, { name: inner.name, capabilities: inner.capabilities });
+    try {
+      const db = await engine.open('/ids');
+      const written = await db.write({
+        records: [
+          { sid: 'a', stored: stored({}) },
+          { sid: 'b', stored: stored({}) },
+        ],
+      });
+      assert.ok(written.assigned instanceof Map);
+      assert.deepStrictEqual(
+        [...written.assigned],
+        [
+          ['a', 1],
+          ['b', 2],
+        ],
+      );
+      assert.deepStrictEqual(
+        answers[0],
+        {
+          assigned: [
+            ['a', 1],
+            ['b', 2],
+          ],
+        },
+        'entries on the wire, never a Map',
+      );
+      assert.strictEqual((await db.records.get('a'))._id, 1);
+      assert.strictEqual((await db.records.getMany(['b'])).get('b')._id, 2);
+      const raw = await inner.open('/ids');
+      assert.strictEqual((await raw.records.get('a'))._id, 1, 'the served medium’s own');
+      // A row's _id crosses to the served side, checked there: one that is no local id is refused before a store sees it.
+      const kept = await db.write({ records: [{ sid: 'a', stored: stored({ n: 2 }), _id: 1 }] });
+      assert.strictEqual(kept.assigned.size, 0);
+      await assert.rejects(() => db.write({ records: [{ sid: 'c', stored: stored({}), _id: -1 }] }), {
+        name: 'ArgumentError',
+        message: /_id/,
+      });
+      assert.strictEqual(await raw.records.get('c'), null);
+      // A served engine that answers nothing of a write answers an empty Map here.
+      const silent = { ...inner, open: async (p) => ({ ...(await inner.open(p)), write: async () => {} }) };
+      const quiet = served(silent);
+      const over = await quiet.engine.open('/quiet');
+      assert.deepStrictEqual([...(await over.write({ records: [{ sid: 'x', stored: stored({}) }] })).assigned], []);
+      await quiet.engine.close();
+      await quiet.server.close();
+    } finally {
+      await engine.close();
+      await server.close();
+    }
   });
 
   it('should keep a database over the proxy through writes, pieces, tags, the chain and a reopen, the served side holding it all', async () => {
@@ -124,8 +187,8 @@ describe('an engine over a message port', () => {
     const db = await engine.open('/p');
     await db.kv.create('', 'lock.json', '1');
     await assert.rejects(() => db.kv.create('', 'lock.json', '2'), { code: 'EEXIST' });
-    await db.write({ records: [{ id: 'torn', text: '{"data":' }] });
-    await assert.rejects(() => db.records.get('torn'), { name: 'SyncomError', code: 'ALX_ERR_INTEGRITY', id: 'torn' });
+    await db.write({ records: [{ sid: 'torn', text: '{"data":' }] });
+    await assert.rejects(() => db.records.get('torn'), { name: 'SyncomError', code: 'ALX_ERR_INTEGRITY', sid: 'torn' });
     await assert.rejects(() => db.log.drop({ from: 1, to: 2 }), { name: 'ArgumentError', message: /no such segment/ });
     // The served side's lease, held from here; lost there, heard here.
     const lost = [];
@@ -134,7 +197,7 @@ describe('an engine over a message port', () => {
     await client
       .db('remote')
       .collection('locks')
-      .updateOne({ _id: '/p' }, { $set: { owner: 'other' } });
+      .updateOne({ p: '/p' }, { $set: { owner: 'other' } });
     await settle(80);
     assert.strictEqual(lost.length, 1);
     assert.match(lost[0].message, /taken/);
@@ -145,12 +208,12 @@ describe('an engine over a message port', () => {
     const heard = [];
     const stop = db.changes.subscribe((message) => heard.push(message));
     await settle();
-    await other.write({ records: [{ id: 'r', stored: stored({}) }] });
+    await other.write({ records: [{ sid: 'r', stored: stored({}) }] });
     await settle();
     assert.deepStrictEqual(heard, [{ p: '/p', records: ['r'] }]);
     stop();
     await settle();
-    await other.write({ records: [{ id: 's', stored: stored({}) }] });
+    await other.write({ records: [{ sid: 's', stored: stored({}) }] });
     await settle();
     assert.strictEqual(heard.length, 1, 'unsubscribed');
     // A group the served store cannot write fails here, through onFail.
@@ -420,7 +483,7 @@ describe('an engine over a message port', () => {
     await refused({ h, store: 'kv', method: 'get', args: ['../x', 'k'] }, 'not a namespace');
     await refused({ h, store: 'kv', method: 'put', args: ['', 'a/b', 'v'] }, 'not a key');
     await refused({ h, store: 'kv', method: 'get', args: ['', 'k', 1, 2, 3] }, 'too many arguments');
-    await refused({ h, store: 'records', method: 'get', args: [{ $exists: true }] }, 'not a record id');
+    await refused({ h, store: 'records', method: 'get', args: [{ $exists: true }] }, 'not a record sid');
     await refused({ h, store: 'records', method: 'getMany', args: ['r'] }, 'is a list');
     await refused({ h, store: 'pieces', method: 'get', args: ['r', '../p'] }, 'not a piece');
     await refused({ h, store: 'copies', method: 'drop', args: [{ $ne: null }] }, 'not a tag');
@@ -446,6 +509,165 @@ describe('an engine over a message port', () => {
     await plain.close();
   });
 
+  it('should hand on what failed under a served engine’s failure, refuse a subscription id used twice and a port past its handles, and say its refusals', async () => {
+    const { port1, port2 } = new MessageChannel();
+    const warned = [];
+    const logger = { debug() {}, info() {}, warn: (record) => warned.push(record), error() {} };
+    // An engine whose kv fails with what failed under it.
+    const inner = memoryEngine();
+    const failing = {
+      ...inner,
+      open: async (at, options) => {
+        const db = await inner.open(at, options);
+        const under = Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' });
+        const get = async () => {
+          throw new Error('the medium failed a read', { cause: under });
+        };
+        return { ...db, kv: { ...db.kv, get } };
+      },
+    };
+    const server = serveEngine(failing, port1, { logger });
+    const engine = await connectEngine(port2);
+    const db = await engine.open('/causes');
+    await assert.rejects(db.kv.get('', 'k'), (error) => {
+      assert.strictEqual(error.message, 'the medium failed a read');
+      assert.deepStrictEqual([error.cause?.code, error.cause?.message], ['EIO', 'EIO: i/o error, read']);
+      return true;
+    });
+    let asked = 300;
+    const ask = (message) =>
+      new Promise((resolve) => {
+        const id = message.id ?? ++asked;
+        const onMessage = (answer) => {
+          if (answer?.id !== id) return;
+          port2.off('message', onMessage);
+          resolve(answer);
+        };
+        port2.on('message', onMessage);
+        port2.postMessage({ ...message, id });
+      });
+    const { ok: h } = await ask({ open: '/subscribed' });
+    assert.strictEqual((await ask({ h, subscribe: true, id: 'feed' })).ok, true);
+    const again = await ask({ h, subscribe: true, id: 'feed' });
+    assert.match(again.error?.message ?? '', /is live already/);
+    // A refusal is said on the served side.
+    assert.ok(
+      warned.some((record) => record.event === 'engines.serve.refused'),
+      JSON.stringify(warned),
+    );
+    // So many databases a port holds open at most.
+    let refusedOpen = null;
+    for (let i = 0; i < 1100 && refusedOpen === null; i++) {
+      const answer = await ask({ open: `/many-${i}` });
+      if (answer.error !== undefined) refusedOpen = answer.error;
+    }
+    assert.match(refusedOpen?.message ?? '', /1024 databases at most/);
+    await server.close();
+    port2.close();
+  });
+
+  it('should refuse at the door a group’s write set and a seq no safe integer: what passed reached the engine unchecked, or looped', async () => {
+    const { port1, port2 } = new MessageChannel();
+    const server = serveEngine(memoryEngine(), port1);
+    let asked = 200;
+    const ask = (message) =>
+      new Promise((resolve) => {
+        const id = ++asked;
+        const onMessage = (answer) => {
+          if (answer?.id !== id) return;
+          port2.off('message', onMessage);
+          resolve(answer);
+        };
+        port2.on('message', onMessage);
+        port2.postMessage({ ...message, id });
+      });
+    const refused = async (message, fragment) => {
+      const answer = await ask(message);
+      assert.strictEqual(answer.error?.name, 'ArgumentError', JSON.stringify(answer));
+      assert.ok(answer.error.message.includes(fragment), `${answer.error.message} ⊅ ${fragment}`);
+    };
+    const { ok: h } = await ask({ open: '/log' });
+    const group = { first: 1, last: 1, with: { records: [{ sid: { $gt: '' }, stored: {} }] } };
+    await refused({ h, store: 'log', method: 'append', args: [[], null, group] }, 'does not cross the port');
+    await refused({ h, store: 'log', method: 'append', args: [[], null, { first: 1, onFail: 'x' }] }, 'takes no');
+    await refused({ h, store: 'log', method: 'append', args: [[], null, { first: 0 }] }, 'first is a positive');
+    // A scrub to 2^53 walked every integer up to it on the served thread, for good.
+    await refused({ h, store: 'log', method: 'scrub', args: [[2 ** 53], {}, []] }, 'a seq is a positive safe integer');
+    await refused({ h, store: 'log', method: 'scrub', args: [[1.5], {}, []] }, 'a seq is a positive safe integer');
+    await server.close();
+    port2.close();
+  });
+
+  it('should refuse on the served side a reservation the contract does not shape, and keep no uniques store where the engine keeps none', async () => {
+    const { port1, port2 } = new MessageChannel();
+    const server = serveEngine(memoryEngine(), port1);
+    let asked = 100;
+    const ask = (message) =>
+      new Promise((resolve) => {
+        const id = ++asked;
+        const onMessage = (answer) => {
+          if (answer?.id !== id) return;
+          port2.off('message', onMessage);
+          resolve(answer);
+        };
+        port2.on('message', onMessage);
+        port2.postMessage({ ...message, id });
+      });
+    const refused = async (message, fragment) => {
+      const answer = await ask(message);
+      assert.strictEqual(answer.error?.name, 'ArgumentError', JSON.stringify(answer));
+      assert.ok(answer.error.message.includes(fragment), `${answer.error.message} ⊅ ${fragment}`);
+    };
+    const { ok: h } = await ask({ open: '/u' });
+    await refused({ h, store: 'uniques', method: 'get', args: ['', 'email', '"a"'] }, 'an entity');
+    await refused({ h, store: 'uniques', method: 'get', args: ['Task', { $ne: null }, '"a"'] }, 'a unique key');
+    await refused({ h, store: 'uniques', method: 'get', args: ['Task', 'email', { $exists: true }] }, 'is a text');
+    await refused({ h, store: 'uniques', method: 'list', args: ['Task', 'email', { after: 7 }] }, 'after is a text');
+    await refused({ h, store: 'uniques', method: 'list', args: ['Task', 'email', { limit: 0 }] }, 'limit');
+    await refused({ h, store: 'uniques', method: 'put', args: ['Task', 'email', '"a"', 'r'] }, 'no uniques.put');
+    await refused(
+      { h, store: 'write', args: [{ uniques: { put: [['Task', 'email', '"a"', { $gt: '' }]] } }] },
+      'a row is [entity, key, value, sid]',
+    );
+    await refused({ h, store: 'write', args: [{ uniques: { drop: [['Task']] } }] }, 'a row is [entity, key]');
+    await refused(
+      { h, store: 'write', args: [{ uniques: { remove: [['Task', 'email', 1]] } }] },
+      'a row is [entity, key, value]',
+    );
+    await refused({ h, store: 'write', args: [{ uniques: { put: {} } }] }, 'uniques.put is a list');
+    assert.strictEqual(
+      (await ask({ h, store: 'write', args: [{ uniques: { put: [['T', 'k', '1', 'r']] } }] })).error,
+      undefined,
+    );
+    assert.deepStrictEqual((await ask({ h, store: 'uniques', method: 'list', args: ['T', 'k'] })).ok, [['1', 'r']]);
+    await server.close();
+    port2.close();
+    // An engine that keeps none (the at-rest wrapper): no store on this side.
+    const atRestLike = served(atRest(memoryEngine(), { key: new Uint8Array(32).fill(3) }));
+    const db = await atRestLike.engine.open('/sealed');
+    assert.strictEqual(atRestLike.engine.capabilities.uniques, false);
+    assert.strictEqual(db.uniques, undefined);
+    await db.close();
+    await atRestLike.engine.close();
+    await atRestLike.server.close();
+  });
+
+  it('should answer concurrent false over a port and under atRest(), whatever the engine served says', async () => {
+    const inner = mongoEngine({ client: createFakeMongo(), transactions: true });
+    assert.strictEqual(inner.capabilities.concurrent, true);
+    // A slot and a log group's write set do not cross the port: one writer's engine on this side.
+    const pair = served(inner);
+    assert.strictEqual(pair.engine.capabilities.concurrent, false);
+    const db = await pair.engine.open('/one-writer');
+    assert.deepStrictEqual(db.capabilities, pair.engine.capabilities);
+    await db.close();
+    await pair.engine.close();
+    await pair.server.close();
+    // At rest a record opened from its text has no rev, a claim is a reservation, and `with` would land unsealed.
+    const sealed = atRest(inner, { key: new Uint8Array(32).fill(5) });
+    assert.strictEqual(sealed.capabilities.concurrent, false);
+  });
+
   it('should carry a lease’s life across the port: gen, expiresAt and its events', async () => {
     const inner = mongoEngine({ client: createFakeMongo(), changes: false });
     const { server, engine } = served(inner);
@@ -465,6 +687,144 @@ describe('an engine over a message port', () => {
       await engine.close();
       await server.close();
     }
+  });
+
+  it('should take of a lease’s options over the port only what a lease may be asked: numbers a timer takes, never a wait', async () => {
+    const client = createFakeMongo();
+    const inner = mongoEngine({ client, name: 'door' });
+    const direct = await inner.open('/shop');
+    const { port1, port2 } = new MessageChannel();
+    const server = serveEngine(inner, port1);
+    const answers = new Map();
+    port2.on('message', (message) => answers.get(message.id)?.(message));
+    let next = 1;
+    const ask = (message) =>
+      new Promise((resolve) => {
+        const id = next++;
+        answers.set(id, resolve);
+        port2.postMessage({ id, ...message });
+      });
+    const h = (await ask({ open: '/shop' })).ok;
+    // What reaches the engine's collections from here on.
+    const reached = [];
+    for (const name of ['locks', 'mutexes', 'waits']) {
+      const collection = client.db('door').collection(name);
+      for (const method of ['findOneAndUpdate', 'updateOne', 'countDocuments', 'insertOne']) {
+        const call = collection[method].bind(collection);
+        collection[method] = (...args) => {
+          reached.push(`${name}.${method}`);
+          return call(...args);
+        };
+      }
+    }
+    // An object as `staleAfter` was an expression of the caller's in the lease's pipeline, run by the server.
+    const script = { $function: { body: 'function(){ return 86400000 }', args: [], lang: 'js' } };
+    for (const odd of [script, '1000', Infinity, 0, 0.5, 2 ** 31, null]) {
+      for (const option of ['staleAfter', 'poll']) {
+        const options = { mode: 'fail', [option]: odd };
+        const mutex = await ask({ h, mutex: { name: 'job', options } });
+        const lock = await ask({ h, lock: options });
+        for (const answer of [mutex, lock]) {
+          assert.strictEqual(answer.error?.name, 'ArgumentError', `${option}: ${JSON.stringify(odd)}`);
+          assert.match(answer.error.message, new RegExp(`${option} is a number of ms`));
+        }
+      }
+    }
+    assert.strictEqual(
+      (await ask({ h, mutex: { name: 'job', options: { queue: 'no' } } })).error?.name,
+      'ArgumentError',
+    );
+    assert.strictEqual((await ask({ h, lock: [] })).error?.name, 'ArgumentError');
+    assert.deepStrictEqual(reached, [], 'refused at the door: nothing reached the engine');
+    // A wait is never the served side's: a name held answers at once, whatever the message asks.
+    const mine = await direct.mutex('@slot.0', { mode: 'fail', staleAfter: 300 });
+    const started = Date.now();
+    const waiting = await ask({ h, mutex: { name: '@slot.0', options: { mode: 'wait', timeout: 5000, poll: 1 } } });
+    assert.strictEqual(waiting.error?.code, 'ALX_ERR_LOCKED');
+    assert.ok(Date.now() - started < 1000, 'answered at once');
+    const leased = await direct.lock({ staleAfter: 60_000 });
+    assert.strictEqual((await ask({ h, lock: { mode: 'wait', timeout: 5000 } })).error?.code, 'ALX_ERR_LOCKED');
+    await leased.release();
+    // So the port's close leaves nothing waiting over there to take the name later.
+    await server.close();
+    port2.close();
+    await mine.release();
+    await settle(60);
+    const again = await direct.mutex('@slot.0', { mode: 'fail', staleAfter: 300 });
+    await again.release();
+    await direct.close();
+  });
+
+  it('should let go at once of a lease the engine granted after its port had stopped', async () => {
+    const inner = mongoEngine({ client: createFakeMongo(), name: 'late' });
+    // An engine whose named lock answers late: the port closes while it is asked.
+    const asked = Promise.withResolvers();
+    const answer = Promise.withResolvers();
+    const released = [];
+    const slow = {
+      ...inner,
+      open: async (...args) => {
+        const db = await inner.open(...args);
+        const mutex = async (name, options) => {
+          asked.resolve();
+          await answer.promise;
+          const held = await db.mutex(name, options);
+          const release = () => {
+            released.push(name);
+            return held.release();
+          };
+          return { ...held, release };
+        };
+        return { ...db, mutex };
+      },
+    };
+    const { port1, port2 } = new MessageChannel();
+    const server = serveEngine(slow, port1);
+    const answers = [];
+    port2.on('message', (message) => answers.push(message));
+    port2.postMessage({ id: 1, open: '/shop' });
+    await settle();
+    port2.postMessage({ id: 2, h: answers[0].ok, mutex: { name: '@slot.0', options: { staleAfter: 60_000 } } });
+    await asked.promise;
+    const closing = server.close();
+    answer.resolve();
+    await closing;
+    await settle();
+    assert.deepStrictEqual(released, ['@slot.0'], 'nobody is left to release it: the served side does');
+    // Free for the next instance at once, not after its lease.
+    const direct = await inner.open('/shop');
+    const taken = await direct.mutex('@slot.0', { mode: 'fail', staleAfter: 60_000 });
+    await taken.release();
+    await direct.close();
+    port2.close();
+  });
+
+  it('should wait for the engine’s lease on this side of the port: a try a call, cut by its signal, given up at its timeout', async () => {
+    const inner = mongoEngine({ client: createFakeMongo(), name: 'wait', changes: false });
+    const { server, engine } = served(inner);
+    const db = await engine.open('/leased', {});
+    const direct = await inner.open('/leased');
+    const holder = await direct.lock({ staleAfter: 60_000 });
+    await assert.rejects(() => db.lock({ mode: 'fail', staleAfter: 60_000 }), { code: 'ALX_ERR_LOCKED' });
+    await assert.rejects(() => db.lock({ mode: 'wait', poll: 10, timeout: 60, staleAfter: 60_000 }), {
+      code: 'ALX_ERR_LOCKED',
+      path: '/leased',
+      message: /still leased after 60 ms/,
+    });
+    const stop = new AbortController();
+    const cut = db.lock({ mode: 'wait', poll: 10, timeout: 20_000, signal: stop.signal });
+    setTimeout(() => stop.abort(new Error('shutting down')), 30);
+    await assert.rejects(cut, /shutting down/);
+    const waiting = db.lock({ mode: 'wait', poll: 10, timeout: 20_000, staleAfter: 60_000 });
+    await settle(40);
+    await holder.release();
+    const lease = await waiting;
+    assert.strictEqual(typeof lease.gen, 'number');
+    await lease.release();
+    await direct.close();
+    await db.close();
+    await engine.close();
+    await server.close();
   });
 
   it('should carry an answer that does not clone across as an error', async () => {

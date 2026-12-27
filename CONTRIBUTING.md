@@ -103,7 +103,12 @@ No flat `test()`, no `t.test()`.
   opens, but a test that fails half-way skips its own teardown and can leave a
   `MessagePort`, a worker or a change stream open; without the flag that file's
   process never exits (one sat for eight hours after its last test). It never
-  hides a leak of a passing test: a file that only exits under the flag is a bug.
+  hides a leak of a passing test: a file that only exits under the flag is a bug
+  (`node tests/<name>.test.js` alone must come back).
+- **`tests/utils/whole-report.js` goes with it.** Under the flag Node.js ends a
+  test file's process before its stdout is empty, and the end of its report goes
+  with it: the scripts of `package.json` preload the wait for it, so run the
+  suite through them (`pnpm test`), or with the same `--require`.
 
 Behaviour shared between the Node and browser halves lives in `tests/suites/`
 and is run twice — see `tests/suites/emitter.js`, `tests/suites/fsi.js` and

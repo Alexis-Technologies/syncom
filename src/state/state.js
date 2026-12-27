@@ -11,7 +11,7 @@
 // takes a state. Requires paths.js, shape.js, symbols.js and
 // argument-errors.js only: it ships to the browser.
 
-const { valueAt, isPath } = require('../paths.js');
+const { valueAt, isField } = require('../paths.js');
 const { isPlainObject } = require('../shape.js');
 const { CREATE } = require('../symbols.js');
 const { ArgumentError } = require('../argument-errors.js');
@@ -20,7 +20,7 @@ const PREFIX = 'state.';
 
 const pathArg = (method, path) => {
   if (path === undefined || path === null) return null;
-  if (!isPath(path)) throw new ArgumentError(`${method}() takes a path (segments joined by '/')`);
+  if (!isField(path)) throw new ArgumentError(`${method}() takes a path (segments joined by '/', never _id)`);
   return path;
 };
 
@@ -51,9 +51,9 @@ const next = (method, given, current) => {
 // path's set — never a whole-record write, whose reset would drop the paths another node set before the two met
 // (a new device's first launch) — and the whole state deleted is the record written empty, not a tombstone: a
 // field op never brings a deleted record back (delete wins), and a path set after delete() on any node must land.
-const overRecord = (db, id) => ({
+const overRecord = (db, sid) => ({
   get: async (path) => {
-    const data = await db.get(id);
+    const data = await db.get(sid);
     if (data === null) return path === null ? {} : undefined;
     if (path === null) {
       const out = {};
@@ -66,27 +66,27 @@ const overRecord = (db, id) => ({
   },
   set: (path, given) =>
     db.transact(async (tx) => {
-      const data = await tx.get(id);
+      const data = await tx.get(sid);
       if (path === null) {
         const value = next('set', given, data === null ? null : data);
         if (!isPlainObject(value)) throw new ArgumentError('set() of the whole state takes an object');
-        await tx.set(id, value);
+        await tx.set(sid, value);
         return value;
       }
       const value = next('set', given, data === null ? undefined : valueAt(data, path));
       // Two arguments where the record stands: a recorded transaction (/shared) carries its args as JSON, an
       // `undefined` third one as null.
-      if (data === null) await tx.update(id, { [path]: value }, { [CREATE]: true });
-      else await tx.update(id, { [path]: value });
+      if (data === null) await tx.update(sid, { [path]: value }, { [CREATE]: true });
+      else await tx.update(sid, { [path]: value });
       return value;
     }),
   delete: (path) =>
     db.transact(async (tx) => {
-      if (!(await tx.has(id))) return;
-      if (path === null) await tx.set(id, {});
-      else await tx.unset(id, [path]);
+      if (!(await tx.has(sid))) return;
+      if (path === null) await tx.set(sid, {});
+      else await tx.unset(sid, [path]);
     }),
-  observe: (path, listener) => db.observe(id, path, listener),
+  observe: (path, listener) => db.observe(sid, path, listener),
 });
 
 // A state over a local document: the whole object, read and written at once
@@ -133,11 +133,11 @@ const createState = (db, name, { local = false } = {}) => {
   if (typeof name !== 'string' || !/^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,100}$/.test(name)) {
     throw new ArgumentError('createState() takes a name: letters, digits, _ . -');
   }
-  const id = `${PREFIX}${name}`;
-  const inner = local ? overLocal(db.local, id) : overRecord(db, id);
+  const sid = `${PREFIX}${name}`;
+  const inner = local ? overLocal(db.local, sid) : overRecord(db, sid);
   const state = {
     name,
-    id,
+    sid,
     local,
     /** A marker for `toStore()`: a state. */
     state: true,
@@ -145,7 +145,7 @@ const createState = (db, name, { local = false } = {}) => {
     get: async (path) => inner.get(pathArg('get', path)),
     set: async (path, value) => {
       // `set(value)`: the whole state.
-      if (value === undefined && (typeof path !== 'string' || !isPath(path))) return inner.set(null, path);
+      if (value === undefined && (typeof path !== 'string' || !isField(path))) return inner.set(null, path);
       return inner.set(pathArg('set', path), value);
     },
     delete: async (path) => inner.delete(pathArg('delete', path)),

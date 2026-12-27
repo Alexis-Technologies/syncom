@@ -35,7 +35,7 @@ const runCatalogTests = (assert, createStorage) => {
     const fsi = counting(memory());
     const storage = await createStorage(t2, 'A', { fsi, schema });
     const ids = [];
-    for (let i = 0; i < 50; i++) ids.push((await storage.Post.insert({ orgId: `o${i % 5}`, slug: `s${i}` })).id);
+    for (let i = 0; i < 50; i++) ids.push((await storage.Post.insert({ orgId: `o${i % 5}`, slug: `s${i}` })).sid);
     for (const id of ids.slice(0, 5)) await storage.delete(id);
     const loose = await storage.insert({ loose: true });
     const sealed = await storage.insert({ secret: true }, { encrypted: true });
@@ -53,7 +53,7 @@ const runCatalogTests = (assert, createStorage) => {
     const fsi = counting(memory());
     let storage = await createStorage(t2, 'A', { fsi, schema, catalog: { flushEvery: 1000 } });
     const ids = [];
-    for (let i = 0; i < 20; i++) ids.push((await storage.Post.insert({ orgId: 'o', slug: `s${i}` })).id);
+    for (let i = 0; i < 20; i++) ids.push((await storage.Post.insert({ orgId: 'o', slug: `s${i}` })).sid);
     // Sealed: a reopen replays the unsealed tail, which reads records too.
     await storage.log.flush();
     await storage.close();
@@ -63,7 +63,7 @@ const runCatalogTests = (assert, createStorage) => {
     assert.deepStrictEqual(await storage.list(), [...ids].sort());
     // Two writes that never reach the file (flushEvery is high, no close):
     // the next open reads just those two.
-    const more = (await storage.Post.insert({ orgId: 'o', slug: 'late' })).id;
+    const more = (await storage.Post.insert({ orgId: 'o', slug: 'late' })).sid;
     await storage.update(ids[0], { touched: true });
     await storage.log.flush();
     storage.sync.stop();
@@ -144,7 +144,7 @@ const runCatalogTests = (assert, createStorage) => {
   it('should keep a tombstone’s row with its collection and its stamp, across a reopen and a rebuild', async (t2) => {
     const fsi = memory();
     let storage = await createStorage(t2, 'A', { fsi, schema });
-    const id = (await storage.Post.insert({ orgId: 'o1', slug: 'gone' })).id;
+    const id = (await storage.Post.insert({ orgId: 'o1', slug: 'gone' })).sid;
     await storage.delete(id);
     const row = storage[SOURCE].row(id);
     assert.strictEqual(row.type, 'Post', 'the collection the record was of');
@@ -179,9 +179,9 @@ const runCatalogTests = (assert, createStorage) => {
     });
     const stamp = (n) => Date.now() + 10_000 + n;
     await storage.applyRemote([
-      { origin: 'peer', seq: 1, ts: stamp(1), type: 'write', id: 'old', data: { title: 'x', $type: 'Post' }, v: 1 },
-      { origin: 'peer', seq: 2, ts: stamp(2), type: 'write', id: 'gone', data: { title: 'y', $type: 'Post' }, v: 1 },
-      { origin: 'peer', seq: 3, ts: stamp(3), type: 'delete', id: 'gone' },
+      { origin: 'peer', seq: 1, ts: stamp(1), type: 'write', sid: 'old', data: { title: 'x', $type: 'Post' }, v: 1 },
+      { origin: 'peer', seq: 2, ts: stamp(2), type: 'write', sid: 'gone', data: { title: 'y', $type: 'Post' }, v: 1 },
+      { origin: 'peer', seq: 3, ts: stamp(3), type: 'delete', sid: 'gone' },
     ]);
     assert.deepStrictEqual(await storage.list(), ['old']);
     assert.strictEqual(storage.hasRecord('gone'), false);
@@ -238,7 +238,7 @@ const runCatalogTests = (assert, createStorage) => {
     await storage.close();
     await fsi.remove(`${storage.path}/index`, 'catalog.json');
     const strict = await createStorage(t2, 'A', { fsi, logger: false });
-    await assert.rejects(() => strict.get(id), { code: 'ALX_ERR_INTEGRITY', id, message: /is invalid/ });
+    await assert.rejects(() => strict.get(id), { code: 'ALX_ERR_INTEGRITY', sid: id, message: /is invalid/ });
     assert.strictEqual(strict.hasRecord(id), false, 'left out of the rebuilt catalog');
     await assert.rejects(() => createStorage(t2, 'B', { integrity: 'trust' }), /integrity must be/);
   });
@@ -279,8 +279,8 @@ const runCatalogTests = (assert, createStorage) => {
     );
     assert.strictEqual(await again.get(purged), null);
     assert.deepStrictEqual(await again.list(), [id], 'the catalog lists the rebuilt record alone');
-    await assert.rejects(() => again.repair('never-written'), { code: 'ALX_ERR_UNRECOVERABLE', id: 'never-written' });
-    await assert.rejects(() => again.repair('../x'), { code: 'ALX_ERR_INVALID_ID' });
+    await assert.rejects(() => again.repair('never-written'), { code: 'ALX_ERR_UNRECOVERABLE', sid: 'never-written' });
+    await assert.rejects(() => again.repair('../x'), { code: 'ALX_ERR_INVALID_SID' });
     const sealed = await again.insert({ secret: 1 }, { encrypted: true });
     await assert.rejects(() => again.repair(sealed), { code: 'ALX_ERR_UNRECOVERABLE' }, 'no ops for a sealed record');
     await again.close();

@@ -22,14 +22,14 @@ const ada = await server.Customer.insert({ name: 'Ada Lovelace', email: 'ada@exa
 await settle(mesh.storages); // every node holds the record
 
 await laptop.sync.stop(); // the laptop is offline when the request comes in
-await server.purge(ada.id, { actor: 'privacy-team' });
+await server.purge(ada.sid, { actor: 'privacy-team' });
 await laptop.sync.start(); // and hears of the purge when it is back
 await settle(mesh.storages);
 
-console.log(await laptop.Customer.get(ada.id)); // null, here and on every node
+console.log(await laptop.Customer.get(ada.sid)); // null, here and on every node
 console.log(await phone.list()); // []: listed nowhere
 // #endregion purge
-for (const node of [server, laptop, phone]) assert.equal(await node.get(ada.id), null);
+for (const node of [server, laptop, phone]) assert.equal(await node.get(ada.sid), null);
 assert.deepEqual(await phone.list(), []);
 
 // #region wins
@@ -37,33 +37,33 @@ const bob = await server.Customer.insert({ name: 'Bob', email: 'bob@example.com'
 await settle(mesh.storages);
 
 await phone.sync.stop();
-await phone.Customer.update(bob.id, { email: 'bob@new.example.com' }); // offline, a moment before
-await server.purge(bob.id); // the purge
+await phone.Customer.update(bob.sid, { email: 'bob@new.example.com' }); // offline, a moment before
+await server.purge(bob.sid); // the purge
 await phone.sync.start();
 await settle(mesh.storages);
-console.log(await phone.Customer.get(bob.id)); // null: the purge wins, whatever the stamps
+console.log(await phone.Customer.get(bob.sid)); // null: the purge wins, whatever the stamps
 // #endregion wins
-assert.equal(await phone.get(bob.id), null);
-assert.equal(await server.get(bob.id), null);
+assert.equal(await phone.get(bob.sid), null);
+assert.equal(await server.get(bob.sid), null);
 
 // #region stays
-console.log(server.log.entriesOf(ada.id).map(({ op }) => [op.type, op.scrubbed, 'data' in op]));
+console.log(server.log.entriesOf(ada.sid).map(({ op }) => [op.type, op.scrubbed, 'data' in op]));
 // [ [ 'write', true, false ], [ 'purge', true, false ] ]: the headers stay, the payload is gone
-console.log((await server.history(ada.id)).versions.map((version) => version.data)); // [ null, null ]
+console.log((await server.history(ada.sid)).versions.map((version) => version.data)); // [ null, null ]
 // #endregion stays
-for (const { op } of server.log.entriesOf(ada.id)) {
+for (const { op } of server.log.entriesOf(ada.sid)) {
   assert.equal(op.scrubbed, true);
   assert.equal(op.data, undefined);
   assert.ok(op.sig, 'the signature stays, so the header still verifies');
 }
-for (const { op } of laptop.log.entriesOf(ada.id)) assert.equal(op.data, undefined, 'scrubbed on the peer too');
+for (const { op } of laptop.log.entriesOf(ada.sid)) assert.equal(op.data, undefined, 'scrubbed on the peer too');
 
 // #region forget
 const carol = await server.Customer.insert({ name: 'Carol' });
 await settle(mesh.storages);
-await laptop.forget(carol.id); // gone from the laptop alone: no op, no peer told
-console.log(await laptop.get(carol.id), (await server.get(carol.id)).name); // null 'Carol'
+await laptop.forget(carol.sid); // gone from the laptop alone: no op, no peer told
+console.log(await laptop.get(carol.sid), (await server.get(carol.sid)).name); // null 'Carol'
 // #endregion forget
-assert.equal(await laptop.get(carol.id), null);
-assert.equal((await server.get(carol.id)).name, 'Carol');
+assert.equal(await laptop.get(carol.sid), null);
+assert.equal((await server.get(carol.sid)).name, 'Carol');
 await mesh.close();

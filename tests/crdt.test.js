@@ -133,7 +133,7 @@ describe('CRDT module', () => {
     // The deletion marker merge() understands: the key is present, set to undefined.
     assert.deepStrictEqual(syncom.apply(source, [{ type: 'delete', key: 'a' }]), { a: undefined, b: 2 });
     // Storage's own shape: no key means the record itself was deleted.
-    assert.deepStrictEqual(syncom.apply(source, [{ type: 'delete', id: 'r1' }]), {});
+    assert.deepStrictEqual(syncom.apply(source, [{ type: 'delete', sid: 'r1' }]), {});
   });
 
   it('should apply a delta record by merging it', () => {

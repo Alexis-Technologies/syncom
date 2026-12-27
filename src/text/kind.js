@@ -496,14 +496,14 @@ const unitAt = (block, index) => {
   const held = sequence.heldAt(block, index);
   return typeof held === 'string' ? held.charCodeAt(0) : -1;
 };
-const wholeCharacters = (id, key, block, ...indexes) => {
+const wholeCharacters = (sid, key, block, ...indexes) => {
   if (block === null || block.k !== 't') return;
   const length = sequence.lengthOf(block);
   for (const index of indexes) {
     if (index <= 0 || index >= length) continue;
     if (!isHigh(unitAt(block, index - 1)) || !isLow(unitAt(block, index))) continue;
-    const message = `Index ${index} of field ${key} of record ${id} falls inside a surrogate pair`;
-    throw new SyncomError(message, { code: 'ALX_ERR_SURROGATE', id, field: key, index });
+    const message = `Index ${index} of field ${key} of record ${sid} falls inside a surrogate pair`;
+    throw new SyncomError(message, { code: 'ALX_ERR_SURROGATE', sid, field: key, index });
   }
 };
 
@@ -515,13 +515,13 @@ const wholeCharacters = (id, key, block, ...indexes) => {
 // behind it (another writer grew the run meanwhile) begins a run of its own
 // after it (HANDLE-4). Without a handle the storage is the one writer: nothing
 // is reserved, and the last handle closed clears what was (src/text/handle.js).
-// The reservations are kept per field — `extents` maps `extentKey(id, field)` to the field's runs and their
+// The reservations are kept per field — `extents` maps `extentKey(sid, field)` to the field's runs and their
 // next offsets — and dropped with the field's last handle, so they never outgrow the fields being edited.
-const extentKey = (id, field) => `${id}\u0000${field}`;
-const extendsRun = (core, id, field, run, from, length) => {
+const extentKey = (sid, field) => `${sid}\u0000${field}`;
+const extendsRun = (core, sid, field, run, from, length) => {
   const editing = core.editing;
   if (editing === undefined || editing === null || editing.handles.size === 0) return true;
-  const key = extentKey(id, field);
+  const key = extentKey(sid, field);
   let runs = editing.extents.get(key);
   if (runs === undefined) editing.extents.set(key, (runs = new Map()));
   const end = runs.get(run);
@@ -530,7 +530,7 @@ const extendsRun = (core, id, field, run, from, length) => {
   return true;
 };
 
-const resolveSplice = (core, id, payload, current) => {
+const resolveSplice = (core, sid, payload, current) => {
   const { key, index, count, content, vals, marker } = payload;
   const held = current ? blockOf(current, key) : undefined;
   const fill = content ?? (held?.k === 'l' ? [] : '');
@@ -539,12 +539,12 @@ const resolveSplice = (core, id, payload, current) => {
   const at = index === null ? length : index;
   if (at > length || at + count > length) {
     const span = count > 0 ? `${at}..${at + count}` : `${at}`;
-    const message = `Index ${span} is out of range for field ${key} of record ${id} (length ${length})`;
-    throw new SyncomError(message, { code: 'ALX_ERR_OUT_OF_RANGE', id, field: key, index: at, count, length });
+    const message = `Index ${span} is out of range for field ${key} of record ${sid} (length ${length})`;
+    throw new SyncomError(message, { code: 'ALX_ERR_OUT_OF_RANGE', sid, field: key, index: at, count, length });
   }
-  wholeCharacters(id, key, block, at, at + count);
+  wholeCharacters(sid, key, block, at, at + count);
   // joinBlock(): the one slot it cuts holds a block marker, or there is none to join.
-  if (marker === true && !(held?.k === 't' && sequence.heldAt(block, at) === EMBED)) throw noMarker(id, key, at);
+  if (marker === true && !(held?.k === 't' && sequence.heldAt(block, at) === EMBED)) throw noMarker(sid, key, at);
   const value = { content: fill };
   const origin = core.nodeId;
   if (count > 0) value.cut = ownRanges(sequence.rangesOf(block, at, count), origin);
@@ -554,7 +554,7 @@ const resolveSplice = (core, id, payload, current) => {
     // the run's last element where another writer of this node grew it meanwhile.
     if (place === null) value.at = sequence.HEAD;
     else if (place.run === undefined) value.at = ownElem(place.at, origin);
-    else if (extendsRun(core, id, key, place.run, place.from, fill.length)) {
+    else if (extendsRun(core, sid, key, place.run, place.from, fill.length)) {
       Object.assign(value, { run: ownRun(place.run, origin), from: place.from });
     } else value.at = ownElem(`>${sequence.elemKey(place.run, place.from - 1)}`, origin);
   }
@@ -564,45 +564,45 @@ const resolveSplice = (core, id, payload, current) => {
 };
 
 // A text's slot that is no block marker and no embed: nothing to set or join there.
-const noMarker = (id, field, index) => {
-  const message = `Index ${index} of text field ${field} of record ${id} holds no block marker or embed`;
-  return new SyncomError(message, { code: 'ALX_ERR_NOT_FOUND', id, field, index });
+const noMarker = (sid, field, index) => {
+  const message = `Index ${index} of text field ${field} of record ${sid} holds no block marker or embed`;
+  return new SyncomError(message, { code: 'ALX_ERR_NOT_FOUND', sid, field, index });
 };
 
 // A list's element, by its index: the name it keeps across moves. A field
 // with no block has no elements (ALX_ERR_OUT_OF_RANGE); another kind under the field
 // was refused before this is read (kindClash).
-const elementAt = (core, id, key, index, current) => {
+const elementAt = (core, sid, key, index, current) => {
   const held = current ? blockOf(current, key) : undefined;
   const block = held === undefined ? null : sequence.indexOf(current, key);
   const length = block === null ? 0 : sequence.lengthOf(block);
   if (index >= length) {
-    const message = `Index ${index} is out of range for field ${key} of record ${id} (length ${length})`;
-    throw new SyncomError(message, { code: 'ALX_ERR_OUT_OF_RANGE', id, field: key, index, count: 0, length });
+    const message = `Index ${index} is out of range for field ${key} of record ${sid} (length ${length})`;
+    throw new SyncomError(message, { code: 'ALX_ERR_OUT_OF_RANGE', sid, field: key, index, count: 0, length });
   }
   return { idx: block, elem: sequence.elemAt(block, index) };
 };
 
-const resolveAssign = (core, id, payload, current) => {
+const resolveAssign = (core, sid, payload, current) => {
   const { key, index, value } = payload;
   const held = current ? blockOf(current, key) : undefined;
-  const found = elementAt(core, id, key, index, current);
+  const found = elementAt(core, sid, key, index, current);
   const elem = ownElem(found.elem, core.nodeId);
   if (held?.k !== 't') return { elem, value };
   // A text: the slot is an embed slot, and what it takes is a marker (or none); the op names the kind.
-  if (sequence.heldAt(found.idx, index) !== EMBED) throw noMarker(id, key, index);
+  if (sequence.heldAt(found.idx, index) !== EMBED) throw noMarker(sid, key, index);
   return { elem, value: value === null ? null : markerArgs('setAt', value), k: 't' };
 };
 
 // A move names two indices; what travels is the element, the slot it showed
 // at and the anchor of its new position (`to` counts once it is out).
-const resolveMove = (core, id, payload, current) => {
+const resolveMove = (core, sid, payload, current) => {
   const { key, index: from, to } = payload;
-  const { idx: block, elem } = elementAt(core, id, key, from, current);
+  const { idx: block, elem } = elementAt(core, sid, key, from, current);
   const length = sequence.lengthOf(block);
   if (to >= length) {
-    const message = `Index ${to} is out of range for field ${key} of record ${id} (length ${length})`;
-    throw new SyncomError(message, { code: 'ALX_ERR_OUT_OF_RANGE', id, field: key, index: to, count: 0, length });
+    const message = `Index ${to} is out of range for field ${key} of record ${sid} (length ${length})`;
+    throw new SyncomError(message, { code: 'ALX_ERR_OUT_OF_RANGE', sid, field: key, index: to, count: 0, length });
   }
   const origin = core.nodeId;
   const place = sequence.placeInsert(block, to < from ? to : to + 1, origin);
@@ -615,7 +615,7 @@ const resolveMove = (core, id, payload, current) => {
 // A mark names a visible range and an expand rule; what travels is the pair
 // of anchors — an element and a side — the rule picks (src/text/sequence.js
 // markAnchors), or the id of the mark to switch off.
-const resolveMark = (core, id, payload, current) => {
+const resolveMark = (core, sid, payload, current) => {
   const { key, off } = payload;
   if (off !== undefined) return { off: ownRun(off, core.nodeId) };
   const { start, end, name, value, expand, many } = payload;
@@ -623,17 +623,17 @@ const resolveMark = (core, id, payload, current) => {
   const block = held === undefined ? null : sequence.indexOf(current, key);
   const length = block === null ? 0 : sequence.lengthOf(block);
   if (start > end || end > length) {
-    const message = `Range ${start}..${end} is out of range for field ${key} of record ${id} (length ${length})`;
+    const message = `Range ${start}..${end} is out of range for field ${key} of record ${sid} (length ${length})`;
     throw new SyncomError(message, {
       code: 'ALX_ERR_OUT_OF_RANGE',
-      id,
+      sid,
       field: key,
       index: start,
       count: end - start,
       length,
     });
   }
-  wholeCharacters(id, key, block, start, end);
+  wholeCharacters(sid, key, block, start, end);
   const anchors = block === null ? [sequence.HEAD, sequence.END] : sequence.markAnchors(block, start, end, expand);
   const from = anchors[0];
   const to = anchors[1];
@@ -642,11 +642,11 @@ const resolveMark = (core, id, payload, current) => {
   return out;
 };
 
-const resolve = (core, id, type, payload, current) => {
-  if (type === 'splice') return resolveSplice(core, id, payload, current);
-  if (type === 'assign') return resolveAssign(core, id, payload, current);
-  if (type === 'move') return resolveMove(core, id, payload, current);
-  return resolveMark(core, id, payload, current);
+const resolve = (core, sid, type, payload, current) => {
+  if (type === 'splice') return resolveSplice(core, sid, payload, current);
+  if (type === 'assign') return resolveAssign(core, sid, payload, current);
+  if (type === 'move') return resolveMove(core, sid, payload, current);
+  return resolveMark(core, sid, payload, current);
 };
 
 // Markers: what a text's embed slot holds, as the API spells it.

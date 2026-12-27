@@ -18,9 +18,10 @@ registers. The merge rule is the one [lists](./lists) use, applied to characters
 
 <<< @/examples/text.mjs#type
 
-`splice(id, key, index, count, content)` removes `count` characters at `index` and inserts the string
-`content` there, and `push(id, key, content)` appends. The first write that names a field with a string
-makes it a text. Indices are UTF-16 code units, the way `String#slice` counts them.
+`splice(sid, key, index, count, content)` removes `count` characters at `index` and inserts the string
+`content` there (`sid` is the record's sid, the string that names it, and `key` its field), and
+`push(sid, key, content)` appends. The first write that names a field with a string makes it a text. Indices are
+UTF-16 code units, the way `String#slice` counts them.
 
 When you have the whole new string rather than the edit, hand it to `updateText()`:
 
@@ -67,7 +68,7 @@ observers hear `reset`. [Editors](./editors) builds a full editor binding on thi
 
 <<< @/examples/text.mjs#marks
 
-`mark(id, key, start, end, name, value)` styles a range and `spans(id, key)` reads the text back as runs of
+`mark(sid, key, start, end, name, value)` styles a range and `spans(sid, key)` reads the text back as runs of
 equal style, which is what an editor renders. The field itself still reads as the plain string.
 
 Whether text typed at the edge of a range takes its style is the mark's `expand` option: `'after'` (the
@@ -96,7 +97,7 @@ marker `{ type, parents, attrs, isEmbed }`:
 `splitBlock()` starts a block: the text after its marker, up to the next marker, is the block's content,
 `attrs` holds what the type needs (a heading's level) and `parents` the containers it sits in (a list item's
 `['ordered-list']`). `insertEmbed()` inserts an inline embed one character wide, which takes marks like any
-character. `block(id, key, index)` reads one marker, `blocks()` the field by block, and `spans()` types every
+character. `block(sid, key, index)` reads one marker, `blocks()` the field by block, and `spans()` types every
 span as `'text'`, `'embed'` or `'block'`.
 
 A slot merges like a character: a peer's insert next to it lands as next to any character, and cursors and
@@ -110,7 +111,7 @@ An index is right only until someone types in front of it. A cursor is a place t
 
 <<< @/examples/text.mjs#cursor
 
-`cursor(id, key, index)` resolves to a string you can keep, store in the record, or send to a peer in a
+`cursor(sid, key, index)` resolves to a string you can keep, store in the record, or send to a peer in a
 [presence](./presence) state. By default it stays before the character at `index`, so text typed at the
 cursor pushes it right; `{ side: 'after' }` keeps it after the character before, so typed text lands after
 it. `index()` says where it is now and `position()` adds the side; `positions()` reads several at once. A
@@ -124,7 +125,7 @@ changes into a delta, then send your own edits back the same way:
 
 <<< @/examples/text.mjs#delta
 
-`observe(id, path, listener)` hands you each turn's changes for one field, a peer's as much as a local
+`observe(sid, path, listener)` hands you each turn's changes for one field, a peer's as much as a local
 one, in the field's indices. `toDelta()` composes them into a delta in Quill's form (`retain`, `insert`
 with attributes, `delete`), or `null` when the change is one a delta cannot say, such as a reset: read the
 field again then. `applyDelta()` makes a delta the field's edits as one transaction, so a peer sees them
@@ -154,7 +155,7 @@ by code point around such characters, so its edits never split one.
 - A splice larger than a host's `bytesPerPush` is refused for the whole page it travels in. Paste megabytes
   in several calls.
 - A text keeps the runs of every place it was typed into and the tombstones of what was deleted.
-  [`compact(id)`](./health#rewrite-a-record-that-has-grown) rewrites the record as it reads today and lays
+  [`compact(sid)`](./health#rewrite-a-record-that-has-grown) rewrites the record as it reads today and lays
   the marks again, but every cursor taken before it reads `null` after.
 - A text holds at most 65 536 marks and a field 2²² slots, deleted ones included; the full list is in the
   [wire reference](../reference/wire#bounds).

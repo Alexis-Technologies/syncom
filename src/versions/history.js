@@ -26,16 +26,16 @@ const { SyncomError, DataError } = require('../errors.js');
 const RESET = new Set(['write', 'delete']);
 const isReset = (entry) => entry.op.type === 'purge' || (!entry.scrubbed && RESET.has(entry.op.type));
 
-const gone = (id, reason) => {
+const gone = (sid, reason) => {
   const why = {
     compacted: 'compaction dropped entries the version depends on',
     scrubbed: 'a purge scrubbed the entries the version depends on',
     epoch: 'the event id belongs to another incarnation of this log',
     merge: 'a snapshot joined after the stamp carries ops stamped before it',
   };
-  return new SyncomError(`History of record ${id} is gone: ${why[reason]}`, {
+  return new SyncomError(`History of record ${sid} is gone: ${why[reason]}`, {
     code: 'ALX_ERR_HISTORY_GONE',
-    id,
+    sid,
     reason,
   });
 };

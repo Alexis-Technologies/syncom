@@ -189,7 +189,7 @@ const start = async () => {
         }),
       );
       const listener = (op: any, via: any, meta: any) => {
-        if (op.id !== recordId) return;
+        if (op.sid !== recordId) return;
         const origin = names.get(op.origin) ?? other(name);
         const from = via ? origin : 'you';
         const changes: Change[] = meta.changes;

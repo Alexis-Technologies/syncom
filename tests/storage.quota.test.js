@@ -94,7 +94,7 @@ describe('Quota', () => {
     await waitUntil(() => errors.some((error) => error.code === 'ALX_ERR_UNPERSISTED'));
     const unpersisted = errors.find((error) => error.code === 'ALX_ERR_UNPERSISTED');
     assert.strictEqual(unpersisted.quota, true);
-    assert.ok(Array.isArray(unpersisted.ids));
+    assert.ok(Array.isArray(unpersisted.sids));
     assert.strictEqual(unpersisted.cause?.name, 'QuotaExceededError');
     assert.ok(typeof id === 'string' || id?.code === 'ALX_ERR_UNPERSISTED');
     state.write = null;

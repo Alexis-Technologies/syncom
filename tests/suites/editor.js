@@ -13,8 +13,7 @@ const { createMesh, settle, waitUntil, prng } = require('../utils/mesh.js');
 const { createPresence } = require('../../src/presence/presence.js');
 const E = require('../../src/editor/editor.js');
 const { INVALID_ARGUMENT } = require('../utils/errors.js');
-
-const tick = () => new Promise((resolve) => setTimeout(resolve, 3));
+const { turn } = require('../utils/clock.js');
 
 // A fake editor: a Quill-shaped document that reports its own edits.
 const createEditor = () => {
@@ -103,7 +102,7 @@ const runEditorTests = (assert, createStorage) => {
     await storage.unmark(id, 'body', 0, 5, 'italic');
     await storage.updateBlock(id, 'body', 7, { type: 'image', attrs: { src: 'b.png' }, isEmbed: true });
     await waitUntil(async () => editor.text() === `Hello, ${E.EMBED}world` && binding.shadow === editor.text());
-    await tick();
+    await turn();
     assert.deepStrictEqual(canon(editor.getContents()), await reading(storage, id));
     assert.deepStrictEqual(
       E.deltaToSpans(editor.getContents()).find((span) => span.type === 'embed'),
@@ -117,7 +116,7 @@ const runEditorTests = (assert, createStorage) => {
     binding.stop();
     editor.type(0, 'zzz');
     await storage.splice(id, 'body', 0, 1);
-    await tick();
+    await turn();
     assert.strictEqual((await storage.get(id)).body, `ello, ${E.EMBED}world`);
     assert.strictEqual(editor.text(), `zzzHello, ${E.EMBED}world`);
     // Arguments.
@@ -149,7 +148,7 @@ const runEditorTests = (assert, createStorage) => {
       const random = prng(seed);
       for (let i = 0; i < 40; i++) {
         randomEdit(random() < 0.5 ? a : b, random, random() < 0.5 ? 'A' : 'B');
-        if (random() < 0.2) await tick();
+        if (random() < 0.2) await turn();
       }
       await Promise.all([ba.flush(), bb.flush()]);
       await waitUntil(async () => {
@@ -178,7 +177,7 @@ const runEditorTests = (assert, createStorage) => {
     const random = prng(7);
     for (let i = 0; i < 60; i++) {
       randomEdit(random() < 0.5 ? a : b, random, random() < 0.5 ? 'A' : 'B');
-      if (random() < 0.3) await tick();
+      if (random() < 0.3) await turn();
     }
     await Promise.all([ba.flush(), bb.flush()]);
     await settle([sa, sb]);
@@ -405,7 +404,7 @@ const runEditorTests = (assert, createStorage) => {
     const restyled = [{ retain: 2, attributes: { comment: null } }];
     const tell = E.unfitReporter(storage, 'r', 'body', 'quill');
     for (const unfit of [[], added, cut, restyled]) tell(unfit);
-    assert.deepStrictEqual(warned, [{ event: 'editor.unfit', id: 'r', field: 'body', ops: 2 }]);
+    assert.deepStrictEqual(warned, [{ event: 'editor.unfit', sid: 'r', field: 'body', ops: 2 }]);
     const heard = [];
     const told = E.unfitReporter(storage, 'r', 'body', 'quill', (unfit) => heard.push(unfit));
     for (const unfit of [[], added, cut, restyled]) told(unfit);
@@ -569,7 +568,7 @@ const runEditorTests = (assert, createStorage) => {
     await storage.updateText(id, 'body', 'hello world');
     const tokens = await E.selectionToTokens(storage, id, 'body', { anchor: 6, head: 11 });
     assert.deepStrictEqual(
-      [tokens.id, tokens.field, typeof tokens.anchor, typeof tokens.head],
+      [tokens.sid, tokens.field, typeof tokens.anchor, typeof tokens.head],
       [id, 'body', 'string', 'string'],
     );
     await storage.splice(id, 'body', 0, 0, 'well, ');
@@ -595,23 +594,23 @@ const runEditorTests = (assert, createStorage) => {
     await presence.apply({
       p: 1,
       scope: '*',
-      s: [['someone', 1, Date.now(), { cursor: { id, field: 'body', anchor: tokens.anchor } }]],
+      s: [['someone', 1, Date.now(), { cursor: { sid: id, field: 'body', anchor: tokens.anchor } }]],
     });
     await presence.apply({
       p: 1,
       scope: '*',
-      s: [['other', 1, Date.now(), { cursor: { id: 'x', field: 'body', anchor: tokens.anchor } }]],
+      s: [['other', 1, Date.now(), { cursor: { sid: 'x', field: 'body', anchor: tokens.anchor } }]],
     });
     // A peer whose token this field cannot read: its cursor alone is left out.
     await presence.apply({
       p: 1,
       scope: '*',
-      s: [['broken', 1, Date.now(), { cursor: { id, field: 'body', anchor: 'x' } }]],
+      s: [['broken', 1, Date.now(), { cursor: { sid: id, field: 'body', anchor: 'x' } }]],
     });
     await presence.apply({
       p: 1,
       scope: '*',
-      s: [['odd', 1, Date.now(), { cursor: { id, field: 'body', anchor: fresh.anchor, head: 7 } }]],
+      s: [['odd', 1, Date.now(), { cursor: { sid: id, field: 'body', anchor: fresh.anchor, head: 7 } }]],
     });
     const cursors = await E.presenceCursors(presence, storage, id, 'body');
     assert.deepStrictEqual(
@@ -620,7 +619,7 @@ const runEditorTests = (assert, createStorage) => {
       'this node’s caret; the other’s place is gone, the third is on another record, the broken tokens left out',
     );
     assert.strictEqual(cursors[0].state.name, 'ada');
-    await assert.rejects(() => E.tokensToSelection(storage, { id }), INVALID_ARGUMENT);
+    await assert.rejects(() => E.tokensToSelection(storage, { sid: id }), INVALID_ARGUMENT);
     await assert.rejects(() => E.selectionToTokens(storage, id, 'body', {}), INVALID_ARGUMENT);
     await assert.rejects(() => E.presenceCursors({}, storage, id, 'body'), INVALID_ARGUMENT);
   });
@@ -635,7 +634,7 @@ const runEditorTests = (assert, createStorage) => {
     for (let i = 0; i < 12; i++) at.push(await storage.cursor(id, 'body', i));
     const states = [];
     for (let i = 0; i < 50; i++) {
-      states.push([`peer${i}`, 1, Date.now(), { cursor: { id, field: 'body', anchor: at[i % 11] } }]);
+      states.push([`peer${i}`, 1, Date.now(), { cursor: { sid: id, field: 'body', anchor: at[i % 11] } }]);
     }
     await presence.apply({ p: 1, scope: '*', s: states });
     let lookups = 0;
@@ -670,7 +669,7 @@ const runEditorTests = (assert, createStorage) => {
     const follow = E.followCursors({
       presence: slow,
       storage: counted,
-      id,
+      sid: id,
       path: 'body',
       binding: () => binding,
       selection: () => ({ anchor, head: anchor }),
@@ -689,7 +688,7 @@ const runEditorTests = (assert, createStorage) => {
     await presence.apply({
       p: 1,
       scope: '*',
-      s: [['bad', 1, Date.now(), { cursor: { id, field: 'body', anchor: 'x' } }]],
+      s: [['bad', 1, Date.now(), { cursor: { sid: id, field: 'body', anchor: 'x' } }]],
     });
     await waitUntil(() => drawn.length > 2);
     assert.strictEqual(drawn.at(-1), 50);
@@ -710,9 +709,9 @@ const runEditorTests = (assert, createStorage) => {
     await presence.apply({
       p: 1,
       scope: '*',
-      s: [['late', 1, Date.now(), { cursor: { id, field: 'body', anchor: at[1] } }]],
+      s: [['late', 1, Date.now(), { cursor: { sid: id, field: 'body', anchor: at[1] } }]],
     });
-    await tick();
+    await turn();
     assert.deepStrictEqual([drawn.length, presence.local.cursor.anchor], [before, at[4]]);
   });
 
@@ -811,14 +810,14 @@ const runEditorTests = (assert, createStorage) => {
     );
     assert.strictEqual(steps.redo(true), false, 'no step to redo: nothing runs');
     assert.strictEqual(steps.undo(false), true, 'a dry run answers and takes nothing');
-    await tick();
+    await turn();
     assert.deepStrictEqual(taken, []);
     assert.strictEqual(steps.undo(true), true);
     binding = { flush: async () => void flushed++ };
     assert.strictEqual(steps.undo(true), true);
     manager.canRedo = true;
     steps.redo(true);
-    await tick();
+    await turn();
     assert.deepStrictEqual(taken, ['undo', 'undo']);
     assert.strictEqual(flushed, 2, 'the binding flushed before each step it was there for');
     assert.deepStrictEqual(failures, ['redo failed'], 'a step that fails is reported, never thrown');
@@ -829,7 +828,7 @@ const runEditorTests = (assert, createStorage) => {
     report('editor.cursors')(new Error('two'));
     assert.deepStrictEqual(heard, ['one']);
     assert.deepStrictEqual(
-      warned.map(({ event, id, field, err }) => [event, id, field, err.message]),
+      warned.map(({ event, sid, field, err }) => [event, sid, field, err.message]),
       [['editor.cursors', 'r', 'body', 'two']],
     );
   });

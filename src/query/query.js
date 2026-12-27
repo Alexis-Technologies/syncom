@@ -7,10 +7,10 @@
 // the same cursor. The catalog, its indexes and the text index behind
 // `$text` (`createDatabase({ search })`) are the core's: what a query reads is kept
 // whether or not anything queries it. Without the plugin `select()` and
-// `count()` throw ALX_ERR_PLUGIN_MISSING, and so does `update(id, delta, { ifMatch })`.
+// `count()` throw ALX_ERR_PLUGIN_MISSING, and so does `update(sid, delta, { ifMatch })`.
 // The hook the core takes: `query` — `cursor(source, entity, query, { sealed })`, the
 // cursor over a source seam (the collection's sealed records read where `sealed`, left
-// out otherwise), and `matches(query)`, the query as a predicate over `{ id, ...record }`
+// out otherwise), and `matches(query)`, the query as a predicate over `{ sid, ...record }`
 // (what `ifMatch` is decided by).
 
 const { Cursor, compileQuery } = require('./cursor.js');
@@ -36,7 +36,7 @@ const query = Object.freeze({
 });
 
 /**
- * A Mango query as a predicate over a record's data (`{ id, ...data }`, or
+ * A Mango query as a predicate over a record's data (`{ sid, ...data }`, or
  * the data alone): what a cursor matches by, for a document in hand. A
  * malformed query is a TypeError here.
  */

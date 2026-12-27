@@ -1,7 +1,7 @@
 'use strict';
 
 // The schema layer in isolation: definitions normalized at open, the three
-// validator shapes reduced to one, ids and indexes read off a schema object,
+// validator shapes reduced to one, sid fields and indexes read off a schema object,
 // and the projection a validator sees / the fold of what it returns.
 
 const { describe, it } = require('node:test');
@@ -10,7 +10,7 @@ const { ValidationError, describeIssues } = require('../src/errors.js');
 const {
   normalizeSchema,
   normalizeValidator,
-  deriveIdField,
+  deriveSidField,
   derivedIndexes,
   toIssues,
 } = require('../src/schema/define.js');
@@ -66,11 +66,12 @@ describe('normalizeSchema', () => {
       schema: undefined,
       standard: false,
       validator: null,
-      idField: 'id',
-      id: null,
+      sidField: 'sid',
+      sid: null,
       index: [],
       indexes: [],
       unique: [],
+      checks: [],
       fields: null,
       search: [],
       refs: null,
@@ -118,15 +119,15 @@ describe('normalizeSchema', () => {
     assert.throws(
       () => normalizeSchema({ entities: { Post: { uniqe: ['slug'] } } }),
       typeError(
-        "createDatabase({ schema }): entity Post: unknown key 'uniqe' (expected schema, idField, validate, index, unique, fields, search, id, refs, methods, statics)",
+        "createDatabase({ schema }): entity Post: unknown key 'uniqe' (expected schema, sidField, validate, index, unique, fields, search, sid, refs, methods, statics)",
       ),
     );
     assert.throws(() => normalizeSchema({ entities: { Post: { validate: true } } }), /validate may only be false/);
     assert.throws(() => normalizeSchema({ entities: { Post: { fields: 'title' } } }), /fields must be an object/);
-    for (const idField of [1, '', null, true]) {
+    for (const sidField of [1, '', null, true]) {
       assert.throws(
-        () => normalizeSchema({ entities: { Post: { idField } } }),
-        /idField must be a field name or false/,
+        () => normalizeSchema({ entities: { Post: { sidField } } }),
+        /sidField must be a field name or false/,
       );
     }
     assert.throws(
@@ -142,8 +143,12 @@ describe('normalizeSchema', () => {
       /index takes field names and arrays of them/,
     );
     assert.throws(() => normalizeSchema({ entities: { Post: { unique: 'slug' } } }), /unique must be an array/);
-    assert.throws(() => normalizeSchema({ entities: { Post: { unique: [1] } } }), /field names and arrays of them/);
-    assert.throws(() => normalizeSchema({ entities: { Post: { unique: [[]] } } }), /field names and arrays of them/);
+    assert.throws(() => normalizeSchema({ entities: { Post: { unique: [1] } } }), /field names, arrays of them/);
+    assert.throws(() => normalizeSchema({ entities: { Post: { unique: [[]] } } }), /field names, arrays of them/);
+    // A key with a check of its own: `{ fields, check }`, nothing else.
+    assert.throws(() => normalizeSchema({ entities: { Post: { unique: [{ fields: 'a', check: 'disk' }] } } }), /check/);
+    assert.throws(() => normalizeSchema({ entities: { Post: { unique: [{ fields: 'a', as: 1 }] } } }), /not as/);
+    assert.throws(() => normalizeSchema({ entities: { Post: { unique: [{ check: 'storage' }] } } }), /field names/);
     assert.throws(() => normalizeSchema({}, { validator: {} }), /validator must have a compile\(\) method/);
     assert.throws(() => normalizeSchema({}, { validator: 'ajv' }), /validator must have a compile\(\) method/);
   });
@@ -167,7 +172,7 @@ describe('normalizeSchema', () => {
       },
       indexes: {
         byOrg: { index: ['orgId', 'kind'] },
-        bySlug: { unique: ['slug'] },
+        bySlug: { unique: ['slug'], check: 'storage' },
         byOrgName: { unique: ['orgId', 'name'] },
         pk: { primary: ['code'] },
         'tags?': { many: 'Tag' },
@@ -181,7 +186,9 @@ describe('normalizeSchema', () => {
     // A compound index stays a key, in the schema's order; a single field is a one-field key.
     assert.deepStrictEqual(def.indexes, [['orgId', 'kind'], ['code'], ['kind']]);
     assert.deepStrictEqual(def.unique, [['slug'], ['orgId', 'name'], ['email']]);
-    assert.strictEqual(def.idField, 'postId');
+    // A key's own check beside it; null where the database's option decides.
+    assert.deepStrictEqual(def.checks, ['storage', null, null]);
+    assert.strictEqual(def.sidField, 'postId');
     assert.strictEqual(def.validator, null, 'validate: false');
     assert.strictEqual(def.schema, schema);
     // Each of `index` and `unique` is overridden on its own.
@@ -192,7 +199,15 @@ describe('normalizeSchema', () => {
     assert.deepStrictEqual(compound.entities.get('Post').index, ['a', 'b']);
     assert.deepStrictEqual(compound.entities.get('Post').indexes, [['a'], ['a', 'b'], ['b']]);
     assert.deepStrictEqual(explicit.entities.get('Post').unique, [['slug'], ['orgId', 'name'], ['email']]);
-    assert.deepStrictEqual(derivedIndexes('nope'), { index: [], indexes: [], unique: [] });
+    assert.deepStrictEqual(derivedIndexes('nope'), { index: [], indexes: [], unique: [], checks: [] });
+    // Given on the entity: a field, a compound key, a key with its own check; a key named twice is the first.
+    const given = normalizeSchema({
+      entities: {
+        Post: { unique: ['a', { fields: ['b', 'c'], check: 'storage' }, { fields: 'd', check: 'catalog' }, 'a'] },
+      },
+    }).entities.get('Post');
+    assert.deepStrictEqual(given.unique, [['a'], ['b', 'c'], ['d']]);
+    assert.deepStrictEqual(given.checks, [null, 'storage', 'catalog']);
   });
 
   it('should need validator.compile, or validate: false, for a schema object without ~standard', () => {
@@ -273,8 +288,8 @@ describe('createLens', () => {
       $type: 'Post',
     });
     assert.deepStrictEqual(calls, [
-      ['2', { entity: 'Post', id: 'p', from: 1, to: 2 }],
-      ['3.Post', { entity: 'Post', id: 'p', from: 2, to: 3 }],
+      ['2', { entity: 'Post', sid: 'p', from: 1, to: 2 }],
+      ['3.Post', { entity: 'Post', sid: 'p', from: 2, to: 3 }],
     ]);
     assert.deepStrictEqual(await lens('t', { $type: 'Tag', n: 1 }, 2), { n: 1, four: true, $type: 'Tag' });
     assert.deepStrictEqual(await lens('x', { n: 1 }, 1), { n: 1, two: true }, 'no $type: the storage-wide step only');
@@ -308,7 +323,7 @@ describe('createLens', () => {
     });
     assert.deepStrictEqual(await lens('p', { $type: 'Post', title: 'x' }, 1), { name: 'x', $type: 'Post' });
     assert.deepStrictEqual(debug, [
-      { event: 'schema.lens.issues', entity: 'Post', id: 'p', issues: [{ path: ['slug'], message: 'is required' }] },
+      { event: 'schema.lens.issues', entity: 'Post', sid: 'p', issues: [{ path: ['slug'], message: 'is required' }] },
     ]);
     // A function validator is not a lens: it has no aliases or defaults to offer.
     const fn = lensOf({ version: 2, entities: { Post: { schema: () => ({ added: true }) } } });
@@ -343,19 +358,19 @@ describe('createLens', () => {
 
 describe('deriveIdField', () => {
   it('should derive `id` when the schema has it, `<entity>Id` when it has that, else false, and `id` when it shows nothing', () => {
-    assert.strictEqual(deriveIdField({ fields: { id: {}, title: {} } }, 'Post'), 'id');
-    assert.strictEqual(deriveIdField({ fields: { postId: {}, title: {} } }, 'Post'), 'postId');
-    assert.strictEqual(deriveIdField({ fields: { title: {} } }, 'Post'), false);
-    assert.strictEqual(deriveIdField({ shape: { id: {} } }, 'Post'), 'id', 'zod');
-    assert.strictEqual(deriveIdField({ entries: { postId: {} } }, 'Post'), 'postId', 'valibot');
-    assert.strictEqual(deriveIdField({ fields: { uRLShortenerId: {} } }, 'URLShortener'), 'uRLShortenerId');
+    assert.strictEqual(deriveSidField({ fields: { sid: {}, title: {} } }, 'Post'), 'sid');
+    assert.strictEqual(deriveSidField({ fields: { postId: {}, title: {} } }, 'Post'), 'postId');
+    assert.strictEqual(deriveSidField({ fields: { title: {} } }, 'Post'), false);
+    assert.strictEqual(deriveSidField({ shape: { sid: {} } }, 'Post'), 'sid', 'zod');
+    assert.strictEqual(deriveSidField({ entries: { postId: {} } }, 'Post'), 'postId', 'valibot');
+    assert.strictEqual(deriveSidField({ fields: { uRLShortenerId: {} } }, 'URLShortener'), 'uRLShortenerId');
     assert.strictEqual(
-      deriveIdField(() => true, 'Post'),
-      'id',
+      deriveSidField(() => true, 'Post'),
+      'sid',
     );
-    assert.strictEqual(deriveIdField({ type: 'object' }, 'Post'), 'id');
-    assert.strictEqual(deriveIdField(undefined, 'Post'), 'id');
-    assert.strictEqual(deriveIdField({ fields: 'nope', shape: null }, 'Post'), 'id');
+    assert.strictEqual(deriveSidField({ type: 'object' }, 'Post'), 'sid');
+    assert.strictEqual(deriveSidField(undefined, 'Post'), 'sid');
+    assert.strictEqual(deriveSidField({ fields: 'nope', shape: null }, 'Post'), 'sid');
   });
 });
 
@@ -484,12 +499,12 @@ describe('normalizeValidator', () => {
 });
 
 describe('project, unproject, foldSet', () => {
-  const def = { name: 'Post', idField: 'postId' };
+  const def = { name: 'Post', sidField: 'postId' };
 
   it('should show the validator the record under its id field and without $type', () => {
     assert.deepStrictEqual(project(def, 'p1', { $type: 'Post', title: 'a' }), { postId: 'p1', title: 'a' });
     assert.deepStrictEqual(project(def, null, { title: 'a' }), { title: 'a' });
-    assert.deepStrictEqual(project({ idField: false }, 'p1', { title: 'a' }), { title: 'a' });
+    assert.deepStrictEqual(project({ sidField: false }, 'p1', { title: 'a' }), { title: 'a' });
   });
 
   it('should bring what it returns back without the id field, with $type, as JSON', () => {

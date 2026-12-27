@@ -19,7 +19,7 @@ on the code, and rethrow what you do not handle:
 
 <<< @/examples/errors.mjs#by-code
 
-`ALX_ERR_NOT_FOUND` here carries the `id` it could not find. Switch on `code`, never on `message`: the message is written
+`ALX_ERR_NOT_FOUND` here carries the `sid` (the record's id) it could not find. Switch on `code`, never on `message`: the message is written
 for a person and may change, the code is part of the API. The messages are complete in every build, so a log line
 reads well without a development mode.
 
@@ -28,8 +28,8 @@ rejects with `ALX_ERR_LOCKED`, which in a browser usually means a second tab (se
 
 <<< @/examples/errors.mjs#locked
 
-An `insert()` whose data names the id of a record that is already there rejects with `ALX_ERR_EXISTS`, with the `id` and
-the collection as `entity`:
+An `insert()` whose data names the sid of a record that is already there rejects with `ALX_ERR_EXISTS`, with the `sid`
+and the collection as `entity`:
 
 <<< @/examples/errors.mjs#exists
 
@@ -38,19 +38,19 @@ the collection as `entity`:
 A wrong argument, a misspelled option or a hook that returns the wrong thing is an `ArgumentError`, a `TypeError`
 whose `code` is always `ALX_ERR_INVALID_ARGUMENT`. Do not catch it to recover; fix the call. A `DataError` is a
 `TypeError` too, but its bad value came from data rather than from your code, and you may want to tell a user about
-it. An id typed into a form is the common case:
+it. A sid typed into a form is the common case:
 
 <<< @/examples/errors.mjs#type-error
 
-The codes of a `DataError` are `ALX_ERR_INVALID_ID`, `ALX_ERR_TYPE_IMMUTABLE` (a write that changes a record's collection),
-`ALX_ERR_ID_IMMUTABLE` (a write that changes a field a composite id is made of), `ALX_ERR_INVALID_VERSION`, `ALX_ERR_BLOB_TOO_LARGE`,
+The codes of a `DataError` are `ALX_ERR_INVALID_SID`, `ALX_ERR_TYPE_IMMUTABLE` (a write that changes a record's collection),
+`ALX_ERR_SID_IMMUTABLE` (a write that changes a field a composite sid is made of), `ALX_ERR_INVALID_VERSION`, `ALX_ERR_BLOB_TOO_LARGE`,
 `ALX_ERR_PRESENCE_SIZE`, and two about configuration: `ALX_ERR_NO_CHAIN` and `ALX_ERR_PLUGIN_MISSING`. A call into a feature whose
 [plugin](./plugins) this database was not opened with is `ALX_ERR_PLUGIN_MISSING`, and the message names the import that
 fixes it:
 
 <<< @/examples/errors.mjs#plugin-missing
 
-What a code documents beside it is under `details`: a collection's refused id names its `entity` and `field`, a blob
+What a code documents beside it is under `details`: a collection's refused sid names its `entity` and `field`, a blob
 past the cap its `length` and `max`. In TypeScript the unions are `SyncomErrorCode` (the codes of `SyncomError`),
 `DataErrorCode` (the codes of `DataError`) and `ErrorCode` (every code, `ALX_ERR_INVALID_ARGUMENT` included), all
 exported from the package root with the classes.
@@ -112,7 +112,7 @@ reports it.
 
 RxDB throws an `RxError` with a code such as `COL20` or `CONFLICT` and the details in `parameters`; the readable
 message ships only with the dev-mode plugin. A syncom code is a word (`ALX_ERR_EXISTS`, `ALX_ERR_NOT_FOUND`, `ALX_ERR_LOCKED`), the details
-are fields on the error itself, and the message is always there. Inserting a record whose id exists, side by side:
+are fields on the error itself, and the message is always there. Inserting a record whose sid exists, side by side:
 
 ::: code-group
 

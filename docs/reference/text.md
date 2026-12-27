@@ -19,14 +19,14 @@ and searched like any other, and its ops travel in the same signed log.
 
 ## A field is one kind
 
-`splice(id, key, index, count, content)` removes `count` elements at `index` and inserts `content` there — a
+`splice(sid, key, index, count, content)` removes `count` elements at `index` and inserts `content` there — a
 string for a text, an array for a list; `push` is a splice at the end. The first write decides the field's
 kind, and a call that only removes takes it from the field. A live `Document` has every method of the kinds
-with its own id. Three things are refused locally, before anything is stamped (the same for `setAt()`,
+with its own sid. Three things are refused locally, before anything is stamped (the same for `setAt()`,
 `move()`, `mark()` and `unmark()`):
 
 - **Past the end.** An index, or an index plus a count, beyond the field's length rejects with
-  `ALX_ERR_OUT_OF_RANGE` and `{ id, field, index, count, length }`. The check runs inside the mutation queue, against
+  `ALX_ERR_OUT_OF_RANGE` and `{ sid, field, index, count, length }`. The check runs inside the mutation queue, against
   the field as it is then: a concurrent peer's op cannot shift it between the check and the write.
 - **Another kind.** A register, a counter, a set, a list, a text or a tree, never two: `splice()` on a field a
   register holds is `ALX_ERR_FIELD_KIND` with `kind: 'register'`, `update()` on a text `kind: 'text'`, `setAt()` on a
@@ -107,8 +107,8 @@ published.
 
 ## Moving and assigning
 
-A list's elements keep their names. `setAt(id, key, index, value)` gives the element at `index` a new value;
-`move(id, key, from, to)` puts the element at `from` where it reads as `to` once it is out. Every element has,
+A list's elements keep their names. `setAt(sid, key, index, value)` gives the element at `index` a new value;
+`move(sid, key, from, to)` puts the element at `from` where it reads as `to` once it is out. Every element has,
 beside its place in the tree, two registers keyed by its name — `pos`, the position it shows at, and `vals`,
 its value — each last writer wins by stamp (Kleppmann et al., 2020; Loro's MovableList). A move cuts the slot
 the element showed at and adds a one-element **position run** that names it; the `pos` register then points at
@@ -130,8 +130,8 @@ A list's element and a tree's node can carry fields of their own, named by a [pa
 through the element's name or the node's id: `items/<name>/body`, `outline/<node>/title`. Such a field is a
 field like any other — a register, a counter, a set, a list or a text in its turn — and merges on its own; a
 read composes it into the element (over the element's value, which must be an object to keep it: a scalar
-gives way) or into the node's `data`. `elementAt(id, key, index)` names the element at an index and
-`elements(id, key)` all of them, in order; an element keeps its name across moves, so a path under it holds.
+gives way) or into the node's `data`. `elementAt(sid, key, index)` names the element at an index and
+`elements(sid, key)` all of them, in order; an element keeps its name across moves, so a path under it holds.
 
 A write under an element or a node that is not there is refused before anything is stamped (`ALX_ERR_NOT_FOUND`, with
 `field` the list or tree and `elem` the name); from a peer such a field lands and waits. A field under an
@@ -143,8 +143,8 @@ is one register, the children theirs.
 ## Marks
 
 A text carries **marks**: a style over a range, with a name and a value (Peritext, Litt et al. 2022; Loro's rich
-text). `mark(id, key, start, end, name, value, { expand, many })` sets one and resolves to its id, `unmark()`
-removes one, `unmarkById()` switches one off by its id, and `spans(id, key)` reads the text as runs of equal
+text). `mark(sid, key, start, end, name, value, { expand, many })` sets one and resolves to its id, `unmark()`
+removes one, `unmarkById()` switches one off by its id, and `spans(sid, key)` reads the text as runs of equal
 style.
 
 - **Expand.** A mark is two anchors, each an element and a side (`<e`, `>e`), or the head `^` or the end `$`.
@@ -189,7 +189,7 @@ the type needs. `isEmbed: true` is an **inline embed**, a character wide, with m
 ## Cursors
 
 A cursor is a place in a list or a text that survives edits around it, as a string a node can keep or send.
-`cursor(id, key, index, { side })` with `side: 'before'` (the default) keeps it before the element at `index`,
+`cursor(sid, key, index, { side })` with `side: 'before'` (the default) keeps it before the element at `index`,
 so text typed at the cursor pushes it right; `'after'` keeps it after the element before, so typed text lands
 after it. `index()` reads where it is now and `position()` also which side it keeps to (`positions()` several in
 one read). A cursor into a deleted element reads at the next visible one; one into a field a reset emptied reads
@@ -200,9 +200,9 @@ field read `null`.
 
 ## Trees
 
-A tree field is nodes with a parent and a place among their siblings, put there by `treeMove(id, key, node,
-parent, { after, before })` and taken out, with everything under them, by `treeRemove(id, key, node)`. A node
-is a name — a record id, usually, so its data lives in its record and the tree holds the shape alone: any
+A tree field is nodes with a parent and a place among their siblings, put there by `treeMove(sid, key, node,
+parent, { after, before })` and taken out, with everything under them, by `treeRemove(sid, key, node)`. A node
+is a name — a record's sid, usually, so its data lives in its record and the tree holds the shape alone: any
 non-empty string of at most 128 characters without control characters, except `'$trash'` and `'__proto__'`.
 The field reads as the roots and their children, nested — `[{ id, children, data? }]` — in sibling order. The
 merge rule is Kleppmann, Mulligan, Beresford and Gomes's (2021), the one Loro's movable tree follows:
@@ -219,8 +219,8 @@ merge rule is Kleppmann, Mulligan, Beresford and Gomes's (2021), the one Loro's 
   is created there by `treeRemove()`, so a concurrent creation lands removed; a second removal is nothing.
 - Siblings that share an index order by stamp, and a node put after one of them lands after all of them.
 - A move to where the node already is makes no op. A parent that hangs under the node rejects with `ALX_ERR_CYCLE`
-  (`{ id, field, node, parent }`), an `after`/`before` sibling not under the parent with `ALX_ERR_NOT_FOUND`
-  (`{ id, field, node }`, the sibling) — both decided inside the mutation queue, against the tree as it is, so
+  (`{ sid, field, node, parent }`), an `after`/`before` sibling not under the parent with `ALX_ERR_NOT_FOUND`
+  (`{ sid, field, node }`, the sibling) — both decided inside the mutation queue, against the tree as it is, so
   a race with a peer's move surfaces as the error. The node as its own parent or sibling, or both `after` and
   `before`, are `TypeError`s.
 - A reset (`write`, `delete`) drops the moves below it, and a node whose parent fell reads again once the
@@ -248,14 +248,14 @@ extending the writer's run adds its characters to the run and no key to the reco
 one key, a little over a hundred bytes.
 
 A list or a text of 1 024 runs or more keeps its runs in **pieces** of 512 beside its record (the engine's
-`pieces` store, `<id>~<n>.json` on the files engine), by the numbers the runs were given; a piece is written
+`pieces` store, `<sid>~<n>.json` on the files engine), by the numbers the runs were given; a piece is written
 again when one of its runs reads otherwise, and only then. A run grows while it is of its field's newest piece:
 typing on after one's own older text begins a run there, so a keystroke anywhere in a large text changes the
 newest piece and no other.
 
 ## The text handle
 
-`openText(id, key, { window, actor, source })` is a handle that edits a text at once, with no promise per
+`openText(sid, key, { window, actor, source })` is a handle that edits a text at once, with no promise per
 keystroke — what an editor binding stands on.
 
 - **What it reads.** The field as the storage announced it, with what was typed here on top. An edit is
@@ -297,19 +297,19 @@ reads as a list in `spans()` and is left as it is.
 
 ## Diffs and deltas
 
-`updateText(id, key, text)` diffs the field against the new string inside the mutation queue — Myers' algorithm
+`updateText(sid, key, text)` diffs the field against the new string inside the mutation queue — Myers' algorithm
 over UTF-16 units, after the common prefix and suffix are set aside — and sends one `splice` per hunk, last
 first, in one turn of the queue, so a peer's op cannot land between the diff and the splices. It resolves to how
 many ops it took; a difference deeper than a thousand edit steps is one op replacing the middle. Indices are
 UTF-16 code units, as `String#slice` counts them, and a surrogate pair is never split: `splice()`, `mark()`,
-`unmark()` and `cursor()` refuse an index between its halves with `ALX_ERR_SURROGATE` (`id`, `field`, `index`),
+`unmark()` and `cursor()` refuse an index between its halves with `ALX_ERR_SURROGATE` (`sid`, `field`, `index`),
 `updateText()` diffs by code points where one is about, and a string with a lone half is a `TypeError`.
 
 `toDelta(changes, field)` composes a turn's [changes](./events#changes) into one delta in Quill's form —
 `[{ retain, attributes? }, { insert, attributes? }, { delete }]` — a splice as a delete and an insert (the insert
 with the marks it reads with as attributes), a mark as attributes over its range (`null` removes one), an embed
 slot as `{ insert: { embed: marker } }`, a marker changed as `{ retain: 1, attributes: { embed } }`; `null` for a
-change no delta can say. `applyDelta(id, key, delta, { expect, revision })` makes a delta the field's edits as
+change no delta can say. `applyDelta(sid, key, delta, { expect, revision })` makes a delta the field's edits as
 one transaction, so a peer sees them land together: an insert's attributes are exactly its marks (every mark it
 lays has `expand: 'none'`), and with `expect`, the text the delta was made over, it refuses with `ALX_ERR_STALE` when
 the field moved under it, before any op; `revision` spares comparing the text while the field is still at that
@@ -345,7 +345,7 @@ revision.
   field. A peer's place that is not a fractional index is malformed and never lands.
 - A run holds at most 1 048 576 slots (`MAX_RUN`) and a field 4 194 304 (`MAX_FIELD`), tombstones included. One
   `splice()` inserts at most a run's worth; typing past a full run starts a new one and reads the same; a field
-  at its bound takes nothing more until a reset — `set()` of the record, or `compact(id)`, which writes the field
+  at its bound takes nothing more until a reset — `set()` of the record, or `compact(sid)`, which writes the field
   again without its tombstones. A splice cuts at most 65 536 ranges (`MAX_CUTS`; overlapping ranges of one run
   read as one for the change report), a text holds at most 65 536 marks (`MAX_MARKS`), and an extension that
   arrives ahead of its run counts against `MAX_RUN` and the field's slots where it arrives, never only where it
@@ -356,7 +356,7 @@ revision.
   `detail: 'pending'`), so a mesh with several hosts, where a peer's ops can run far ahead of the runs they cut,
   raises the bound rather than lowers it. A block that arrives as state — a snapshot page, a `merge` op — is
   held to the same bounds: one past them is not taken as state.
-- [`compact(id)`](./versions#compact) is the reset that keeps what the fields read as: a text or a list as one
+- [`compact(sid)`](./versions#compact) is the reset that keeps what the fields read as: a text or a list as one
   run (several past `MAX_RUN`), a tree as one move per node, a text's marks laid again — so the tombstones, the
   runs and the move logs under it go, here and on every peer.
 - Queries see a list as the array it reads as: an index on the field posts every element, an equality against

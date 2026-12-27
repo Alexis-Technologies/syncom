@@ -5,7 +5,7 @@
 // `databases` (its `Databases` service), `Query` (its query builder) and, for
 // the stream, `client` (its `subscribe`). A document's `$updatedAt` is the
 // position: a pull is the documents updated after the checkpoint
-// `{ updatedAt, id }` — those at the same instant by `$id` — ordered so,
+// `{ updatedAt, sid }` — those at the same instant by `$id` — ordered so,
 // `batchSize` at a time (a checkpoint of any other shape is no checkpoint:
 // the pull starts from the beginning); a tombstone is a boolean attribute of the
 // collection's (`deletedField`, `deleted`), so a pull sees a deletion. A push
@@ -13,9 +13,9 @@
 // assumed: a row never there is `createDocument` (a 409 the conflict, the
 // document read back), a row the same is `updateDocument`, a row that differs
 // a conflict answered as the document stands; a probe (`assumed` undefined)
-// is the document as it stands, nothing written; a 400 (an id Appwrite cannot
+// is the document as it stands, nothing written; a 400 (a sid Appwrite cannot
 // carry — past 36 letters, a `.`; an attribute the collection lacks) is that
-// row's `{ id, error }`. Appwrite has no compare-and-set write, so a write
+// row's `{ sid, error }`. Appwrite has no compare-and-set write, so a write
 // landing between the read and the update is overwritten — said in the docs,
 // as RxDB says it. The stream is Realtime's channel of the collection's
 // documents, every event a `RESYNC`. With `lookback` ms a pull run starts
@@ -34,13 +34,13 @@ const text = (name, value) => {
   if (typeof value !== 'string' || value.length === 0) throw new ArgumentError(`appwrite(): ${name} is required`);
 };
 
-// A checkpoint's position, `{ updatedAt, id }` as this adapter writes it. Anything else is no checkpoint: the start.
+// A checkpoint's position, `{ updatedAt, sid }` as this adapter writes it. Anything else is no checkpoint: the start.
 const parse = (value) =>
-  value !== null && typeof value === 'object' && typeof value.updatedAt === 'string' && typeof value.id === 'string'
-    ? { updatedAt: value.updatedAt, id: value.id }
+  value !== null && typeof value === 'object' && typeof value.updatedAt === 'string' && typeof value.sid === 'string'
+    ? { updatedAt: value.updatedAt, sid: value.sid }
     : null;
 
-const positionOf = (doc) => ({ updatedAt: doc.$updatedAt, id: doc.$id });
+const positionOf = (doc) => ({ updatedAt: doc.$updatedAt, sid: doc.$id });
 
 /**
  * `{ pull, push }` for `replicate()`. `databases` and `Query` are the SDK's,
@@ -90,18 +90,18 @@ const appwrite = ({
     return data;
   };
   const documentOf = (doc) =>
-    doc[deletedField] === true ? { id: doc.$id, deleted: true } : { id: doc.$id, data: strip(doc) };
+    doc[deletedField] === true ? { sid: doc.$id, deleted: true } : { sid: doc.$id, data: strip(doc) };
   const list = (queries) => databases.listDocuments(databaseId, collectionId, queries);
 
   // The documents after a position, in the cursor's order: updated after it, or at the same instant with a greater
-  // `$id`; a position with no id (a lookback's start) is the instant alone.
+  // `$id`; a position with no sid (a lookback's start) is the instant alone.
   const read = async (after, limit) => {
     const queries = [Query.orderAsc('$updatedAt'), Query.orderAsc('$id'), Query.limit(limit)];
     if (after !== null) {
       const later = Query.greaterThan('$updatedAt', after.updatedAt);
-      if (after.id === null) queries.push(later);
+      if (after.sid === null) queries.push(later);
       else {
-        const ties = Query.and([Query.equal('$updatedAt', after.updatedAt), Query.greaterThan('$id', after.id)]);
+        const ties = Query.and([Query.equal('$updatedAt', after.updatedAt), Query.greaterThan('$id', after.sid)]);
         queries.push(Query.or([later, ties]));
       }
     }
@@ -117,7 +117,7 @@ const appwrite = ({
               lookback,
               parse,
               millis: (position) => Date.parse(position.updatedAt),
-              since: (ms) => ({ updatedAt: new Date(Math.max(ms, 0)).toISOString(), id: null }),
+              since: (ms) => ({ updatedAt: new Date(Math.max(ms, 0)).toISOString(), sid: null }),
               read,
               positionOf,
               documentOf,
@@ -146,35 +146,35 @@ const appwrite = ({
     },
     push: {
       async handler(rows) {
-        const ids = [];
-        for (let i = 0; i < rows.length; i++) ids.push(rows[i].id);
-        const found = await list([Query.equal('$id', ids), Query.limit(Math.max(ids.length, 1))]);
+        const sids = [];
+        for (let i = 0; i < rows.length; i++) sids.push(rows[i].sid);
+        const found = await list([Query.equal('$id', sids), Query.limit(Math.max(sids.length, 1))]);
         const current = new Map();
         const docs = Array.isArray(found?.documents) ? found.documents : [];
         for (let i = 0; i < docs.length; i++) current.set(docs[i].$id, docs[i]);
         const conflicts = [];
         for (let i = 0; i < rows.length; i++) {
           const row = rows[i];
-          const doc = current.get(row.id);
+          const doc = current.get(row.sid);
           const data = doc === undefined || doc[deletedField] === true ? null : strip(doc);
           // A probe is the document as it stands; a row that assumed another state the same, a conflict.
           if (row.assumed === undefined || !isSame(data, row.assumed)) {
-            conflicts.push(doc === undefined ? { id: row.id, deleted: true } : documentOf(doc));
+            conflicts.push(doc === undefined ? { sid: row.sid, deleted: true } : documentOf(doc));
             continue;
           }
           const body = row.deleted ? {} : { ...row.data };
           body[deletedField] = row.deleted === true;
           try {
-            if (doc === undefined) await databases.createDocument(databaseId, collectionId, row.id, body);
-            else await databases.updateDocument(databaseId, collectionId, row.id, body);
+            if (doc === undefined) await databases.createDocument(databaseId, collectionId, row.sid, body);
+            else await databases.updateDocument(databaseId, collectionId, row.sid, body);
           } catch (error) {
             // Made meanwhile (409), or taken away meanwhile (404): the document as it stands is the conflict. A 400
-            // (an id Appwrite cannot carry, an attribute the collection lacks) is the row refused by name.
+            // (a sid Appwrite cannot carry, an attribute the collection lacks) is the row refused by name.
             if (error?.code === 409) {
-              conflicts.push(documentOf(await databases.getDocument(databaseId, collectionId, row.id)));
-            } else if (error?.code === 404) conflicts.push({ id: row.id, deleted: true });
+              conflicts.push(documentOf(await databases.getDocument(databaseId, collectionId, row.sid)));
+            } else if (error?.code === 404) conflicts.push({ sid: row.sid, deleted: true });
             else if (error?.code === 400) {
-              conflicts.push({ id: row.id, error: { code: '400', message: error.message ?? '' } });
+              conflicts.push({ sid: row.sid, error: { code: '400', message: error.message ?? '' } });
             } else throw error;
           }
         }

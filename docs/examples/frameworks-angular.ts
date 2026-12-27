@@ -10,7 +10,7 @@ import { openTasks } from './board.js';
   standalone: true,
   template: `
     <ul>
-      @for (row of rows(); track row.id) {
+      @for (row of rows(); track row.sid) {
         <li>{{ row.title }}</li>
       }
     </ul>

@@ -33,11 +33,11 @@ assert.equal(result.entries, 1);
 // #region open
 const board = await createDatabase({ engine: sqliteEngine({ file: 'board.db' }), path: 'board', schema });
 console.log(board.nodeId === nodeId); // true: the same node, with its log and its vector
-console.log(await board.Task.get(task.id)); // { title: 'Move to SQLite', done: false, $type: 'Task' }
+console.log(await board.Task.get(task.sid)); // { title: 'Move to SQLite', done: false, $type: 'Task' }
 // #endregion open
 assert.equal(board.nodeId, nodeId);
 assert.deepEqual(board.vector, vector);
-assert.deepEqual(await board.Task.get(task.id), { title: 'Move to SQLite', done: false, $type: 'Task' });
+assert.deepEqual(await board.Task.get(task.sid), { title: 'Move to SQLite', done: false, $type: 'Task' });
 await board.close();
 
 // #region refused
@@ -59,6 +59,6 @@ console.log(await migrateStorage({ from: old, to: fresh, mode: 'merge' })); // {
 console.log(fresh.nodeId === old.nodeId); // false: a new node that holds the same records
 // #endregion merge
 assert.notEqual(fresh.nodeId, old.nodeId);
-assert.deepEqual(await fresh.Task.get(task.id), { title: 'Move to SQLite', done: false, $type: 'Task' });
+assert.deepEqual(await fresh.Task.get(task.sid), { title: 'Move to SQLite', done: false, $type: 'Task' });
 await old.close();
 await fresh.close();

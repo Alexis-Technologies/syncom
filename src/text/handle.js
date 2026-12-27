@@ -1,7 +1,7 @@
 'use strict';
 
 // A synchronous editor's handle on one text field of one record
-// (`storage.openText(id, key)`): what an editor types is made at once — an
+// (`storage.openText(sid, key)`): what an editor types is made at once — an
 // op resolved and stamped over the handle's own reading, the OVERLAY: the
 // field as the storage announced it (the BASE) with the edits not logged
 // yet on top — and read back at once; keystrokes that continue each other
@@ -23,7 +23,7 @@
 const { Emitter } = require('../emitter.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { spliceArgs, markArgs, jsonValue, fieldName, EMBED } = require('../args.js');
-const { isRecordId, invalidId, isPlainObject, asJson, deepEqual } = require('../shape.js');
+const { isRecordSid, invalidSid, isPlainObject, asJson, deepEqual } = require('../shape.js');
 const { floorOf } = require('../vector.js');
 const sequence = require('./sequence.js');
 const { coalesce, prepends, render, blockOf, marksAt, markerArgs, extentKey } = require('./kind.js');
@@ -39,13 +39,13 @@ const RESOLVED = Promise.resolve();
 const NOOP = () => {};
 const NONE = Object.freeze([]);
 
-const openText = async (core, id, key, { window, actor, source } = {}) => {
+const openText = async (core, sid, key, { window, actor, source } = {}) => {
   // A transaction's core makes its ops in one turn of the queue; a handle logs its own.
   if (core.commitResolved !== undefined) {
     throw new ArgumentError('openText() opens on the storage, not inside a transaction');
   }
   fieldName('openText', key);
-  if (!isRecordId(id)) throw invalidId(id);
+  if (!isRecordSid(sid)) throw invalidSid(sid);
   if (window !== undefined && (!Number.isFinite(window) || window < 0)) {
     throw new ArgumentError('openText() takes window as a number of milliseconds');
   }
@@ -55,22 +55,22 @@ const openText = async (core, id, key, { window, actor, source } = {}) => {
   // was in flight has landed, so no op reaches the handle twice.
   const base = await core.run(async () => {
     await core.drain();
-    const entry = await core.current(id);
+    const entry = await core.current(sid);
     if (entry?.encrypted === true) {
-      throw new SyncomError(`Record ${id} is encrypted`, { code: 'ALX_ERR_ENCRYPTED', id });
+      throw new SyncomError(`Record ${sid} is encrypted`, { code: 'ALX_ERR_ENCRYPTED', sid });
     }
     return entry;
   });
   // A field of another kind would refuse every edit: refused here, once.
   const kind = base === null || !core.alive(base) ? undefined : core.kindOf(base, key);
   if (kind !== undefined && kind !== 'text') {
-    throw new SyncomError(`Field ${key} of record ${id} is a ${kind}, not a text`, {
+    throw new SyncomError(`Field ${key} of record ${sid} is a ${kind}, not a text`, {
       code: 'ALX_ERR_FIELD_KIND',
       field: key,
       kind,
     });
   }
-  return new TextHandle(core, id, key, base, {
+  return new TextHandle(core, sid, key, base, {
     window: window ?? core.defer,
     actor: who,
     source: source ?? Symbol('syncom.handle'),
@@ -132,9 +132,9 @@ class TextHandle extends Emitter {
   #off;
   #isClosed = false;
 
-  constructor(core, id, field, base, { window, actor, source }) {
+  constructor(core, sid, field, base, { window, actor, source }) {
     super();
-    this.id = id;
+    this.sid = sid;
     this.field = field;
     this.#core = core;
     this.#source = source;
@@ -143,7 +143,7 @@ class TextHandle extends Emitter {
     this.#base = base;
     this.#overlay = base;
     // One listener of the storage's `transaction` events serves every handle (core.editing.follow).
-    this.#off = core.editing.follow(id, (event) => this.#heard(event));
+    this.#off = core.editing.follow(sid, (event) => this.#heard(event));
     core.editing.handles.add(this);
   }
 
@@ -249,10 +249,10 @@ class TextHandle extends Emitter {
     }
     const length = this.length;
     if (end > length) {
-      const message = `Index ${end} is out of range for field ${this.field} of record ${this.id} (length ${length})`;
+      const message = `Index ${end} is out of range for field ${this.field} of record ${this.sid} (length ${length})`;
       throw new SyncomError(message, {
         code: 'ALX_ERR_OUT_OF_RANGE',
-        id: this.id,
+        sid: this.sid,
         field: this.field,
         index: end,
         count: 0,
@@ -367,9 +367,9 @@ class TextHandle extends Emitter {
       // The field's last handle gone: nothing to reserve its runs against; the last handle of all: nothing at all.
       let hasOthers = false;
       for (const handle of editing.handles) {
-        if (handle.id === this.id && handle.field === this.field) hasOthers = true;
+        if (handle.sid === this.sid && handle.field === this.field) hasOthers = true;
       }
-      if (!hasOthers) editing.extents.delete(extentKey(this.id, this.field));
+      if (!hasOthers) editing.extents.delete(extentKey(this.sid, this.field));
       if (editing.handles.size === 0) editing.extents.clear();
       this.#observers.clear();
     }
@@ -381,17 +381,20 @@ class TextHandle extends Emitter {
   // one; the observers told.
   #edit(type, payload) {
     if (this.#isClosed) {
-      throw new SyncomError(`The handle on ${this.field} of ${this.id} is closed`, { code: 'ALX_ERR_CLOSED' });
+      throw new SyncomError(`The handle on ${this.field} of ${this.sid} is closed`, { code: 'ALX_ERR_CLOSED' });
     }
     const { editing } = this.#core;
     const from = this.#overlay;
-    const op = editing.makeOp(type, this.id, payload, from, this.#actor);
+    const op = editing.makeOp(type, this.sid, payload, from, this.#actor);
     if (op.value === null || this.#prepended(op)) return;
     const applied = editing.applyLocal(op, from);
     if (applied === null) {
       // Nothing to edit: the record is gone (a delete or a purge heard) — said, never a keystroke that vanishes.
       if (from !== null && !this.#core.alive(from)) {
-        throw new SyncomError(`Record ${this.id} is gone: nothing to edit`, { code: 'ALX_ERR_NOT_FOUND', id: this.id });
+        throw new SyncomError(`Record ${this.sid} is gone: nothing to edit`, {
+          code: 'ALX_ERR_NOT_FOUND',
+          sid: this.sid,
+        });
       }
       return;
     }
@@ -452,7 +455,7 @@ class TextHandle extends Emitter {
     made.changes = applied.changes.slice();
     // The run's next offset, where a writer reserved it, moves by what came before (HANDLE-4).
     const run = sequence.runKey(last.ts, last.origin);
-    const runs = editing.extents.get(extentKey(this.id, this.field));
+    const runs = editing.extents.get(extentKey(this.sid, this.field));
     const end = runs === undefined ? undefined : runs.get(run);
     if (end !== undefined) runs.set(run, end + op.value.content.length);
     this.#tell([{ ...change, content: op.value.content }], true);
@@ -509,15 +512,15 @@ class TextHandle extends Emitter {
   // other one on the overlay too, its changes told in the handle's indices.
   #heard(event) {
     const { editing } = this.#core;
-    // The record made again from the log (`repair(id)`): the handle reads it as
+    // The record made again from the log (`repair(sid)`): the handle reads it as
     // the storage does, and what was typed over the old reading is dropped.
     if (event.repaired !== undefined) {
-      if (event.repaired !== this.id) return;
+      if (event.repaired !== this.sid) return;
       this.#heardTurns++;
       this.#base = event.entry;
       this.#overlay = event.entry;
-      const message = `Record ${this.id} was made again from the log (repair)`;
-      return void this.#unlogged(null, new SyncomError(message, { code: 'ALX_ERR_REPAIRED', id: this.id }));
+      const message = `Record ${this.sid} was made again from the log (repair)`;
+      return void this.#unlogged(null, new SyncomError(message, { code: 'ALX_ERR_REPAIRED', sid: this.sid }));
     }
     // The turn of the oldest flush still out — its ops are that flush's
     // (grown, or fewer: a moot one is not logged). The base it leaves is the
@@ -525,7 +528,7 @@ class TextHandle extends Emitter {
     // between: ops commute, and an op again changes nothing.
     // The record as the turn left it, the storage's own reading: the base takes it as it is — an op
     // applied here again would only make the same version over (every write path hands it on, ENTRIES).
-    const left = event[ENTRIES] === undefined ? undefined : event[ENTRIES].get(this.id);
+    const left = event[ENTRIES] === undefined ? undefined : event[ENTRIES].get(this.sid);
     const landing = this.#landings.length > 0 ? this.#landings[0] : null;
     if (landing !== null && event.ops.length > 0 && landing.ops.has(event.ops[0])) {
       this.#landings.shift();
@@ -538,7 +541,7 @@ class TextHandle extends Emitter {
     }
     let hasTouched = false;
     for (const op of event.ops) {
-      if (op.id === this.id) hasTouched = true;
+      if (op.sid === this.sid) hasTouched = true;
     }
     if (!hasTouched) return;
     this.#heardTurns++;
@@ -550,13 +553,13 @@ class TextHandle extends Emitter {
       this.#base = left;
       this.#overlay = left;
       for (const change of event.changes) {
-        if (change.id !== this.id) continue;
+        if (change.sid !== this.sid) continue;
         if (change.field !== this.field && change.action !== 'delete' && change.action !== 'purge') continue;
         changes.push(change);
       }
     } else {
       for (const op of event.ops) {
-        if (op.id !== this.id) continue;
+        if (op.sid !== this.sid) continue;
         if (left === undefined) this.#base = editing.applyTo(this.#base, op).entry;
         // Edits on top: the op laid over them, its changes in the handle's indices.
         const applied = editing.applyTo(this.#overlay, op);
@@ -599,7 +602,7 @@ class TextHandle extends Emitter {
   // said nowhere: logged here. Never `error`: an editor binding hears that as the field lost and reloads.
   #flushFailed(error) {
     if (error?.code === 'ALX_ERR_UNLOGGED') return;
-    this.#core.logger.warn({ event: 'handle.flush.failed', id: this.id, field: this.field, err: error });
+    this.#core.logger.warn({ event: 'handle.flush.failed', sid: this.sid, field: this.field, err: error });
   }
 
   // A flush that logged nothing: what was not logged is gone — its batch,
@@ -620,9 +623,9 @@ class TextHandle extends Emitter {
       edits += later.batch.length;
       cancelled.push(later);
     }
-    const error = new SyncomError(`Edits of ${this.field} of ${this.id} could not be logged`, {
+    const error = new SyncomError(`Edits of ${this.field} of ${this.sid} could not be logged`, {
       code: 'ALX_ERR_UNLOGGED',
-      id: this.id,
+      sid: this.sid,
       field: this.field,
       edits,
       cause,
@@ -637,14 +640,14 @@ class TextHandle extends Emitter {
       this.#waiting = null;
     }
     this.#tellReset(this.#source);
-    this.#core.logger.warn({ event: 'handle.unlogged', id: this.id, field: this.field, edits, err: cause });
+    this.#core.logger.warn({ event: 'handle.unlogged', sid: this.sid, field: this.field, edits, err: cause });
     if (this.listenerCount('error') > 0) this.emit('error', error).catch(NOOP);
     return error;
   }
 }
 
 /**
- * Opens a synchronous handle on text field `key` of record `id`: edits made
+ * Opens a synchronous handle on text field `key` of record `sid`: edits made
  * and read at once, logged a window later (`window` in ms — the storage's
  * `defer` by default, 0 for the end of the turn). `actor` is who the edits
  * say made them, `source` what their commit and transaction events carry.

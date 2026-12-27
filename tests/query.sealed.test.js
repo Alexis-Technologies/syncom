@@ -126,7 +126,7 @@ describe('Sealed records in queries', () => {
     const third = await select()
       .order('n')
       .limit(10)
-      .after({ keys: [19], id: second[9].id })
+      .after({ keys: [19], sid: second[9].sid })
       .fetch();
     assert.deepStrictEqual(inOrder(third), [20, 20.5, 21, 22, 23, 24, 25, 26, 27, 28]);
     assert.strictEqual(reads.plain, 10);
@@ -219,7 +219,7 @@ describe('Sealed records in queries', () => {
     assert.strictEqual(viaSeam.ref, null);
     const [viaFacade] = await dbRefs.Note.select({ n: 3 }).populate(['ref']).fetch();
     assert.strictEqual(viaFacade.ref.n, 1);
-    assert.strictEqual(viaFacade.id, holder);
+    assert.strictEqual(viaFacade.sid, holder);
   });
 
   it('should let a live query hear a sealed record come and go', async (t2) => {

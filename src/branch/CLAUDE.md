@@ -35,3 +35,6 @@ adoptFrom: source })` — the one selection `#pushFromLog` uses too
   of it. `missing` is asked of the receiver's records AT THE END (`isNamed`, what is held for a newer version too): an
   op names what a later op took off, and its bytes may be swept by then. `attachments: false` is the fork's alone; a
   merge always carries. `branch.json` counts them and names a hundred: it is read whole at every `branchInfo()`.
+- **A branch is one writer's.** `branch()` over a database several instances write (`writers: 'many'`) is
+  `ALX_ERR_MANY_WRITERS` (`details.feature: 'branch'`), asked of `parent.stats().writers` before anything is read: a
+  fork is read off one writer's log and catalog at a point no other instance moves.

@@ -121,24 +121,24 @@ await replication.awaitInSync(); // in CouchDB now, with a _rev of its own
 couch.write('t2', { title: 'Review the PR', done: false }); // another client writes to CouchDB
 // the long poll answers, and t2 lands here
 // #endregion use
-assert.deepEqual(couch.read(task.id), { title: 'Write the docs', done: false });
+assert.deepEqual(couch.read(task.sid), { title: 'Write the docs', done: false });
 await waitUntil(async () => (await board.Task.get('t2')) !== null);
 assert.deepEqual(await board.Task.get('t2'), { title: 'Review the PR', done: false, $type: 'Task' });
 
 // A deletion goes out as a `_deleted` document, and comes in from one.
-await board.Task.delete(task.id);
+await board.Task.delete(task.sid);
 await replication.awaitInSync();
-assert.equal(couch.read(task.id), null);
+assert.equal(couch.read(task.sid), null);
 couch.write('t2', { _deleted: true });
 await waitUntil(async () => (await board.Task.get('t2')) === null);
 
-// An id CouchDB keeps for itself is refused by name and parked; the rest goes on.
+// A sid CouchDB keeps for itself (a document ID that starts with `_`) is refused by name and parked; the rest goes on.
 const refused = [];
 replication.on('refused', (event) => refused.push(event));
 await board.Task.set('_design', { title: 'Not a design document' });
 await replication.awaitInSync();
 assert.deepEqual(
-  refused.map(({ direction, id, reason }) => [direction, id, reason]),
+  refused.map(({ direction, sid, reason }) => [direction, sid, reason]),
   [['push', '_design', 'bad_request']],
 );
 await replication.cancel();

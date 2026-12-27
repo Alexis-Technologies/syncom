@@ -13,7 +13,7 @@ src/editor/editor.js      the @alexify/syncom/editor subpath — the editor-agno
 
 ## Rules
 
-- **An editor binding stands on a text handle.** `createTextBinding` opens `storage.openText(id, path,
+- **An editor binding stands on a text handle.** `createTextBinding` opens `storage.openText(sid, path,
 { source, window })` (src/text/handle.js) and loads the editor from its `spans()`; the handle's
   reading is what the editor shows, so an edit the adapter reports goes to `handle.applyDelta` at
   once — resolved and stamped over that reading, never ALX_ERR_STALE, never rebased — and every other

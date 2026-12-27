@@ -11,8 +11,10 @@ src/encryption/encryption.js  @alexify/syncom/encryption — the sealing plugin 
                           { fsi, filesEngine }, { path, from, to, into, wrap }) — the at-rest key rotated by a copy (engines/copy.js),
                           the source fenced with moved.json (ALX_ERR_MOVED)
 src/encryption/at-rest-engine.js  atRestEngine(engine, cipher): the engine contract over an engine, every value a ciphertext bound to
-                          its place — records as text, pieces, copies, kv, the log's entries and index (its floor in the clear);
-                          indexes off; a blob sealed at the blob's place (the digest a name, in the clear) — sealedBlobs, a store
+                          its place — records as `{ sealed }` (their `_id` the medium's, in the clear), pieces, copies, kv, the
+                          log's entries and index (its floor in the clear);
+                          indexes off, unique reservations off (a set that carries one refused), many writers off (`concurrent`);
+                          a blob sealed at the blob's place (the digest a name, in the clear) — sealedBlobs, a store
                           of its own sealed by the same function; a cipher of text alone refused; estimate passed through; the
                           files engine refused (wrap its backend) — requires engine.js, sealed-blobs.js, errors.js only
 src/encryption/sealed-blobs.js  sealedKeyspace(blobs, placeOf, sealKey, openKey): a blobs keyspace sealed in segments of a mebibyte under
@@ -29,14 +31,17 @@ src/encryption/sealed-blobs.js  sealedKeyspace(blobs, placeOf, sealKey, openKey)
   route an encrypted entry through `applyOp`.
 - **At rest, a value is bound to its place — and, under an engine, to its database.** `atRest` seals with the place
   as AES-GCM's additional data — a file's name, or under an engine the database's path, length-prefixed
-  (`<n>:<path>/`), then `data/<id>.json`, `data/<piece>`, `tags/<tag>/data/<id>.json`, `<ns>/<key>`, `log/<seq>`,
+  (`<n>:<path>/`), then `data/<sid>.json`, `data/<piece>`, `tags/<tag>/data/<sid>.json`, `<ns>/<key>`, `log/<seq>`,
   `log/index.json` — so a ciphertext copied over another's place, or to the same place in another database of the
   engine (one key serves every path), does not open. What the place does not bind is the VERSION: an older
   ciphertext of the same place opens — the chain (`validate()`) tells a record rolled back, nothing tells a kv text
-  or a log entry; say so where at-rest is promised. The keys (an id, a seq, a tag, a kv
+  or a log entry; say so where at-rest is promised. The keys (a sid, a seq, a tag, a kv
   key) and the log index's `floor` stay in the clear: a medium tells a sealed seq from an open one by the floor. The
-  engine wrapper writes a record as `text` and reads it through `raw` (a medium keeps a text that is no JSON as it
-  is), and a blob as BYTES, never base64 (64 MiB cost 28× its size in heap as text) — the next rule. The files engine
+  engine wrapper writes a record as an object of one member, `{ sealed }` — its text sealed — and reads it through
+  `get`/`getMany`, so the medium keeps it as any record and answers the `_id` it gave it: the `_id` is the medium's own
+  name of the record, never sealed and never in the ciphertext, handed through both ways (a row's `_id` on to the
+  medium, `write`'s `{ assigned }` back); a record the medium holds that is no `{ sealed }` is opened as the medium's
+  text, which the cipher refuses as any text it did not seal. A blob goes as BYTES, never base64 (64 MiB cost 28× its size in heap as text) — the next rule. The files engine
   is never wrapped this way — its journal reads the ops it writes — but at its backend.
 - **A blob is sealed in segments, under a key of its own that is sealed at the blob's place and length.**
   src/encryption/sealed-blobs.js: `segment 0 ‖ … ‖ the last ‖ the key, sealed`. A segment is a mebibyte of the blob

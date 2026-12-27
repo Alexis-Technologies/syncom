@@ -34,19 +34,19 @@ export interface MongodbConnectorOptions {
   now?: () => number;
 }
 
-/** The position of a pull: the `_updated` stamp of the last document and its `_id` (the ties at one stamp by id). */
+/** The position of a pull: the `_updated` stamp of the last document and its `_id` as its sid (the ties at one stamp by sid). */
 export interface MongodbCheckpoint {
   at: number;
-  id: string;
+  sid: string;
   /** Under a `lookback`, while a run is under way: the position its next page reads on after. */
-  from?: { at: number; id: string };
+  from?: { at: number; sid: string };
 }
 
 export interface MongodbHandlers<T = RecordData> {
   pull: PullHandlers<T, MongodbCheckpoint>;
   push: PushHandlers<T>;
   /** The `_rev` this adapter last saw for a document, or undefined. */
-  revisionOf(id: string): number | undefined;
+  revisionOf(sid: string): number | undefined;
 }
 
 export function mongodb<T = RecordData>(options: MongodbConnectorOptions): MongodbHandlers<T>;

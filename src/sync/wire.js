@@ -71,7 +71,7 @@ const packOps = (ops) => {
       op.seq,
       op.ts,
       own(TYPE_CODES, op.type) ?? op.type,
-      op.id,
+      op.sid,
       op.scope ?? null,
       op.data === undefined ? null : op.data,
       op.meta === undefined ? null : op.meta,
@@ -102,7 +102,7 @@ const unpackOps = (packed) => {
     const seq = row[1];
     const ts = row[2];
     const code = row[3];
-    const id = row[4];
+    const sid = row[4];
     const scope = row[5];
     const data = row[6];
     const meta = row[7];
@@ -122,7 +122,7 @@ const unpackOps = (packed) => {
     const op = { origin, seq, ts, type: own(CODE_TYPES, code) ?? code };
     if (scrubbed === SCRUBBED || scrubbed === WITHHELD) op.scrubbed = true;
     if (scrubbed === WITHHELD) op.withheld = true;
-    if (id !== null && id !== undefined) op.id = id;
+    if (sid !== null && sid !== undefined) op.sid = sid;
     if (version !== null && version !== undefined) op.v = version;
     if (actor !== null && actor !== undefined) op.actor = actor;
     if (sig !== null && sig !== undefined) op.sig = sig;

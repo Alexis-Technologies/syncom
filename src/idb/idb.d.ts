@@ -32,11 +32,17 @@ export interface IdbEngineOptions {
   IDBKeyRange?: typeof IDBKeyRange;
   /** The transactions' durability hint; `'default'`. */
   durability?: 'default' | 'relaxed' | 'strict';
-  /** The BroadcastChannel constructor another tab's writes are heard through; the global one by default, `null` for none. */
+  /**
+   * The BroadcastChannel constructor another tab's writes are heard through; the global one by default, `null` for none.
+   * With one the engine is `capabilities.concurrent`: several instances may write a database (`writers: 'many'`).
+   */
   channel?: typeof BroadcastChannel | null;
 }
 
-/** The engine over IndexedDB: object stores and key ranges, one transaction per write set, a BroadcastChannel for another tab's writes. */
+/**
+ * The engine over IndexedDB: object stores and key ranges, one transaction per write set, a BroadcastChannel for another
+ * tab's writes — and with it several writers, each through a slot (`open(path, { slot })`: its own log).
+ */
 export interface IdbEngine extends Engine {
   readonly name: 'idb';
   /** Closes the connection; the next call opens it again. */

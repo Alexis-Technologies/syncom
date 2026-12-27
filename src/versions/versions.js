@@ -1,7 +1,7 @@
 'use strict';
 
 // Versions as a plugin (@alexify/syncom/versions): `createDatabase({ plugins: [versions] })`
-// gives the storage its past — `get(id, { at })` and `history()` folded from
+// gives the storage its past — `get(sid, { at })` and `history()` folded from
 // the log (./history.js), `diff()` between two versions and `restore()` the
 // way back, and the tags (`tag`, `untag`, `tags`, `at`): named versions kept
 // on this node, copy-on-write at the EntryStore seam (./tags.js). The present

@@ -13,7 +13,7 @@ is no conflict handler. One API in Node.js and the browser.
 - Not published to npm yet: depend on the repository until the first release
 - Runtimes: Node.js >=24, and browsers with OPFS or IndexedDB and Web Crypto
 - Zero runtime dependencies; CommonJS with named ESM imports; no build step
-- Entry points: `@alexify/syncom`, `@alexify/syncom/wrpc`, `@alexify/syncom/contracts`, `@alexify/syncom/idb`, `@alexify/syncom/sqlite`, `@alexify/syncom/mongodb`, `@alexify/syncom/engines`, `@alexify/syncom/blobs`, `@alexify/syncom/s3`, `@alexify/syncom/search`, `@alexify/syncom/order`, `@alexify/syncom/undo`, `@alexify/syncom/branch`, `@alexify/syncom/presence`, `@alexify/syncom/inspect`, `@alexify/syncom/editor`, `@alexify/syncom/store`, `@alexify/syncom/prosemirror`, `@alexify/syncom/codemirror`, `@alexify/syncom/quill`, `@alexify/syncom/all`, `@alexify/syncom/text`, `@alexify/syncom/tree`, `@alexify/syncom/signing`, `@alexify/syncom/chain`, `@alexify/syncom/encryption`, `@alexify/syncom/memory`, `@alexify/syncom/layered`, `@alexify/syncom/sync`, `@alexify/syncom/schema`, `@alexify/syncom/telemetry`, `@alexify/syncom/query`, `@alexify/syncom/versions`, `@alexify/syncom/local`, `@alexify/syncom/state`, `@alexify/syncom/dump`, `@alexify/syncom/pipeline`, `@alexify/syncom/cleanup`, `@alexify/syncom/connector`, `@alexify/syncom/connector/couchdb`, `@alexify/syncom/connector/graphql`, `@alexify/syncom/connector/mongodb`, `@alexify/syncom/connector/supabase`, `@alexify/syncom/connector/firestore`, `@alexify/syncom/connector/appwrite`, `@alexify/syncom/connector/gdrive`, `@alexify/syncom/connector/onedrive`, `@alexify/syncom/shared`, `@alexify/syncom/attachments`, `@alexify/syncom/testing`, `@alexify/syncom/mcp`
+- Entry points: `@alexify/syncom`, `@alexify/syncom/wrpc`, `@alexify/syncom/contracts`, `@alexify/syncom/idb`, `@alexify/syncom/sqlite`, `@alexify/syncom/mongodb`, `@alexify/syncom/engines`, `@alexify/syncom/blobs`, `@alexify/syncom/s3`, `@alexify/syncom/search`, `@alexify/syncom/order`, `@alexify/syncom/undo`, `@alexify/syncom/branch`, `@alexify/syncom/presence`, `@alexify/syncom/inspect`, `@alexify/syncom/editor`, `@alexify/syncom/store`, `@alexify/syncom/prosemirror`, `@alexify/syncom/codemirror`, `@alexify/syncom/quill`, `@alexify/syncom/all`, `@alexify/syncom/text`, `@alexify/syncom/tree`, `@alexify/syncom/signing`, `@alexify/syncom/chain`, `@alexify/syncom/encryption`, `@alexify/syncom/memory`, `@alexify/syncom/layered`, `@alexify/syncom/sync`, `@alexify/syncom/schema`, `@alexify/syncom/telemetry`, `@alexify/syncom/query`, `@alexify/syncom/versions`, `@alexify/syncom/local`, `@alexify/syncom/locks`, `@alexify/syncom/mql`, `@alexify/syncom/state`, `@alexify/syncom/dump`, `@alexify/syncom/pipeline`, `@alexify/syncom/cleanup`, `@alexify/syncom/connector`, `@alexify/syncom/connector/couchdb`, `@alexify/syncom/connector/graphql`, `@alexify/syncom/connector/mongodb`, `@alexify/syncom/connector/supabase`, `@alexify/syncom/connector/firestore`, `@alexify/syncom/connector/appwrite`, `@alexify/syncom/connector/gdrive`, `@alexify/syncom/connector/onedrive`, `@alexify/syncom/shared`, `@alexify/syncom/attachments`, `@alexify/syncom/testing`, `@alexify/syncom/mcp`
 - `createDatabase(options)` resolves once the database is open; `@alexify/syncom/all` registers every plugin
 - Every operational error is a `SyncomError` with a `code`
 
@@ -28,13 +28,14 @@ is no conflict handler. One API in Node.js and the browser.
 
 ## Core Entities
 
-- [Database](https://syncomjs.vercel.app/guide/database): Open a syncom database, choose where it stores data, read and write records by id, make writes atomic, and close it safely.
-- [Schema](https://syncomjs.vercel.app/guide/schema): Define collections, validate every write with metaschema, zod or your own validator, index and constrain fields, and choose how records get their ids.
-- [Collection](https://syncomjs.vercel.app/guide/collection): Add collections to a database, insert, upsert and bulk-write records, read them by id, listen to changes, and add or remove collections at runtime.
+- [Database](https://syncomjs.vercel.app/guide/database): Open a syncom database, choose where it stores data, read and write records by sid, make writes atomic, and close it safely.
+- [Schema](https://syncomjs.vercel.app/guide/schema): Define collections, validate every write with metaschema, zod or your own validator, index and constrain fields, and choose how records get their sids.
+- [Collection](https://syncomjs.vercel.app/guide/collection): Add collections to a database, insert, upsert and bulk-write records, read them by sid, listen to changes, and add or remove collections at runtime.
 - [Document](https://syncomjs.vercel.app/guide/document): Work with a record as one live object, assign fields and save them, use counters and sets through it, and react when it changes here or on another node.
 - [Query](https://syncomjs.vercel.app/guide/query): Find records with Mango queries, sort and page the results, keep a live query up to date, and change or delete everything a query matches.
 - [Query examples](https://syncomjs.vercel.app/guide/query-examples): A cookbook of Mango query operators on the task board, from equality and ranges to arrays, regular expressions, nested fields and logical combinations.
 - [Query builder](https://syncomjs.vercel.app/guide/query-builder): Build queries by chaining cursor methods, reuse a base query, compose conditions in plain JavaScript, and filter, project and populate the rows.
+- [MongoDB syntax](https://syncomjs.vercel.app/guide/mongodb-syntax): Read and write a collection with the MongoDB driver's methods — find, insertOne, updateMany, bulkWrite, aggregate — and see where syncom's records answer differently.
 - [Fields that merge](https://syncomjs.vercel.app/guide/fields): How each kind of field merges when two nodes edit one record at once - registers, counters, sets and paths - and how to choose the kind per field.
 
 ## Storages
@@ -92,6 +93,7 @@ is no conflict handler. One API in Node.js and the browser.
 
 - [Hosting a node](https://syncomjs.vercel.app/guide/server): Turn any syncom database into the node other nodes dial, then decide who may connect, what they may write, how fast, and what thin clients may read.
 - [Scaling](https://syncomjs.vercel.app/guide/server-scaling): Grow from one hub to hubs that dial each other, hubs that share a broker's log, and read-only hubs over one MongoDB, and what each step costs.
+- [Several writers](https://syncomjs.vercel.app/guide/several-writers): Let several server processes write one database at once over MongoDB, SQLite or IndexedDB, and choose what happens when two of them write the same record.
 
 ## How syncom works
 
@@ -119,6 +121,7 @@ is no conflict handler. One API in Node.js and the browser.
 - [JSON import and export](https://syncomjs.vercel.app/guide/import-export): Export a database or some collections as JSON, with or without the attachments' bytes, and import it back as a merge or as new writes.
 - [Backup](https://syncomjs.vercel.app/guide/backup): Back up a syncom database to a file and restore it, copy a whole node while it is closed, and what syncom does not do for you.
 - [Leader election](https://syncomjs.vercel.app/guide/leader-election): Pick one tab or process to lead among several over one database, hand leadership on when it goes away, and run work only where it leads.
+- [Named locks](https://syncomjs.vercel.app/guide/locks): Run a job in one instance at a time with db.locks, hand the fencing token to what it writes, and handle a wait that times out or a lock that is lost.
 - [Hooks and events](https://syncomjs.vercel.app/guide/hooks): Run your code inside a write, a read or a peer's batch with hooks, watch what happened with events, and know which of the two to reach for.
 - [CRDT](https://syncomjs.vercel.app/guide/crdt): Every syncom field merges as a CRDT of its kind, always on, from registers and counters to text and trees, plus the plain-object delta helpers.
 - [Population](https://syncomjs.vercel.app/guide/population): Declare which fields of a record point at other records, follow them from a document with Reference, and resolve them in a query with populate().
@@ -178,6 +181,7 @@ is no conflict handler. One API in Node.js and the browser.
 - [Engines and backends](https://syncomjs.vercel.app/reference/engines): The storage contract as a specification, from engines, stores and write sets to capabilities, the five-function fsi, durability and locking.
 - [Entry points](https://syncomjs.vercel.app/reference/entry-points): Every subpath of @alexify/syncom, how each is registered or called, what a missing plugin does, and the size of each entry.
 - [Events and hooks](https://syncomjs.vercel.app/reference/events): Every hook syncom runs and every event it emits — when each runs, what it receives, what its return value and a throw do.
+- [MongoDB syntax](https://syncomjs.vercel.app/reference/mql): The rules of @alexify/syncom/mql: every driver method, option, filter and update operator, pipeline stage and expression it takes, how each is translated, and what it refuses.
 - [Telemetry reference](https://syncomjs.vercel.app/reference/telemetry): Every span, metric, attribute and log event syncom emits, with its labels and level, as the names a dashboard or an alert can key on.
 - [Lists, text and trees](https://syncomjs.vercel.app/reference/text): The rules of the list, text and tree kinds: how runs merge, moves, marks, embeds, cursors, the movable tree, the text handle, what travels and every bound.
 - [Versions and tags](https://syncomjs.vercel.app/reference/versions): The rules of the past: what a version is, when the log can vouch for it, tags on disk, patches, the commit event, undo, branches and compact.

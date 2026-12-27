@@ -8,10 +8,9 @@
 
 const { it } = require('node:test');
 const { createMesh, settle } = require('../utils/mesh.js');
+const { later } = require('../utils/clock.js');
 const { createUndo } = require('../../src/undo/undo.js');
 const { INVALID_ARGUMENT } = require('../utils/errors.js');
-
-const tick = () => new Promise((resolve) => setTimeout(resolve, 3));
 
 const runUndoTests = (assert, createStorage) => {
   it('should take back and do again every kind of op', async (t2) => {
@@ -75,7 +74,7 @@ const runUndoTests = (assert, createStorage) => {
     await storage.splitBlock(id, 'body', 0, { type: 'heading', attrs: { level: 2 } });
     const undo = createUndo(storage, { mergeInterval: 0 });
     await storage.insertEmbed(id, 'body', 6, { type: 'image', attrs: { src: 'a.png' } });
-    await tick();
+    await later(storage);
     await storage.joinBlock(id, 'body', 0);
     assert.strictEqual((await storage.get(id)).body, 'hello\uFFFC world');
     await undo.undo();
@@ -96,7 +95,7 @@ const runUndoTests = (assert, createStorage) => {
       isEmbed: true,
     });
     // A marker changed and taken back: the old marker, by a setAt patch.
-    await tick();
+    await later(storage);
     await storage.updateBlock(id, 'body', 0, { type: 'paragraph' });
     assert.strictEqual((await storage.block(id, 'body', 0)).type, 'paragraph');
     await undo.undo();
@@ -139,9 +138,9 @@ const runUndoTests = (assert, createStorage) => {
     // group(): one step whatever the interval, nested groups one; mark() inside splits.
     const value = await undo.group(async () => {
       await storage.update(a, { n: 2 });
-      await tick();
+      await later(storage);
       await undo.group(async () => storage.update(b, { n: 2 }));
-      await tick();
+      await later(storage);
       await storage.update(a, { n: 3 });
       return 'done';
     });
@@ -152,7 +151,7 @@ const runUndoTests = (assert, createStorage) => {
     assert.strictEqual(undo.size.undo, 5, 'the group is closed');
     undo.groupStart();
     await storage.update(b, { n: 3 });
-    await tick();
+    await later(storage);
     await storage.update(b, { n: 4 });
     undo.mark();
     await storage.update(b, { n: 5 });
@@ -237,7 +236,7 @@ const runUndoTests = (assert, createStorage) => {
     await storage.update(id, { title: 'b' });
     await storage.update(id, { done: true });
     // Another node's migration of the record (a `version` op): `title` removed, `name` written — not a reset.
-    const migration = { origin: 'peer', seq: 1, ts: Date.now() + 5, type: 'version', id, v: 2 };
+    const migration = { origin: 'peer', seq: 1, ts: Date.now() + 5, type: 'version', sid: id, v: 2 };
     await storage.applyRemote([{ ...migration, value: ['title'], data: { name: 'b' } }]);
     assert.deepStrictEqual(await storage.get(id), { done: true, name: 'b' });
     assert.deepStrictEqual(await undo.undo(), { applied: 1, skipped: 0 }, '`done` is none of the migration’s');
@@ -250,7 +249,7 @@ const runUndoTests = (assert, createStorage) => {
     const storage = await createStorage(t2, 'A');
     // What a field is: its kind by the meta (a reading does not tell a counter's 3 from a 3), and its reading.
     const fieldOf = async (id, field) => {
-      const { meta, data } = (await storage.snapshot()).records.find((record) => record.id === id);
+      const { meta, data } = (await storage.snapshot()).records.find((record) => record.sid === id);
       let kind = Object.hasOwn(data, field) ? 'register' : 'absent';
       if (meta.counters[field] !== undefined) kind = 'counter';
       else if (meta.sets[field] !== undefined) kind = 'set';
@@ -314,7 +313,7 @@ const runUndoTests = (assert, createStorage) => {
       await tx.unset(third, 'f');
       await tx.update(third, { f: 'plain', title: 'q' });
     });
-    const peer = { origin: 'peer', seq: 1, ts: Date.now() + 5, type: 'inc', id: third, key: 'f', value: 1 };
+    const peer = { origin: 'peer', seq: 1, ts: Date.now() + 5, type: 'inc', sid: third, key: 'f', value: 1 };
     storage.on('error', () => {});
     await storage.applyRemote([peer]);
     assert.deepStrictEqual(await undo.undo(), { applied: 1, skipped: 2 }, 'the title back; `f` left as it is');
@@ -383,7 +382,7 @@ const runUndoTests = (assert, createStorage) => {
     const link = mesh.links.get('mem://B');
     link.disconnect();
     await a.update(id, { title: 'A', n: 2 });
-    await tick();
+    await later(a, b);
     await b.update(id, { title: 'B' });
     await link.reconnect();
     await settle([a, b]);
@@ -401,7 +400,7 @@ const runUndoTests = (assert, createStorage) => {
     // to another field is no conflict.
     link.disconnect();
     await a.set(id, { title: 'reset' });
-    await tick();
+    await later(a, b);
     await b.inc(id, 'hits', 1);
     await link.reconnect();
     await settle([a, b]);
@@ -414,7 +413,7 @@ const runUndoTests = (assert, createStorage) => {
     // the counter the reset dropped comes back on top of it.
     link.disconnect();
     await a.set(id, { title: 'reset', extra: 1 });
-    await tick();
+    await later(a, b);
     await b.inc(id, 'hits', 1);
     await link.reconnect();
     await settle([a, b]);
@@ -430,7 +429,7 @@ const runUndoTests = (assert, createStorage) => {
     // change the step is skipped whole, unless forced.
     link.disconnect();
     await a.delete(id);
-    await tick();
+    await later(a, b);
     await b.inc(id, 'hits', 1);
     await link.reconnect();
     await settle([a, b]);
@@ -448,7 +447,7 @@ const runUndoTests = (assert, createStorage) => {
     await settle([a, b]);
     link.disconnect();
     await a.delete(id);
-    await tick();
+    await later(a, b);
     await b.inc(id, 'hits', 1);
     await link.reconnect();
     await settle([a, b]);
@@ -470,7 +469,7 @@ const runUndoTests = (assert, createStorage) => {
     const link = mesh.links.get('mem://B');
     link.disconnect();
     await a.add(id, 'tags', ['x']);
-    await tick();
+    await later(a, b);
     await b.add(id, 'tags', ['x']);
     await link.reconnect();
     await settle([a, b]);
@@ -489,7 +488,7 @@ const runUndoTests = (assert, createStorage) => {
     await settle([a, b]);
     link.disconnect();
     await b.inc(id, 'hits', 1);
-    await tick();
+    await later(a, b);
     await link.reconnect();
     await settle([a, b]);
     await undo.undo();
@@ -531,7 +530,7 @@ const runUndoTests = (assert, createStorage) => {
   it('should leave what a failed undo took back taken back; the retry inverts the rest, never twice', async (t2) => {
     let failing = false;
     const beforeWrite = (ctx) => {
-      if (failing && ctx.id === 'c') throw new Error('boom');
+      if (failing && ctx.sid === 'c') throw new Error('boom');
     };
     const storage = await createStorage(t2, 'A', { hooks: { beforeWrite } });
     const undo = createUndo(storage, { mergeInterval: 1e9 });
@@ -574,7 +573,7 @@ const runUndoTests = (assert, createStorage) => {
 
   it('should hold the log for the stack; limit, exclude and scope bound what it keeps; a purge forgets', async (t2) => {
     const storage = await createStorage(t2, 'A', { sync: { log: { rollAfter: 1 }, retention: { ops: 2 } } });
-    const undo = createUndo(storage, { mergeInterval: 0, limit: 2, exclude: (op) => op.id === 'skip' });
+    const undo = createUndo(storage, { mergeInterval: 0, limit: 2, exclude: (op) => op.sid === 'skip' });
     const id = await storage.insert({ n: 0 });
     const first = storage.log.lastEventId;
     for (let i = 1; i <= 6; i++) await storage.update(id, { n: i });

@@ -26,7 +26,7 @@ describe('inspect', () => {
     await storage.update(id, { [`items/${first}/note`]: 'n' });
     await storage.splice(id, 'items', 0, 1);
     const report = await inspect(storage, id);
-    assert.deepStrictEqual([report.id, report.present, report.encrypted, report.alive], [id, true, false, true]);
+    assert.deepStrictEqual([report.sid, report.present, report.encrypted, report.alive], [id, true, false, true]);
     assert.deepStrictEqual(report.reading, {
       title: 'a',
       n: 1,
@@ -96,16 +96,20 @@ describe('inspect', () => {
     const sealed = await storage.insert({ secret: 1 }, { encrypted: true });
     const hidden = await inspect(storage, sealed);
     assert.deepStrictEqual([hidden.encrypted, hidden.alive, hidden.data, hidden.log], [true, true, { secret: 1 }, []]);
-    await assert.rejects(() => inspect(storage, 'bad id!'), { code: 'ALX_ERR_INVALID_ID' });
+    await assert.rejects(() => inspect(storage, 'bad id!'), { code: 'ALX_ERR_INVALID_SID' });
     await assert.rejects(() => inspect({}, id), INVALID_ARGUMENT);
     // anonymize: the shape stays, every string and every key is a stable hash, nothing else touched.
     const page = await storage.snapshot();
     const copy = anonymize(page, { salt: 'bug-42', keys: false });
     assert.strictEqual(copy.records.length, page.records.length);
-    assert.notStrictEqual(copy.records[0].id, page.records[0].id);
-    assert.match(copy.records[0].id, /^~[0-9a-f]{16}$/);
-    assert.strictEqual(copy.records[0].id, anonymize(page.records[0].id, { salt: 'bug-42' }), 'stable under one salt');
-    assert.notStrictEqual(copy.records[0].id, anonymize(page.records[0].id, { salt: 'other' }));
+    assert.notStrictEqual(copy.records[0].sid, page.records[0].sid);
+    assert.match(copy.records[0].sid, /^~[0-9a-f]{16}$/);
+    assert.strictEqual(
+      copy.records[0].sid,
+      anonymize(page.records[0].sid, { salt: 'bug-42' }),
+      'stable under one salt',
+    );
+    assert.notStrictEqual(copy.records[0].sid, anonymize(page.records[0].sid, { salt: 'other' }));
     assert.strictEqual(JSON.stringify(copy).includes('Kyiv'), false);
     const plain = { n: 1, ok: true, nothing: null, list: [1, 'x'] };
     assert.deepStrictEqual(anonymize(plain, { salt: 's', keys: false }), {

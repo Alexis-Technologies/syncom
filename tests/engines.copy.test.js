@@ -154,7 +154,7 @@ describe('a database copied between engines', () => {
     const target = await plain.open('p');
     assert.strictEqual(await target.kv.has('', 'node.json'), false, 'nothing written');
     assert.deepStrictEqual(await target.kv.list(''), []);
-    assert.deepStrictEqual(await target.records.ids({ limit: 1 }), []);
+    assert.deepStrictEqual(await target.records.sids({ limit: 1 }), []);
     // A source without blobs copies into such a target; one with blobs into an engine that keeps them.
     await source.blobs.remove(threes);
     const counts = await copyEngine(from, without, { path: 'p' });
@@ -562,7 +562,7 @@ describe('a database copied between engines', () => {
   });
 });
 
-// What a copy must get right whatever the engines: every id whatever order the
+// What a copy must get right whatever the engines: every sid whatever order the
 // source lists in, nothing left behind by a copy that failed, the identity
 // last, the keys' mode kept.
 describe('a copy out of a files engine: order, failure, the keys', () => {
@@ -591,7 +591,7 @@ describe('a copy out of a files engine: order, failure, the keys', () => {
     }
     for (let i = 0; i < ids.length; i += 300) {
       const rows = [];
-      for (const id of ids.slice(i, i + 300)) rows.push({ id, stored: stored({ id }) });
+      for (const id of ids.slice(i, i + 300)) rows.push({ sid: id, stored: stored({ id }) });
       await source.write({ records: rows });
     }
     await source.close();
@@ -599,7 +599,7 @@ describe('a copy out of a files engine: order, failure, the keys', () => {
     const copied = await copyEngine(from, to, { path: 'app', batch: 200 });
     assert.strictEqual(copied.records, 1500);
     const target = await to.open('app', { logger: null });
-    const got = await target.records.ids();
+    const got = await target.records.sids();
     assert.strictEqual(got.length, 1500);
     assert.deepStrictEqual(got, ids.slice().sort());
     await target.close();
@@ -617,8 +617,8 @@ describe('a copy out of a files engine: order, failure, the keys', () => {
         ],
       },
       records: [
-        { id: 'a', stored: stored({ a: 1 }) },
-        { id: 'b', stored: stored({ b: 1 }) },
+        { sid: 'a', stored: stored({ a: 1 }) },
+        { sid: 'b', stored: stored({ b: 1 }) },
       ],
     });
     await source.close();
@@ -644,7 +644,7 @@ describe('a copy out of a files engine: order, failure, the keys', () => {
     await assert.rejects(copyEngine(from, to, { path: 'app', batch: 1 }), /disk full/);
     const after = await inner.open('app', { logger: null });
     assert.strictEqual(await after.kv.has('', 'node.json'), false, 'no identity on a target the copy left');
-    assert.deepStrictEqual(await after.records.ids(), [], 'no record either');
+    assert.deepStrictEqual(await after.records.sids(), [], 'no record either');
     await after.close();
     sets.length = 0;
     failAt = Infinity;
@@ -660,8 +660,8 @@ describe('a copy out of a files engine: order, failure, the keys', () => {
     const source = await from.open('torn', { logger: null });
     await source.write({
       records: [
-        { id: 'a', stored: stored({ a: 1 }) },
-        { id: 'torn', text: '{"data":' },
+        { sid: 'a', stored: stored({ a: 1 }) },
+        { sid: 'torn', text: '{"data":' },
       ],
     });
     await source.close();
@@ -672,6 +672,69 @@ describe('a copy out of a files engine: order, failure, the keys', () => {
     assert.deepStrictEqual((await target.records.get('a')).data, { a: 1 });
     assert.strictEqual(await target.records.raw('torn'), '{"data":', 'carried as it was found');
     await assert.rejects(target.records.get('torn'), { code: 'ALX_ERR_INTEGRITY' });
+    await target.close();
+  });
+
+  it('should leave a record’s _id behind: the target names every record its own way, no row carrying the source’s', async () => {
+    const from = memoryEngine();
+    const source = await from.open('ids', { logger: null });
+    // The source's counter run on first, so its _ids are not the ones a fresh target hands out.
+    await source.write({ records: [{ sid: 'gone', stored: stored({}) }] });
+    await source.write({ remove: ['gone'] });
+    await source.write({
+      records: [
+        { sid: 'a', stored: stored({ a: 1 }) },
+        { sid: 'b', stored: stored({ b: 1 }) },
+      ],
+    });
+    assert.deepStrictEqual([(await source.records.get('a'))._id, (await source.records.get('b'))._id], [2, 3]);
+    await source.close();
+    const fsi = memory();
+    const inner = filesEngine(fsi);
+    const rows = [];
+    const to = {
+      ...inner,
+      open: async (dir, options) => {
+        const db = await inner.open(dir, options);
+        return {
+          ...db,
+          write: async (batch) => {
+            for (const row of batch.records ?? []) rows.push(row);
+            return db.write(batch);
+          },
+        };
+      },
+    };
+    await copyEngine(from, to, { path: 'ids' });
+    assert.strictEqual(rows.length, 2);
+    for (const row of rows) {
+      assert.strictEqual(row._id, undefined, `${row.sid}: the row names no _id`);
+      assert.strictEqual(Object.hasOwn(row.stored, '_id'), false, `${row.sid}: nor does the record`);
+    }
+    const target = await inner.open('ids', { logger: null });
+    assert.deepStrictEqual([(await target.records.get('a'))._id, (await target.records.get('b'))._id], [1, 2]);
+    assert.deepStrictEqual(JSON.parse(await target.records.raw('a')), stored({ a: 1 }), 'the record as it was');
+    await target.close();
+  });
+
+  it('should leave a unique key’s reservations behind, their namespace too: the target reserves again what it holds', async () => {
+    const fsi = memory();
+    const from = filesEngine(fsi);
+    const source = await from.open('reserved', { logger: null });
+    await source.write({
+      records: [{ sid: 'a', stored: stored({ email: 'a@x' }) }],
+      kv: { put: [['uniques', 'keys.json', '[["Task","email"]]', undefined]] },
+      uniques: { put: [['Task', 'email', '"a@x"', 'a']] },
+    });
+    assert.strictEqual((await source.kv.list('uniques')).length, 2, 'the marker and a reservation’s file');
+    await source.close();
+    const to = memoryEngine();
+    const counts = await copyEngine(from, to, { path: 'reserved' });
+    assert.strictEqual(counts.records, 1);
+    const target = await to.open('reserved', { logger: null });
+    assert.deepStrictEqual((await target.records.get('a')).data, { email: 'a@x' });
+    assert.deepStrictEqual(await target.uniques.list('Task', 'email'), [], 'no reservation copied');
+    assert.deepStrictEqual(await target.kv.list('uniques'), [], 'nor the marker of the keys reserved');
     await target.close();
   });
 

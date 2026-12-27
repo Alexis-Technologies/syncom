@@ -10,12 +10,14 @@ src/engines/remote.js     serveEngine(engine, port, { allow }) answers the contr
                           table of the stores, their methods and their arguments; remoteEngine(port, { name, capabilities, timeout })
                           and connectEngine(port, { timeout }) are the engine on the other side: a message per call, the log store's
                           getters kept from the last answer, change events, a lease's loss and its life (`leaseEvent`) pushed, the
-                          port's death, its error and a timeout (30 s by default) ALX_ERR_ENGINE_UNREACHABLE, stats() — requires engine.js, blobs/door.js, write-set.js, shape.js, errors.js, wire-error.js only
-src/engines/copy.js       copyEngine(from, to, { path, batch, blobs }): the database at a path copied — kv (not the lock; the identity last),
+                          port's death, its error and a timeout (30 s by default) ALX_ERR_ENGINE_UNREACHABLE, stats(); an engine's
+                          lease (`lock`) and named lock (`mutex`) waited for on this side, a try a call (so in no line of the name's waiters) — requires engine.js, blobs/door.js, write-set.js, shape.js, errors.js, wire-error.js, sleep.js only
+src/engines/copy.js       copyEngine(from, to, { path, batch, blobs }): the database at a path copied — kv (not the lock nor the `locks` and `waits`
+                          namespaces, nor the `uniques` namespace or store; the identity last),
                           the blobs (a read piped into a session where both engines stream, hashed as it goes), records with their pieces, a tag's
                           copies, the log (sealed entries as one segment, `batch` a group; open groups as they were) and its
                           index — both held for the copy, the target empty (ALX_ERR_TARGET_NOT_EMPTY), a failure
-                          taken away again — requires engine.js, errors.js, lock.js, crypto/keys.js, crypto/hasher.js only
+                          taken away again; a database several instances write refused (ALX_ERR_MANY_WRITERS `copy`) — requires engine.js, local-id.js, errors.js, lock.js, concurrent.js, crypto/keys.js, crypto/hasher.js, many-writers.js only
 ```
 
 ## Rules
@@ -25,30 +27,49 @@ src/engines/copy.js       copyEngine(from, to, { path, batch, blobs }): the data
   `syscall` or `errno`). A callback never crosses — `append`'s `onFail` is the answer `{ landed: false, error }`,
   `scrub`'s `entriesBetween` the scrubbed entries themselves, sent along (the journal rebuilds nothing from less than
   it held: src/files/CLAUDE.md); `drop(segment)` names the segment by its range, since the proxy's `segments` are
-  copies, and the OpLog reads `segments` again after every drop. The OpLog reads the log store's getters at once, so
-  the proxy keeps them from the last answer. The database lives where it is opened (its seqs are minted there); the
-  served side is one engine for every port it answers.
+  copies, and the OpLog reads `segments` again after every drop. An error crosses with its `cause` one level deep
+  (`{ name, message, code }`). `held` (an engine of its own lease) and `sweep` (the served side's, under the lock
+  this side holds) are asked over the port; `estimate` and the catalog's store are not, and the proxy says so
+  (`indexes`, `catalogRows` false) — every wrapper's members are held to the contract's by
+  `tests/package/engine-wrappers.test.js`. The OpLog reads the log store's getters at once, so
+  the proxy keeps them from the last answer. A record's `_id` crosses as the medium answered it — in a read, and in
+  `write`'s `{ assigned }`, sent as the Map's entries and rebuilt on the other side (a port need not clone a Map; a
+  served engine that answers nothing is an empty Map) — and a row's `_id` goes over to `checkWriteSet`. The database
+  lives where it is opened (its seqs are minted there); the served side is one engine for every port it answers. A
+  proxy is one writer's: it answers `concurrent: false` whatever the served engine says, since a slot
+  (`open(path, { slot })`) and a log group's write set (`append(…, { with })`) do not cross the port.
 - **The served side trusts the port as it trusts the process, no further.** A call names a store and a method of the
   contract — the table in remote.js, `Object.hasOwn` — and nothing else: not a `lock`, a files engine's `fsi`, an
-  inherited `valueOf`. Every key, id, tag, piece's name and path is checked before a store sees it (`isKvKey`,
-  `isRecordId`, `checkWriteSet`: a key becomes a file name in the files engine, a value a filter in MongoDB), a path
+  inherited `valueOf`. Every key, sid, tag, piece's name, path and reservation (an entity and a key non-empty texts, a
+  value a text) is checked before a store sees it (`isKvKey`, `isRecordSid`, `checkWriteSet`: a key becomes a file
+  name in the files engine, a value a filter in MongoDB); `uniques.get`/`list` are the served store's reads, the set
+  its one writer, and the proxy has the store where its `capabilities.uniques` says so. A path
   may be opened only where `allow` lists it, and `remove(path)` takes what this port opened (or what `allow` lists).
   An answer that does not clone crosses as an error. A port that closes or a worker that exits fails every call
   waiting and every call after as `ALX_ERR_ENGINE_UNREACHABLE` (`reason: 'closed'`), and the served side lets go of what
   that port held — its leases, subscriptions, databases; a call past `timeout` fails the same (`reason: 'timeout'`).
-  A refusal of the served side is a `TypeError`: the call was wrong, not the data.
+  A group's append takes `{ first, last, sealedTo }` alone (`with` refused by name: it reached the engine
+  unchecked), a scrub's seqs are positive safe integers and the entries between two are the ones held, never every
+  integer (one past 2⁵³ walked the served thread for good); a subscription id is used once, a port holds
+  `MAX_HANDLES` (1 024) databases; a refusal is said on the served side (`serveEngine({ logger })`:
+  `engines.serve.refused`).
+  A refusal of the served side is a `TypeError`: the call was wrong, not the data. A LEASE's options (`lock`, `mutex`) are held to what a lease may be asked (`leaseOptions`: `staleAfter` and `poll` numbers a timer takes — an object there was an expression of the caller's in MongoDB's pipeline, run by the server — and `queue` a boolean), the engine is asked `mode: 'fail'` whatever the message says (a wait is the proxy's, `waited`: a try a call), and a lease granted after the port stopped is released at once (`kept`): one that waited over here took `@slot.0` for a port that had closed, with nobody left to let go of it.
 - **A copy is the node, not a snapshot of it.** `copyEngine` carries the identity, the epoch, the vector and the heads
   (the log's index) with every entry, so the node opens on the new engine as itself and a peer resumes its cursor
-  without a bootstrap. Both databases are held as `createDatabase()` holds them (the lock key, or the engine's lease —
-  lost on the way, the copy fails `ALX_ERR_LEASE_LOST`), the lock key itself is not copied, and a target that holds
+  without a bootstrap. A record's `_id` is NOT carried: it is the source medium's own name of the record, so a row
+  goes without it (`withoutLocalId`) and the target names every record its own way. Both databases are held as
+  `createDatabase()` holds them (the lock key, or the engine's lease — lost on the way, the copy fails
+  `ALX_ERR_LEASE_LOST`), the lock key itself is not copied, and a target that holds
   `node.json` or a record is refused. The identity — the keys (with their file mode, `KEY_FILE_MODE`), then
   `node.json` — lands LAST, so a copy cut short is no node of that name, and a copy that fails removes what it wrote
   (`to.remove(path)`: the target was empty). A copy MARKS its target first — `copy.json` `{ from, started }` in the
   root namespace, removed last — so one cut short by a crash (the mark without `node.json`) is taken away by the next
-  copy into that target before it begins; `lock.json`, `copy.json` and `moved.json` (a rotated source's fence,
+  copy into that target before it begins; the lock's keys (`isLockKey`: `lock.json`, a claim on it, a holder's beat), `copy.json` and `moved.json` (a rotated source's fence,
   src/identity.js) are never copied. The sealed entries go as one segment, `batch` entries a group: retention
   compacts it as a whole, which it would have done piece by piece. The kv namespaces copied are `KV_NAMESPACES`
-  (src/engine.js) and a tag's — a plugin's namespace of its own is added there.
+  (src/engine.js) and a tag's — a plugin's namespace of its own is added there — less `locks` and `waits` (a named lock is its
+  holder's, a ticket its waiter's) and `uniques`: a unique key's reservations and the core's marker of the keys reserved are derived from the
+  records, so neither the namespace nor the `uniques` store is copied, and the target reserves again at its open.
 - **A copy may land beside its source.** `copyEngine(from, to, { path, targetPath })` opens the target at `targetPath`
   (`path` by default): the at-rest key's rotation copies a database into another path of the same engine, sealed under
   the new key; the same engine and the same path is refused (a TypeError) before anything is held. The attachments'

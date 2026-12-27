@@ -84,7 +84,7 @@ assert.ok(tablet.stats().log.floor > 1);
 const afterHello = await tablet.Task.insert({ title: 'After the hello', done: false });
 await new Promise((resolve) => setTimeout(resolve, 300));
 // The stream stays at the tablet: neither the compacted writes nor the later one reach this host.
-assert.equal(await server.Task.get(afterHello.id), null);
+assert.equal(await server.Task.get(afterHello.sid), null);
 assert.equal(server.vector[tablet.nodeId], undefined);
 await tablet.close();
 
@@ -108,7 +108,7 @@ const reopened = await createDatabase({
 });
 const lost = await reopened.Task.insert({ title: 'After the backup', done: false });
 await reopened.sync.awaitInSync();
-await wait(async () => (await server.Task.get(lost.id)) !== null);
+await wait(async () => (await server.Task.get(lost.sid)) !== null);
 await reopened.close();
 await rm('desk', { recursive: true });
 await cp('desk-backup', 'desk', { recursive: true });
@@ -127,11 +127,11 @@ const rewound = await restored.sync.toPromise('error');
 assert.equal(rewound.code, 'ALX_ERR_REWOUND');
 assert.equal(rewound.adopted[restored.nodeId], 2);
 // It bootstraps from the server and gets back what the lost op wrote.
-await wait(async () => (await restored.Task.get(lost.id)) !== null);
+await wait(async () => (await restored.Task.get(lost.sid)) !== null);
 // Its next op takes a seq the server has never seen.
 const next = await restored.Task.insert({ title: 'After the restore', done: false });
 await restored.sync.awaitInSync();
-await wait(async () => (await server.Task.get(next.id)) !== null);
+await wait(async () => (await server.Task.get(next.sid)) !== null);
 assert.equal(restored.vector[restored.nodeId], 3);
 
 await restored.close();

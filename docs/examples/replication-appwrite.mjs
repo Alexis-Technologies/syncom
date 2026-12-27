@@ -125,22 +125,22 @@ await replication.awaitInSync();
 await databases.createDocument('main', 'tasks', 't2', { title: 'Review the PR', done: false, deleted: false });
 // Realtime fires, the connector pulls, and t2 lands here
 // #endregion use
-assert.deepEqual(read(task.id), { title: 'Write the docs', done: false });
+assert.deepEqual(read(task.sid), { title: 'Write the docs', done: false });
 await waitUntil(async () => (await board.Task.get('t2')) !== null);
 assert.deepEqual(await board.Task.get('t2'), { title: 'Review the PR', done: false, $type: 'Task' });
 
 // A deletion sets `deleted`, both ways.
-await board.Task.delete(task.id);
+await board.Task.delete(task.sid);
 await replication.awaitInSync();
-assert.equal(read(task.id), null);
-assert.equal(server.docs.get(task.id).deleted, true);
+assert.equal(read(task.sid), null);
+assert.equal(server.docs.get(task.sid).deleted, true);
 await databases.updateDocument('main', 'tasks', 't1', { deleted: true });
 await waitUntil(async () => (await board.Task.get('t1')) === null);
 
 // #region long-id
-// An id past Appwrite's 36 characters: refused by name, parked, reported; the rest goes on.
-replication.on('refused', ({ id, reason }) => console.log(`refused ${id}: ${reason}`));
-await board.Task.set('task-with-an-id-longer-than-thirty-six-characters', { title: 'Too long an id', done: false });
+// A sid past the 36 characters of an Appwrite document ID: refused by name, parked, reported; the rest goes on.
+replication.on('refused', ({ sid, reason }) => console.log(`refused ${sid}: ${reason}`));
+await board.Task.set('task-with-an-id-longer-than-thirty-six-characters', { title: 'Too long a sid', done: false });
 await replication.awaitInSync();
 // refused task-with-an-id-longer-than-thirty-six-characters: 400
 // #endregion long-id

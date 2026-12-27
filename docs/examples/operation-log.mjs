@@ -8,14 +8,14 @@ import { memoryEngine, MemoryLink } from '@alexify/syncom/testing';
 const laptop = await createDatabase({ path: 'laptop', schema: { entities: { Task: {} } } });
 
 laptop.on('change', (op, via, { seq }) => {
-  console.log(seq, op.type, op.id, op.data ?? op.value);
+  console.log(seq, op.type, op.sid, op.data ?? op.value);
 });
 const task = await laptop.Task.insert({ title: 'Write the docs', done: false });
-await laptop.Task.update(task.id, { done: true });
-await laptop.inc(task.id, 'votes', 1);
-// 1 write <id> { title: 'Write the docs', done: false, '$type': 'Task' }
-// 2 set <id> { done: true }
-// 3 inc <id> 1
+await laptop.Task.update(task.sid, { done: true });
+await laptop.inc(task.sid, 'votes', 1);
+// 1 write <sid> { title: 'Write the docs', done: false, '$type': 'Task' }
+// 2 set <sid> { done: true }
+// 3 inc <sid> 1
 // #endregion change
 await new Promise((resolve) => setTimeout(resolve, 20));
 
@@ -27,7 +27,7 @@ console.log(second.op);
 //   seq: 2,                   its place in that node's stream
 //   ts: 1793087684846,        its stamp
 //   type: 'set',
-//   id: '<the task id>',
+//   sid: '<the task sid>',
 //   v: 1,                     the schema version it was written under
 //   data: { done: true },
 //   prev: 'SmNV…',            the fingerprint of the op before it
@@ -39,6 +39,7 @@ assert.equal(entries.length, 3);
 assert.equal(second.op.origin, laptop.nodeId);
 assert.equal(second.op.seq, 2);
 assert.equal(second.op.type, 'set');
+assert.equal(second.op.sid, task.sid);
 assert.deepEqual(second.op.data, { done: true });
 assert.equal(typeof second.op.sig, 'string');
 assert.ok(entries[0].op.ts < entries[1].op.ts && entries[1].op.ts < entries[2].op.ts);
@@ -60,7 +61,7 @@ assert.equal(laptop.log.lastEventId, `${laptop.log.epoch}.3`);
 // #region streams
 const scoped = await createDatabase({
   path: 'scoped',
-  sync: { scope: (id, data) => data.team ?? '*' },
+  sync: { scope: (sid, data) => data.team ?? '*' },
 });
 await scoped.insert({ title: 'Company holiday' }); // global: the stream is the node id
 await scoped.insert({ title: 'Fix the login page', team: 'web' });
@@ -95,13 +96,13 @@ await laptopLink.sync.addNode({ url: 'mem://server' });
 await phone.sync.addNode({ url: 'mem://server' });
 const shared = await laptopLink.Task.insert({ title: 'Plan', done: false });
 await laptopLink.sync.awaitInSync();
-for (let i = 0; i < 100 && !phone.hasRecord(shared.id); i++) await new Promise((resolve) => setTimeout(resolve, 20));
+for (let i = 0; i < 100 && !phone.hasRecord(shared.sid); i++) await new Promise((resolve) => setTimeout(resolve, 20));
 await phone.sync.awaitInSync();
 
 // #region vectors-two
 console.log(phone.vector);
 // { '<laptop>': 1 }: the phone applied op 1 of the laptop's stream
-await phone.Task.update(shared.id, { done: true });
+await phone.Task.update(shared.sid, { done: true });
 console.log(phone.vector);
 // { '<laptop>': 1, '<phone>': 1 }
 // #endregion vectors-two

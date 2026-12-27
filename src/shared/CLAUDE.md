@@ -7,10 +7,9 @@ One leads, the others follow and write through it. The rules of the core are in 
 ```
 src/shared/shared.js      @alexify/syncom/shared — openShared({ createDatabase, ...options, channel, election, grace, failover }) → Shared: the
                           facade over the current instance (the leader's Database, or a follower's read-only one), the writers forwarded, the
-                          recorded transaction, live things made again at a failover, serve() — requires emitter.js, errors.js, hooks.js,
-                          election.js, channel.js only
+                          recorded transaction, live things made again at a failover, serve() — requires emitter.js, errors.js, hooks.js, election.js, channel.js, sleep.js, many-writers.js only
 src/shared/election.js    elect({ name, locks, channel, follower, heartbeat, misses }) — Web Locks, or a heartbeat over a BroadcastChannel, a
-                          follower that never leads, or alone; re-armable: onLead at every grant, yield(), request() — requires argument-errors.js, random.js only
+                          follower that never leads, or alone; re-armable: onLead at every grant, yield(), request() — requires argument-errors.js, random.js, sleep.js only
 src/shared/channel.js     the follower's channel to the leader: describe/revive (wire-error.js's packError/unpackError), answerOf, unwrap,
                           callLeader — requires errors.js, wire-error.js only
 ```
@@ -34,13 +33,13 @@ value }` or `{ ok: false, error: describe(error) }`, never a thrown error, so a 
   deduplicated by id: the leader keeps the answers (`ANSWERS_KEPT` per token, `TOKENS_KEPT` tokens, in memory, one
   `serve()`'s) and answers a call tried again from what it kept, in flight or done; a `retry` it never saw is
   `ALX_ERR_CALL_UNKNOWN`, never run, which the follower turns into `ALX_ERR_LEADER_LOST { maybeApplied: true }`. A
-  call that rejected may have reached the leader (`sent`, unless the transport says `sent: false`); a dial that
+  call that rejected may have reached the leader (`sent`, unless the transport says `sent: false` — `createSharedChannel` says it for a call wrpc's transport refused at once); a dial that
   failed, a `ALX_ERR_NOT_LEADER`, `ALX_ERR_LEADER_LOST` or `ALX_ERR_CLOSED` answer marks nothing sent. Every such
   failure drops the channel and tries again — `channel()` dialed anew, one dial for every write waiting — while a
   leader comes within `failover` ms, this instance's own where the election made it so meanwhile; past it,
   `ALX_ERR_LEADER_LOST` with the cause and `maybeApplied`. A follower's `transact(fn)` is RECORDED: `fn` runs here
   against a recorder (`TX_WRITERS` note the call and answer at once; `get`/`has` read this instance), the batch goes
-  as one `transact` call and runs in one transaction there — `insert` is refused on the recorder (its id would be the
+  as one `transact` call and runs in one transaction there — `insert` is refused on the recorder (its sid would be the
   leader's); an `update` carrying the core's CREATE (createState's first write — `Symbol.for('syncom.create')`, so
   nothing of the core is required) goes as `[name, args, { create: true }]`, the flag beside the args where a
   follower's own options never reach: a symbol crosses no wire, and losing it made a follower's first state write
@@ -48,10 +47,10 @@ value }` or `{ ok: false, error: describe(error) }`, never a thrown error, so a 
   api. Three procedures stand beside the writers (`PROCEDURES` = `MUTATORS` + `transact` + them; `[CALL]` runs them
   here on the leader, forwards them else): `collection` (`[name, method, args]`, `method` one of `COLLECTION_WRITERS`
   — the list of src/collection.js, kept here so nothing of the core is bundled, the two held equal by
-  tests/shared.test.js; `insert`/`upsert`/`insertIfAbsent` answer the id, a bulk its verdicts with the errors
+  tests/shared.test.js; `insert`/`upsert`/`insertIfAbsent` answer the sid, a bulk its verdicts with the errors
   `describe`d), `local` (`[method, [key, value]]`, `set`/`delete` by the full key; `set(key, fn)` refused),
-  `fetchBlob` (`[digest, id, name]` → `db.sync.fetchBlob`, the bytes landing in the shared store in pieces, `{ length
-}` — the fetch's `size` — answered) and `attachment` (`[method, id, name, options]`, `method` one of
+  `fetchBlob` (`[digest, sid, name]` → `db.sync.fetchBlob`, the bytes landing in the shared store in pieces, `{ length
+}` — the fetch's `size` — answered) and `attachment` (`[method, sid, name, options]`, `method` one of
   `ATTACHMENT_CALLS` — `url`, `publish`, `unpublish` — → the leader's `db.attachments[method]`: a follower's database
   dials nobody, so a link is the leader's to get, and the mark of a public attachment is a write — and what is public
   is the LEADER's rule (`attachments({ isPublic })`): a rule of the call is a function, which crosses no channel, so
@@ -102,3 +101,10 @@ value }` or `{ ok: false, error: describe(error) }`, never a thrown error, so a 
   the in-process port. Followers open only over a `shared` engine (memory, IndexedDB, MongoDB): never the files
   engine or SQLite, whose journal and connection are one instance's. No port, BroadcastChannel or IPC client of
   syncom's own.
+- **A named lock is the facade's, not an instance's.** `shared.locks` (`SharedLocks`) holds names over a handle of the
+  engine the facade opens for them (`[RAW_LOCKS]`: once, `openShared({ engine })`, closed with the facade before the
+  database) through the plugin's `Symbol.for('syncom.locks.over')` — so a lock this instance holds outlives its
+  promotion or demotion, and a follower takes one as a leader does; nothing of src/locks/ is required here.
+- **A leader with its followers is one writer.** `openShared({ writers: 'many' })` (or the object form, whose mode
+  is `'many'` unless it says `'one'`) is `ALX_ERR_MANY_WRITERS` (`details.feature: 'shared'`) at the constructor:
+  several writers each open the database themselves, a slot each.

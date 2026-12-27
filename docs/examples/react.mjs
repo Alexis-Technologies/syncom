@@ -42,14 +42,14 @@ assert.deepEqual(
 const before = renders.length;
 
 // A write that leaves the rows as they read changes nothing: no new snapshot, no render.
-await board.Task.update(first.id, { done: false });
+await board.Task.update(first.sid, { done: false });
 await tick();
 assert.equal(renders.length, before);
 assert.equal(openTasks.getSnapshot(), rendered);
 
 // #region toggle
 // In a click handler: write, and every component that reads the query renders again.
-await board.Task.update(first.id, { done: true });
+await board.Task.update(first.sid, { done: true });
 // #endregion toggle
 await tick();
 assert.equal(renders.length, before + 1);
@@ -60,9 +60,9 @@ assert.deepEqual(
 
 // #region record
 // One record, as get() reads it; null once it is deleted.
-export const taskStore = (id) => toStore(board, id);
+export const taskStore = (sid) => toStore(board, sid);
 // #endregion record
-const one = taskStore(first.id);
+const one = taskStore(first.sid);
 const stopOne = one.subscribe(() => {});
 assert.equal((await one.ready).title, 'Write the docs');
 stopOne();

@@ -53,9 +53,9 @@ export interface ToolsOptions {
   regex?: boolean;
 }
 
-/** A record `changes` names: its id, and whether it is deleted now. */
+/** A record `changes` names: its sid, and whether it is deleted now. */
 export interface ToolChange {
-  id: string;
+  sid: string;
   deleted: boolean;
 }
 

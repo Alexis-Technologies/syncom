@@ -9,7 +9,11 @@ specifications only — `src/text/ids.js` takes its design (a B+-tree from a run
 id and offset to the run's record and its spans) from json-joy's `AbstractRga`
 ids tree, read so, with no code copied. The same holds for the AWS SDK for JavaScript v3 (Apache-2.0): the S3
 blobs store (`src/s3/`) is written against the shapes of its commands and answers, read as a specification — the
-SDK is the application's, handed in, never bundled and never copied from. The `automerge-perf` editing trace (CC-BY-4.0,
+SDK is the application's, handed in, never bundled and never copied from. And for MongoDB: the driver syntax
+(`src/mql/`, `@alexify/syncom/mql`) is written against the MongoDB manual's descriptions of the query and update
+operators, the aggregation stages and the Node.js driver's method signatures and result shapes (the driver is
+Apache-2.0, the server SSPL), read as a specification — no code of either is copied, and no test of theirs; the
+engine (`src/mongodb/`) takes the application's own driver, handed in. The `automerge-perf` editing trace (CC-BY-4.0,
 https://github.com/automerge/automerge-perf) is not redistributed: `pnpm
 bench:compare` downloads it at bench time into a git-ignored cache
 (bench/compare/trace.js) and replays it in the `trace` scenario.

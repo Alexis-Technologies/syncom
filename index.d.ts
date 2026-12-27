@@ -19,6 +19,8 @@ export interface KeyPair {
  * `createDatabase({ fsi })`.
  */
 export interface Fsi {
+  /** Every file sealed (`atRest(fsi)`): the files engine keeps no unique key's reservation over it. */
+  readonly sealed?: boolean;
   read(dir: string, filename: string): Promise<string>;
   /**
    * Creates the directory. `options.mode` is a hint for a backend with file
@@ -50,6 +52,12 @@ export interface Fsi {
   append?(dir: string, filename: string, content: string): Promise<void>;
   /** What the process holds for `dir` and below let go of (descriptors held for appends); what a closing database calls. */
   forget?(dir: string): Promise<void>;
+  /**
+   * The temporary files an atomic write left in `dir` when its process died before the rename, taken out — never
+   * this process's own: how many. Asked by a writer's open, under the database's lock; `signal` (its close) stops it
+   * between two files, what was taken so far counted.
+   */
+  sweep?(dir: string, options?: { signal?: AbortSignal | null }): Promise<number>;
 }
 
 /** Whether `value` has the five functions of the backend contract. */
@@ -73,7 +81,32 @@ export interface EngineCapabilities {
   readonly blobs: boolean;
   /** The log's medium appends a line to a journal (a file per group otherwise). */
   readonly append: boolean;
+  /** Every record has an `_id` of the medium's own (MongoDB's ObjectId as hex, a rowid or a counter): never replicated. */
+  readonly localId: boolean;
+  /**
+   * A `uniques` store keeps the unique keys' reservations, and a write set's `uniques` member lands with the rest
+   * (false under `atRest()`: a value would be in the clear).
+   */
+  readonly uniques: boolean;
+  /**
+   * Several instances write the database at once, each through a slot (`open(path, { slot })`: its own log): a record
+   * read answers its `rev`, a write set's row may be based on one and `uniques.claim` a value, and the log store lands
+   * a write set with its group (`append(…, { with })`) — ALX_ERR_WRITE_CONFLICT where another writer moved first.
+   * MongoDB with `transactions` and `changes`, SQLite, IndexedDB with a channel; false elsewhere, under `atRest()` and
+   * over a port.
+   */
+  readonly concurrent: boolean;
+  /**
+   * The catalog's rows ride in a write set (`catalog`) and are listed by `catalog.rows({ after, limit })`: several writers keep
+   * the rows in step with the records, and an instance opens from them instead of reading every record. Where the
+   * engine is `concurrent` (SQLite, MongoDB with `transactions` and `changes`, IndexedDB with a channel); false
+   * elsewhere.
+   */
+  readonly catalogRows: boolean;
 }
+
+/** A record's storage id (`_id`): MongoDB's ObjectId as 24 hex, another engine's positive integer; local, never replicated. */
+export type LocalId = string | number;
 
 /** A record as an engine stores it: what the record file holds. */
 export interface StoredRecord {
@@ -83,11 +116,39 @@ export interface StoredRecord {
   timestamp: number;
   block: string | null;
   gen?: number;
+  /** A tombstone's collection: its data is empty. */
+  type?: string;
+}
+
+/** A stored record as a read answers it: with the medium's own id of the record, where `capabilities.localId`. */
+export type StoredRecordRead = StoredRecord & {
+  _id?: LocalId;
+  /** The engine's count of the record's writes (1 at its insert), where it keeps one (`capabilities.concurrent`). */
+  rev?: number;
+};
+
+/** What `write()` answers: the `_id` of every record the set made, by sid (an empty Map where it made none). */
+export interface EngineWriteResult {
+  assigned: Map<string, LocalId>;
+  /**
+   * Where `capabilities.concurrent`: the rev a record the set wrote holds now — of every record it wrote (SQLite),
+   * or of the rows that were based on one alone (MongoDB, IndexedDB).
+   */
+  revs?: Map<string, number>;
 }
 
 /** One record of a write set: its stored form (or its text as given), the pieces it makes and drops. */
 export interface EngineWriteRecord {
-  id: string;
+  sid: string;
+  /** The record's `_id` as the core knows it: what an engine that does not keep it at hand keeps it by. */
+  _id?: LocalId;
+  /**
+   * The core read the medium for the sid and found no record (one writer's word, of a row that names no `_id`): an
+   * engine need not look for the `_id` of a row it would overwrite, and gives the record a new one.
+   */
+  fresh?: true;
+  /** The rev the row was based on, where `capabilities.concurrent` (0: the record must not exist). */
+  rev?: number;
   stored?: StoredRecord;
   text?: string;
   pieces?: { put?: ReadonlyArray<readonly [name: string, text: string]>; remove?: readonly string[] };
@@ -96,7 +157,11 @@ export interface EngineWriteRecord {
 /** A write set: landed whole where `capabilities.atomicBatch`, in order otherwise — kv puts, records, removals, copies, kv removals. */
 export interface EngineWriteSet {
   records?: readonly EngineWriteRecord[];
-  remove?: readonly string[];
+  /**
+   * The records removed, by sid — or, where `capabilities.concurrent`, `[sid, rev]`: removed only at the rev it was
+   * judged at, another rev (or no record, where one was judged) failing the set with `ALX_ERR_WRITE_CONFLICT`.
+   */
+  remove?: ReadonlyArray<string | readonly [sid: string, rev: number]>;
   kv?: {
     put?: ReadonlyArray<
       readonly [ns: string, key: string, value: string, options?: { atomic?: boolean; mode?: number }]
@@ -104,9 +169,56 @@ export interface EngineWriteSet {
     remove?: ReadonlyArray<readonly [ns: string, key: string]>;
   };
   copies?: {
-    put?: ReadonlyArray<readonly [tag: string, id: string, text: string]>;
-    remove?: ReadonlyArray<readonly [tag: string, id: string]>;
+    put?: ReadonlyArray<readonly [tag: string, sid: string, text: string]>;
+    remove?: ReadonlyArray<readonly [tag: string, sid: string]>;
   };
+  /**
+   * The catalog's rows, where `capabilities.catalogRows`: removed, then put, with the records of the set. A row put
+   * for a record the set MAKES takes the `_id` the engine gives the record; one that names a `rev` lands only where
+   * the record is at that rev now — skipped otherwise, never a conflict.
+   */
+  catalog?: {
+    put?: ReadonlyArray<readonly [sid: string, row: object] | readonly [sid: string, row: object, rev: number]>;
+    remove?: readonly string[];
+  };
+  /** The unique keys' reservations, where `capabilities.uniques`: dropped, removed, then put. */
+  uniques?: {
+    /** Every reservation of the key. */
+    drop?: ReadonlyArray<readonly [entity: string, key: string]>;
+    /**
+     * The reservation of a value; an absent one is nothing. With the holder it judged as a fourth cell, the
+     * reservation goes only where it still names that sid.
+     */
+    remove?: ReadonlyArray<
+      | readonly [entity: string, key: string, value: string]
+      | readonly [entity: string, key: string, value: string, sid: string]
+    >;
+    /** The value's holder, over whatever held it. */
+    put?: ReadonlyArray<readonly [entity: string, key: string, value: string, sid: string]>;
+    /** Where `capabilities.concurrent`: the holder only where nobody or this sid holds it; another fails the set. */
+    claim?: ReadonlyArray<readonly [entity: string, key: string, value: string, sid: string]>;
+  };
+}
+
+/** A unique key's reservations, `(entity, key, value)` → the sid that holds the value; written by a write set alone. */
+export interface EngineUniques {
+  get(entity: string, key: string, value: string): Promise<string | null>;
+  /** The key's `[value, sid]` pairs after `after`, at most `limit`, in the medium's order of the values. */
+  list(
+    entity: string,
+    key: string,
+    options?: { after?: string | null; limit?: number },
+  ): Promise<Array<[value: string, sid: string]>>;
+  /** How many reservations the database holds, of every key: what `db.stats().uniques.reservations` is counted by. */
+  count(): Promise<number>;
+}
+
+/** Who held a lock, as it named itself: its process, host, since when (ms) and its lease's length (ms). */
+export interface LockHolder {
+  readonly pid: number;
+  readonly host: string | null;
+  readonly since: number | null;
+  readonly ttl: number | null;
 }
 
 /**
@@ -117,6 +229,8 @@ export interface EngineWriteSet {
 export interface EngineLease {
   release(): Promise<void>;
   readonly gen?: number;
+  /** Who held the lease before this take, where it lapsed without being let go of (a takeover); `null` otherwise. */
+  readonly replaced?: LockHolder | null;
   /** When the lease lapses unless renewed, on this clock; `null` once let go or lost. Absent where the engine does not say. */
   readonly expiresAt?: number | null;
   /**
@@ -126,6 +240,31 @@ export interface EngineLease {
    * served side's, on its clock.
    */
   subscribe?(listener: (event: { state: 'renewed' | 'late'; error?: Error }) => void): () => void;
+}
+
+/**
+ * Who holds a named lock, as the medium knows it: the engine's own word (`EngineMutex.holder`: MongoDB's
+ * `{ name, owner, gen }`), or `{ name, id }` of a lock held in the `locks` kv namespace. Opaque to the core, which
+ * hands a slot's to `engine.open(path, { slot, holder })`.
+ */
+export interface EngineHolder {
+  readonly name: string;
+  readonly [field: string]: unknown;
+}
+
+/** A named lock an engine holds (`EngineDb.mutex`). */
+export interface EngineMutex {
+  /** The generation of the lock's document: above every one before — one up, or the server's clock in ms where that is more. */
+  readonly token: number;
+  /** Who holds the name, for a handle opened as its holder (`engine.open(path, { slot, holder })`). */
+  readonly holder?: EngineHolder;
+  /** Who held the name before this take, where it lapsed without being let go of; `null` otherwise. */
+  readonly replaced?: LockHolder | null;
+  /** When the lease lapses unless renewed, on this clock; `null` once let go or lost. */
+  readonly expiresAt?: number | null;
+  /** The lease's life, as `EngineLease.subscribe`. */
+  subscribe?(listener: (event: { state: 'renewed' | 'late'; error?: Error }) => void): () => void;
+  release(): Promise<void>;
 }
 
 /**
@@ -276,9 +415,30 @@ export interface EngineDb {
    * rejects with `ALX_ERR_LEASE_LOST`.
    */
   lock?(options: LockOptions & { onLost?: (error: Error) => void }): Promise<EngineLease>;
+  /** Where `capabilities.uniques`: the unique keys' reservations. */
+  readonly uniques?: EngineUniques;
+  /**
+   * A named lock the engine holds itself (MongoDB: a lease over `{ p, name }` on the server's clock): `token` its
+   * generation, above every one before — the fencing token `db.locks` hands out. `ALX_ERR_LOCKED` (with `lock`) while
+   * another instance holds it; `onLost` hears `ALX_ERR_LOCK_LOST` once. No fence on the engine's own documents — the
+   * lock guards the application's work — but for a slot's handle, opened with the lock's `holder`. Without it,
+   * `db.locks` holds a name in the `locks` kv namespace. Those who wait for a name stand in line, first come first
+   * served among the instances; `queue: false` asks past the line (a slot of several writers: tried, never waited
+   * for in turn). `maxPoll` (ms) lets a wait that may last for good ask twice as far apart each time, from `poll`
+   * up to it.
+   */
+  mutex?(
+    name: string,
+    options?: LockOptions & { onLost?: (error: Error) => void; queue?: boolean; maxPoll?: number },
+  ): Promise<EngineMutex>;
+  /**
+   * What is leased of the database now, read and never taken (an engine that holds leases itself): whether the
+   * database's lease is a live holder's, and the live named locks whose name begins with `prefix`.
+   */
+  held?(prefix?: string): Promise<{ lock: boolean; names: string[] }>;
   /**
    * The catalog's rows kept by a native engine — as they are (memory, IndexedDB) or a row at a time (SQLite: `changed`
-   * the ids put since the last save, `null` a row removed; `whole` when the store holds none of this catalog's rows and
+   * the sids put since the last save, `null` a row removed; `whole` when the store holds none of this catalog's rows and
    * `all()` is every row); the core saves to `kv` otherwise.
    */
   readonly catalog?: {
@@ -288,9 +448,18 @@ export interface EngineDb {
       stamp: unknown,
       rows: { all(): Array<[string, unknown]>; changed: Map<string, unknown>; whole: boolean },
     ): Promise<void>;
+    /**
+     * Where `capabilities.catalogRows`: the rows the store holds, whatever its head says (`indexes`, or null), by
+     * sid — `limit` of them after `after` (every row by default); `next` the sid the next page goes on after, or null
+     * at the end (a row that does not parse is left out of a page, never out of its count).
+     */
+    rows?(options?: {
+      after?: string | null;
+      limit?: number;
+    }): Promise<{ indexes: unknown; rows: Array<[sid: string, row: unknown]>; next?: string | null }>;
   };
   /**
-   * What another instance wrote over the same database, where `capabilities.changeStream` — `{ records: ids }`
+   * What another instance wrote over the same database, where `capabilities.changeStream` — `{ records: sids }`
    * per message (IndexedDB: `{ log: [first, last] }` for a log group too), never this instance's own; what a
    * follower (`readOnly`) hears. `{ error }` once when the stream ends — an error, a close — and the subscription
    * with it: the follower subscribes again and reads every record again (`ALX_ERR_FOLLOW_LOST`).
@@ -306,8 +475,11 @@ export interface EngineDb {
   readonly kv: {
     get(ns: string, key: string): Promise<string | null>;
     has(ns: string, key: string): Promise<boolean>;
-    /** The keys of a namespace, sorted; an absent namespace is empty. */
-    list(ns: string): Promise<string[]>;
+    /**
+     * The keys of a namespace, sorted; an absent namespace is empty. `prefix`: the keys that begin with it — a hint an
+     * engine may take as a range of its index (a named lock's tickets among every name's); a caller filters as well.
+     */
+    list(ns: string, options?: { prefix?: string }): Promise<string[]>;
     put(ns: string, key: string, value: string, options?: { atomic?: boolean; mode?: number }): Promise<void>;
     remove(ns: string, key: string): Promise<void>;
     /** Exclusive — rejects with `code: 'EEXIST'` when the key is there; present when `capabilities.exclusiveCreate`. */
@@ -315,37 +487,44 @@ export interface EngineDb {
   };
   readonly records: {
     /** The stored record, or null; one that does not parse rejects with `ALX_ERR_INTEGRITY` (`reason: 'unreadable'`). */
-    get(id: string): Promise<StoredRecord | null>;
+    get(sid: string): Promise<StoredRecordRead | null>;
     /** The record's text as the medium holds it, or null. */
-    raw(id: string): Promise<string | null>;
-    has(id: string): Promise<boolean>;
-    getMany(ids: readonly string[]): Promise<Map<string, StoredRecord>>;
-    /** Every record id the medium holds — tombstones included — in id order, after `after`, at most `limit`. */
-    ids(options?: { after?: string | null; limit?: number }): Promise<string[]>;
+    raw(sid: string): Promise<string | null>;
+    has(sid: string): Promise<boolean>;
+    getMany(sids: readonly string[]): Promise<Map<string, StoredRecordRead>>;
+    /** Every record sid the medium holds — tombstones included — in sid order, after `after`, at most `limit`. */
+    sids(options?: { after?: string | null; limit?: number }): Promise<string[]>;
   };
   /** The runs of a large block beside its record, by the name the record's meta holds. */
   readonly pieces: {
-    get(id: string, name: string): Promise<string | null>;
+    get(sid: string, name: string): Promise<string | null>;
     /** The pieces named, by name, in one call — the absent left out. */
-    getMany(id: string, names: readonly string[]): Promise<Map<string, string>>;
-    remove(id: string, name: string): Promise<void>;
+    getMany(sid: string, names: readonly string[]): Promise<Map<string, string>>;
+    remove(sid: string, name: string): Promise<void>;
   };
-  /** A tag's copies of records, by tag and id. */
+  /** A tag's copies of records, by tag and sid. */
   readonly copies: {
-    get(tag: string, id: string): Promise<string | null>;
-    has(tag: string, id: string): Promise<boolean>;
-    ids(tag: string): Promise<string[]>;
-    put(tag: string, id: string, text: string): Promise<void>;
-    remove(tag: string, id: string): Promise<void>;
+    get(tag: string, sid: string): Promise<string | null>;
+    has(tag: string, sid: string): Promise<boolean>;
+    sids(tag: string): Promise<string[]>;
+    put(tag: string, sid: string, text: string): Promise<void>;
+    remove(tag: string, sid: string): Promise<void>;
     drop(tag: string): Promise<void>;
   };
   /** Attachments' bytes by their SHA-256 (hex), where `capabilities.blobs`: a copy in, a copy out. */
   readonly blobs?: Blobs;
   /** The op log's medium — what `OpLog` writes its groups, segments and index through; its shape is the store's (src/files/journal.js). */
   readonly log: object;
-  write(batch: EngineWriteSet): Promise<void>;
+  /** Lands the set; answers the `_id`s of the records it made (`assigned`: by sid; empty where it made none). */
+  write(batch: EngineWriteSet): Promise<EngineWriteResult>;
   /** Optional: the room, in bytes — what the medium can say (`db.quota()` asks it). */
   estimate?(): Promise<{ usage: number | null; quota: number | null }>;
+  /**
+   * Optional: the temporary files a crash left of the medium's own writes, taken out — how many. The files engine's
+   * over a backend with `sweep`; `createDatabase()` calls it once, in the background, when it holds the lock, and its
+   * close stops it (`signal`) before it lets the lock go.
+   */
+  sweep?(options?: { signal?: AbortSignal | null }): Promise<number>;
   close(): Promise<void>;
 }
 
@@ -355,7 +534,15 @@ export interface Engine {
   readonly capabilities: EngineCapabilities;
   /** The files engine's backend; absent on a native engine. */
   readonly fsi?: Fsi;
-  open(path: string, options?: { logger?: unknown; durable?: boolean }): Promise<EngineDb>;
+  /**
+   * `slot`: where `capabilities.concurrent`, a handle whose op log is the slot's own (several writers). `holder`: who
+   * holds the slot's lock — every write of the handle lands only while the medium still knows that holder, and
+   * rejects with `ALX_ERR_LEASE_LOST` (`slot`) once the slot is another instance's.
+   */
+  open(
+    path: string,
+    options?: { logger?: unknown; durable?: boolean; slot?: string | null; holder?: EngineHolder | null },
+  ): Promise<EngineDb>;
   /** Every store of the database at `path`, gone. */
   remove(path: string): Promise<void>;
   close?(): Promise<void>;
@@ -584,7 +771,7 @@ export interface SyncOp {
   ts: number;
   type: SyncOpType;
   /** The record; absent only on `advance`. */
-  id?: string;
+  sid?: string;
   scope?: string;
   /** `advance`: the vector a joined snapshot covered. */
   vector?: VersionVector;
@@ -727,7 +914,7 @@ export type Change =
   | { action: 'purge'; type?: string };
 
 /** A change tagged with the record it is of. */
-export type RecordChange = Change & { id: string };
+export type RecordChange = Change & { sid: string };
 
 /**
  * One turn's worth of ops announced as a whole — a local write, a
@@ -800,6 +987,8 @@ export type SyncomErrorCode =
   | 'ALX_ERR_LOCKED'
   | 'ALX_ERR_READ_ONLY'
   | 'ALX_ERR_LEASE_LOST'
+  | 'ALX_ERR_LOCK_LOST'
+  | 'ALX_ERR_WRITE_CONFLICT'
   | 'ALX_ERR_NOT_LEADER'
   | 'ALX_ERR_LEADER_LOST'
   | 'ALX_ERR_CALL_UNKNOWN'
@@ -853,22 +1042,26 @@ export type SyncomErrorCode =
   | 'ALX_ERR_OP_REFUSED'
   | 'ALX_ERR_OP_INVALID'
   | 'ALX_ERR_HOOK_FAILED'
-  | 'ALX_ERR_VALIDATION_FAILED';
+  | 'ALX_ERR_VALIDATION_FAILED'
+  | 'ALX_ERR_BULK_WRITE'
+  | 'ALX_ERR_STAGE_LIMIT';
 
 /**
  * The codes a `DataError` carries: a value it refuses that is data or
- * configuration rather than the calling code's mistake — an id, a `$type`, a
+ * configuration rather than the calling code's mistake — a sid, a `$type`, a
  * version, the chain or a plugin missing, a blob or a presence state past its
  * bounds. Never on a `SyncomError`.
  */
 export type DataErrorCode =
-  | 'ALX_ERR_INVALID_ID'
+  | 'ALX_ERR_INVALID_SID'
+  | 'ALX_ERR_MANY_WRITERS'
   | 'ALX_ERR_TYPE_IMMUTABLE'
-  | 'ALX_ERR_ID_IMMUTABLE'
+  | 'ALX_ERR_SID_IMMUTABLE'
   | 'ALX_ERR_INVALID_VERSION'
   | 'ALX_ERR_NO_CHAIN'
   | 'ALX_ERR_PLUGIN_MISSING'
   | 'ALX_ERR_LOCK_UNSUPPORTED'
+  | 'ALX_ERR_NAME_MISMATCH'
   | 'ALX_ERR_BLOB_TOO_LARGE'
   | 'ALX_ERR_PRESENCE_SIZE';
 
@@ -881,9 +1074,11 @@ export type ErrorCode = SyncomErrorCode | DataErrorCode | 'ALX_ERR_INVALID_ARGUM
  * holds; its code is always `ALX_ERR_INVALID_ARGUMENT`.
  */
 export class ArgumentError extends TypeError {
-  constructor(message: string, options?: { cause?: unknown });
+  constructor(message: string, options?: { cause?: unknown; details?: Readonly<Record<string, unknown>> | null });
   readonly name: 'ArgumentError';
   readonly code: 'ALX_ERR_INVALID_ARGUMENT';
+  /** Null, but where the refusal says more than its message: `{ setting }`, the database's `mql` setting that refused the call. */
+  readonly details: Readonly<Record<string, unknown>> | null;
 }
 
 /**
@@ -897,7 +1092,7 @@ export class ArgumentRangeError extends RangeError {
   readonly code: 'ALX_ERR_INVALID_ARGUMENT';
 }
 
-/** What a `DataError` documents beside its code: the collection and field of an id it refused, the length and cap of a blob. */
+/** What a `DataError` documents beside its code: the collection and field of a sid it refused, the length and cap of a blob. */
 export interface DataErrorDetails {
   entity?: string;
   field?: string | null;
@@ -1025,8 +1220,8 @@ export interface OpLog {
   ): Promise<LogEntry[]>;
   /** The entries held for a newer schema version, oldest first. */
   held(): LogEntry[];
-  /** Strips the payload of every entry of `id`, in memory and on disk; resolves to how many. */
-  scrub(ids: string | readonly string[]): Promise<number>;
+  /** Strips the payload of every entry of `sid`, in memory and on disk; resolves to how many. */
+  scrub(sids: string | readonly string[]): Promise<number>;
   /**
    * The entries after `eventId` in `scopes` (all, or the first `limit`), and
    * `last`: the seq of the last entry examined, in scope or not — where a
@@ -1042,8 +1237,8 @@ export interface OpLog {
     eventId: string | null | undefined,
     options?: { scopes?: readonly string[] | null; limit?: number },
   ): LogEntry[] | null;
-  /** Every retained entry of the record `id`, oldest first — what `Database.repair()` rebuilds from. */
-  entriesOf(id: string): LogEntry[];
+  /** Every retained entry of the record `sid`, oldest first — what `Database.repair()` rebuilds from. */
+  entriesOf(sid: string): LogEntry[];
   advance(vector: VersionVector): Promise<void>;
   tail(): LogEntry[];
   flush(): Promise<void>;
@@ -1161,7 +1356,7 @@ export interface SyncomTelemetryOptions {
   tracer?: SyncomTracer;
   meter?: SyncomMeter;
   /**
-   * Default true. When false, record ids and peer urls/node ids are left off
+   * Default true. When false, record sids and peer urls/node ids are left off
    * spans. They are never metric labels at any setting.
    */
   includeIdentity?: boolean;
@@ -1172,11 +1367,12 @@ export interface SyncomTelemetryOptions {
  * from `SyncomTelemetryOptions`, and what `createDatabase({ telemetry })` takes as it
  * is without the plugin. `enabled` false is the frozen disabled writer, whose
  * `withSpan` still runs its callback.
- */
-/**
+
+ *
  * A telemetry writer handed in as it is. `enabled` and `withSpan` make one;
  * every recording method is optional — one that is missing records nothing,
  * and one that throws is swallowed: a writer never breaks or holds up a write.
+
  */
 export interface SyncomTelemetryWriter {
   readonly enabled: boolean;
@@ -1203,6 +1399,25 @@ export interface SyncomTelemetryWriter {
   recordFlush?(elapsed: number, records?: number): void;
   recordHook?(name: string, elapsed: number): void;
   recordLockWait?(elapsed: number): void;
+  /**
+   * A write of several writers and a conflict: `retried` (made again), `exhausted` (given up — `reason`: `retries`,
+   * `time`, `refused`) or `landed` after one; `path` a local `write`, a `transact`, a peer's `page`.
+   */
+  recordWriteConflict?(
+    result: 'retried' | 'exhausted' | 'landed',
+    path: 'write' | 'transact' | 'page',
+    attempts: number,
+    reason?: 'retries' | 'time' | 'refused' | null,
+  ): void;
+  /**
+   * A named lock: how long its request waited (`wait`: `granted`, `unavailable`, `timeout`, `aborted`, `closed`,
+   * `error`) or it was held (`held`: `released`, `lost`, `closed`).
+   */
+  recordLock?(phase: 'wait' | 'held', elapsed: number, result: string): void;
+  /** The maintenance lock changed hands at this instance: whether it leads after. */
+  recordMaintenance?(isLeader: boolean): void;
+  /** Records another instance wrote, read again here. */
+  recordFollow?(count: number): void;
   recordRefusal?(code: number | string): void;
   /** Presence a host or a receiver refused: `reason` (`hello`, `rate`, `malformed`, `scope`, `forged`, `unsigned`, `invalid`), how many entries. */
   recordPresenceRefused?(reason: string, count: number): void;
@@ -1214,9 +1429,9 @@ export interface SyncomTelemetryWriter {
 export type CrdtDelta = Record<string, unknown>;
 
 export type CrdtHistoryRecord =
-  | { type: 'write'; id?: string; timestamp?: number; data?: unknown }
+  | { type: 'write'; sid?: string; timestamp?: number; data?: unknown }
   | { type: 'delta'; data: unknown }
-  | { type: 'delete'; key?: string; id?: string; timestamp?: number }
+  | { type: 'delete'; key?: string; sid?: string; timestamp?: number }
   | { type: 'inc'; key: string; value: number }
   | { type: 'dec'; key: string; value: number };
 
@@ -1225,7 +1440,7 @@ export type CrdtHistoryRecord =
  * delta)` reads back: a key added or changed with its new value, a removed
  * one as `undefined`, nested objects as nested deltas, an array or a Set as
  * the elements added only. Not how a storage replicates (its op model is),
- * and not `storage.diff(id, from, to)` — the versions plugin's patches in
+ * and not `storage.diff(sid, from, to)` — the versions plugin's patches in
  * the write API's terms — nor `diffSpans`/`diffBlocks` of
  * `@alexify/syncom/editor`, the delta between two readings of a text.
  */
@@ -1250,7 +1465,7 @@ export interface ValidationIssue {
   path: Array<string | number>;
   message: string;
   code?: string;
-  /** `code: 'unique'`: the id already holding the key (`path` lists its fields). */
+  /** `code: 'unique'`: the sid already holding the key (`path` lists its fields). */
   conflict?: string;
 }
 
@@ -1323,17 +1538,17 @@ export interface EntityDefinition {
   /**
    * A Standard Schema (`~standard`: metaschema, zod, valibot, arktype), a
    * compiled validator function (ajv), or an object `createDatabase({ validator })`
-   * compiles. The record is validated under `idField`, without `$type`, and
+   * compiles. The record is validated under `sidField`, without `$type`, and
    * what the validator returns is what is written and replicated.
    */
   schema?: unknown;
   /**
-   * The key the record id is handed to the validator under (and dropped
-   * from its output); `false` passes no id. Default: `id` when the schema's
+   * The key the record sid is handed to the validator under (and dropped
+   * from its output); `false` passes no sid. Default: `sid` when the schema's
    * field map has it, metaschema's `<entityName>Id` when it has that, `false`
-   * when it shows fields and has neither, `id` when it shows no fields.
+   * when it shows fields and has neither, `sid` when it shows no fields.
    */
-  idField?: string | false;
+  sidField?: string | false;
   /** Read the schema's indexes and fields, validate nothing (`@alexify/metaschema/definition`). */
   validate?: false;
   /**
@@ -1343,15 +1558,19 @@ export interface EntityDefinition {
    * `indexes` (a compound one stays a key) and `index: true` fields when absent.
    */
   index?: ReadonlyArray<string | readonly string[]>;
-  /** Unique keys, single or composite; read off the schema when absent. */
-  unique?: ReadonlyArray<string | readonly string[]>;
   /**
-   * A composite id: the record id is the values of `fields` (every one present, as text) joined by
-   * `separator` (`'.'` unless given; of the id class) — derived on `insert()`, `upsert()`,
-   * `insertIfAbsent()` and the bulk writes; the fields stay in the record. Without it, the id field's
-   * value names the record when the data carries one (and leaves the data), else the id is minted.
+   * Unique keys, single or composite, or a key with a check of its own (`{ fields, check }`: `'storage'` keeps a
+   * reservation per value in the engine, `'catalog'` the catalog's map alone; the database's `unique` where it says
+   * none); read off the schema when absent.
    */
-  id?: { readonly fields: readonly string[]; readonly separator?: string };
+  unique?: ReadonlyArray<string | readonly string[] | UniqueKey>;
+  /**
+   * A composite sid: the record sid is the values of `fields` (every one present, as text) joined by
+   * `separator` (`'.'` unless given; of the sid class) — derived on `insert()`, `upsert()`,
+   * `insertIfAbsent()` and the bulk writes; the fields stay in the record. Without it, the sid field's
+   * value names the record when the data carries one (and leaves the data), else the sid is minted.
+   */
+  sid?: { readonly fields: readonly string[]; readonly separator?: string };
   /**
    * The references the records hold: a field naming one record of a collection (`author: 'Author'`)
    * or many (`tags: ['Tag']`). A `Document` reads such a field as a `Reference` (an array of them),
@@ -1361,7 +1580,7 @@ export interface EntityDefinition {
   refs?: { readonly [field: string]: string | readonly [string] };
   /**
    * Functions every `Document` of the collection carries, bound to it (`this` the Document), hidden
-   * from enumeration; a name a Document answers to already (`save`, `data`, `id`…) is a TypeError.
+   * from enumeration; a name a Document answers to already (`save`, `data`, `sid`…) is a TypeError.
    */
   methods?: { readonly [name: string]: (this: any, ...args: any[]) => unknown };
   /** Functions the collection carries, bound to it; a name a Collection answers to already is a TypeError. */
@@ -1385,9 +1604,9 @@ export interface EntityDefinition {
  * memory only; the catalog persists the text.
  */
 export interface TextIndex {
-  put(id: string, text: string): void;
-  remove(id: string): void;
-  query(text: string): ReadonlyArray<{ id: string; score: number }>;
+  put(sid: string, text: string): void;
+  remove(sid: string): void;
+  query(text: string): ReadonlyArray<{ sid: string; score: number }>;
 }
 
 export type SchemaEntity = EntityDefinition;
@@ -1396,7 +1615,7 @@ export type SchemaEntities = { readonly [entityName: string]: EntityDefinition }
 export interface MigrationContext {
   /** The record's `$type`, or `null` outside any collection. */
   entity: string | null;
-  id: string;
+  sid: string;
   from: number;
   to: number;
 }
@@ -1509,7 +1728,7 @@ export interface SyncHooks {
   /**
    * A host took scopes back from this node (`ALX_ERR_REVOKED`): the registry entry is narrower already, the feed is opened
    * again under the new grant after this. Without the hook every record of those scopes is forgotten here
-   * (`forget(id)`: no op — the host would refuse one).
+   * (`forget(sid)`: no op — the host would refuse one).
    */
   onRevoke?: (context: { url: string; node: string | null; scopes: string[] }) => void | Promise<void>;
 }
@@ -1522,7 +1741,7 @@ export interface SyncOptions {
   /** Ops per push page (default 500); `snapshot` and `changes` pages are `unit({ pageSize })`'s. */
   pageSize?: number;
   /** Assigns a scope to a record; unscoped (`'*'`) records reach every peer. */
-  scope?: (id: string, data: Record<string, unknown>) => string;
+  scope?: (sid: string, data: Record<string, unknown>) => string;
   retention?: { ops?: number; days?: number } | 'all';
   log?: { rollAfter?: number };
   /**
@@ -1645,7 +1864,7 @@ export interface SharedLogOptions {
 /** What a write hook sees: the op being made, and the record it lands on. */
 export interface WriteContext {
   type: Exclude<SyncOpType, 'advance'>;
-  id: string;
+  sid: string;
   /** The whole record for `write`, the delta for `set`, the registers a migration writes for `version`, the joined data for `merge`. */
   data?: Record<string, unknown>;
   /** `inc`, `add`, `remove`, `splice`, `assign`, `move`, `mark`, `tree`: the field. */
@@ -1693,11 +1912,16 @@ export interface WriteContext {
   v: number | null;
   /** The actor the op will carry; `null` when none. */
   actor: string | null;
+  /**
+   * Which try of the write this is: 1, and past it where several writers made the write again after a conflict
+   * (`writers: 'many'`) — `beforeWrite` and the validator run at every try, `afterWrite` once, for the try that landed.
+   */
+  attempt: number;
 }
 
 export interface ReadContext {
-  id: string;
-  /** `get(id, { at })`: the version asked for, as the caller gave it; `history()`: each version's event id. */
+  sid: string;
+  /** `get(sid, { at })`: the version asked for, as the caller gave it; `history()`: each version's event id. */
   at?: Version;
   /** `history()`: the one `beforeRead` before the versions are read. */
   history?: true;
@@ -1817,17 +2041,12 @@ export interface Tag {
 export interface TagCollection<R = RecordData> {
   readonly name: string;
   /** The record as it was, or `null` when it was not there or is of another collection. */
-  get(id: string): Promise<R | null>;
+  get(sid: string): Promise<R | null>;
   /** A cursor at the tag; `watch()` on it throws — a tag does not change; `$text` is not available. */
   select(query?: MangoQuery<R>): Cursor<QueryRow<R>>;
   count(query?: MangoQuery<R>): Promise<number>;
 }
 
-/**
- * The storage as it was at a tag. The tag's catalog is read at the view's
- * first read (an open reads the newest tag's alone); a reader of a tag whose
- * catalog is gone is told `ALX_ERR_TAG_NOT_FOUND` then.
- */
 /** Who wrote a field or an element: the node, and the stamp of its write. */
 export interface Editor {
   origin: string;
@@ -1847,9 +2066,9 @@ export interface VersionView {
   /** The version as given. */
   at: Version;
   /** The record as it was at the version, through the lens and the read hooks; `null` when it was not there. */
-  get<R = RecordData>(id: string): Promise<R | null>;
-  has(id: string): Promise<boolean>;
-  /** Every live id at the version, sorted. */
+  get<R = RecordData>(sid: string): Promise<R | null>;
+  has(sid: string): Promise<boolean>;
+  /** Every live sid at the version, sorted. */
   list(): Promise<string[]>;
   /** One page of the storage as it was at the version — what another storage's `mergeSnapshot` joins to stand there. */
   snapshot(options?: {
@@ -1859,12 +2078,17 @@ export interface VersionView {
   }): Promise<SnapshotPage>;
 }
 
+/**
+ * The storage as it was at a tag. The tag's catalog is read at the view's
+ * first read (an open reads the newest tag's alone); a reader of a tag whose
+ * catalog is gone is told `ALX_ERR_TAG_NOT_FOUND` then.
+ */
 export interface TagView extends Tag {
   /** The record as it was at the tag, through the lens and the read hooks (`at: { tag }`); `null` when it was not there. */
-  get<R = RecordData>(id: string): Promise<R | null>;
-  /** Whether `id` was a live record at the tag. */
-  has(id: string): Promise<boolean>;
-  /** Every live id at the tag, sorted. */
+  get<R = RecordData>(sid: string): Promise<R | null>;
+  /** Whether `sid` was a live record at the tag. */
+  has(sid: string): Promise<boolean>;
+  /** Every live sid at the tag, sorted. */
   list(): Promise<string[]>;
   /** A collection at the tag; throws for an entity the schema has not. `R` types its records (`collection<Post>('Post')`). */
   collection<R = RecordData>(name: string): TagCollection<R>;
@@ -1900,23 +2124,70 @@ export interface PeerRef {
 /** The lock's knobs: `createDatabase({ lock: { mode, staleAfter, poll, timeout, signal } })`. */
 export interface LockOptions {
   mode?: 'fail' | 'wait';
-  /** A lockfile whose process cannot be checked is stale after this many ms (default 30 minutes); an engine's lease (MongoDB) lapses after it unless renewed (default 30 s). */
+  /**
+   * The lease's length in ms (default 30 000): the lock key's holder beats every third of it and is lost after two
+   * thirds without a beat that landed; a lock key not beaten for its holder's lease is stale. An engine's lease
+   * (MongoDB) lapses after it unless renewed. A timer's period: 30 to 2 147 483 647, a `TypeError` otherwise.
+   */
   staleAfter?: number;
-  /** How often `'wait'` looks again, in ms (default 100); how often a failed renewal of an engine's lease is tried again. */
+  /**
+   * How often `'wait'` looks again, in ms (default 100); how often a failed beat or renewal of a lease is tried again.
+   * A timer's period: 1 to 2 147 483 647.
+   */
   poll?: number;
   /** How long `'wait'` waits before `ALX_ERR_LOCKED`, in ms (default 60 000; `Infinity` for good). */
   timeout?: number;
-  /** Cuts a `'wait'` short: the open rejects with `signal.reason`. */
+  /** Cuts a `'wait'` short — for the lock, and for a slot of several writers: the open rejects with `signal.reason`. */
   signal?: AbortSignal;
+}
+
+/** A unique key with its own check: who keeps its values besides the catalog's map. */
+export interface UniqueKey {
+  fields: string | readonly string[];
+  check?: 'catalog' | 'storage';
 }
 
 /** What `storage.stats()` answers — every number from memory, no I/O. */
 export interface StorageStats {
+  /** What the database is called (`storage.name`). */
+  name: string;
   closed: boolean;
+  /** One writer, or several — this instance's slot and its node (`origin`); a follower of several holds none (`null`). */
+  writers: { mode: 'one' } | { mode: 'many'; slot: string | null; origin: string | null };
   /** Opened with `readOnly: true`, or a writer whose lease was lost. */
   readOnly: boolean;
-  /** A follower's count of what it heard through the engine's change stream: records heard, re-reads that failed, catch-ups run (`null` on a writer). */
-  follow: { heard: number; failed: number; caughtUp: number } | null;
+  /**
+   * What it heard of the others through the engine's change stream — a follower's, and an instance of several
+   * writers': `waiting` the records heard and not read again yet (how far behind the others it is). Null on one writer.
+   */
+  follow: { heard: number; failed: number; caughtUp: number; lost: number; recovered: number; waiting: number } | null;
+  /** Several writers: the conflicts this instance's writes met — made again, and given up. Null otherwise. */
+  conflicts: { retried: number; exhausted: number } | null;
+  /**
+   * Where what writes for the whole database runs (`db.maintenance`): whether this instance leads, how often the
+   * lock changed hands here (granted or lost; 0 with one writer), how many live things follow it. `null` before the
+   * open is done.
+   */
+  maintenance: { leader: boolean; changes: number; live: number } | null;
+  /**
+   * The named locks of this instance (`db.locks`): how many it holds and how many requests wait — the names are
+   * `db.locks.query()`'s. `null` without the locks plugin.
+   */
+  locks: { held: number; pending: number } | null;
+  /**
+   * The unique keys: how many the storage checks (it keeps their reservations) and how many the catalog alone, the
+   * duplicates a backfill found since the open, and how many reservations the storage held at `countedAt` (ms) —
+   * counted by the engine (`uniques.count()`) in the background, when `stats()` is asked and the number is a minute
+   * old: both `null` until the first count is in, and where the engine keeps none. With several writers it is what
+   * the medium held then, the other instances' writes included.
+   */
+  uniques: {
+    storage: number;
+    catalog: number;
+    duplicates: number;
+    reservations: number | null;
+    countedAt: number | null;
+  };
   /** The plugins this storage was opened with, by name, in registration order. */
   plugins: string[];
   /** Writes waiting on, or running in, the mutation queue. */
@@ -1969,6 +2240,10 @@ export interface StorageStats {
   deferred: number;
   /** Local writes appended but not yet on disk — the queue is free from the append, the caller waits for the landing. */
   inflight: number;
+  /** The local writes so far: made at once (the fast path), through the queue, folded into the write before them. */
+  commits: { fast: number; queued: number; coalesced: number };
+  /** The text handles open (`openText()`), how many hold edits not logged yet, the run offsets reserved for them. */
+  handles: { open: number; pending: number; extents: number };
   /**
    * The deferred window: `window` as `createDatabase({ defer })` gave it (ms), what
    * the last deferred landing took (`flushCost`: the next window is at least
@@ -1979,10 +2254,17 @@ export interface StorageStats {
   observers: number;
   chain: { tail: string } | null;
   /**
-   * How the database is held — through a lock key or the engine's own lease — when the lease lapses unless
-   * renewed (`null` for a lock key, or once lost) and whether it was lost; `null` for a follower or `lock: false`.
+   * How the database is held — through a lock key (`'kv'`), the engine's own lease (`'native'`) or, with several
+   * writers, a slot (`'slot'`) — when the lease lapses unless renewed (`null` under Web Locks, or once lost) and
+   * whether it was lost, `late` while its renewals fail (until one lands); `null` for a follower or `lock: false`.
    */
-  lock: { kind: 'kv' | 'native'; mode: 'fail' | 'wait'; expiresAt: number | null; lost: boolean } | null;
+  lock: {
+    kind: 'kv' | 'native' | 'slot';
+    mode: 'fail' | 'wait';
+    expiresAt: number | null;
+    lost: boolean;
+    late: boolean;
+  } | null;
   /** The engine the database stores through, and what its write sets cost so far: how many, how many failed, their time in ms. */
   engine: { name: string; capabilities: EngineCapabilities; writes: number; failures: number; ms: number };
 }
@@ -2015,10 +2297,10 @@ export interface StorageHooks {
    * throw fails the call, but the op stays committed and announced.
    */
   afterWrite?: (context: WriteContext, op: SyncOp | null) => void | Promise<void>;
-  /** Before `get(id)` reads; throw to refuse the read. */
+  /** Before `get(sid)` reads; throw to refuse the read. */
   beforeRead?: (context: ReadContext) => void | Promise<void>;
   /**
-   * After `get(id)` read. Return anything but `undefined` (including `null`)
+   * After `get(sid)` read. Return anything but `undefined` (including `null`)
    * to replace what the caller sees; the record itself is untouched, and
    * `swap`, `snapshot` and `getCachedData` keep reading the raw data.
    */
@@ -2035,8 +2317,20 @@ export interface StorageHooks {
 }
 
 export interface StorageOptions<S extends Schema = Schema> {
+  /** Where the database lives: a directory (or OPFS path), or what another engine keys it by. Its `name` when absent. */
   path?: string;
+  /**
+   * What the database is called — in logs (`db`), events, spans (`syncom.db`), messages and `stats()` — and its
+   * `path` when that is absent: 1 to 128 characters, no control character. Kept with the database at its first open
+   * (`name.json`): a later open that names another is refused with `ALX_ERR_NAME_MISMATCH`, one that names none takes
+   * it. The path where absent.
+   */
   name?: string;
+  /**
+   * Close the instance of this process open at the same path over the same engine before this one opens (a module a
+   * dev server reloads): without it a second open under `lock: 'fail'` rejects with `ALX_ERR_LOCKED` at once.
+   */
+  closeDuplicates?: boolean;
   /** The backend; the platform's (`node:fs`, OPFS) when absent. */
   fsi?: Fsi;
   /**
@@ -2072,6 +2366,44 @@ export interface StorageOptions<S extends Schema = Schema> {
    * and its watchers woken.
    */
   readOnly?: boolean;
+  /**
+   * Who keeps a unique key's values (default `'catalog'`): the catalog's map in memory, which refuses a local write of
+   * a held value — or `'storage'`, which keeps besides it a reservation per value in the engine, the smallest sid of
+   * its holders, moved at every landing in the same write set as the records (atomic where the engine has
+   * transactions); backfilled at the open where a key comes to be checked so, dropped where it no longer is. A key's
+   * own `check` says otherwise for that key. An engine without `capabilities.uniques` (`atRest()`) is an
+   * `ArgumentError` for a key checked by the storage.
+   */
+  unique?: 'catalog' | 'storage';
+  /**
+   * Who writes the database (default `'one'`): one instance at a time — the lock, or the engine's lease — or
+   * `'many'`: every instance writes, each through a SLOT of its own (the first free of `slots`, or `instance`'s, held
+   * by a named lock): its own node — identity, origin, op log, chain — over the records every instance shares. A
+   * local write lands with its log group in ONE transaction, its records at the rev it read them at; where another
+   * instance moved one first it is read again and the write made again from its prepare (`ifMatch`, `swap`, an
+   * insert's absence, the validator and the unique keys decided again), `retries` times, then
+   * `ALX_ERR_WRITE_CONFLICT` — how often, how long and with what pause is `WritersOptions`' to say, a call's own
+   * `retries` and `retryFor` over it. Every unique key is checked by the storage (a reservation claimed in the set), every
+   * write lands at once (`defer: 0`), and the others' writes are heard through the engine's change stream. Needs an
+   * engine with `capabilities.concurrent` (MongoDB with `transactions` and `changes`, SQLite, IndexedDB with a
+   * channel). What one writer alone may do is refused (`ALX_ERR_MANY_WRITERS`, `details.feature`): `tag()` and a
+   * database that has tags, `drop()`, `branch()`, `openShared()`, `replicate()`, an encrypted record (`'encrypted'`:
+   * a sealed record is one node's, and every instance a node of its own), `copyEngine()` and `rotateAtRest()` of such a
+   * database (`'copy'`), and `sync.unit()` and `createPipeline()` without a `sync.sharedLog` (`'hosting'`,
+   * `'pipeline'`: an instance's own log is its slot's writes alone). What is a node's — its local documents, the nodes
+   * it dials, its keys — is its SLOT's: name the instance (`instance`) where such state must follow the process, or a
+   * restart into another free slot finds none of it (`storage.slot.unnamed`, told once); a follower (`readOnly`),
+   * `lock: false` and `closeDuplicates` are `TypeError`s. One writer and several never write one database
+   * at once: the first `'many'` open marks the database, an open without `writers: 'many'` is refused from then on
+   * (`ALX_ERR_MANY_WRITERS`, `details.feature: 'one'`), and `'one'` given by name makes it one writer's again once no
+   * slot is held (`ALX_ERR_LOCKED` while one is).
+   */
+  writers?: 'one' | 'many' | WritersOptions;
+  /**
+   * What the driver syntax (`@alexify/syncom/mql`, a plugin) lets a caller hand its methods: `regex: false` refuses a
+   * pattern, a limit lowers one of its bounds. Nothing narrowed by default.
+   */
+  mql?: MqlOptions;
   /** The listener cap of the storage and its sync manager (default 100); exceeding it throws. */
   maxListeners?: number;
   /** The in-memory entry cache: the last `max` records read or written (default 5000); a live Record pins its own. */
@@ -2098,11 +2430,11 @@ export interface StorageOptions<S extends Schema = Schema> {
   /** Who writes — stamped on every op as `actor`: a string, or a function asked per write. */
   actor?: string | (() => string | Promise<string>);
   /**
-   * Mints record ids. An id is a file name on every platform: letters,
+   * Mints record sids. A sid is a file name on every platform: letters,
    * digits, `.`, `_`, `-`, `@`, not starting with a dot, 128 characters at
-   * most — anything else is refused with `code: 'ALX_ERR_INVALID_ID'`.
+   * most — anything else is refused with `code: 'ALX_ERR_INVALID_SID'`.
    */
-  getId?: () => string | Promise<string>;
+  getSid?: () => string | Promise<string>;
   logger?: Logger | false;
   sync?: SyncOptions;
   /** Encrypt every record at rest by default (records then stay local). */
@@ -2144,13 +2476,105 @@ export type Collections<S extends Schema> = [EntityNames<S>] extends [never]
   ? {}
   : { readonly [K in EntityNames<S>]: SyncomCollection<EntityOutput<S, K>, EntityInput<S, K>> };
 
-export interface StorageDataOptions {
+/**
+ * How one call is made again where another instance moved its records first (several writers, `writers: 'many'`),
+ * over what `createDatabase({ writers })` says for the database. Every write method takes them, a transaction for
+ * its `fn` (a write made through `tx` is the transaction's: its own are not read). With one writer nothing
+ * conflicts and they are not read.
+ */
+export interface RetryOptions {
+  /** How many times the call is tried, the first included (a positive integer): `1` makes it once — a transaction's `fn` runs once — and a conflict rejects at once. */
+  retries?: number;
+  /** For how long it is tried again, in ms: no try starts past it. Whichever of `retries` and `retryFor` comes first gives the call up. */
+  retryFor?: number;
+}
+
+/** What `writers.onConflict` is told of a write that met a conflict, before it is made again. */
+export interface WriteConflictInfo {
+  /** A write of one record, or a transaction (`transact()`, a bulk, `modify()`, a patch batch). */
+  readonly kind: 'write' | 'transact';
+  /** The record written; of a transaction the first whose rev moved, `null` where none did (a unique value alone). */
+  readonly sid: string | null;
+  /** The records another instance moved first. */
+  readonly sids: readonly string[];
+  /** The unique values another record holds: `[entity, key, value, holder]`. */
+  readonly uniques: readonly (readonly [string, string, string, string])[];
+  /** The try that met the conflict, from 1. */
+  readonly attempt: number;
+  /** Ms since the call's first try. */
+  readonly elapsed: number;
+}
+
+/**
+ * `createDatabase({ mql })`: what the driver syntax (`@alexify/syncom/mql`) lets a caller hand its methods. Nothing
+ * is narrowed by default — it is an API for the application's own code; an application that lets a request's caller
+ * build a filter narrows it here. A setting of another shape, and a limit past the bound it lowers, is an
+ * `ArgumentError` at the open.
+ */
+export interface MqlOptions {
+  /**
+   * Whether a pattern runs — a `RegExp`, a `$regex` — anywhere in a filter, an update, a projection or a pipeline.
+   * `true` by default; `false` refuses one as an `ArgumentError`.
+   */
+  regex?: boolean;
+  limits?: {
+    /**
+     * How many rows a stage of a pipeline that holds rows may hold: 100 000 by default, and at most. Lowered, it
+     * holds a pipeline's leading `$sort` too.
+     */
+    stageRows?: number;
+    /** How many letters a value a stage makes may hold (a text's, every key's and one each other value): 16 777 216 by default, and at most. */
+    text?: number;
+    /** How many stages a pipeline may have: 100 by default, and at most. */
+    stages?: number;
+    /** How many rows a pipeline may hand out: 100 000 by default, and at most. */
+    rowsOut?: number;
+    /** How long a pattern may be, in characters: 1 000 by default, and at most. */
+    pattern?: number;
+    /** How many documents one `insertMany()`, and operations one `bulkWrite()`, takes: no bound by default. */
+    batch?: number;
+  };
+}
+
+/** `createDatabase({ writers })` in full: who writes the database and, with several writers, how a write is made again after a conflict. */
+export interface WritersOptions {
+  /** `'many'` where left out: an object given is several writers' (`{ mode: 'one' }` alone is one writer by name, and takes nothing else). */
+  mode?: 'one' | 'many';
+  /** The slot this instance writes through, by name (a sid's characters): its node across restarts. Default: the first free of `slots`. */
+  instance?: string;
+  /** How many slots there are to take where no `instance` is named (default 64). */
+  slots?: number;
+  /** How many times a write is tried, the first included (default 8; `1`: never again). A peer's page is landed again as often. */
+  retries?: number;
+  /**
+   * The pause before a write is made again: a random wait of up to `step` ms doubled at every try, `max` ms at most
+   * (default `{ step: 4, max: 250 }`; `{ step: 0, max: 0 }` no pause at all).
+   */
+  backoff?: { step?: number; max?: number };
+  /** For how long a write is tried again, in ms (default `Infinity`): no try starts past it, whatever `retries` leaves. */
+  retryFor?: number;
+  /**
+   * The application's word on every conflict of a local write or transaction, asked before it is made again (never
+   * past `retries` or `retryFor`, never for a peer's page): `false` gives the write up there
+   * (`ALX_ERR_WRITE_CONFLICT`, `reason: 'refused'`), anything else lets it go on. A hook: it runs inside the
+   * operation, a throw is the write's `HookError`, and a write to the database from it is `ALX_ERR_IN_HOOK`.
+   */
+  onConflict?: (info: WriteConflictInfo) => boolean | void | Promise<boolean | void>;
+  /**
+   * Over a shared log (`sync.sharedLog`): how often, in ms, the maintenance leader relays to the topic what a slot no
+   * instance holds wrote and its hub never appended — a process gone before the topic took it (default 30 000; first
+   * as the instance comes to lead).
+   */
+  relay?: number;
+}
+
+export interface StorageDataOptions extends RetryOptions {
   encrypted?: boolean;
   /** The actor of this write, over `createDatabase({ actor })`. */
   actor?: string;
 }
 
-export interface WriteOptions {
+export interface WriteOptions extends RetryOptions {
   actor?: string;
 }
 
@@ -2192,26 +2616,26 @@ export interface TransactOptions extends WriteOptions {
  * records as the transaction left them (through the lens, no read hooks).
  */
 export interface Transaction extends TextMethods, TreeMethods {
-  get<R = RecordData>(id: string): Promise<R | null>;
-  has(id: string): Promise<boolean>;
-  /** A new record under the id its data names (`ALX_ERR_EXISTS` for a live one there), else a minted one. */
+  get<R = RecordData>(sid: string): Promise<R | null>;
+  has(sid: string): Promise<boolean>;
+  /** A new record under the sid its data names (`ALX_ERR_EXISTS` for a live one there), else a minted one. */
   insert(data: object, options?: WriteOptions): Promise<string>;
-  set(id: string, data: object, options?: WriteOptions): Promise<void>;
+  set(sid: string, data: object, options?: WriteOptions): Promise<void>;
   /** The fields set, or the operators run — over what the transaction left; with `ifMatch`, whether it wrote. */
   update(
-    id: string,
+    sid: string,
     delta: object | UpdateOperators,
     options: UpdateOptions & { ifMatch: MangoQuery },
   ): Promise<boolean>;
-  update(id: string, delta: object | UpdateOperators, options?: WriteOptions): Promise<void>;
-  swap(id: string, changes: object, prev: object, options?: WriteOptions): Promise<boolean>;
-  delete(id: string, options?: DeleteOptions): Promise<void>;
+  update(sid: string, delta: object | UpdateOperators, options?: WriteOptions): Promise<void>;
+  swap(sid: string, changes: object, prev: object, options?: WriteOptions): Promise<boolean>;
+  delete(sid: string, options?: DeleteOptions): Promise<void>;
   /** The record changed by a function, over what the transaction left it — the database's `modify()` within it. */
-  modify<R = RecordData>(id: string, fn: ModifyFn<R>, options?: WriteOptions): Promise<R | null>;
-  unset(id: string, fields: string | readonly string[], options?: WriteOptions): Promise<void>;
-  inc(id: string, key: string, value?: number, options?: WriteOptions): Promise<void>;
-  add(id: string, key: string, elements: readonly unknown[], options?: WriteOptions): Promise<void>;
-  remove(id: string, key: string, elements: readonly unknown[], options?: WriteOptions): Promise<void>;
+  modify<R = RecordData>(sid: string, fn: ModifyFn<R>, options?: WriteOptions): Promise<R | null>;
+  unset(sid: string, fields: string | readonly string[], options?: WriteOptions): Promise<void>;
+  inc(sid: string, key: string, value?: number, options?: WriteOptions): Promise<void>;
+  add(sid: string, key: string, elements: readonly unknown[], options?: WriteOptions): Promise<void>;
+  remove(sid: string, key: string, elements: readonly unknown[], options?: WriteOptions): Promise<void>;
   /** Never: a purge scrubs the log and is made on the storage. */
   purge(): never;
 }
@@ -2369,7 +2793,7 @@ export interface SyncLinkWritable {
 }
 
 export interface SnapshotPage {
-  records: Array<Entry & { id: string }>;
+  records: Array<Entry & { sid: string }>;
   cursor: string | null;
   eventId: string;
   vector: VersionVector;
@@ -2388,7 +2812,7 @@ export interface ApplyRemoteResult {
   gaps: number;
   /**
    * Refused before anything read them, neither logged nor relayed: not the
-   * shape of an op (origin, seq, ts, type, a valid record id or an advance
+   * shape of an op (origin, seq, ts, type, a valid record sid or an advance
    * vector, no field nested deeper than 80 levels), or a stamp beyond
    * `sync.maxSkew` ahead of this node's clock — its own, or one its merge
    * meta holds.
@@ -2416,7 +2840,7 @@ export interface ApplyRemoteResult {
     origin: string;
     seq: number;
     scope: string | null;
-    id: string;
+    sid: string;
     actor: string | null;
     /** `authorizeWrite` said no, the record is outside the pusher's scopes, or the op's schema version too far ahead (`schema.aheadMax`). */
     reason: 'rule' | 'scope' | 'ahead';
@@ -2443,10 +2867,18 @@ export interface StorageEvents {
   /** The log sealed a segment (and maybe dropped old ones): `floor` is where a resume is still possible. */
   log: (event: { kind: 'roll'; sealed: number; dropped: number; floor: number; segments: number }) => void;
   /**
-   * The engine's lease on the database (MongoDB): renewed; a renewal failed and is being retried (`late`, once
-   * per run of failures); gone to another instance or given up (`lost` — with the `error` event `ALX_ERR_LEASE_LOST`).
+   * The lease this instance holds the database by — the lock key's, a slot's (several writers), or the engine's own
+   * (MongoDB): renewed; a renewal or a beat failed and is being retried (`late`, once per run of failures); gone to
+   * another instance or given up (`lost` — with the `error` event `ALX_ERR_LEASE_LOST`).
    */
-  lease: (event: { state: 'renewed' | 'late' | 'lost'; path: string }) => void;
+  lease: (event: { state: 'renewed' | 'late' | 'lost'; path: string; name: string }) => void;
+  /**
+   * A follower, or an instance of several writers, and the change stream it hears the others through: the stream lost
+   * (`lost`, with the `error` event `ALX_ERR_FOLLOW_LOST`), and every record read again behind it once a reading
+   * finished WHOLE over a stream still up (`recovered`: `ms` the loss lasted, `records` the reading read). A reading
+   * that failed ends no loss: it is made again after a pause.
+   */
+  follow: (event: { state: 'lost' | 'recovered'; ms: number; records: number }) => void;
   /**
    * A peer's op refused by the field-kind rule (`ALX_ERR_OP_REFUSED`,
    * `rejected`), skipped because the record would not pass its entity's
@@ -2486,17 +2918,18 @@ export interface StorageEvents {
           count: number;
         })
       /** Records logged but not written — held in memory until they land (see Health). */
-      | (SyncomError & { code: 'ALX_ERR_UNPERSISTED'; ids: string[]; quota?: true })
-      /** The engine's lease went to another instance: read-only from here on. */
-      | (SyncomError & { code: 'ALX_ERR_LEASE_LOST'; path: string; cause?: unknown })
-      /** A follower's change stream ended: subscribed again, every record read again. */
-      | (SyncomError & { code: 'ALX_ERR_FOLLOW_LOST'; path: string; cause?: unknown }),
+      | (SyncomError & { code: 'ALX_ERR_UNPERSISTED'; sids: string[]; quota?: true })
+      /** The lease (the lock key's, a slot's, the engine's) went to another instance: read-only from here on. */
+      | (SyncomError & { code: 'ALX_ERR_LEASE_LOST'; path: string; reason: string | null; slot: string | null; cause?: unknown })
+      /** The change stream of a follower, or of an instance of several writers, ended: subscribed again, every record read again. */
+      | (SyncomError & { code: 'ALX_ERR_FOLLOW_LOST'; path: string; reason: string | null; slot: string | null; cause?: unknown }),
   ) => void;
   /** A peer's batch is durable. */
   apply: (batch: ApplyBatchContext) => void;
   /**
-   * A peer's op left a unique key shared by two records: `id` (the op's)
-   * and `other`. Both are kept — the application decides which yields.
+   * A peer's op left a unique key shared by two records: `sid` (the op's)
+   * and `other`. Both are kept — the application decides which yields. A key that comes to be checked by the storage
+   * finds two records of one value already: `op` null, `other` the one that holds the reservation (the smallest sid).
    */
   conflict: (
     event:
@@ -2504,9 +2937,9 @@ export interface StorageEvents {
           kind: 'unique';
           entity: string;
           fields: string[];
-          id: string;
+          sid: string;
           other: string;
-          op: SyncOp;
+          op: SyncOp | null;
         }
       | {
           /**
@@ -2515,7 +2948,7 @@ export interface StorageEvents {
            * and logged all the same; `winner` is what the field reads as here, `loser` what the op carried.
            */
           kind: 'register';
-          id: string;
+          sid: string;
           field: string;
           op: SyncOp;
           winner: { ts: number; origin: string; value: unknown };
@@ -2600,7 +3033,7 @@ export interface TextHandleEvent {
  * writer's ops reach it as deltas in its indices.
  */
 export interface TextHandle {
-  readonly id: string;
+  readonly sid: string;
   readonly field: string;
   /** The field as the handle reads it. */
   toString(): string;
@@ -2643,8 +3076,8 @@ export interface TextHandle {
 
 /** What the text plugin adds to a storage beyond its writes: the editor's handle, never inside a transaction. */
 export interface TextHandleMethods {
-  /** A synchronous handle on text field `key` of record `id` (the record made by its first edit's flush when absent). */
-  openText(id: string, key: string, options?: TextHandleOptions): Promise<TextHandle>;
+  /** A synchronous handle on text field `key` of record `sid` (the record made by its first edit's flush when absent). */
+  openText(sid: string, key: string, options?: TextHandleOptions): Promise<TextHandle>;
 }
 
 /** The storage methods the `text` plugin adds: lists and texts that merge by position (Fugue), marks, cursors. */
@@ -2657,7 +3090,7 @@ export interface TextMethods {
    * record, when absent; rejects with `ALX_ERR_OUT_OF_RANGE` past the length.
    */
   splice(
-    id: string,
+    sid: string,
     key: string,
     index: number,
     count?: number,
@@ -2665,13 +3098,13 @@ export interface TextMethods {
     options?: WriteOptions,
   ): Promise<void>;
   /** Appends `content` to list or text field `key` — a splice at the end. */
-  push(id: string, key: string, content: string | readonly unknown[], options?: WriteOptions): Promise<void>;
+  push(sid: string, key: string, content: string | readonly unknown[], options?: WriteOptions): Promise<void>;
   /**
    * Makes text field `key` read as `text`: diffed inside the mutation queue
    * (Myers), one `splice` per hunk, last first, in one turn of the queue.
    * Resolves to how many ops it took.
    */
-  updateText(id: string, key: string, text: string, options?: WriteOptions): Promise<number>;
+  updateText(sid: string, key: string, text: string, options?: WriteOptions): Promise<number>;
   /**
    * Marks visible range `[start, end)` of text field `key` with `name: value`.
    * `expand` says whether text typed at the edges takes the style ('after'
@@ -2679,7 +3112,7 @@ export interface TextMethods {
    * every other of its name, removable only by id. Resolves to the mark's id.
    */
   mark(
-    id: string,
+    sid: string,
     key: string,
     start: number,
     end: number,
@@ -2689,7 +3122,7 @@ export interface TextMethods {
   ): Promise<string | null>;
   /** Removes a style over `[start, end)` by name (under the reversed expand rule). */
   unmark(
-    id: string,
+    sid: string,
     key: string,
     start: number,
     end: number,
@@ -2697,18 +3130,18 @@ export interface TextMethods {
     options?: WriteOptions & { expand?: MarkExpand },
   ): Promise<void>;
   /** Switches one mark off by its id (what `mark()` resolved to) — the only way for a `many` mark. */
-  unmarkById(id: string, key: string, markId: string, options?: WriteOptions): Promise<void>;
+  unmarkById(sid: string, key: string, markId: string, options?: WriteOptions): Promise<void>;
   /** Text field `key` as runs of equal style, its embed slots told apart; raw (no lens, no read hooks); `null` unless the field is a text. */
-  spans(id: string, key: string): Promise<TextSpan[] | null>;
+  spans(sid: string, key: string): Promise<TextSpan[] | null>;
   /**
    * What list or text field `key` reads as now, as a token (0 for no such field): given to
    * `applyDelta({ expect, revision })` with the text read beside it, it spares comparing the text
    * while the field is still there. The same token, the same reading; a new one may read the same.
    */
-  revision(id: string, key: string): Promise<number>;
+  revision(sid: string, key: string): Promise<number>;
   /** Inserts an inline embed — one slot (U+FFFC) holding `{ type, parents: [], attrs, isEmbed: true }` — at `index` of text field `key`. */
   insertEmbed(
-    id: string,
+    sid: string,
     key: string,
     index: number,
     embed: { type: string; attrs?: { [name: string]: unknown } },
@@ -2716,44 +3149,44 @@ export interface TextMethods {
   ): Promise<void>;
   /** Starts a block at `index` of text field `key`: a block marker in one slot, the text after it up to the next marker its content. */
   splitBlock(
-    id: string,
+    sid: string,
     key: string,
     index: number,
     block: { type: string; parents?: readonly string[]; attrs?: { [name: string]: unknown } },
     options?: WriteOptions,
   ): Promise<void>;
   /** Removes the block marker at `index`, joining its content to the block before; rejects with `ALX_ERR_NOT_FOUND` when the slot is no marker. */
-  joinBlock(id: string, key: string, index: number, options?: WriteOptions): Promise<void>;
+  joinBlock(sid: string, key: string, index: number, options?: WriteOptions): Promise<void>;
   /** Replaces the marker at `index` (last writer wins); rejects with `ALX_ERR_NOT_FOUND` when the slot is no marker. */
   updateBlock(
-    id: string,
+    sid: string,
     key: string,
     index: number,
     block: { type: string; parents?: readonly string[]; attrs?: { [name: string]: unknown }; isEmbed?: boolean },
     options?: WriteOptions,
   ): Promise<void>;
   /** The marker at `index` of text field `key`; `null` when the slot is no block marker and no embed, or the field is not a text. */
-  block(id: string, key: string, index: number): Promise<BlockMarker | null>;
+  block(sid: string, key: string, index: number): Promise<BlockMarker | null>;
   /** Text field `key` by block, in order; `null` unless the field is a text. */
-  blocks(id: string, key: string): Promise<TextBlock[] | null>;
+  blocks(sid: string, key: string): Promise<TextBlock[] | null>;
   /** The name of the element at `index` of list field `key` — what a path under it is spelled with (`items/<name>/body`); `null` out of range or when the field is not a list. */
-  elementAt(id: string, key: string, index: number): Promise<string | null>;
+  elementAt(sid: string, key: string, index: number): Promise<string | null>;
   /** The names of the elements of list field `key`, in order; `[]` when the field is not a list. */
-  elements(id: string, key: string): Promise<string[]>;
+  elements(sid: string, key: string): Promise<string[]>;
   /**
    * A cursor into list or text field `key`: a place that survives edits
    * around it — before the element at `index`, or after the one before it.
    * `null` out of range or when the field is not a list or a text.
    */
-  cursor(id: string, key: string, index: number, options?: { side?: CursorSide }): Promise<string | null>;
+  cursor(sid: string, key: string, index: number, options?: { side?: CursorSide }): Promise<string | null>;
   /** Where `cursor` is now; `null` once its place is gone. */
-  index(id: string, key: string, cursor: string): Promise<number | null>;
+  index(sid: string, key: string, cursor: string): Promise<number | null>;
   /** Where `cursor` is now and which side it keeps to — `{ index, side }` — or `null` once its place is gone. */
-  position(id: string, key: string, cursor: string): Promise<CursorPosition | null>;
+  position(sid: string, key: string, cursor: string): Promise<CursorPosition | null>;
   /** `position()` of several cursors, in one read of the field. */
-  positions(id: string, key: string, cursors: readonly string[]): Promise<(CursorPosition | null)[]>;
+  positions(sid: string, key: string, cursors: readonly string[]): Promise<(CursorPosition | null)[]>;
   /** Who inserted the element at `index` of list or text field `key` — the node and the stamp of its run; `null` out of range or when the field is not a list or a text. */
-  editorOf(id: string, key: string, index: number): Promise<Editor | null>;
+  editorOf(sid: string, key: string, index: number): Promise<Editor | null>;
   /**
    * The changes of text field `field` (every text change when not given) composed into one delta
    * (Quill's form) over the reading before them; `null` when a change is no edit a delta can say
@@ -2765,7 +3198,7 @@ export interface TextMethods {
    * and the field's revision after them.
    */
   applyDelta(
-    id: string,
+    sid: string,
     key: string,
     delta: readonly DeltaOp[],
     options?: TransactOptions & {
@@ -2779,13 +3212,13 @@ export interface TextMethods {
    * Replaces the element at `index` of list field `key`: a register per
    * element, last writer wins, following the element through a concurrent move.
    */
-  setAt(id: string, key: string, index: number, value: unknown, options?: WriteOptions): Promise<void>;
+  setAt(sid: string, key: string, index: number, value: unknown, options?: WriteOptions): Promise<void>;
   /**
    * Moves the element at `from` of list field `key` to `to`, its index once
    * it is out. Two nodes moving one element concurrently leave it once, at
    * the newer move's place; a move concurrent with a removal brings it back.
    */
-  move(id: string, key: string, from: number, to: number, options?: WriteOptions): Promise<void>;
+  move(sid: string, key: string, from: number, to: number, options?: WriteOptions): Promise<void>;
 }
 
 /** The storage methods the `tree` plugin adds: a movable tree per field. */
@@ -2800,14 +3233,14 @@ export interface TreeMethods {
    * is already there.
    */
   treeMove(
-    id: string,
+    sid: string,
     key: string,
     node: string,
     parent?: string | null,
     options?: WriteOptions & { after?: string; before?: string },
   ): Promise<void>;
   /** Removes node `node` of tree field `key` with everything under it — a move under the trash. */
-  treeRemove(id: string, key: string, node: string, options?: WriteOptions): Promise<void>;
+  treeRemove(sid: string, key: string, node: string, options?: WriteOptions): Promise<void>;
 }
 
 export interface Database {
@@ -2822,6 +3255,10 @@ export interface Database {
   /** `createDatabase({ sync: { signatures } })`: `'verify'`, `'require'` or `false`. */
   readonly signatures: 'verify' | 'require' | false;
   readonly path: string;
+  /** What the database is called: the name given, the one it was first opened with, else its path. */
+  readonly name: string;
+  /** The record's `_id` — its storage's own id, never replicated — or undefined (no such engine, or not landed yet). */
+  localIdOf(sid: string): LocalId | undefined;
   readonly log: OpLog;
   readonly vector: VersionVector;
   /** Whether every write is refused: opened with `readOnly: true` (a follower), or a writer whose lease was lost. */
@@ -2856,16 +3293,16 @@ export interface Database {
   /** The application's listeners of `event`, or of every event, dropped; syncom's own (replication…) stay. */
   clear(event?: keyof StorageEvents): void;
 
-  saveData(id: string, data: unknown, options?: StorageDataOptions): Promise<void>;
-  loadData(id: string): Promise<unknown | null>;
+  saveData(sid: string, data: unknown, options?: StorageDataOptions): Promise<void>;
+  loadData(sid: string): Promise<unknown | null>;
   validate(options?: { last?: number; from?: string }): Promise<boolean>;
-  validate(id: string, data: unknown, blockHash: string): Promise<boolean>;
+  validate(sid: string, data: unknown, blockHash: string): Promise<boolean>;
   /**
-   * Writes a new record: under the id its data names — its entity's composite id, or the id field's
+   * Writes a new record: under the sid its data names — its entity's composite sid, or the sid field's
    * value (a live record there is `ALX_ERR_EXISTS`, decided inside the queue) — else under a minted one.
    */
   insert(data: object, options?: StorageDataOptions): Promise<string>;
-  has(id: string): Promise<boolean>;
+  has(sid: string): Promise<boolean>;
   /**
    * The record as it reads (the lens applied, the read hooks run), as a
    * copy: editing it changes nothing. With `at`, the record at that version
@@ -2873,19 +3310,19 @@ export interface Database {
    * when the log cannot give it exactly, `ALX_ERR_INVALID_VERSION` for a malformed
    * `at` or a seq this log has not reached, `ALX_ERR_TAG_NOT_FOUND`, `ALX_ERR_ENCRYPTED`
    * for an encrypted record's history. `R` types the result —
-   * `get<Post>(id)`; a collection's `get` knows its record type.
+   * `get<Post>(sid)`; a collection's `get` knows its record type.
    */
-  get<R = RecordData>(id: string, options?: { at?: Version }): Promise<R | null>;
+  get<R = RecordData>(sid: string, options?: { at?: Version }): Promise<R | null>;
   /**
    * The record's past as this node's log holds it, newest first — one
    * version per op this node applied, with the record as it read after it.
    */
-  history(id: string, options?: { limit?: number; before?: string }): Promise<HistoryResult>;
+  history(sid: string, options?: { limit?: number; before?: string }): Promise<HistoryResult>;
   /**
    * Names the storage as it is now. A tag is kept on this node — the
    * catalog of the moment plus a copy of each record's file taken before
    * its first change after the tag — and read through `at(name)` or
-   * `get(id, { at: { tag: name } })`. Rejects with `ALX_ERR_TAG_EXISTS`.
+   * `get(sid, { at: { tag: name } })`. Rejects with `ALX_ERR_TAG_EXISTS`.
    */
   tag(name: string): Promise<Tag>;
   /** Drops a tag; what the next older tag needs of its copies moves there. Rejects with `ALX_ERR_TAG_NOT_FOUND`. */
@@ -2901,35 +3338,37 @@ export interface Database {
    * increment, a list's, text's or tree's newest run, mark or move; `null` for a set (no stamps), a field the
    * record has not, a record that is not there. From the record's metadata, no I/O beyond the record.
    */
-  lastEditorOf(id: string, field: string): Promise<Editor | null>;
+  lastEditorOf(sid: string, field: string): Promise<Editor | null>;
   /** Every node that wrote something the record still carries, sorted; `[]` for a record that is not there. */
-  editorsOf(id: string): Promise<string[]>;
+  editorsOf(sid: string): Promise<string[]>;
   /**
    * The patches that turn the record as it was at `from` into how it is at
    * `to` (the present when omitted) — raw, no read hooks; a text's marks are
-   * not diffed. Rejects as `get(id, { at })` would for either version.
+   * not diffed. Rejects as `get(sid, { at })` would for either version.
    */
-  diff(id: string, from?: Version, to?: Version): Promise<Patch[]>;
+  diff(sid: string, from?: Version, to?: Version): Promise<Patch[]>;
   /** Realizes patches as ops of this node's own, as one transaction; resolves to how many. */
-  applyPatches(id: string, patches: readonly Patch[], options?: TransactOptions): Promise<number>;
+  applyPatches(sid: string, patches: readonly Patch[], options?: TransactOptions): Promise<number>;
   /** Makes the record read as it did at `at`, with new ops that lead back; resolves to how many. */
-  restore(id: string, at: Version, options?: TransactOptions): Promise<number>;
+  restore(sid: string, at: Version, options?: TransactOptions): Promise<number>;
   /**
-   * Watches record `id`: `listener(changes, event)` after every turn that
+   * Watches record `sid`: `listener(changes, event)` after every turn that
    * changed it — a local write, a transaction, a peer's page, a joined
    * snapshot — with the record's changes of that turn; under `path`, the
    * changes of that field, of what hangs under it and of a prefix of it,
    * and the whole record's. Returns the function that stops watching.
    */
-  observe(id: string, path: string | null, listener: Observer): () => void;
-  observe(id: string, listener: Observer): () => void;
+  observe(sid: string, path: string | null, listener: Observer): () => void;
+  observe(sid: string, listener: Observer): () => void;
   /**
    * Runs `fn(tx)` as one transaction: every write made through `tx` is one
    * op, appended with the others as one group once `fn` returns — all
    * durable or none, one chain block, each record's file written once, the
    * `commit` events after; `tx.get()`/`tx.has()` read the records as the
    * transaction left them. A throw from `fn` or a refused write leaves
-   * nothing appended. Resolves to what `fn` returned, once landed.
+   * nothing appended. Resolves to what `fn` returned, once landed. Under
+   * several writers (`writers: 'many'`) a conflict runs `fn` again over the
+   * records as they are now: keep what it counts inside it.
    */
   transact<T>(fn: (tx: Transaction) => T | Promise<T>, options?: TransactOptions): Promise<T>;
   /**
@@ -2942,32 +3381,32 @@ export interface Database {
    * before reads null and a stacking mark has a new id.
    * Resolves to how many ops it took; `0` for a record that is not there.
    */
-  compact(id: string, options?: TransactOptions): Promise<number>;
-  set(id: string, data: object, options?: StorageDataOptions): Promise<void>;
-  delete(id: string, options?: DeleteOptions): Promise<void>;
-  /** Forgets the record for good: a `purge` op no later write revives, and a scrub of its entries from the log — here and on every peer it reaches. */
+  compact(sid: string, options?: TransactOptions): Promise<number>;
+  set(sid: string, data: object, options?: StorageDataOptions): Promise<void>;
+  delete(sid: string, options?: DeleteOptions): Promise<void>;
   /**
    * Forgets a record HERE, with no op: its file, pieces and catalog row removed, every entry of it in this node's
    * log scrubbed and flagged skipped (a replay applies none again; the stream keeps its headers, so no peer sees a
    * gap). Nothing reaches a peer — what a node does with the records of a scope a host took back. A later op of the
    * record from a peer makes it again.
    */
-  forget(id: string): Promise<void>;
-  purge(id: string, options?: WriteOptions): Promise<void>;
+  forget(sid: string): Promise<void>;
+  /** Forgets the record for good: a `purge` op no later write revives, and a scrub of its entries from the log — here and on every peer it reaches. */
+  purge(sid: string, options?: WriteOptions): Promise<void>;
   /**
    * Sets the listed fields (a `set` op) — or runs the operators (`UpdateOperators`), each by the kind of
    * its field, as one transaction; with `ifMatch` (the `query` plugin's) only where the record matches,
    * decided inside the queue, resolving to whether it wrote.
    */
   update(
-    id: string,
+    sid: string,
     delta: object | UpdateOperators,
     options: UpdateOptions & { ifMatch: MangoQuery },
   ): Promise<boolean>;
-  update(id: string, delta: object | UpdateOperators, options?: WriteOptions): Promise<void>;
+  update(sid: string, delta: object | UpdateOperators, options?: WriteOptions): Promise<void>;
   /** Removes fields of any kind — one name or an array; a field the record does not hold is no op. An `unset` op: a register's tombstone an older concurrent `set` loses to. */
-  unset(id: string, fields: string | readonly string[], options?: WriteOptions): Promise<void>;
-  inc(id: string, key: string, value?: number, options?: WriteOptions): Promise<void>;
+  unset(sid: string, fields: string | readonly string[], options?: WriteOptions): Promise<void>;
+  inc(sid: string, key: string, value?: number, options?: WriteOptions): Promise<void>;
   /**
    * Adds `elements` to set field `key` — an observed-remove set: two nodes
    * that add concurrently both keep theirs, and an add a remove did not
@@ -2975,23 +3414,23 @@ export interface Database {
    * the set reads sorted by that text. Creates the field, and the record,
    * when absent.
    */
-  add(id: string, key: string, elements: readonly unknown[], options?: WriteOptions): Promise<void>;
+  add(sid: string, key: string, elements: readonly unknown[], options?: WriteOptions): Promise<void>;
   /** Removes from set field `key` the `elements` this node has seen added; one it never saw is left alone. */
-  remove(id: string, key: string, elements: readonly unknown[], options?: WriteOptions): Promise<void>;
+  remove(sid: string, key: string, elements: readonly unknown[], options?: WriteOptions): Promise<void>;
   /**
    * Compare-and-swap: writes `changes` only if every field of `prev` still
    * holds its value, compared inside the mutation queue — two concurrent
    * swaps on one expectation cannot both pass. `false`, and no write, on a
    * mismatch; rejects when the record is absent.
    */
-  swap(id: string, changes: object, prev: object, options?: WriteOptions): Promise<boolean>;
+  swap(sid: string, changes: object, prev: object, options?: WriteOptions): Promise<boolean>;
   /**
-   * Changes record `id` by a function: `fn(copy)` runs inside the mutation queue over a copy of the
+   * Changes record `sid` by a function: `fn(copy)` runs inside the mutation queue over a copy of the
    * record as it reads, and what it leaves — what it returns, or the copy when it returns nothing — is
    * written as the ops that take the record there (a field changed, a field gone; `null` deletes), as one
    * transaction. Two calls on one record compose. Resolves to the record as it reads after, or null.
    */
-  modify<R = RecordData>(id: string, fn: ModifyFn<R>, options?: TransactOptions): Promise<R | null>;
+  modify<R = RecordData>(sid: string, fn: ModifyFn<R>, options?: TransactOptions): Promise<R | null>;
   /**
    * Rebuilds the record from what the log holds of it — a file that fails
    * its integrity check, or is torn: the retained entries replayed from the
@@ -3000,8 +3439,8 @@ export interface Database {
    * no such op (compacted away, never written here, encrypted). `ops` is how
    * many entries went in.
    */
-  repair(id: string): Promise<{ ops: number; alive: boolean }>;
-  /** Every live id, sorted — from the catalog, no I/O. */
+  repair(sid: string): Promise<{ ops: number; alive: boolean }>;
+  /** Every live sid, sorted — from the catalog, no I/O. */
   list(): Promise<string[]>;
   /** The collections by name, frozen — the same objects as `db.<Name>`; made again by `addCollections()` and `removeCollection()`. */
   readonly collections: { readonly [name: string]: SyncomCollection };
@@ -3009,6 +3448,14 @@ export interface Database {
   readonly local: LocalStore;
   /** The attachments of this database — the `attachments` plugin's (`ALX_ERR_PLUGIN_MISSING` without it). */
   readonly attachments: AttachmentStore;
+  /** The named locks of this database over its medium — the `locks` plugin's (`ALX_ERR_PLUGIN_MISSING` without it). */
+  readonly locks: Locks;
+  /**
+   * Where what writes for the database as a whole runs (`cleanup(db, { leader: db.maintenance })`, a pipeline's
+   * `leader`): this instance with one writer; with several (`writers: 'many'`), the holder of the named lock
+   * `maintenance`, asked for in the background from the first live thing on.
+   */
+  readonly maintenance: Maintenance;
   /**
    * Defines collections after the open — each as an entity of `createDatabase({ schema })`
    * would be, in force from here over the records of its type; nothing is persisted
@@ -3045,12 +3492,12 @@ export interface Database {
     batch?: number;
     actor?: string;
   }): Promise<{ migrated: number; counters: number; sets: number; lists: number; texts: number; trees: number }>;
-  /** A live `Document` of `id` — `R` types its fields (`document<Post>(id)`). */
-  document<R = RecordData>(id: string): Promise<SyncomDocument<R>>;
+  /** A live `Document` of `sid` — `R` types its fields (`document<Post>(sid)`). */
+  document<R = RecordData>(sid: string): Promise<SyncomDocument<R>>;
   /** The raw data of a cached entry (no lens), `null` when not cached, absent or deleted. */
-  getCachedData<R = RecordData>(id: string): R | null;
-  /** Whether `id` is a live record here — from the catalog, no I/O. */
-  hasRecord(id: string): boolean;
+  getCachedData<R = RecordData>(sid: string): R | null;
+  /** Whether `sid` is a live record here — from the catalog, no I/O. */
+  hasRecord(sid: string): boolean;
   /** The node's health as an operator reads it — queue, cache, catalog, log, chain, lock. No I/O. */
   stats(): StorageStats;
   /** The room the medium has, in bytes: the engine's own estimate (memory, SQLite, IndexedDB), the files engine's volume (`usage` null); null where the medium says nothing. */
@@ -3094,7 +3541,7 @@ export interface Database {
     scopes?: readonly string[] | null;
   }): Promise<SnapshotPage>;
   mergeSnapshot(
-    records: readonly (Entry & { id: string })[],
+    records: readonly (Entry & { sid: string })[],
     options?: { via?: PeerRef | null; from?: string },
   ): Promise<void>;
   close(): Promise<void>;
@@ -3134,14 +3581,14 @@ export type MangoMatch<V> = V | MangoOperators | (V extends readonly (infer E)[]
  * `{ field: value }` is equality (a dotted path reaches into the record; an
  * array field holds a scalar value), `{ field: { $op } }` the operators,
  * `$and`/`$or` arrays of queries, `$not` one. `R` names the fields a query
- * may test — the record's own, `id`, or any by a dotted path; `RecordData`
+ * may test — the record's own, `sid`, or any by a dotted path; `RecordData`
  * lets every name through.
  */
 export type MangoQuery<R = RecordData> = {
   readonly [K in keyof R & string]?: MangoMatch<R[K]>;
 } & {
   readonly [path: `${string}.${string}`]: unknown;
-  readonly id?: string | MangoOperators;
+  readonly sid?: string | MangoOperators;
   readonly $and?: readonly MangoQuery<R>[];
   readonly $or?: readonly MangoQuery<R>[];
   /** None of these. */
@@ -3151,15 +3598,15 @@ export type MangoQuery<R = RecordData> = {
   readonly $text?: string;
 };
 
-/** A row a cursor yields: the record as it reads, under its `id`. */
-export type QueryRow<R = RecordData> = R & { id: string };
+/** A row a cursor yields: the record as it reads, under its `sid`. */
+export type QueryRow<R = RecordData> = R & { sid: string; _id?: LocalId };
 
 /**
  * The cursor of `collection.select(query)`: immutable — every builder hands back a new cursor and
  * leaves this one as it was — run by `fetch()`, `count()`, `one()`, `watch()`.
  */
 export interface Cursor<T = QueryRow> {
-  /** Whether a document (its data, with or without `id`) matches the cursor's query; the filter aside. */
+  /** Whether a document (its data, with or without `sid`) matches the cursor's query; the filter aside. */
   matches(doc: object): boolean;
   /** How the cursor is answered — the scan, the index chosen and how it is entered, whether the rows come sorted by it; a copy. */
   explain(): QueryPlan;
@@ -3169,16 +3616,16 @@ export interface Cursor<T = QueryRow> {
   offset(n: number): this;
   /** A predicate over the loaded row; a cursor with one always reads the records. */
   filter(fn: (row: T) => boolean): this;
-  /** The fields each row carries (plus `id`); a dotted field comes back under its dotted name. */
+  /** The fields each row carries (plus `sid`); a dotted field comes back under its dotted name. */
   projection(fields: readonly string[]): this;
-  /** The declared references of `fields` resolved on every row — the record as `{ id, …data }`, `null` where gone, an array for many; one read per field per page. */
+  /** The declared references of `fields` resolved on every row — the record as `{ sid, …data }`, `null` where gone, an array for many; one read per field per page. */
   populate(fields: readonly string[]): this;
   fetch(): Promise<T[]>;
   count(): Promise<number>;
   one(): Promise<T | null>;
   /**
    * Calls `listener(rows)` now and whenever the rows change — kept as the collection changes without
-   * running the cursor again, emitted only when an id came, went or moved or a row reads as another;
+   * running the cursor again, emitted only when a sid came, went or moved or a row reads as another;
    * every `watch()` of one query shares one run. Returns the stop function.
    */
   watch(listener: (rows: T[]) => void, options?: { onError?: (error: Error) => void }): () => void;
@@ -3188,7 +3635,7 @@ export interface Cursor<T = QueryRow> {
   stream(options?: { batch?: number }): AsyncIterableIterator<T>;
   /** One page: `limit` rows at most and the token of the page after (null at the last); `after(next).page()` is the next. */
   page(): Promise<Page<T>>;
-  /** The cursor from after the row a page's `next` names: keyset paging in the result's order (the keys, then the id); `offset` does not apply. */
+  /** The cursor from after the row a page's `next` names: keyset paging in the result's order (the keys, then the sid); `offset` does not apply. */
   after(next: PageToken): this;
   /** The distinct values of `field` among the matches, in the sort order, each once. */
   distinct(field: string): Promise<unknown[]>;
@@ -3261,10 +3708,10 @@ export interface SelectOptions {
   sealed?: boolean;
 }
 
-/** Where a page ends: the last row's order keys and its id — what `after()` takes. Opaque; JSON. */
+/** Where a page ends: the last row's order keys and its sid — what `after()` takes. Opaque; JSON. */
 export interface PageToken {
   readonly keys: readonly unknown[];
-  readonly id: string;
+  readonly sid: string;
 }
 
 /** One page of a cursor: the rows, and the token of the page after (`null` at the last). */
@@ -3284,9 +3731,9 @@ export interface DeleteOptions extends WriteOptions {
   data?: object;
 }
 
-/** A declared reference (`refs`) as a Document holds it: the id, and the Document it names (its id as JSON). */
+/** A declared reference (`refs`) as a Document holds it: the sid, and the Document it names (its sid as JSON). */
 export interface Reference {
-  readonly id: string;
+  readonly sid: string;
   /** The live Document the reference names, or `null` when the record is not there. */
   document<R = RecordData>(): Promise<SyncomDocument<R> | null>;
   toJSON(): string;
@@ -3297,7 +3744,9 @@ export interface Reference {
  * field of `R`. `data()` is `null` for a record that is not there.
  */
 export interface SyncomDocumentApi<R = RecordData> {
-  readonly id: string;
+  readonly sid: string;
+  /** The record's storage id (`db.localIdOf(sid)`): undefined where the engine keeps none. */
+  readonly _id: LocalId | undefined;
   on<E extends keyof RecordEvents>(event: E, listener: RecordEvents[E]): void;
   once<E extends keyof RecordEvents>(event: E, listener: RecordEvents[E]): void;
   off<E extends keyof RecordEvents>(event: E, listener?: RecordEvents[E]): void;
@@ -3318,14 +3767,14 @@ export interface SyncomDocumentApi<R = RecordData> {
   save(options?: WriteOptions): Promise<void>;
   /** The record(s) a declared reference names, as Documents: one or `null`, or an array of them (`null` where gone). */
   populate<T = RecordData>(field: string): Promise<SyncomDocument<T> | null | (SyncomDocument<T> | null)[]>;
-  /** Removes fields; the storage-level `unset` with this record's id. */
+  /** Removes fields; the storage-level `unset` with this record's sid. */
   unset(fields: string | readonly string[], options?: WriteOptions): Promise<void>;
   inc(key: string, value?: number, options?: WriteOptions): Promise<void>;
-  /** Adds to a set field — `storage.add` with this record's id. */
+  /** Adds to a set field — `storage.add` with this record's sid. */
   add(key: string, elements: readonly unknown[], options?: WriteOptions): Promise<void>;
-  /** Removes from a set field — `storage.remove` with this record's id. */
+  /** Removes from a set field — `storage.remove` with this record's sid. */
   remove(key: string, elements: readonly unknown[], options?: WriteOptions): Promise<void>;
-  /** Splices a list or text field — `storage.splice` with this record's id. */
+  /** Splices a list or text field — `storage.splice` with this record's sid. */
   splice(
     key: string,
     index: number,
@@ -3333,11 +3782,11 @@ export interface SyncomDocumentApi<R = RecordData> {
     content?: string | readonly unknown[],
     options?: WriteOptions,
   ): Promise<void>;
-  /** Appends to a list or text field — `storage.push` with this record's id. */
+  /** Appends to a list or text field — `storage.push` with this record's sid. */
   push(key: string, content: string | readonly unknown[], options?: WriteOptions): Promise<void>;
-  /** Makes a text field read as `text` — `storage.updateText` with this record's id. */
+  /** Makes a text field read as `text` — `storage.updateText` with this record's sid. */
   updateText(key: string, text: string, options?: WriteOptions): Promise<number>;
-  /** Marks a range of a text field — `storage.mark` with this record's id. */
+  /** Marks a range of a text field — `storage.mark` with this record's sid. */
   mark(
     key: string,
     start: number,
@@ -3346,7 +3795,7 @@ export interface SyncomDocumentApi<R = RecordData> {
     value: unknown,
     options?: WriteOptions & { expand?: MarkExpand; many?: boolean },
   ): Promise<string | null>;
-  /** Removes a style from a text field — `storage.unmark` with this record's id. */
+  /** Removes a style from a text field — `storage.unmark` with this record's sid. */
   unmark(
     key: string,
     start: number,
@@ -3354,73 +3803,73 @@ export interface SyncomDocumentApi<R = RecordData> {
     name: string,
     options?: WriteOptions & { expand?: MarkExpand },
   ): Promise<void>;
-  /** Switches one mark off by its id — `storage.unmarkById` with this record's id. */
+  /** Switches one mark off by its id — `storage.unmarkById` with this record's sid. */
   unmarkById(key: string, markId: string, options?: WriteOptions): Promise<void>;
-  /** The text field as runs of equal style — `storage.spans` with this record's id. */
+  /** The text field as runs of equal style — `storage.spans` with this record's sid. */
   spans(key: string): Promise<TextSpan[] | null>;
-  /** Inserts an inline embed into a text field — `storage.insertEmbed` with this record's id. */
+  /** Inserts an inline embed into a text field — `storage.insertEmbed` with this record's sid. */
   insertEmbed(
     key: string,
     index: number,
     embed: { type: string; attrs?: { [name: string]: unknown } },
     options?: WriteOptions,
   ): Promise<void>;
-  /** Starts a block in a text field — `storage.splitBlock` with this record's id. */
+  /** Starts a block in a text field — `storage.splitBlock` with this record's sid. */
   splitBlock(
     key: string,
     index: number,
     block: { type: string; parents?: readonly string[]; attrs?: { [name: string]: unknown } },
     options?: WriteOptions,
   ): Promise<void>;
-  /** Removes a block marker — `storage.joinBlock` with this record's id. */
+  /** Removes a block marker — `storage.joinBlock` with this record's sid. */
   joinBlock(key: string, index: number, options?: WriteOptions): Promise<void>;
-  /** Replaces a marker — `storage.updateBlock` with this record's id. */
+  /** Replaces a marker — `storage.updateBlock` with this record's sid. */
   updateBlock(
     key: string,
     index: number,
     block: { type: string; parents?: readonly string[]; attrs?: { [name: string]: unknown }; isEmbed?: boolean },
     options?: WriteOptions,
   ): Promise<void>;
-  /** The marker at an index of a text field — `storage.block` with this record's id. */
+  /** The marker at an index of a text field — `storage.block` with this record's sid. */
   block(key: string, index: number): Promise<BlockMarker | null>;
-  /** A text field by block — `storage.blocks` with this record's id. */
+  /** A text field by block — `storage.blocks` with this record's sid. */
   blocks(key: string): Promise<TextBlock[] | null>;
   elementAt(key: string, index: number): Promise<string | null>;
   elements(key: string): Promise<string[]>;
-  /** A cursor into a list or text field — `storage.cursor` with this record's id. */
+  /** A cursor into a list or text field — `storage.cursor` with this record's sid. */
   cursor(key: string, index: number, options?: { side?: CursorSide }): Promise<string | null>;
-  /** Where a cursor is now — `storage.index` with this record's id. */
+  /** Where a cursor is now — `storage.index` with this record's sid. */
   index(key: string, cursor: string): Promise<number | null>;
-  /** A cursor's index and side — `storage.position` with this record's id. */
+  /** A cursor's index and side — `storage.position` with this record's sid. */
   position(key: string, cursor: string): Promise<CursorPosition | null>;
-  /** Who last wrote a field — `storage.lastEditorOf` with this record's id. */
+  /** Who last wrote a field — `storage.lastEditorOf` with this record's sid. */
   lastEditorOf(field: string): Promise<Editor | null>;
-  /** Every node that wrote something this record carries — `storage.editorsOf` with this record's id. */
+  /** Every node that wrote something this record carries — `storage.editorsOf` with this record's sid. */
   editorsOf(): Promise<string[]>;
-  /** Who inserted an element of a list or text field — `storage.editorOf` with this record's id. */
+  /** Who inserted an element of a list or text field — `storage.editorOf` with this record's sid. */
   editorOf(key: string, index: number): Promise<Editor | null>;
-  /** Watches this record — `storage.observe` with this record's id; returns the function that stops it. */
+  /** Watches this record — `storage.observe` with this record's sid; returns the function that stops it. */
   observe(path: string | null, listener: Observer): () => void;
   observe(listener: Observer): () => void;
-  /** Replaces an element of a list field — `storage.setAt` with this record's id. */
+  /** Replaces an element of a list field — `storage.setAt` with this record's sid. */
   setAt(key: string, index: number, value: unknown, options?: WriteOptions): Promise<void>;
-  /** Moves an element of a list field — `storage.move` with this record's id. */
+  /** Moves an element of a list field — `storage.move` with this record's sid. */
   move(key: string, from: number, to: number, options?: WriteOptions): Promise<void>;
-  /** Puts a node of a tree field under a parent — `storage.treeMove` with this record's id. */
+  /** Puts a node of a tree field under a parent — `storage.treeMove` with this record's sid. */
   treeMove(
     key: string,
     node: string,
     parent?: string | null,
     options?: WriteOptions & { after?: string; before?: string },
   ): Promise<void>;
-  /** Removes a node of a tree field with its subtree — `storage.treeRemove` with this record's id. */
+  /** Removes a node of a tree field with its subtree — `storage.treeRemove` with this record's sid. */
   treeRemove(key: string, node: string, options?: WriteOptions): Promise<void>;
   delete(options?: DeleteOptions): Promise<void>;
 }
 
 /**
  * A live record: the methods, plus one getter/setter per field of the loaded
- * object — typed by `R` (`document<Post>(id)`, a typed collection's
+ * object — typed by `R` (`document<Post>(sid)`, a typed collection's
  * `record()`), any name and `unknown` under `RecordData`. A field named
  * like a method never shadows it; `data()` has it.
  */
@@ -3433,29 +3882,19 @@ export type SyncomDocument<R = RecordData> = SyncomDocumentApi<R> & { -readonly 
 export type Document<R = RecordData> = SyncomDocument<R>;
 
 /**
- * A collection, `storage.<Entity>`. `R` is the record as it reads, `I` what
- * a write takes — a Standard Schema's input, defaults and aliases not yet
- * applied; both `RecordData` unless the schema says more (see `Collections`).
- */
-/**
- * What `modify(id, fn)` runs over a copy of the record as it reads, inside the queue: what it returns —
+ * What `modify(sid, fn)` runs over a copy of the record as it reads, inside the queue: what it returns —
  * or the copy, when it returns nothing — is the record after; `null` deletes it.
  */
 export type ModifyFn<R = RecordData> = (
   record: R,
 ) => NoInfer<R> | null | undefined | void | Promise<NoInfer<R> | null | undefined | void>;
 
-/** What a bulk write resolves to: the ids written, and a verdict per refused row — the row stays out, the rest go on. */
+/** What a bulk write resolves to: the sids written, and a verdict per refused row — the row stays out, the rest go on. */
 export interface BulkResult<I = RecordData> {
   success: string[];
-  error: { index: number; id: string | null; data: I; error: Error }[];
+  error: { index: number; sid: string | null; data: I; error: Error }[];
 }
 
-/**
- * Local documents (`db.local`, `collection.local`; the `local` plugin of `@alexify/syncom/local`): JSON
- * values kept beside the records that never become an op — not logged, not in the catalog or a
- * snapshot, never at a peer. A key is a kv key (no `/`); a collection's store prefixes `<name>.`.
- */
 /** What a record says of one attachment: the register `_attachments/<name>`. */
 export interface AttachmentEntry {
   /** SHA-256 of the stored bytes, hex. */
@@ -3473,7 +3912,7 @@ export interface AttachmentEntry {
  * node's own call (a `put`, a `publish`, a `url`, a sweep); `data` is the record as this node holds it.
  */
 export interface AttachmentPublicQuery {
-  id: string;
+  sid: string;
   name: string;
   entry: AttachmentEntry;
   data: RecordData;
@@ -3544,20 +3983,24 @@ export interface AttachmentStore {
    * more than the store takes (bytes in hand: 64 MiB) and with what a source that failed threw — nothing of a put
    * that did not finish is kept.
    */
-  put(id: string, name: string, bytes: AttachmentSource, options?: AttachmentPutOptions): Promise<AttachmentEntry>;
+  put(sid: string, name: string, bytes: AttachmentSource, options?: AttachmentPutOptions): Promise<AttachmentEntry>;
   /**
    * The attachment named, its bytes WHOLE, or null; bytes this node lacks are asked of the peers it dials unless
    * `fetch: false` — none has them, `ALX_ERR_BLOB_NOT_FOUND`. An attachment past 64 MiB is `ALX_ERR_BLOB_TOO_LARGE`:
    * `stream()` reads it. `signal` ends the wait for a fetch.
    */
-  get(id: string, name: string, options?: { fetch?: boolean; signal?: AbortSignal | null }): Promise<Attachment | null>;
+  get(
+    sid: string,
+    name: string,
+    options?: { fetch?: boolean; signal?: AbortSignal | null },
+  ): Promise<Attachment | null>;
   /**
    * The attachment named as a stream, or null: read from the store a part at a time, whatever its size; `start` and
    * `end` a slice of its own bytes. Bytes this node lacks are fetched into its store first unless `fetch: false`.
    * Held to what the register says as they go by (`ALX_ERR_BLOB_MISMATCH`); `signal` ends the stream with its reason.
    */
   stream(
-    id: string,
+    sid: string,
     name: string,
     options?: { fetch?: boolean; start?: number; end?: number; signal?: AbortSignal | null },
   ): Promise<AttachmentReading | null>;
@@ -3572,13 +4015,13 @@ export interface AttachmentStore {
    * `isPublic` where the call names a rule, else by the node's (`attachments({ isPublic })`), else by the store's.
    */
   url(
-    id: string,
+    sid: string,
     name: string,
     options?: { expires?: number; isPublic?: ((query: AttachmentPublicQuery) => boolean) | null },
   ): Promise<AttachmentLink | null>;
   /** Whether this node holds the bytes of the attachment named. */
-  has(id: string, name: string): Promise<boolean>;
-  list(id: string): Promise<Array<AttachmentEntry & { name: string }>>;
+  has(sid: string, name: string): Promise<boolean>;
+  list(sid: string): Promise<Array<AttachmentEntry & { name: string }>>;
   /**
    * Marks the attachment public — `access: 'public'` on its register, replicated — and lays its published copy now
    * where this node's store publishes (`s3Blobs({ publicUrl })`). The register, or null where the record names none.
@@ -3586,14 +4029,14 @@ export interface AttachmentStore {
    * (`attachments({ isPublic })`), else by the store's: a node whose rule says no writes the mark and lays nothing.
    */
   publish(
-    id: string,
+    sid: string,
     name: string,
     options?: { isPublic?: ((query: AttachmentPublicQuery) => boolean) | null },
   ): Promise<AttachmentEntry | null>;
   /** Takes the mark back (replicated); the published copy is read by whoever has its URL until a `sweep()`. */
-  unpublish(id: string, name: string): Promise<AttachmentEntry | null>;
+  unpublish(sid: string, name: string): Promise<AttachmentEntry | null>;
   /** Takes the name off the record (replicated); the bytes stay in the store until a `sweep()`. */
-  remove(id: string, name: string): Promise<void>;
+  remove(sid: string, name: string): Promise<void>;
   /**
    * The first half of a `put`: the bytes kept in the blobs store — `blobs`, this database's by default — and the
    * register that names them answered, NOT written (`stored`: how many bytes the store holds of them). What writes
@@ -3646,6 +4089,11 @@ export interface AttachmentSweep {
   unpublished?: number;
 }
 
+/**
+ * Local documents (`db.local`, `collection.local`; the `local` plugin of `@alexify/syncom/local`): JSON
+ * values kept beside the records that never become an op — not logged, not in the catalog or a
+ * snapshot, never at a peer. A key is a kv key (no `/`); a collection's store prefixes `<name>.`.
+ */
 export interface LocalStore {
   readonly local: true;
   /** The value under `key`, or null. */
@@ -3663,16 +4111,90 @@ export interface LocalStore {
   scoped(prefix: string): LocalStore;
 }
 
-/** What a collection emits: what the catalog decided of a record of its own, once per landing. */
-export interface CollectionEvents {
-  change: (event: { id: string; action: 'insert' | 'update' | 'remove' }) => void;
-  /** A record joined the collection: written, or revived. */
-  insert: (event: { id: string }) => void;
-  update: (event: { id: string }) => void;
-  /** A record left it: deleted, purged, encrypted, or of another collection now. */
-  remove: (event: { id: string }) => void;
+/** `db.maintenance`: the shape of a shared database's leader. */
+export interface Maintenance {
+  readonly db: Database;
+  /** Whether what writes for the whole database is this instance's now. */
+  isLeader(): boolean;
+  /** `make(db)` now and again at every change of the lock; answers what stops it for good. */
+  live(make: (db: Database) => (() => void) | void | Promise<(() => void) | void>): () => void;
 }
 
+/** A named lock as `fn` holds it (`db.locks.request`). */
+export interface HeldLock {
+  readonly name: string;
+  /**
+   * The fencing token: above every one granted for the name before, among every instance over the medium (the
+   * larger of one up and the clock in ms: its order means something, its distance nothing). Hand it to what the
+   * lock guards — a write that carries a token below the newest one seen there is a stale holder's.
+   */
+  readonly token: number;
+  /** Aborts when the lock is lost (`reason` the `ALX_ERR_LOCK_LOST` error) or the database closes (`ALX_ERR_CLOSED`). */
+  readonly signal: AbortSignal;
+}
+
+export interface LockRequestOptions {
+  /** Answer `fn(null)` at once where the name is held — by another instance or this one — instead of waiting. */
+  ifAvailable?: boolean;
+  /** How long to wait, in ms, before `ALX_ERR_LOCKED` (default 60 000; `Infinity` waits for good). */
+  timeout?: number;
+  /** Cuts the wait short: the request rejects with `signal.reason`. The lock, once held, is `fn`'s to let go of. */
+  signal?: AbortSignal;
+}
+
+/**
+ * The named locks of a database (`@alexify/syncom/locks`): one holder of a name at a time among every instance over
+ * the medium — Web Locks in a browser, the engine's own (MongoDB), else the `locks` kv namespace held as the
+ * database's lock is. Web Locks' shape.
+ */
+export interface Locks {
+  /**
+   * Holds `name` while `fn` runs and answers what `fn` answers; the lock is let go of once `fn` settles. A name is
+   * letters, digits, `_ @ - .` (128 at most, no leading `.`, and no leading `@`: syncom's own locks). The requests of one name queue in one instance; a
+   * request of a name from inside its own `fn` is an `ArgumentError` (Node). Rejects with `ALX_ERR_LOCK_LOST` (or
+   * `ALX_ERR_CLOSED`) where the lock was lost before `fn` settled, whatever `fn` answered.
+   */
+  request<T>(name: string, fn: (lock: HeldLock) => T | Promise<T>): Promise<T>;
+  request<T>(
+    name: string,
+    options: LockRequestOptions & { ifAvailable: true },
+    fn: (lock: HeldLock | null) => T | Promise<T>,
+  ): Promise<T>;
+  request<T>(
+    name: string,
+    options: LockRequestOptions & { ifAvailable?: false },
+    fn: (lock: HeldLock) => T | Promise<T>,
+  ): Promise<T>;
+  request<T>(name: string, options: LockRequestOptions, fn: (lock: HeldLock | null) => T | Promise<T>): Promise<T>;
+  /** What this instance holds (in the order granted) and waits for (in the order asked). */
+  query(): LocksSnapshot;
+}
+
+export interface LocksSnapshot {
+  /**
+   * What this instance holds, in the order granted: `since` when the lock was granted (ms), `expiresAt` when its
+   * lease lapses unless renewed (ms) — `null` where a lock is never lost (Web Locks).
+   */
+  held: Array<{ name: string; token: number; since: number; expiresAt: number | null }>;
+  /** What it waits for, in the order asked: `since` when the request was made (ms). */
+  pending: Array<{ name: string; since: number }>;
+}
+
+/** What a collection emits: what the catalog decided of a record of its own, once per landing. */
+export interface CollectionEvents {
+  change: (event: { sid: string; action: 'insert' | 'update' | 'remove' }) => void;
+  /** A record joined the collection: written, or revived. */
+  insert: (event: { sid: string }) => void;
+  update: (event: { sid: string }) => void;
+  /** A record left it: deleted, purged, encrypted, or of another collection now. */
+  remove: (event: { sid: string }) => void;
+}
+
+/**
+ * A collection, `storage.<Entity>`. `R` is the record as it reads, `I` what
+ * a write takes — a Standard Schema's input, defaults and aliases not yet
+ * applied; both `RecordData` unless the schema says more (see `Collections`).
+ */
 export interface SyncomCollection<R = RecordData, I = R> {
   readonly name: string;
   /** The local documents under this collection's prefix — the `local` plugin's. */
@@ -3691,11 +4213,11 @@ export interface SyncomCollection<R = RecordData, I = R> {
   ): Promise<Parameters<CollectionEvents[E]>[0]>;
   clear(event?: keyof CollectionEvents): void;
   /**
-   * Writes a new record: under the id its data names (the entity's composite id, or its id
+   * Writes a new record: under the sid its data names (the entity's composite sid, or its sid
    * field — a live record there is `ALX_ERR_EXISTS`, decided inside the queue), else under a minted one.
    */
   insert(data: I, options?: StorageDataOptions): Promise<SyncomDocument<R>>;
-  /** Writes the record its data names whole, new or not (`set()` by the named id; a TypeError without one). */
+  /** Writes the record its data names whole, new or not (`set()` by the named sid; a TypeError without one). */
   upsert(data: I, options?: StorageDataOptions): Promise<SyncomDocument<R>>;
   /** Writes the record its data names unless a live one is there, inside the queue; the Document either way. */
   insertIfAbsent(data: I, options?: WriteOptions): Promise<SyncomDocument<R>>;
@@ -3703,45 +4225,45 @@ export interface SyncomCollection<R = RecordData, I = R> {
   bulkInsert(rows: readonly I[], options?: TransactOptions): Promise<BulkResult<I>>;
   /** Every row as `upsert()` would write it, as ONE transaction with a verdict per row. */
   bulkUpsert(rows: readonly I[], options?: TransactOptions): Promise<BulkResult<I>>;
-  /** Every id deleted, as ONE transaction with a verdict per row: an absent or foreign one is `ALX_ERR_NOT_FOUND`. */
-  bulkRemove(ids: readonly string[], options?: TransactOptions): Promise<BulkResult<string>>;
+  /** Every sid deleted, as ONE transaction with a verdict per row: an absent or foreign one is `ALX_ERR_NOT_FOUND`. */
+  bulkRemove(sids: readonly string[], options?: TransactOptions): Promise<BulkResult<string>>;
   /** Changes the record by a function inside the queue — the database's `modify()`; `ALX_ERR_NOT_FOUND` for a record of another collection. */
-  modify(id: string, fn: ModifyFn<R>, options?: TransactOptions): Promise<R | null>;
+  modify(sid: string, fn: ModifyFn<R>, options?: TransactOptions): Promise<R | null>;
   /**
    * Deletes every record of the collection — tombstones that replicate, or with `purge` purges
    * scrubbed from the log — in pages of 500, each one transaction; the definition stays.
    */
   remove(options?: WriteOptions & { purge?: boolean }): Promise<{ removed: number }>;
-  get(id: string, options?: { at?: Version }): Promise<R | null>;
+  get(sid: string, options?: { at?: Version }): Promise<R | null>;
   /**
    * A cursor over this collection — see Cursor; the query names the record's fields, or any by a dotted path. The
    * collection's sealed (`encrypted: true`) records are read at the key holder unless `{ sealed: false }`.
    */
   select(query?: MangoQuery<R>, options?: SelectOptions): Cursor<QueryRow<R>>;
   count(query?: MangoQuery<R>, options?: SelectOptions): Promise<number>;
-  /** The live records of `ids` that are this collection's, as a Map by id — one read of the engine for the ones not cached; an id absent, gone or foreign is left out. */
-  findByIds(ids: readonly string[]): Promise<Map<string, R>>;
+  /** The live records of `sids` that are this collection's, as a Map by sid — one read of the engine for the ones not cached; a sid absent, gone or foreign is left out. */
+  findBySids(sids: readonly string[]): Promise<Map<string, R>>;
   /** The distinct values of `field` among the records matching `query`, in the sort order. */
   distinct(field: string, query?: MangoQuery<R>): Promise<unknown[]>;
   /** The distinct values of `field` with how many records hold each. */
   countBy(field: string, query?: MangoQuery<R>): Promise<{ value: unknown; count: number }[]>;
   /** Replaces the record wholesale, stamped as this collection's. */
-  set(id: string, data: I, options?: StorageDataOptions): Promise<void>;
-  delete(id: string, options?: DeleteOptions): Promise<void>;
+  set(sid: string, data: I, options?: StorageDataOptions): Promise<void>;
+  delete(sid: string, options?: DeleteOptions): Promise<void>;
   /**
    * Sets the listed fields — the record's own, or any by path (`'profile/city'`); `$type` may not be
    * among them — or runs the operators (`UpdateOperators`); with `ifMatch`, only where the record
    * matches, resolving to whether it wrote.
    */
   update(
-    id: string,
+    sid: string,
     delta: (Partial<I> & PathFields) | UpdateOperators,
     options: UpdateOptions & { ifMatch: MangoQuery<R> },
   ): Promise<boolean>;
-  update(id: string, delta: (Partial<I> & PathFields) | UpdateOperators, options?: WriteOptions): Promise<void>;
-  unset(id: string, fields: string | readonly string[], options?: WriteOptions): Promise<void>;
-  /** The live Document of `id` — of this collection, or `ALX_ERR_NOT_FOUND`. */
-  document(id: string): Promise<SyncomDocument<R>>;
+  update(sid: string, delta: (Partial<I> & PathFields) | UpdateOperators, options?: WriteOptions): Promise<void>;
+  unset(sid: string, fields: string | readonly string[], options?: WriteOptions): Promise<void>;
+  /** The live Document of `sid` — of this collection, or `ALX_ERR_NOT_FOUND`. */
+  document(sid: string): Promise<SyncomDocument<R>>;
 }
 /** `Collection<R, I>`: a collection, by its RxDB-style name. */
 export type Collection<R = RecordData, I = R> = SyncomCollection<R, I>;
@@ -3752,10 +4274,10 @@ export interface SyncomCollectionConstructor {
   new <R = RecordData, I = R>(database: Database, name: string): SyncomCollection<R, I>;
 }
 
-/** `Database.Document`: what `db.document(id)` resolves to an instance of (a type, not an export of the package). */
+/** `Database.Document`: what `db.document(sid)` resolves to an instance of (a type, not an export of the package). */
 export interface SyncomDocumentConstructor {
   readonly prototype: SyncomDocument;
-  new <R = RecordData>(id: string, database: Database): Promise<SyncomDocument<R>>;
+  new <R = RecordData>(sid: string, database: Database): Promise<SyncomDocument<R>>;
 }
 
 export interface DatabaseConstructor {
@@ -3765,8 +4287,8 @@ export interface DatabaseConstructor {
   ): Promise<Database & Collections<S> & PluginMethods<P>>;
   Collection: SyncomCollectionConstructor;
   Document: SyncomDocumentConstructor;
-  // The default `getId` — synchronous in both halves, unlike the crypto three.
-  generateId(): string;
+  // The default `getSid` — synchronous in both halves, unlike the crypto three.
+  generateSid(): string;
 }
 
 export const Database: DatabaseConstructor;

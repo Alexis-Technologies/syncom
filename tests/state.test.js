@@ -12,8 +12,7 @@ const { createState } = require('../src/state/state.js');
 const { toStore } = require('../src/store/store.js');
 const { createMesh, settle } = require('./utils/mesh.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
-
-const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+const { later, turn } = require('./utils/clock.js');
 
 describe('app state', () => {
   it('should converge two nodes that write different paths of one state, and run a function over the value as it is', async (t2) => {
@@ -26,7 +25,7 @@ describe('app state', () => {
     const mesh = await createMesh(t2, ['A', 'B'], [['A', 'B']], createStorage);
     const a = createState(mesh.get('A'), 'ui');
     const b = createState(mesh.get('B'), 'ui');
-    assert.strictEqual(a.id, 'state.ui');
+    assert.strictEqual(a.sid, 'state.ui');
     assert.deepStrictEqual(await a.get(), {});
     assert.strictEqual(await a.get('theme'), undefined);
     assert.strictEqual(await a.set('theme', 'dark'), 'dark');
@@ -50,11 +49,11 @@ describe('app state', () => {
     const store = toStore(a, 'theme');
     const themes = [];
     const unsubscribe = store.subscribe((value) => themes.push(value));
-    await tick();
+    await turn(5);
     await b.set('count', 10);
     await b.set('theme', 'blue');
     await settle([mesh.get('A'), mesh.get('B')]);
-    await tick();
+    await turn(5);
     assert.deepStrictEqual(seen, [10]);
     assert.deepStrictEqual(themes, [undefined, 'light', 'blue']);
     stop();
@@ -103,7 +102,7 @@ describe('app state', () => {
     const stop = state.observe((value) => seen.push(value));
     await state.delete('a/b');
     await state.set({ whole: true });
-    await tick();
+    await turn(5);
     assert.deepStrictEqual(seen, [{ a: { c: 2 }, n: 3, x: 'y' }, { whole: true }]);
     stop();
     // A listener that throws is contained: the state goes on, the next listener hears.
@@ -113,7 +112,7 @@ describe('app state', () => {
     const heard = [];
     const stopGood = state.observe('q', (value) => heard.push(value));
     await state.set('q', 1);
-    await tick();
+    await turn(5);
     assert.deepStrictEqual(heard, [1]);
     stopBad();
     stopGood();
@@ -140,7 +139,7 @@ describe('app state', () => {
     // Two nodes make one state at once, each with a path of its own: both kept.
     await apart(async () => {
       await createState(a, 'ui').set('theme', 'dark');
-      await tick();
+      await later(a, b);
       await createState(b, 'ui').set('language', 'uk');
     });
     assert.deepStrictEqual(await createState(a, 'ui').get(), { theme: 'dark', language: 'uk' });
@@ -151,7 +150,7 @@ describe('app state', () => {
       await onA.set('theme', 'dark');
       await onA.set('filters/done', false);
       await onA.set('opened', 7);
-      await tick();
+      await later(a, b);
       await createState(b, 'settings').set('language', 'uk');
     });
     const settings = { theme: 'dark', filters: { done: false }, opened: 7, language: 'uk' };
@@ -164,7 +163,7 @@ describe('app state', () => {
     assert.deepStrictEqual(await createState(b, 'ui').get(), {});
     await apart(async () => {
       await ui.set('p', 1);
-      await tick();
+      await later(a, b);
       await createState(b, 'ui').set('q', 2);
     });
     assert.deepStrictEqual(await ui.get(), { p: 1, q: 2 });

@@ -22,11 +22,11 @@ const engine = await connectEngine(port2, { timeout: 10_000 });
 const board = await createDatabase({ path: 'board', engine, schema: { entities: { Task: {} } } });
 
 const task = await board.Task.insert({ title: 'Stored on the other side of the port' });
-console.log(engine.name, await board.Task.get(task.id));
+console.log(engine.name, await board.Task.get(task.sid));
 // memory { title: 'Stored on the other side of the port', $type: 'Task' }
 // #endregion connect
 assert.equal(engine.name, 'memory');
-assert.deepEqual(await board.Task.get(task.id), { title: 'Stored on the other side of the port', $type: 'Task' });
+assert.deepEqual(await board.Task.get(task.sid), { title: 'Stored on the other side of the port', $type: 'Task' });
 
 // #region allow
 await createDatabase({ path: 'other', engine }).catch((error) => console.log(error.message));

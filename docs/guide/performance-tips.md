@@ -43,10 +43,10 @@ Writes run in the order you make them, and each promise resolves once its write 
 before making the next means each one waits for the one before it to reach the storage. Writes to records already
 in memory, made without waiting, join the group the log is gathering while the previous group is written, so a
 burst costs the storage a few writes instead of one each. New records are different: each insert first asks the
-storage whether its id is free, so a burst of inserts belongs in a transaction or a bulk call. In the Write path
-benchmark, keystrokes at the end of a text ran about 109,000 times a second awaited one by one and about 285,000
-times a second with 1,024 in flight. Use `Promise.allSettled()` instead of `Promise.all()` when you need to know
-which writes failed.
+storage whether its sid (the record's id) is free, so a burst of inserts belongs in a transaction or a bulk call.
+In the Write path benchmark, keystrokes at the end of a text ran about 109,000 times a second awaited one by one
+and about 285,000 times a second with 1,024 in flight. Use `Promise.allSettled()` instead of `Promise.all()` when
+you need to know which writes failed.
 
 ## Let the defer window merge writes to one record
 
@@ -160,7 +160,7 @@ acknowledgements](./retention) explains the trade.
 A record keeps what its fields merged from: a text typed from many places keeps a run per place, a list reordered
 often keeps its old slots, a tree keeps every move. All of it is stored with the record and read back with it,
 and the first edit after a cold read rebuilds the field from it. In the Lists and text benchmark, the first op on
-a record with 20,000 edits behind it, read from its JSON, took about 62 ms. `compact(id)` rewrites the record as
+a record with 20,000 edits behind it, read from its JSON, took about 62 ms. `compact(sid)` rewrites the record as
 it reads today; do it when nobody is editing the record, since cursors into its lists and texts read `null`
 afterwards ([Health and maintenance](./health#rewrite-a-record-that-has-grown)).
 

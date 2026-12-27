@@ -26,7 +26,7 @@ const board = await createDatabase({
 // #region put
 const task = await board.Task.insert({ title: 'Watch the standup recording', done: false });
 
-const entry = await board.attachments.put(task.id, 'standup.webm', createReadStream('standup.webm'), {
+const entry = await board.attachments.put(task.sid, 'standup.webm', createReadStream('standup.webm'), {
   type: 'video/webm',
   onProgress: ({ bytes }) => console.log(`${bytes} bytes stored`),
 });
@@ -36,7 +36,7 @@ assert.equal(entry.length, recorded.length);
 assert.equal(entry.type, 'video/webm');
 
 // #region read
-const recording = await board.attachments.stream(task.id, 'standup.webm');
+const recording = await board.attachments.stream(task.sid, 'standup.webm');
 console.log(recording.type, recording.length); // video/webm 3146228
 
 let read = 0;
@@ -46,7 +46,7 @@ console.log(read); // 3146228
 assert.equal(read, recorded.length);
 
 // #region range
-const part = await board.attachments.stream(task.id, 'standup.webm', { start: 1_000_000, end: 1_000_016 });
+const part = await board.attachments.stream(task.sid, 'standup.webm', { start: 1_000_000, end: 1_000_016 });
 const pieces = [];
 for await (const chunk of part.bytes) pieces.push(chunk);
 console.log(Buffer.concat(pieces).length); // 16
@@ -64,17 +64,17 @@ const slow = (async function* slow() {
 })();
 
 const outcome = await board.attachments
-  .put(task.id, 'cancelled.bin', slow, { signal: upload.signal })
+  .put(task.sid, 'cancelled.bin', slow, { signal: upload.signal })
   .catch((error) => error.message);
 console.log(outcome); // the user cancelled the upload
-console.log(await board.attachments.has(task.id, 'cancelled.bin')); // false: nothing was kept
+console.log(await board.attachments.has(task.sid, 'cancelled.bin')); // false: nothing was kept
 // #endregion cancel
 assert.equal(outcome, 'the user cancelled the upload');
-assert.equal(await board.attachments.has(task.id, 'cancelled.bin'), false);
-assert.equal((await board.attachments.list(task.id)).length, 1);
+assert.equal(await board.attachments.has(task.sid, 'cancelled.bin'), false);
+assert.equal((await board.attachments.list(task.sid)).length, 1);
 
 // A whole read past 64 MiB is refused by the entry's length; here the attachment is small, so both reads agree.
-const whole = await board.attachments.get(task.id, 'standup.webm');
+const whole = await board.attachments.get(task.sid, 'standup.webm');
 assert.deepEqual(Buffer.from(whole.bytes), recorded);
 
 await board.close();

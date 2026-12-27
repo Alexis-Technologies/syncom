@@ -3,7 +3,7 @@
 // The record as its entity's validator sees it, and the validated value as
 // the op carries it — what the write path (src/commit.js) does with a
 // definition the schema plugin handed it. The definitions themselves — the
-// validators adapted, the id field derived, the indexes read off a schema —
+// validators adapted, the sid field derived, the indexes read off a schema —
 // are the plugin's (src/schema/define.js); the core only applies them. The
 // core's side of the schema, so it lives with the schema: commit.js and
 // database.js require it without the plugin, the lens with it. Requires
@@ -15,60 +15,60 @@ const { ArgumentError } = require('../argument-errors.js');
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 
-// The id `data` names under its entity's definition, and the data without it:
-// a composite id (`id: { fields, separator }`) derived from the fields it
+// The sid `data` names under its entity's definition, and the data without it:
+// a composite sid (`sid: { fields, separator }`) derived from the fields it
 // names — every one present, a string, a number or a boolean, as text, none
-// holding the separator (`a.b` + `c` and `a` + `b.c` would be one id) — else
-// the value of the id field when the data carries a string there; null when
-// the data names none (the id is minted). A composite that cannot be derived
-// is `{ id: null, field, reason }` — `missing`, `kind` or `separator` — the
-// caller's ALX_ERR_INVALID_ID (`idReason` says why); a derived id outside the id
+// holding the separator (`a.b` + `c` and `a` + `b.c` would be one sid) — else
+// the value of the sid field when the data carries a string there; null when
+// the data names none (the sid is minted). A composite that cannot be derived
+// is `{ sid: null, field, reason }` — `missing`, `kind` or `separator` — the
+// caller's ALX_ERR_INVALID_SID (`sidReason` says why); a derived sid outside the sid
 // class is the caller's too.
-const namedId = (def, data) => {
-  const composite = def.id ?? null;
+const namedSid = (def, data) => {
+  const composite = def.sid ?? null;
   if (composite !== null) {
     const parts = [];
     for (let i = 0; i < composite.fields.length; i++) {
       const field = composite.fields[i];
       const value = data[field];
-      if (value === undefined || value === null) return { id: null, data, field, reason: 'missing' };
+      if (value === undefined || value === null) return { sid: null, data, field, reason: 'missing' };
       const kind = typeof value;
       const isScalar = kind === 'string' || kind === 'number' || kind === 'boolean';
-      if (!isScalar) return { id: null, data, field, reason: 'kind' };
+      if (!isScalar) return { sid: null, data, field, reason: 'kind' };
       const text = kind === 'string' ? value : `${value}`;
-      if (text.includes(composite.separator)) return { id: null, data, field, reason: 'separator' };
+      if (text.includes(composite.separator)) return { sid: null, data, field, reason: 'separator' };
       parts.push(text);
     }
-    return { id: parts.join(composite.separator), data, field: null, reason: null };
+    return { sid: parts.join(composite.separator), data, field: null, reason: null };
   }
-  const field = def.idField;
+  const field = def.sidField;
   if (field === false || typeof data[field] !== 'string') return null;
   const rest = {};
   for (const key of Object.keys(data)) {
     if (key !== field) rest[key] = data[key];
   }
-  return { id: data[field], data: rest, field: null, reason: null };
+  return { sid: data[field], data: rest, field: null, reason: null };
 };
 
-/** Why a composite id could not be derived (`namedId` with `id: null`), for the ALX_ERR_INVALID_ID's message. */
-const idReason = (named) => {
-  if (named.reason === 'separator') return `${named.field} holds the id's separator`;
-  if (named.reason === 'kind') return `${named.field} must be a string, a number or a boolean for its id`;
-  return `needs ${named.field} for its id (id.fields)`;
+/** Why a composite sid could not be derived (`namedSid` with `sid: null`), for the ALX_ERR_INVALID_SID's message. */
+const sidReason = (named) => {
+  if (named.reason === 'separator') return `${named.field} holds the sid's separator`;
+  if (named.reason === 'kind') return `${named.field} must be a string, a number or a boolean for its sid`;
+  return `needs ${named.field} for its sid (sid.fields)`;
 };
 
-// Under its id field, without `$type` — the collection is the engine's, not
-// the schema's. `id` null (check() on a value without one) passes no id.
-const project = (def, id, data) => {
+// Under its sid field, without `$type` — the collection is the engine's, not
+// the schema's. `sid` null (check() on a value without one) passes no sid.
+const project = (def, sid, data) => {
   const projected = {};
-  if (def.idField !== false && id !== null) projected[def.idField] = id;
+  if (def.sidField !== false && sid !== null) projected[def.sidField] = sid;
   for (const key of Object.keys(data)) {
     if (key !== '$type') projected[key] = data[key];
   }
   return projected;
 };
 
-// Back: the id field dropped, `$type` restored — whatever the validator
+// Back: the sid field dropped, `$type` restored — whatever the validator
 // stripped or renamed, a record never loses its collection. Taken as JSON:
 // an op is JSON in the log and on the wire, so a value only JSON can carry
 // (a Date from a decoder) is what the cache, the disk and the peers all see.
@@ -78,7 +78,7 @@ const unproject = (def, output, type) => {
   }
   const plain = {};
   for (const key of Object.keys(output)) {
-    if (key !== '$type' && key !== def.idField) plain[key] = output[key];
+    if (key !== '$type' && key !== def.sidField) plain[key] = output[key];
   }
   const data = JSON.parse(JSON.stringify(plain));
   data.$type = type;
@@ -113,8 +113,8 @@ const foldSet = (delta, validated, before) => {
 };
 
 module.exports = {
-  namedId,
-  idReason,
+  namedSid,
+  sidReason,
   project,
   unproject,
   foldSet,

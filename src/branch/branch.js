@@ -22,8 +22,11 @@ const { carrying, landBehind, carriedFrom } = require('../blobs/carry.js');
 const { registersOf } = require('../blobs/register.js');
 const { DEFAULT_PAGE_SIZE } = require('../sync/protocol.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
+const { manyWriters } = require('../many-writers.js');
 const { PLUGINS, DB, SOURCE } = require('../symbols.js');
 
+// The longest name a database takes (src/options.js).
+const NAME_MAX = 128;
 const FILE = 'branch.json';
 const FORMAT = 1;
 // The digests `branch.json` names of those the branch was made without.
@@ -51,30 +54,30 @@ const carrierOf = (source, into, carried, isCarrying = true) => {
     carried.stop();
     const named = new Map();
     for (let i = 0; i < items.length; i++) {
-      const { id, data } = items[i];
+      const { sid, data } = items[i];
       if (!isPlainObject(data)) continue;
       registersOf(data, (name, { digest }) => {
-        const ids = named.get(digest);
-        if (ids === undefined) named.set(digest, new Set([id]));
-        else ids.add(id);
+        const sids = named.get(digest);
+        if (sids === undefined) named.set(digest, new Set([sid]));
+        else sids.add(sid);
       });
     }
     const { brought, lacked } = await landBehind(into, new Set(named.keys()), bring, run);
     blobs += brought;
     for (const digest of lacked) {
-      const ids = lackedBy.get(digest);
-      if (ids === undefined) lackedBy.set(digest, named.get(digest));
-      else for (const id of named.get(digest)) ids.add(id);
+      const sids = lackedBy.get(digest);
+      if (sids === undefined) lackedBy.set(digest, named.get(digest));
+      else for (const sid of named.get(digest)) sids.add(sid);
     }
   };
-  const isNamed = async (digest, ids) => {
+  const isNamed = async (digest, sids) => {
     let isFound = false;
     const look = (data) => {
       if (data !== null) registersOf(data, (name, entry) => void (isFound ||= entry.digest === digest));
     };
-    for (const id of ids) {
-      look(await seam.load(id));
-      look(await seam.loadHeld(id));
+    for (const sid of sids) {
+      look(await seam.load(sid));
+      look(await seam.loadHeld(sid));
       if (isFound) return true;
     }
     return false;
@@ -172,6 +175,11 @@ const branch = async (parent, given = {}) => {
   if (!isStorage(parent) || typeof parent.constructor !== 'function') {
     throw new ArgumentError('branch() takes a storage');
   }
+  // Several writers: a fork is read off one writer's log and catalog at a point no other instance moves — the
+  // database of several has a log a slot and no such point.
+  if (parent.stats().writers?.mode === 'many') {
+    throw manyWriters('branch()', 'branch');
+  }
   if (typeof path !== 'string' || path.length === 0) throw new ArgumentError('branch() takes a path for the branch');
   if (from !== null && (typeof from !== 'object' || (typeof from.tag !== 'string' && from.at === undefined))) {
     throw new ArgumentError('branch(): from is { tag } or { at }');
@@ -194,7 +202,7 @@ const branch = async (parent, given = {}) => {
   let present = [];
   try {
     present = probe === null ? await fsi.list(path) : await probe.kv.list('');
-    if (present.length === 0 && probe !== null) present = await probe.records.ids({ limit: 1 });
+    if (present.length === 0 && probe !== null) present = await probe.records.sids({ limit: 1 });
   } catch {
     present = [];
   }
@@ -207,7 +215,10 @@ const branch = async (parent, given = {}) => {
   const Database = parent.constructor;
   const plugins = rest.plugins ?? parent[PLUGINS].modules;
   const where = engine === null ? { fsi } : { engine };
-  const child = await new Database({ ...rest, ...where, path, sync, plugins });
+  // The branch is a database of its own, called after the one it forked from unless it is named.
+  const forkName = `${parent.name}:${path}`;
+  const name = rest.name ?? (forkName.length <= NAME_MAX ? forkName : path);
+  const child = await new Database({ ...rest, ...where, path, name, sync, plugins });
   const origin = parent.nodeId;
   const carrier = carrierOf(parent, child, carried, isCarrying);
   let forkedAt = null;

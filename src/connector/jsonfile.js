@@ -1,7 +1,7 @@
 'use strict';
 
 // One JSON file as a backend — what the Google Drive and OneDrive adapters
-// share. The file holds `{ seq, docs: { [id]: { n, data } | { n, deleted } } }`:
+// share. The file holds `{ seq, docs: { [sid]: { n, data } | { n, deleted } } }`:
 // `n` the position of a document's newest write, `seq` the newest of them. A
 // pull reads the file (its ETag probed first where the store can: unchanged,
 // nothing is downloaded) and answers the documents with `n` after the
@@ -87,9 +87,9 @@ const jsonFile = (store, { poll = 0 } = {}) => {
         await refresh();
         const since = typeof checkpoint === 'number' ? checkpoint : 0;
         const rows = [];
-        for (const id of Object.keys(file.docs)) {
-          const doc = file.docs[id];
-          if (typeof doc?.n === 'number' && doc.n > since) rows.push([doc.n, id, doc]);
+        for (const sid of Object.keys(file.docs)) {
+          const doc = file.docs[sid];
+          if (typeof doc?.n === 'number' && doc.n > since) rows.push([doc.n, sid, doc]);
         }
         rows.sort((a, b) => a[0] - b[0]);
         const documents = [];
@@ -97,9 +97,9 @@ const jsonFile = (store, { poll = 0 } = {}) => {
         for (let i = 0; i < rows.length && i < batchSize; i++) {
           const row = rows[i];
           const position = row[0];
-          const id = row[1];
+          const sid = row[1];
           const doc = row[2];
-          documents.push(doc.deleted === true ? { id, deleted: true } : { id, data: doc.data });
+          documents.push(doc.deleted === true ? { sid, deleted: true } : { sid, data: doc.data });
           last = position;
         }
         return { documents, checkpoint: last };
@@ -144,14 +144,14 @@ const jsonFile = (store, { poll = 0 } = {}) => {
           let hasChanged = false;
           for (let i = 0; i < rows.length; i++) {
             const row = rows[i];
-            const doc = file.docs[row.id];
+            const doc = file.docs[row.sid];
             const current = doc === undefined || doc.deleted === true ? null : doc.data;
             // A probe is the document as the file holds it; a row that assumed another state the same, a conflict.
             if (row.assumed === undefined || !isSame(current, row.assumed)) {
-              conflicts.push(current === null ? { id: row.id, deleted: true } : { id: row.id, data: current });
+              conflicts.push(current === null ? { sid: row.sid, deleted: true } : { sid: row.sid, data: current });
               continue;
             }
-            next.docs[row.id] = row.deleted ? { n: ++next.seq, deleted: true } : { n: ++next.seq, data: row.data };
+            next.docs[row.sid] = row.deleted ? { n: ++next.seq, deleted: true } : { n: ++next.seq, data: row.data };
             hasChanged = true;
           }
           if (!hasChanged) return conflicts;
@@ -169,7 +169,7 @@ const jsonFile = (store, { poll = 0 } = {}) => {
       },
     },
     /** The position of a document's newest write as this adapter last read the file, or undefined. */
-    positionOf: (id) => file.docs[id]?.n,
+    positionOf: (sid) => file.docs[sid]?.n,
   };
 };
 

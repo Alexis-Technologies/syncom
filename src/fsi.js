@@ -24,7 +24,10 @@ const known = new Set();
 // the rename, a power cut between could leave the new name over an empty file.
 const TMP = '.tmp~';
 let temporaries = 0;
-const temporary = (filename) => `${filename}.${process.pid}-${++temporaries}${TMP}`;
+// What tells this process's own temporary files from the ones a process before it left (`sweep`): its pid and when
+// it began, in every temporary name. A pid alone would not do — a container's process is 1 every time.
+const SELF = `${process.pid.toString(36)}_${Date.now().toString(36)}`;
+const temporary = (filename) => `${filename}.${SELF}-${++temporaries}${TMP}`;
 
 // A directory made once per process, and again where it was removed behind our back (ENOENT, once).
 const inDir = async (dir, run) => {
@@ -91,8 +94,25 @@ const write = async (dir, filename, content, options) => {
 // Exclusive: the file must not exist, or the write fails with EEXIST. What
 // the directory lock uses to make two openers racing for a free lock lose
 // deterministically — the optional sixth function of the contract.
+// Exclusive AND whole: the text written to a file of its own, then linked in place — `link` fails with EEXIST where
+// the name is taken, and the name never names a file half written. An open with `wx` made the file, then wrote it: a
+// reader between the two read a lock empty and judged a live holder stale (decision 10 of review №12). A file system
+// that links nothing (EPERM, ENOTSUP, ENOSYS, EXDEV) is written as it was.
+const LINKLESS = new Set(['EPERM', 'ENOTSUP', 'ENOSYS', 'EXDEV', 'EOPNOTSUPP']);
 const create = (dir, filename, content) =>
-  inDir(dir, () => fs.writeFile(path.join(dir, filename), content, { flag: 'wx' }));
+  inDir(dir, async () => {
+    const target = path.join(dir, filename);
+    const staged = path.join(dir, temporary(filename));
+    await fs.writeFile(staged, content, { flag: 'wx' });
+    try {
+      await fs.link(staged, target);
+    } catch (error) {
+      if (!LINKLESS.has(error?.code)) throw error;
+      await fs.writeFile(target, content, { flag: 'wx' });
+    } finally {
+      await fs.unlink(staged).catch(() => {});
+    }
+  });
 
 // Descriptors held open for appends. A log appends to one file for a while,
 // and an open, a write and a close per append cost about ten times a write
@@ -213,6 +233,37 @@ const list = async (dir) => {
   return names;
 };
 
+// The temporary files of atomic writes that never reached their name — their process died between the write and
+// the rename — taken out of a directory: how many. This process's own are left: one may be on its way to its name.
+// Whoever calls says that no other process writes the directory — the files engine does, under the database's lock.
+// Read as it is listed (`opendir`), never the whole listing in hand — a chain's directory keeps a file a landed batch
+// for good: 200 000 of them cost an open 76 MB and 180 ms — and stopped at `signal` (a close), between two entries.
+const sweep = async (dir, { signal = null } = {}) => {
+  let listing = null;
+  try {
+    listing = await fs.opendir(dir);
+  } catch (error) {
+    if (error.code === 'ENOENT') return 0;
+    throw error;
+  }
+  const own = `.${SELF}-`;
+  let removed = 0;
+  for await (const entry of listing) {
+    if (signal?.aborted) break;
+    if (!entry.isFile() || !entry.name.endsWith(TMP) || entry.name.includes(own)) continue;
+    // Gone already (another sweep's): nothing to take.
+    const isTaken = await fs.unlink(path.join(dir, entry.name)).then(
+      () => true,
+      (error) => {
+        if (error.code === 'ENOENT') return false;
+        throw error;
+      },
+    );
+    if (isTaken) removed++;
+  }
+  return removed;
+};
+
 // fsync: what `createDatabase({ durable: true })` calls after every write. The OPFS
 // half has none — a closed writable is durable there. Opened for writing: Windows flushes a file only through a
 // handle that may write it (FlushFileBuffers), and a read-only one fails the fsync with EPERM.
@@ -225,4 +276,4 @@ const sync = async (dir, filename) => {
   }
 };
 
-module.exports = { read, write, create, append, exists, remove, forget, list, sync };
+module.exports = { read, write, create, append, exists, remove, forget, list, sweep, sync };

@@ -158,11 +158,15 @@ const createCipher = (options) => {
 };
 
 // A backend whose every file is encrypted: the name, not the directory,
-// binds the ciphertext — a store moved elsewhere still opens.
+// binds the ciphertext — a store moved elsewhere still opens. `sealed` says so
+// to the files engine, which keeps no reservation of a unique key over it: a
+// reservation's file is named by the SHA-256 of its value, which would confirm a
+// guessed value in the clear.
 const atRestFsi = (fsi, options) => {
   const inner = checkFsi(fsi, 'atRest()');
   const { seal, open } = createCipher(options);
   const wrapped = {
+    sealed: true,
     read: async (dir, filename) => open(`${dir}/${filename}`, filename, await inner.read(dir, filename)),
     write: async (dir, filename, content, writeOptions) =>
       inner.write(dir, filename, await seal(filename, content), writeOptions),
@@ -171,6 +175,8 @@ const atRestFsi = (fsi, options) => {
     list: (dir) => inner.list(dir),
   };
   if (typeof inner.sync === 'function') wrapped.sync = (dir, filename) => inner.sync(dir, filename);
+  // The temporary files a crash left are the inner backend's own, by their names: it takes them out.
+  if (typeof inner.sweep === 'function') wrapped.sweep = (dir, asked) => inner.sweep(dir, asked);
   if (typeof inner.create === 'function') {
     wrapped.create = async (dir, filename, content) => inner.create(dir, filename, await seal(filename, content));
   }

@@ -58,11 +58,11 @@ const countOf = (text) => {
   return counts;
 };
 
-// Best first; ties by id, so two nodes rank one corpus alike.
+// Best first; ties by sid, so two nodes rank one corpus alike.
 const compareHits = (a, b) => {
   if (a.score !== b.score) return b.score - a.score;
-  if (a.id === b.id) return 0;
-  return a.id < b.id ? -1 : 1;
+  if (a.sid === b.sid) return 0;
+  return a.sid < b.sid ? -1 : 1;
 };
 
 const createSearch = ({ minOverlap = 0.3 } = {}) => {
@@ -73,9 +73,9 @@ const createSearch = ({ minOverlap = 0.3 } = {}) => {
 };
 
 class TrigramIndex {
-  // gram → Map<id, tf>
+  // gram → Map<sid, tf>
   #postings = new Map();
-  // id → { grams (distinct), length (all) }
+  // sid → { grams (distinct), length (all) }
   #docs = new Map();
   #minOverlap;
 
@@ -88,31 +88,31 @@ class TrigramIndex {
     return this.#docs.size;
   }
 
-  put(id, text) {
-    this.remove(id);
+  put(sid, text) {
+    this.remove(sid);
     const counts = countOf(text);
     if (counts.size === 0) return;
     const grams = [];
     let length = 0;
     for (const entry of counts) {
-      let ids = this.#postings.get(entry[0]);
-      if (!ids) this.#postings.set(entry[0], (ids = new Map()));
-      ids.set(id, entry[1]);
+      let sids = this.#postings.get(entry[0]);
+      if (!sids) this.#postings.set(entry[0], (sids = new Map()));
+      sids.set(sid, entry[1]);
       grams.push(entry[0]);
       length += entry[1];
     }
-    this.#docs.set(id, { grams, length });
+    this.#docs.set(sid, { grams, length });
   }
 
-  remove(id) {
-    const doc = this.#docs.get(id);
+  remove(sid) {
+    const doc = this.#docs.get(sid);
     if (!doc) return;
     for (let i = 0; i < doc.grams.length; i++) {
-      const ids = this.#postings.get(doc.grams[i]);
-      ids.delete(id);
-      if (ids.size === 0) this.#postings.delete(doc.grams[i]);
+      const sids = this.#postings.get(doc.grams[i]);
+      sids.delete(sid);
+      if (sids.size === 0) this.#postings.delete(doc.grams[i]);
     }
-    this.#docs.delete(id);
+    this.#docs.delete(sid);
   }
 
   query(text) {
@@ -120,10 +120,10 @@ class TrigramIndex {
     const hits = new Map();
     const total = this.#docs.size;
     for (const entry of counts) {
-      const ids = this.#postings.get(entry[0]);
-      if (!ids) continue;
-      const idf = Math.log(1 + total / ids.size);
-      for (const posting of ids) {
+      const sids = this.#postings.get(entry[0]);
+      if (!sids) continue;
+      const idf = Math.log(1 + total / sids.size);
+      for (const posting of sids) {
         let hit = hits.get(posting[0]);
         if (!hit) hits.set(posting[0], (hit = { score: 0, shared: 0 }));
         hit.score += entry[1] * posting[1] * idf;
@@ -134,7 +134,7 @@ class TrigramIndex {
     const results = [];
     for (const hit of hits) {
       if (hit[1].shared < needed) continue;
-      results.push({ id: hit[0], score: hit[1].score / Math.sqrt(this.#docs.get(hit[0]).length) });
+      results.push({ sid: hit[0], score: hit[1].score / Math.sqrt(this.#docs.get(hit[0]).length) });
     }
     results.sort(compareHits);
     return results;

@@ -43,8 +43,8 @@ const fromServer = await server.Task.insert({ title: 'Written on the server', do
 // phone → desktop → server, and server → desktop → phone: the desktop passes on what it receives
 // #endregion relayed
 await settle([server, desktop, phone], { timeout: 10_000 });
-assert.deepEqual(await server.Task.get(fromPhone.id), { title: 'Written on the phone', done: false, $type: 'Task' });
-assert.deepEqual(await phone.Task.get(fromServer.id), { title: 'Written on the server', done: false, $type: 'Task' });
+assert.deepEqual(await server.Task.get(fromPhone.sid), { title: 'Written on the phone', done: false, $type: 'Task' });
+assert.deepEqual(await phone.Task.get(fromServer.sid), { title: 'Written on the server', done: false, $type: 'Task' });
 
 await phone.close();
 await desktop.close();

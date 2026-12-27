@@ -118,14 +118,14 @@ const tool = (otel, verb, name, description, inputSchema, run) =>
 
 const object = (properties, required) => ({ type: 'object', properties, required, additionalProperties: false });
 const QUERY = { type: 'object', description: 'A Mango query: { field: value }, $gt, $in, $and, $or, $not, $text…' };
-const ID = { type: 'string' };
+const SID = { type: 'string' };
 const SINCE = { type: 'string', description: 'An eventId `changes` answered' };
 
 const toolsOf = (db, name, collection, { verbs, limit: maxLimit, sealed, regex }) => {
   const seam = db[SOURCE];
   // A sealed record is the key holder's: the agent reads none unless `sealed` asks (the cursor through the seam
   // leaves them out; `get` the same by the catalog's row).
-  const hidden = (id) => !sealed && seam.row(id)?.encrypted === true;
+  const hidden = (sid) => !sealed && seam.row(sid)?.encrypted === true;
   const queryOf = (query) => {
     if (!regex) forbidRegex(query, 'args.query', 0);
     return query;
@@ -138,9 +138,9 @@ const toolsOf = (db, name, collection, { verbs, limit: maxLimit, sealed, regex }
     }
     return cursor.limit(limit).offset(offset);
   };
-  // The collection's records the log touched since `since` (an id once, deleted or not), at most `limit` of them,
+  // The collection's records the log touched since `since` (a sid once, deleted or not), at most `limit` of them,
   // and where to resume — the position after the last record answered while there may be more (`more`), the log's
-  // end otherwise; the id to start from alone without `since`; `changes: null` where the log cannot resume there
+  // end otherwise; the event id to start from alone without `since`; `changes: null` where the log cannot resume there
   // (another epoch, a position compacted away) — list the collection again then. The log is read a page at a time.
   const changesSince = (since, limit) => {
     const end = (changes) => ({ eventId: db.log.lastEventId, changes, more: false });
@@ -154,11 +154,11 @@ const toolsOf = (db, name, collection, { verbs, limit: maxLimit, sealed, regex }
       const { entries, last } = read;
       for (let i = 0; i < entries.length; i++) {
         const { op, seq } = entries[i];
-        if (typeof op.id !== 'string' || seen.has(op.id)) continue;
-        const row = seam.row(op.id);
+        if (typeof op.sid !== 'string' || seen.has(op.sid)) continue;
+        const row = seam.row(op.sid);
         if (row === null || row.type !== name) continue;
-        seen.add(op.id);
-        changes.push({ id: op.id, deleted: row.gone === true });
+        seen.add(op.sid);
+        changes.push({ sid: op.sid, deleted: row.gone === true });
         if (changes.length >= limit) return { eventId: db.log.formatId(seq), changes, more: true };
       }
       if (entries.length < LOG_PAGE || last === null) return end(changes);
@@ -216,9 +216,9 @@ const toolsOf = (db, name, collection, { verbs, limit: maxLimit, sealed, regex }
     ],
     [
       'get',
-      `One record of ${name} by id, or null`,
-      object({ id: ID }, ['id']),
-      async ({ id }) => ({ record: hidden(id) ? null : await collection.get(id) }),
+      `One record of ${name} by sid, or null`,
+      object({ sid: SID }, ['sid']),
+      async ({ sid }) => ({ record: hidden(sid) ? null : await collection.get(sid) }),
     ],
     [
       'changes',
@@ -234,32 +234,32 @@ const toolsOf = (db, name, collection, { verbs, limit: maxLimit, sealed, regex }
     ],
     [
       'insert',
-      `A new record of ${name}; its id`,
+      `A new record of ${name}; its sid`,
       object({ data: { type: 'object' } }, ['data']),
-      async ({ data }) => ({ id: (await collection.insert(data)).id }),
+      async ({ data }) => ({ sid: (await collection.insert(data)).sid }),
     ],
     [
       'upsert',
-      `A record of ${name} written whole under id — or under the id its data names`,
-      object({ id: ID, data: { type: 'object' } }, ['data']),
-      async ({ id, data }) => {
-        if (id !== undefined) {
-          await collection.set(id, data);
-          return { id };
+      `A record of ${name} written whole under sid — or under the sid its data names`,
+      object({ sid: SID, data: { type: 'object' } }, ['data']),
+      async ({ sid, data }) => {
+        if (sid !== undefined) {
+          await collection.set(sid, data);
+          return { sid };
         }
-        return { id: (await collection.upsert(data)).id };
+        return { sid: (await collection.upsert(data)).sid };
       },
     ],
     [
       'delete',
       `The record of ${name} deleted; deleted false where there is none`,
-      object({ id: ID }, ['id']),
-      async ({ id }) => {
+      object({ sid: SID }, ['sid']),
+      async ({ sid }) => {
         // Nothing to delete leaves no tombstone; a record of another collection is the collection's ALX_ERR_NOT_FOUND.
-        const row = seam.row(id);
-        if (row === null || row.gone === true) return { id, deleted: false };
-        await collection.delete(id);
-        return { id, deleted: true };
+        const row = seam.row(sid);
+        if (row === null || row.gone === true) return { sid, deleted: false };
+        await collection.delete(sid);
+        return { sid, deleted: true };
       },
     ],
   ];

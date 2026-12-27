@@ -27,6 +27,40 @@ const take = async (read, count) => {
   return out;
 };
 
+// An ObjectId as the driver and the fake hand one out: what has `toHexString`, 24 hex digits.
+const isObjectId = (value) => typeof value?.toHexString === 'function' && /^[0-9a-f]{24}$/.test(value.toHexString());
+
+// MongoDB owns `_id`: an entry and a head are documents with the ObjectId the server gave them, the log's keys a
+// unique index each — `{ topic, n }` and `topic` — that refuses a second document of one.
+const ownIds = async (client, name) => {
+  const log = mongoSharedLog({ client, name, poll: 20 });
+  const topic = `ids-${Date.now().toString(36)}`;
+  await log.append(topic, 'v1');
+  await log.append(topic, 'v2');
+  const entries = client.db(name).collection('shared');
+  const heads = client.db(name).collection('shared_heads');
+  const docs = await entries.find({ topic }, { sort: { n: 1 } }).toArray();
+  assert.deepStrictEqual(
+    docs.map((doc) => [isObjectId(doc._id), doc.n, doc.v]),
+    [
+      [true, 1, 'v1'],
+      [true, 2, 'v2'],
+    ],
+  );
+  const head = await heads.findOne({ topic });
+  assert.ok(isObjectId(head._id), 'the head too');
+  assert.strictEqual(head.next, 3);
+  await assert.rejects(
+    () => entries.insertOne({ topic, n: 2, v: 'twice', h: {}, at: new Date() }),
+    (error) => error.code === 11000,
+  );
+  await assert.rejects(
+    () => heads.insertOne({ topic, epoch: 'other', next: 1, first: 1 }),
+    (error) => error.code === 11000,
+  );
+  await log.close();
+};
+
 const runSharedLogTests = (makeLog) => {
   it('should number a topic’s entries on append and yield them on read from a position, live after it', async () => {
     const log = makeLog();
@@ -134,6 +168,10 @@ const runSharedLogTests = (makeLog) => {
 describe('MongoDB shared log (the driver in memory)', () => {
   runSharedLogTests(() => mongoSharedLog({ client: createFakeMongo(), poll: 20 }));
 
+  it('should keep an entry and a head under MongoDB’s own ObjectId, each key a unique index that refuses a second document', async () => {
+    await ownIds(createFakeMongo(), 'syncom');
+  });
+
   it('should trim a topic to its newest entries with retention on every 64th append', async () => {
     const log = mongoSharedLog({ client: createFakeMongo(), poll: 20, retention: { maxEntries: 10 } });
     for (let i = 1; i <= 128; i++) await log.append('r', `v${i}`);
@@ -152,7 +190,7 @@ describe('MongoDB shared log (the driver in memory)', () => {
     await log.append('g', 'v1');
     // An appender that took a number and died before its insert.
     const heads = client.db('syncom').collection('shared_heads');
-    await heads.updateOne({ _id: 'g' }, { $inc: { next: 1 } });
+    await heads.updateOne({ topic: 'g' }, { $inc: { next: 1 } });
     const third = await log.append('g', 'v3');
     assert.match(third, /\.3$/);
     const [epoch] = third.split('.');
@@ -166,14 +204,11 @@ describe('MongoDB shared log (the driver in memory)', () => {
     assert.ok(Date.now() - started >= 50, 'waited for the hole first');
     assert.ok(warned.some((entry) => entry.event === 'shared.hole' && entry.n === 2));
     // A late entry — the appender was slow, not dead — is read once more before the hole is told.
-    await heads.updateOne({ _id: 'g' }, { $inc: { next: 1 } });
+    await heads.updateOne({ topic: 'g' }, { $inc: { next: 1 } });
     const fifth = await log.append('g', 'v5');
     assert.match(fifth, /\.5$/);
     const entries = client.db('syncom').collection('shared');
-    setTimeout(
-      () => entries.insertOne({ _id: JSON.stringify(['g', 4]), topic: 'g', n: 4, v: 'v4-late', h: {}, at: new Date() }),
-      40,
-    );
+    setTimeout(() => entries.insertOne({ topic: 'g', n: 4, v: 'v4-late', h: {}, at: new Date() }), 40);
     const late = await take(log.read('g', { after: third }), 2);
     assert.deepStrictEqual(
       late.map((entry) => entry.value),
@@ -366,4 +401,8 @@ describe('MongoDB shared log (the driver)', { skip: serviceSkip('MONGODB_URL') }
     await client.close();
   });
   runSharedLogTests(() => mongoSharedLog({ client, name, poll: 50 }));
+
+  it('should keep an entry and a head under MongoDB’s own ObjectId, each key a unique index (the driver)', async () => {
+    await ownIds(client, name);
+  });
 });

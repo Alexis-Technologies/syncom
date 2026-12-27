@@ -36,6 +36,8 @@ describe('an engine encrypted at rest', () => {
     assert.strictEqual(engine.capabilities.atomicBatch, inner.capabilities.atomicBatch);
     assert.strictEqual(engine.capabilities.exclusiveCreate, true);
     assert.strictEqual(engine.capabilities.indexes, false);
+    assert.strictEqual(inner.capabilities.uniques, true);
+    assert.strictEqual(engine.capabilities.uniques, false, 'a value reserved would lie in the clear');
     assert.throws(() => atRest(filesEngine(memory()), { key: KEY }), {
       name: 'ArgumentError',
       message: /filesEngine\(atRest/,
@@ -59,9 +61,13 @@ describe('an engine encrypted at rest', () => {
     const sealed = (text) => typeof text === 'string' && text.startsWith(PREFIX) && !text.includes('ecret');
     assert.ok(sealed(await plain.kv.get('', 'node.json')), 'node.json');
     assert.ok(sealed(await plain.kv.get('index', 'catalog.json')), 'the catalog');
-    assert.ok(sealed(await plain.records.raw(id)), 'the record');
-    await assert.rejects(() => plain.records.get(id), { code: 'ALX_ERR_INTEGRITY' }, 'no record to the plain engine');
-    assert.deepStrictEqual(await plain.records.ids(), [id], 'the id in the clear');
+    // The record: one member, its text sealed — what the plain engine reads is the ciphertext and its own `_id`.
+    const held = await plain.records.get(id);
+    assert.deepStrictEqual(Object.keys(held).sort(), ['_id', 'sealed'], 'nothing of the record but its sealed text');
+    assert.ok(sealed(held.sealed), 'the record');
+    assert.ok(Number.isSafeInteger(held._id), 'the _id the medium’s own, in the clear');
+    assert.ok(sealed(JSON.parse(await plain.records.raw(id)).sealed));
+    assert.deepStrictEqual(await plain.records.sids(), [id], 'the sid in the clear');
     assert.ok(sealed(await plain.copies.get('v1', id)), 'the tag’s copy');
     const loaded = await plain.log.load();
     assert.ok(loaded.entries.length > 0);
@@ -146,10 +152,10 @@ describe('an engine encrypted at rest', () => {
     const b = await createDatabase({ ...base, path: 'tenant-b' });
     await b.insert({ owner: 'b' });
     await b.close();
-    // The record's ciphertext of tenant-a over the same id in tenant-b: bound to its database, it does not open there.
+    // The record's ciphertext of tenant-a over the same sid in tenant-b: bound to its database, it does not open there.
     const rawA = await inner.open('tenant-a');
     const rawB = await inner.open('tenant-b');
-    await rawB.write({ records: [{ id, text: await rawA.records.raw(id) }] });
+    await rawB.write({ records: [{ sid: id, text: await rawA.records.raw(id) }] });
     const wrappedB = await engine.open('tenant-b');
     await assert.rejects(wrappedB.records.get(id), { code: 'ALX_ERR_DECRYPT_FAILED' });
     const wrappedA = await engine.open('tenant-a');
@@ -196,15 +202,52 @@ describe('an engine encrypted at rest', () => {
     await again.close();
   });
 
+  it('should hand a record’s _id through both ways, the medium’s own and never sealed', async () => {
+    const inner = memoryEngine();
+    const db = await atRest(inner, { key: KEY }).open('/ids');
+    const raw = await inner.open('/ids');
+    const written = await db.write({ records: [{ sid: 'a', stored: stored({ n: 1 }) }] });
+    const id = written.assigned.get('a');
+    assert.strictEqual((await raw.records.get('a'))._id, id, 'what the medium assigned is the answer');
+    assert.strictEqual((await db.records.get('a'))._id, id);
+    assert.strictEqual((await db.records.getMany(['a'])).get('a')._id, id);
+    assert.deepStrictEqual(JSON.parse(await db.records.raw('a')), stored({ n: 1 }), 'raw() the text, no _id in it');
+    // A row's _id is handed on as it came; an update keeps the medium's.
+    const again = await db.write({ records: [{ sid: 'a', stored: stored({ n: 2 }), _id: id }] });
+    assert.strictEqual(again.assigned.size, 0);
+    assert.strictEqual((await db.records.get('a'))._id, id);
+    assert.deepStrictEqual((await db.records.get('a')).data, { n: 2 });
+    // A plain record in the medium, under the wrapper: the cipher refuses it as it refuses any text it did not seal.
+    await raw.write({ records: [{ sid: 'p', stored: stored({ secret: 'plain' }) }] });
+    await assert.rejects(() => db.records.get('p'), { code: 'ALX_ERR_DECRYPT_FAILED' });
+  });
+
   it('should land nothing of a write set that the engine refuses, sealed or not', async () => {
     const inner = memoryEngine();
     const engine = atRest(inner, { key: KEY });
     const db = await engine.open('/p');
-    const stop = { records: [{ id: 'a', stored: stored({ n: 1 }) }], kv: { put: [['', 'x', 'y', undefined]] } };
+    const stop = { records: [{ sid: 'a', stored: stored({ n: 1 }) }], kv: { put: [['', 'x', 'y', undefined]] } };
     await db.write(stop);
     assert.deepStrictEqual((await db.records.get('a')).data, { n: 1 });
     assert.strictEqual(await db.kv.get('', 'x'), 'y');
     const raw = await inner.open('/p');
     assert.ok((await raw.kv.get('', 'x')).startsWith(PREFIX));
+  });
+
+  it('should keep no reservation of a unique key: no store, and a set that carries one refused, nothing of it landed', async () => {
+    const inner = memoryEngine();
+    const db = await atRest(inner, { key: KEY }).open('/u');
+    assert.strictEqual(db.uniques, undefined);
+    await assert.rejects(
+      () =>
+        db.write({
+          records: [{ sid: 'a', stored: stored({ email: 'a@x' }) }],
+          uniques: { put: [['Task', 'email', '"a@x"', 'a']] },
+        }),
+      { name: 'ArgumentError', message: /unique/ },
+    );
+    const raw = await inner.open('/u');
+    assert.strictEqual(await raw.records.get('a'), null);
+    assert.strictEqual(await raw.uniques.get('Task', 'email', '"a@x"'), null);
   });
 });

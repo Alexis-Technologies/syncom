@@ -15,7 +15,7 @@ await db.close();
 // #region read-file
 import { readFile } from 'node:fs/promises';
 
-const file = JSON.parse(await readFile(`board/data/${task.id}.json`, 'utf8'));
+const file = JSON.parse(await readFile(`board/data/${task.sid}.json`, 'utf8'));
 console.log(file.data); // { title: 'Stored as a file', done: false, $type: 'Task' }
 // #endregion read-file
 assert.deepEqual(file.data, { title: 'Stored as a file', done: false, $type: 'Task' });

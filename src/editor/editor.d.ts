@@ -55,7 +55,7 @@ export declare function diffBlocks(before: readonly TextBlock[], after: readonly
 
 /** A selection as cursor tokens: what a presence state carries, what `tokensToSelection` reads back. */
 export interface SelectionTokens {
-  id: string;
+  sid: string;
   field: string;
   anchor: string;
   head: string;
@@ -69,7 +69,7 @@ export interface Selection {
 /** A selection as cursor tokens that survive the edits around them; `null` for a field not there. */
 export declare function selectionToTokens(
   storage: TextStorage,
-  id: string,
+  sid: string,
   path: string,
   selection: { anchor: number; head?: number },
 ): Promise<SelectionTokens | null>;
@@ -83,11 +83,11 @@ export interface PresenceCursor extends Selection {
   state: Record<string, unknown>;
 }
 
-/** The cursors a presence room holds on `path` of `id` — each state's `key` (`cursor`) as `SelectionTokens` — resolved to indices now. */
+/** The cursors a presence room holds on `path` of `sid` — each state's `key` (`cursor`) as `SelectionTokens` — resolved to indices now. */
 export declare function presenceCursors(
   presence: Presence,
   storage: TextStorage,
-  id: string,
+  sid: string,
   path: string,
   options?: { key?: string },
 ): Promise<PresenceCursor[]>;
@@ -123,7 +123,7 @@ export interface TextBindingOptions {
 }
 
 export interface TextBinding {
-  readonly id: string;
+  readonly sid: string;
   readonly field: string;
   readonly source: unknown;
   /** Resolves once the editor holds the field. */
@@ -140,14 +140,14 @@ export interface TextBinding {
 }
 
 /**
- * Binds an editor, through `adapter`, to text field `path` of record `id`
+ * Binds an editor, through `adapter`, to text field `path` of record `sid`
  * over a text handle (`openText()`): the editor's edits are made at once over
  * the handle's reading and logged a window later as one transaction, and
  * every other writer's change reaches the editor as a delta in its indices.
  */
 export declare function createTextBinding(
   storage: TextStorage,
-  id: string,
+  sid: string,
   path: string,
   adapter: EditorAdapter,
   options?: TextBindingOptions,
@@ -186,7 +186,7 @@ export declare function createFit<Base>(read: () => Base, diff: (from: Base, to:
  */
 export declare function unfitReporter(
   storage: Database,
-  id: string,
+  sid: string,
   path: string,
   name: string,
   onUnfit?: (delta: DeltaOp[]) => void,
@@ -196,7 +196,7 @@ export declare function unfitReporter(
 export interface CursorFollowing {
   presence: Presence;
   storage: TextStorage;
-  id: string;
+  sid: string;
   path: string;
   /** The key of the presence state a selection travels under; `cursor` by default. */
   key?: string;
@@ -246,6 +246,6 @@ export declare function undoSteps(
 /** How an adapter reports a failure of its own work (cursors, undo): to `onError`, or a warn `event` on the storage's logger. */
 export declare function failureReporter(
   storage: Database,
-  id: string,
+  sid: string,
   path: string,
 ): (event: string, onError?: (error: Error) => void) => (error: Error) => void;

@@ -46,24 +46,24 @@ await laptop.sync.awaitInitialReplication();
 // #region both-ways
 const fromLaptop = await laptop.Task.insert({ title: 'Written on the laptop', done: false });
 const fromServer = await server.Task.insert({ title: 'Written on the server', done: false });
-await laptop.sync.awaitDocumentPushed(fromLaptop.id);
+await laptop.sync.awaitDocumentPushed(fromLaptop.sid);
 // #endregion both-ways
 await settle([server, laptop], { timeout: 10_000 });
-assert.deepEqual(await server.Task.get(fromLaptop.id), { title: 'Written on the laptop', done: false, $type: 'Task' });
-assert.deepEqual(await laptop.Task.get(fromServer.id), { title: 'Written on the server', done: false, $type: 'Task' });
+assert.deepEqual(await server.Task.get(fromLaptop.sid), { title: 'Written on the laptop', done: false, $type: 'Task' });
+assert.deepEqual(await laptop.Task.get(fromServer.sid), { title: 'Written on the server', done: false, $type: 'Task' });
 
 // #region write-rule
 laptop.sync.on('error', (error) => {
   if (error.code === 'ALX_ERR_WRITE_REFUSED') console.log(error.message);
-  // ws://127.0.0.1:8200/api refused <op> on <id>; reverted to what it holds
+  // ws://127.0.0.1:8200/api refused <op> on <sid>; reverted to what it holds
 });
-await laptop.Task.delete(fromServer.id);
+await laptop.Task.delete(fromServer.sid);
 // #endregion write-rule
 const refusedWrite = await laptop.sync.toPromise('error');
 assert.equal(refusedWrite.code, 'ALX_ERR_WRITE_REFUSED');
-await waitUntil(async () => (await laptop.Task.get(fromServer.id)) !== null);
-assert.deepEqual(await laptop.Task.get(fromServer.id), { title: 'Written on the server', done: false, $type: 'Task' });
-assert.notEqual(await server.Task.get(fromServer.id), null);
+await waitUntil(async () => (await laptop.Task.get(fromServer.sid)) !== null);
+assert.deepEqual(await laptop.Task.get(fromServer.sid), { title: 'Written on the server', done: false, $type: 'Task' });
+assert.notEqual(await server.Task.get(fromServer.sid), null);
 
 // #region refused
 const stranger = await createDatabase({
@@ -77,7 +77,7 @@ await stranger.sync.addNode({ url: 'ws://127.0.0.1:8200/api', token: 'guess' });
 const refused = await stranger.sync.toPromise('error');
 assert.equal(refused.code, 403);
 await waitUntil(() => stranger.sync.peers()[0]?.lastError?.code === 403);
-assert.equal(await stranger.Task.get(fromServer.id), null);
+assert.equal(await stranger.Task.get(fromServer.sid), null);
 await stranger.close();
 
 // #region hello-event
@@ -101,7 +101,7 @@ assert.deepEqual(
   ['ws://127.0.0.1:8200/api'],
 );
 await again.sync.awaitInitialReplication();
-assert.notEqual(await again.Task.get(fromServer.id), null);
+assert.notEqual(await again.Task.get(fromServer.sid), null);
 
 await again.close();
 await server.close();

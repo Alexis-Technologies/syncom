@@ -16,7 +16,7 @@ describe('Integration tests', () => {
       const blockchain = await new syncom.Blockchain(chainPath);
 
       const contractProc = async (reader, args) => {
-        const data = await reader.get(args.id);
+        const data = await reader.get(args.sid);
         const existingData = data || { count: 0 };
         return {
           ...existingData,
@@ -27,10 +27,10 @@ describe('Integration tests', () => {
 
       const contract = new SmartContract('counter-contract', contractProc, { storage, chain: blockchain });
 
-      const result1 = await contract.execute({ id: 'counter-1' });
+      const result1 = await contract.execute({ sid: 'counter-1' });
       assert.strictEqual(result1.count, 1);
 
-      const result2 = await contract.execute({ id: 'counter-1' });
+      const result2 = await contract.execute({ sid: 'counter-1' });
       assert.strictEqual(result2.count, 2);
 
       const loadedData = await storage.loadData('counter-1');

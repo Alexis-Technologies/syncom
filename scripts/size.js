@@ -265,7 +265,146 @@ const ENTRIES = [
   // (2026-12-15) (85.418 KB measured, 236 B of it). 85.45, raised by measure.
   // 85.8 with what waits for a newer schema version bounded, counted and told (src/hold.js `isTooNew`, `waitingOf`;
   // `log.pinned`) (2026-12-15) (85.762 KB measured, 352 B of it). 85.8, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 85.8 },
+  // 87.3 with the lock key a lease that frees itself and fences its holder (src/lock.js `KvLease`, src/readonly.js
+  // `leasedDb`, src/runtime.js) (2026-12-18) (87.282 KB measured, 1557 B of it). 87.3, raised by measure.
+  // 88.05 with a database's name (src/options.js `name`, src/database.js `#loadName`, src/logger.js `withFields`, the
+  // telemetry's `syncom.db`) and the writers of a process held by medium and path (src/registry.js, `closeDuplicates`)
+  // (2026-12-18) (88.036 KB measured, 772 B of it). 88.05, raised by measure.
+  // 88.1 with the record id named sid everywhere — the op's key, rows, the contract, the seam (2026-12-18) (88.098 KB
+  // measured, 43 B of it — 6 B more were the registry's check of a holder that lost its lease, in the commit before,
+  // which raised the budget short). 88.1, raised by measure.
+  // 89.65 with every record's storage-local `_id` (src/local-id.js, the engines' counters and rowid, the catalog's
+  // eighth cell, the cursor's `_id`, `localIdRule`) and MongoDB's own `_id` (2026-12-18) (89.624 KB measured, 1563 B of
+  // it). 89.65, raised by measure.
+  // 90 with named locks (src/named-lock.js and the keyed lease of src/lock.js, the `locks` namespace let through the
+  // gated views, an engine's `mutex` carried and waited for across a port; 2026-12-19) (89.957 KB measured, 341 B of
+  // it). 90, raised by measure.
+  // 92.25 with the unique keys' reservations in the storage (`unique: 'storage'`, a key's `check`: the landing's write
+  // set, the engines' `uniques` stores, the backfill; 2026-12-19) (92.210 KB measured, 2307 B of it). 92.25, raised by
+  // measure.
+  // 95.65 with several writers (`writers: 'many'`: src/slot.js and the named lock it holds a slot by, a write landed
+  // with its log group, the tries again from prepare, the rev carried; 2026-12-19) (95.604 KB measured, 3476 B of it).
+  // 95.65, raised by measure.
+  // 96.15 with several writers hosting over the shared log and their maintenance on one instance (src/maintenance.js,
+  // `db.maintenance` as a sweep's and a pipeline's leader; 2026-12-19) (96.104 KB measured, 511 B of it). 96.15, raised
+  // by measure.
+  // 96.2 with syncom's own locks named apart (`@slot.<name>`, `@maintenance`, refused by `db.locks`) and a conflict
+  // logged at debug (2026-12-19) (96.164 KB measured, 62 B of it). 96.2, raised by measure.
+  // 97.4 with the collection hook (`collection: { methods, writers }`, src/writes.js `withCollectionMethods`, bound on
+  // every Collection), the operators' `$mul` and `$push` modifiers, `sid` narrowed by the catalog's rows (2026-12-19)
+  // (97.393 KB measured, 1258 B of it). 97.4, raised by measure.
+  // 97.5 with a slot's holder handed to its handle (`holder` of a named lock's grant, `open(path, { slot, holder })`)
+  // and a medium's ALX_ERR_LEASE_LOST read-only at once (review №11, L-1; 2026-12-20) (97.490 KB measured, 94 B of
+  // it). 97.5, raised by measure.
+  // 98.5 with one writer and several kept apart over one database (the `writers.json` mark, `peekLock`, `heldNames`,
+  // a lock read and never taken; review №11, M-1; 2026-12-20) (98.471 KB measured, 1004 B of it). 98.5, raised by
+  // measure.
+  // 98.85 with the slots' origins the database's own (`slot.<name>.json` in the root, `core.siblings`,
+  // `core.learnOrigins`) and one name across slots (review №11, S-5 and L-7; 2026-12-20) (98.830 KB measured, 368 B
+  // of it). 98.85, raised by measure.
+  // 99.05 with what several writers are asked checked at the door (`lock: false`, `closeDuplicates`, a slot's option
+  // with one writer, a key's `check: 'catalog'`), a wait for a slot cut by `lock.signal`, the lease's length a
+  // timer's period (review №11, M-3, M-4, M-5, M-6, M-10; 2026-12-20) (99.036 KB measured, 211 B of it). 99.05,
+  // raised by measure.
+  // 99.1 with a peer's page marked applied by the path that landed it, a pause between the rounds of such a landing
+  // (review №11, R-1; 2026-12-20) (99.081 KB measured, 46 B of it). 99.1, raised by measure.
+  // 99.25 with a removal at the rev it was judged at and a reservation's removal from the holder judged (review №11,
+  // R-3 and R-4; 2026-12-20) (99.215 KB measured, 137 B of it). 99.25, raised by measure.
+  // 99.35 with the marker of the reserved keys only added to at an open under several writers, moved by one instance
+  // at a time (`@uniques`; review №11, SC-9; 2026-12-20) (99.326 KB measured, 114 B of it). 99.35, raised by
+  // measure.
+  // 100.15 with the retry levers of several writers: writers.backoff, retryFor and onConflict, a call's own retries
+  // and retryFor handed on by every write method (100.135 KB measured, 828 B of it). 100.15, raised by measure.
+  // 100.2 with a pipeline of several writers follows the shared log's topic: the hub's turns, the seam's topic and
+  // refresh, the pipeline's reader (100.192 KB measured, 59 B of it). 100.2, raised by measure.
+  // 100.35 with several writers' rebuild of the catalog putting rows without the chain check, and the verified blocks
+  // kept by the records they name (100.350 KB measured, 161 B of it). 100.35, raised by measure.
+  // 100.85 with heard changes read again in pages; a change stream that keeps ending is one loss, asked for again
+  // after a pause (100.808 KB measured, 469 B of it). 100.85, raised by measure.
+  // 101.7 with the catalog's rows ride with the records of several writers: staged rows, the shared open (101.672 KB
+  // measured, 885 B of it). 101.7, raised by measure.
+  // 101.9 with a live thing of the maintenance contained and said; stats().maintenance (101.851 KB measured, 182 B
+  // of it). 101.9, raised by measure.
+  // 102.05 with mql: a large top-k gathered and sorted; a transaction reads a record's absence once; a static's
+  // refusal names the plugin (102.007 KB measured, 129 B of it). 102.05, raised by measure.
+  // 102.1 with _id is no field on any path: isField in the op model, every kind's key refused locally (102.077 KB
+  // measured, 72 B of it). 102.1, raised by measure.
+  // 102.4 with the lock's takeover under a claim on one incarnation, a store's failure no lost lease, listeners
+  // contained (102.366 KB measured, 296 B of it). 102.4, raised by measure.
+  // 102.45 with a fencing token is one up or the clock in ms, counted a tick past the lock's making (102.425 KB
+  // measured, 56 B of it). 102.45, raised by measure.
+  // 102.6 with a named lock leaves nothing behind: one async scope, the counts of a week swept (102.579 KB measured,
+  // 158 B of it). 102.6, raised by measure.
+  // 103.1 with a named lock's waiters stand in a line of tickets: first come first served among the instances
+  // (103.088 KB measured, 521 B of it). 103.1, raised by measure.
+  // 103.3 with a wait that may last for good asks further and further apart; a slot's scan tries the free ones
+  // (103.259 KB measured, 182 B of it). 103.3, raised by measure.
+  // 103.4 with a fresh row: an insert reads its absent record once; IndexedDB's ids from a block (103.364 KB
+  // measured, 108 B of it). 103.4, raised by measure.
+  // 103.45 with plain dispatchers on one writer's path; the catalog row's _id cell; a resting SQLite poll; a MongoDB
+  // transaction's bound (103.430 KB measured, 67 B of it). 103.45, raised by measure.
+  // 104.35 with what the instances do is told: conflicts, locks, the maintenance, the follow (104.313 KB measured,
+  // 905 B of it). 104.35, raised by measure.
+  // 104.65 with the reservations' upkeep moved to a module of its own, src/reservations.js: its wrapper, its
+  // requires and what the facade hands it (104.610 KB measured, 304 B of it). 104.65, raised by measure.
+  // 104.9 with the engines count their reservations (uniques.count), stats().uniques (104.866 KB measured, 253 B of
+  // it). 104.9, raised by measure.
+  // 105.05 with the instance that leads the maintenance sweeps the lock names' counts (105.043 KB measured, 177 B of
+  // it). 105.05, raised by measure.
+  // 105.1 with the catalog's map of local ids made at its first asking; a projected row copied as it is built
+  // (105.100 KB measured, 58 B of it). 105.1, raised by measure.
+  // 105.35 with a bulk reads its rows' records in one read of the engine (tx[WARM], core.warm) (105.332 KB measured,
+  // 238 B of it). 105.35, raised by measure.
+  // 105.45 with /mql holds an update to the fields it touched ([VIEW], tx[CHANGED]) (105.403 KB measured, 73 B of
+  // it). 105.45, raised by measure.
+  // 105.5 with close() awaits the blocks' closers ahead of the engine; a connector's lastPull/lastPush (105.451 KB
+  // measured, 49 B of it). 105.5, raised by measure.
+  // 105.7 with the temporary files a crash left are swept (fsi.sweep, db.sweep, Database#tidy) (105.658 KB measured,
+  // 212 B of it). 105.7, raised by measure.
+  // 106.25 with several writers land what the medium holds: a staged set the group's own, a strict reread of a
+  // conflict, a reading held to this instance's landings, held batches landed again (code review №12, cluster 1)
+  // (106.224 KB measured, 579 B of it). 106.25, raised by measure.
+  // 106.8 with the instances of a database several write fenced by nothing from outside: the slots asked before a
+  // drop's lock, a copy refused, an open's own mark taken off, an encrypted record refused and said with its sid, a
+  // node's state told the slot's (code review №12, cluster 2) (106.785 KB measured, 575 B of it). 106.8, raised by
+  // measure.
+  // 107.2 with an open and a close in their order, their observers contained: a logger contained, a sweep listed as
+  // it goes and stopped before the lock goes, a key of a temporary file refused, a stale mark of a key pair taken
+  // away, an open on its way waited for, a pipeline stopped with its database, a slow close step said (code review
+  // №12, cluster 3) (107.150 KB measured, 376 B of it). 107.2, raised by measure.
+  // 107.25 with an insertMany's unnamed documents minted ahead and read in one read, one bound and one list (code
+  // review №12, cluster 4) (107.233 KB measured, 79 B of it). 107.25, raised by measure.
+  // 107.4 with a catalog row counted once, nothing kept where nobody saves, the catalog saved as of the applied
+  // position (code review №12, cluster 5) (107.377 KB measured, 147 B of it). 107.4, raised by measure.
+  // 107.5 with an insert reads its record once, a full cache evicts by one walk, a key pair one listing, a write's
+  // keys walked once (code review №12, cluster 5) (107.494 KB measured, 120 B of it). 107.5, raised by measure.
+  // 108.05 with what a slot no instance holds left out of the shared log relayed by the maintenance leader, a
+  // pipeline's turn read strictly (code review №12, cluster 6) (108.021 KB measured, 539 B of it). 108.05, raised by
+  // measure.
+  // 108.7 with what a follower heard is read, never taken as read: the catch-up whole or made again, the storm
+  // bounded, the follow event (code review №12, cluster 7) (108.676 KB measured, 671 B of it). 108.7, raised by
+  // measure.
+  // 109.2 with a lease neither hangs nor lies: a hung beat late at its fence, renewals bounded, torn reads read
+  // twice, deep claims taken (code review №12, cluster 8) (109.185 KB measured, 521 B of it). 109.2, raised by
+  // measure.
+  // 109.45 with a slot's lease, the maintenance and the named locks say what happens to them (code review №12,
+  // cluster 9) (109.406 KB measured, 231 B of it). 109.45, raised by measure.
+  // 109.7 with who holds a lock, and what the instances count, said where it was dropped (code review №12, cluster
+  // 9) (109.657 KB measured, 261 B of it). 109.7, raised by measure.
+  // 109.85 with the names of locks and the slots grow without a cost that grows faster (code review №12, cluster 10)
+  // (109.847 KB measured, 194 B of it). 109.85, raised by measure.
+  // 110.7 with several writers under load: a hot record holds up nothing else, SQLite lets the timers run, two
+  // builds share their rows (code review №12, cluster 11) (110.679 KB measured, 851 B of it). 110.7, raised by
+  // measure.
+  // 111.1 with a follower of a database several instances write (code review №12, cluster 12) (111.074 KB measured,
+  // 405 B of it). 111.1, raised by measure.
+  // 111.35 with the engine contract, its wrappers and the port (code review №12, cluster 13) (111.310 KB measured,
+  // 241 B of it). 111.35, raised by measure.
+  // 111.4 with one rule in one place (code review №12, cluster 14) (111.387 KB measured, 79 B of it). 111.4, raised
+  // by measure.
+  // 111.45 with a Web Lock taken by another context told as lost (code review №12, cluster 15) (111.421 KB measured,
+  // 35 B of it). 111.45, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 111.45 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -298,7 +437,42 @@ const ENTRIES = [
   // 7.9 with a session's buffer as long as the blob was said to be, a one-part put with no head asked first, a host's
   // `has` at the probe alone for a small upload (code review №8, P-7, P-8, P-9; 2026-12-13) (7.878 KB measured, 103 B
   // of it). 7.9, raised by measure.
-  { label: 'idb backend — browser (@alexify/syncom/idb)', entry: 'src/idb/idb.js', platform: 'browser', budget: 7.9 },
+  // 8.25 with every record's storage-local `_id` (src/local-id.js, the engines' counters and rowid, the catalog's
+  // eighth cell, the cursor's `_id`, `localIdRule`) and MongoDB's own `_id` (2026-12-18) (8.209 KB measured, 326 B of
+  // it). 8.25, raised by measure.
+  // 8.5 with the unique keys' reservations in the storage (`unique: 'storage'`, a key's `check`: the landing's write
+  // set, the engines' `uniques` stores, the backfill; 2026-12-19) (8.475 KB measured, 268 B of it). 8.5, raised by
+  // measure.
+  // 8.55 with several writers (`writers: 'many'`: src/slot.js and the named lock it holds a slot by, a write landed
+  // with its log group, the tries again from prepare, the rev carried; 2026-12-19) (8.526 KB measured, 53 B of it).
+  // 8.55, raised by measure.
+  // 9.4 with several writers over IndexedDB (a slot's log, `rev` and the check of a set in its own transaction,
+  // `uniques.claim`, `with`; 2026-12-19) (9.387 KB measured, 881 B of it). 9.4, raised by measure.
+  // 9.65 with a slot's handle written as the holder of its lock (the lock's row read first in every readwrite
+  // transaction of the handle; review №11, L-1; 2026-12-20) (9.642 KB measured, 261 B of it). 9.65, raised by measure.
+  // 9.95 with a removal at the rev it was judged at and a reservation's removal from the holder judged (review №11,
+  // R-3 and R-4; 2026-12-20) (9.914 KB measured, 279 B of it). 9.95, raised by measure.
+  // 10.25 with the catalog's rows ride in a write set over IndexedDB (a rows store) and MongoDB (10.239 KB measured,
+  // 328 B of it). 10.25, raised by measure.
+  // 10.3 with a named lock's waiters stand in a line of tickets: first come first served among the instances (10.257
+  // KB measured, 18 B of it). 10.3, raised by measure.
+  // 10.5 with a fresh row: an insert reads its absent record once; IndexedDB's ids from a block (10.456 KB measured,
+  // 204 B of it). 10.5, raised by measure.
+  // 10.55 with the engines' shared module, src/concurrent.js (/idb), and the bound of an upload's call (/all)
+  // (10.548 KB measured, 94 B of it). 10.55, raised by measure.
+  // 10.6 with the engines count their reservations (uniques.count), stats().uniques (10.570 KB measured, 23 B of
+  // it). 10.6, raised by measure.
+  // 10.75 with the instances of a database several write fenced by nothing from outside: the slots asked before a
+  // drop's lock, a copy refused, an open's own mark taken off, an encrypted record refused and said with its sid, a
+  // node's state told the slot's (code review №12, cluster 2) (10.710 KB measured, 143 B of it). 10.75, raised by
+  // measure.
+  // 10.9 with the names of locks and the slots grow without a cost that grows faster (code review №12, cluster 10)
+  // (10.857 KB measured, 118 B of it). 10.9, raised by measure.
+  // 11 with several writers under load: a hot record holds up nothing else, SQLite lets the timers run, two builds
+  // share their rows (code review №12, cluster 11) (10.952 KB measured, 98 B of it). 11, raised by measure.
+  // 11.05 with one rule in one place (code review №12, cluster 14) (11.027 KB measured, 30 B of it). 11.05, raised
+  // by measure.
+  { label: 'idb backend — browser (@alexify/syncom/idb)', entry: 'src/idb/idb.js', platform: 'browser', budget: 11.05 },
   // The engine over SQLite (src/sqlite/sqlite.js): node:sqlite required inside the factory, so a node-only row with no
   // browser budget (engines plan, E4).
   { label: 'sqlite engine — node (@alexify/syncom/sqlite)', entry: 'src/sqlite/sqlite.js', platform: 'node' },
@@ -345,7 +519,58 @@ const ENTRIES = [
     // review №8, P-5; 2026-12-13) (13.411 KB measured, 58 B of it). 13.45, raised by measure.
     // 13.5 with a word on a joined state taken on proof (src/word.js), and the proofs of the streams the log let go
     // of kept (src/proofs.js) (2026-12-15) (13.456 KB measured, 21 B of it). 13.5, raised by measure.
-    budget: 13.5,
+    // 14.55 with the lock key a lease that frees itself and fences its holder (src/lock.js `KvLease`, src/readonly.js
+    // `leasedDb`, src/runtime.js) (2026-12-18) (14.542 KB measured, 1112 B of it). 14.55, raised by measure.
+    // 14.75 with every record's storage-local `_id` (src/local-id.js, the engines' counters and rowid, the catalog's
+    // eighth cell, the cursor's `_id`, `localIdRule`) and MongoDB's own `_id` (2026-12-18) (14.725 KB measured, 180 B
+    // of it). 14.75, raised by measure.
+    // 15.4 with named locks (src/named-lock.js and the keyed lease of src/lock.js, the `locks` namespace let through
+    // the gated views, an engine's `mutex` carried and waited for across a port; 2026-12-19) (15.385 KB measured, 676 B
+    // of it). 15.4, raised by measure.
+    // 15.8 with the unique keys' reservations in the storage (`unique: 'storage'`, a key's `check`: the landing's write
+    // set, the engines' `uniques` stores, the backfill; 2026-12-19) (15.763 KB measured, 387 B of it). 15.8, raised by
+    // measure.
+    // 15.85 with several writers (`writers: 'many'`: src/slot.js and the named lock it holds a slot by, a write landed
+    // with its log group, the tries again from prepare, the rev carried; 2026-12-19) (15.846 KB measured, 85 B of it).
+    // 15.85, raised by measure.
+    // 16.05 with one writer and several kept apart over one database (the `writers.json` mark, `peekLock`,
+    // `heldNames`, a lock read and never taken; review №11, M-1; 2026-12-20) (16.002 KB measured, 160 B of it).
+    // 16.05, raised by measure.
+    // 16.2 with the catalog's rows ride with the records of several writers: staged rows, the shared open (16.159 KB
+    // measured, 144 B of it). 16.2, raised by measure.
+    // 16.45 with the lock's takeover under a claim on one incarnation, a store's failure no lost lease, listeners
+    // contained (16.429 KB measured, 276 B of it). 16.45, raised by measure.
+    // 16.95 with a named lock's waiters stand in a line of tickets: first come first served among the instances
+    // (16.920 KB measured, 482 B of it). 16.95, raised by measure.
+    // 17.15 with a served engine's lease door; a shared channel's unsent call; shared.locks by the facade's lease
+    // (17.129 KB measured, 193 B of it). 17.15, raised by measure.
+    // 17.2 with a fresh row: an insert reads its absent record once; IndexedDB's ids from a block (17.163 KB
+    // measured, 35 B of it). 17.2, raised by measure.
+    // 17.3 with what the instances do is told: conflicts, locks, the maintenance, the follow (17.282 KB measured,
+    // 122 B of it). 17.3, raised by measure.
+    // 17.35 with the mark of a key pair being made (src/crypto/keys.js): a pair cut short between its halves is made
+    // again (17.326 KB measured, 45 B of it). 17.35, raised by measure.
+    // 17.75 with the instances of a database several write fenced by nothing from outside: the slots asked before a
+    // drop's lock, a copy refused, an open's own mark taken off, an encrypted record refused and said with its sid,
+    // a node's state told the slot's (code review №12, cluster 2) (17.713 KB measured, 380 B of it). 17.75, raised
+    // by measure.
+    // 17.8 with an insert reads its record once, a full cache evicts by one walk, a key pair one listing, a write's
+    // keys walked once (code review №12, cluster 5) (17.800 KB measured, 57 B of it). 17.8, raised by measure.
+    // 18.3 with a lease neither hangs nor lies: a hung beat late at its fence, renewals bounded, torn reads read
+    // twice, deep claims taken (code review №12, cluster 8) (18.260 KB measured, 471 B of it). 18.3, raised by
+    // measure.
+    // 18.35 with who holds a lock, and what the instances count, said where it was dropped (code review №12, cluster
+    // 9) (18.331 KB measured, 72 B of it). 18.35, raised by measure.
+    // 18.5 with the names of locks and the slots grow without a cost that grows faster (code review №12, cluster 10)
+    // (18.481 KB measured, 154 B of it). 18.5, raised by measure.
+    // 18.55 with several writers under load: a hot record holds up nothing else, SQLite lets the timers run, two
+    // builds share their rows (code review №12, cluster 11) (18.501 KB measured, 19 B of it). 18.55, raised by
+    // measure.
+    // 19.3 with the engine contract, its wrappers and the port (code review №12, cluster 13) (19.256 KB measured,
+    // 773 B of it). 19.3, raised by measure.
+    // 19.5 with one rule in one place (code review №12, cluster 14) (19.453 KB measured, 202 B of it). 19.5, raised
+    // by measure.
+    budget: 19.5,
   },
   // A store of their own for the attachments' bytes: the contract's check, the engine wrapper and its door, the store
   // in memory — with the engine contract (engine.js) and the blobs' door it stands on (2.633 KB measured,
@@ -376,7 +601,22 @@ const ENTRIES = [
   // 7.0 with a session's buffer as long as the blob was said to be, a one-part put with no head asked first, a host's
   // `has` at the probe alone for a small upload (code review №8, P-7, P-8, P-9; 2026-12-13) (6.979 KB measured, 106 B
   // of it). 7.0, raised by measure.
-  { label: 'blobs — browser (@alexify/syncom/blobs)', entry: 'src/blobs/blobs.js', platform: 'browser', budget: 7.0 },
+  // 7.05 with the unique keys' reservations in the storage (`unique: 'storage'`, a key's `check`: the landing's write
+  // set, the engines' `uniques` stores, the backfill; 2026-12-19) (7.039 KB measured, 50 B of it). 7.05, raised by
+  // measure.
+  // 7.1 with one writer and several kept apart over one database (the `writers.json` mark, `peekLock`, `heldNames`,
+  // a lock read and never taken; review №11, M-1; 2026-12-20) (7.063 KB measured, 15 B of it). 7.1, raised by
+  // measure.
+  // 7.15 with a pattern refused wherever it is, a cursor builder's spec held, nothing of a stored value a prototype,
+  // a filter's levels and a path's segments counted (code review №12, cluster 4) (7.104 KB measured, 12 B of it).
+  // 7.15, raised by measure.
+  // 7.2 with the names of locks and the slots grow without a cost that grows faster (code review №12, cluster 10)
+  // (7.191 KB measured, 89 B of it). 7.2, raised by measure.
+  // 7.25 with several writers under load: a hot record holds up nothing else, SQLite lets the timers run, two builds
+  // share their rows (code review №12, cluster 11) (7.229 KB measured, 35 B of it). 7.25, raised by measure.
+  // 7.3 with the engine contract, its wrappers and the port (code review №12, cluster 13) (7.286 KB measured, 59 B
+  // of it). 7.3, raised by measure.
+  { label: 'blobs — browser (@alexify/syncom/blobs)', entry: 'src/blobs/blobs.js', platform: 'browser', budget: 7.3 },
   // The blobs store over S3, through an AWS SDK v3 client handed in: the keys, the five commands, a body read within
   // a bound, the store's failure — with errors.js for its code (3.246 KB measured, 2026-12-12). No signer and no
   // HTTP of its own: the client's.
@@ -417,7 +657,19 @@ const ENTRIES = [
   // alexiskills review, E12; 2026-11-28) (9.216 KB measured). 9.25, raised by measure.
   // 9.3 with a word on a joined state taken on proof (src/word.js), and the proofs of the streams the log let go of
   // kept (src/proofs.js) (2026-12-15) (9.260 KB measured, 17 B of it). 9.3, raised by measure.
-  { label: 'undo — browser (@alexify/syncom/undo)', entry: 'src/undo/undo.js', platform: 'browser', budget: 9.3 },
+  // 9.35 with the retry levers of several writers: writers.backoff, retryFor and onConflict, a call's own retries
+  // and retryFor handed on by every write method (9.329 KB measured, 35 B of it). 9.35, raised by measure.
+  // 9.4 with mql: one rule of a name from outside (names.js), own-key walks, the bounds of an array's backfill and
+  // of a value's and an expression's depth (9.354 KB measured, 6 B of it). 9.4, raised by measure.
+  // 9.45 with _id is no field on any path: isField in the op model, every kind's key refused locally (9.432 KB
+  // measured, 79 B of it). 9.45, raised by measure.
+  // 9.5 with /mql holds an update to the fields it touched ([VIEW], tx[CHANGED]) (9.479 KB measured, 33 B of it).
+  // 9.5, raised by measure.
+  // 9.55 with an insertMany's unnamed documents minted ahead and read in one read, one bound and one list (code
+  // review №12, cluster 4) (9.503 KB measured, 14 B of it). 9.55, raised by measure.
+  // 9.6 with one rule in one place (code review №12, cluster 14) (9.554 KB measured, 52 B of it). 9.6, raised by
+  // measure.
+  { label: 'undo — browser (@alexify/syncom/undo)', entry: 'src/undo/undo.js', platform: 'browser', budget: 9.6 },
   // A fork opened through the parent's constructor, merged as ops: the
   // selection a push makes, the shape helpers, the protocol constants.
   // 5.1 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -445,7 +697,16 @@ const ENTRIES = [
     // `log.pinned`) (2026-12-15) (7.020 KB measured, 42 B of it). 7.05, raised by measure.
     // 7.7 with the attachments' bytes brought four at once, with a signal, progress, a span and a count
     // (blobs/carry.js) (2026-12-15) (7.661 KB measured, 657 B of it). 7.7, raised by measure.
-    budget: 7.7,
+    // 7.75 with a database's name (src/options.js `name`, src/database.js `#loadName`, src/logger.js `withFields`, the
+    // telemetry's `syncom.db`) and the writers of a process held by medium and path (src/registry.js,
+    // `closeDuplicates`) (2026-12-18) (7.700 KB measured, 40 B of it). 7.75, raised by measure.
+    // 7.85 with `branch()` and `openShared()` refused under several writers (ALX_ERR_MANY_WRITERS; review №11, G-6;
+    // 2026-12-20) (7.817 KB measured, 84 B of it). 7.85, raised by measure.
+    // 7.9 with /mql holds an update to the fields it touched ([VIEW], tx[CHANGED]) (7.876 KB measured, 31 B of it).
+    // 7.9, raised by measure.
+    // 8.05 with one rule in one place (code review №12, cluster 14) (8.021 KB measured, 127 B of it). 8.05, raised
+    // by measure.
+    budget: 8.05,
   },
   // Presence: the emitter, the bounds, the signed entries; the identity comes from the storage.
   // 4.5 (over by bytes) with the writer's new record methods it bundles (review №6, E7; 2026-11-02). 4.75, raised by name.
@@ -459,7 +720,13 @@ const ENTRIES = [
     // raised by measure.
     // 4.85 with the source of a joined state checked as a stream name (src/shape.js; 2026-12-15) (4.812 KB measured, 19 B
     // of it). 4.85, raised by measure.
-    budget: 4.85,
+    // 4.9 with the collection hook's symbol (src/symbols.js `COLLECTION_METHODS`) it bundles (2026-12-19) (4.861 KB
+    // measured, 35 B of it). 4.9, raised by measure.
+    // 4.95 with /mql holds an update to the fields it touched ([VIEW], tx[CHANGED]) (4.924 KB measured, 31 B of it).
+    // 4.95, raised by measure.
+    // 5.05 with one rule in one place (code review №12, cluster 14) (5.005 KB measured, 59 B of it). 5.05, raised by
+    // measure.
+    budget: 5.05,
   },
   // The editor binding: deltas composed and transformed, the diff between two readings (the text plugin's Myers
   // comes along, and the vector keys), the binding itself, selections and presence cursors. The plan said 4; the
@@ -519,7 +786,9 @@ const ENTRIES = [
     // 5.0 with own() from shape.js and the checksum's reused buffer (2026-10-27). 5.5, raised by name.
     // 5.6 (over by bytes) with isQuotaError's walk of the cause and SQLITE_FULL in errors.js, which it bundles (review №7,
     // E7.3; 2026-11-07). 5.75, raised by name.
-    budget: 5.75,
+    // 5.8 with one rule in one place (code review №12, cluster 14) (5.799 KB measured, 60 B of it). 5.8, raised by
+    // measure.
+    budget: 5.8,
   },
   // Everything in one import: the core with the text and tree plugins
   // registered — what the main entry was before the kinds became plugins.
@@ -845,7 +1114,166 @@ const ENTRIES = [
   // (blobs/carry.js) (2026-12-15) (212.816 KB measured, 98 B of it). 212.85, raised by measure.
   // 212.9 with the pushes and the uploads to a host held behind the proof of the key (src/sync/manager.js
   // `#proveFirst`) (2026-12-15) (212.862 KB measured, 47 B of it). 212.9, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 212.9 },
+  // 214.45 with the lock key a lease that frees itself and fences its holder (src/lock.js `KvLease`, src/readonly.js
+  // `leasedDb`, src/runtime.js) (2026-12-18) (214.415 KB measured, 1590 B of it). 214.45, raised by measure.
+  // 215.4 with a database's name (src/options.js `name`, src/database.js `#loadName`, src/logger.js `withFields`, the
+  // telemetry's `syncom.db`) and the writers of a process held by medium and path (src/registry.js, `closeDuplicates`)
+  // (2026-12-18) (215.353 KB measured, 960 B of it). 215.4, raised by measure.
+  // 215.45 with the record id named sid everywhere — the op's key, rows, the contract, the seam (2026-12-18) (215.429
+  // KB measured, 58 B of it). 215.45, raised by measure.
+  // 217.25 with every record's storage-local `_id` (src/local-id.js, the engines' counters and rowid, the catalog's
+  // eighth cell, the cursor's `_id`, `localIdRule`) and MongoDB's own `_id` (2026-12-18) (217.238 KB measured, 1852 B
+  // of it). 217.25, raised by measure.
+  // 219.95 with named locks (src/named-lock.js and the keyed lease of src/lock.js, the `locks` namespace let through
+  // the gated views, an engine's `mutex` carried and waited for across a port; 2026-12-19) (219.938 KB measured, 2765 B
+  // of it). 219.95, raised by measure.
+  // 222.85 with the unique keys' reservations in the storage (`unique: 'storage'`, a key's `check`: the landing's
+  // write set, the engines' `uniques` stores, the backfill; 2026-12-19) (222.814 KB measured, 2945 B of it). 222.85,
+  // raised by measure.
+  // 225.35 with several writers (`writers: 'many'`: src/slot.js and the named lock it holds a slot by, a write landed
+  // with its log group, the tries again from prepare, the rev carried; 2026-12-19) (225.333 KB measured, 2579 B of it).
+  // 225.35, raised by measure.
+  // 225.95 with several writers hosting over the shared log and their maintenance on one instance (src/maintenance.js,
+  // `db.maintenance` as a sweep's and a pipeline's leader; 2026-12-19) (225.927 KB measured, 608 B of it). 225.95,
+  // raised by measure.
+  // 226.05 with syncom's own locks named apart (`@slot.<name>`, `@maintenance`, refused by `db.locks`) and a conflict
+  // logged at debug (2026-12-19) (226.008 KB measured, 83 B of it). 226.05, raised by measure.
+  // 242 with MongoDB's driver syntax registered (@alexify/syncom/mql: the filter, update and pipeline translated, the
+  // cursors, the expressions) and the collection hook (2026-12-19) (241.979 KB measured, 16354 B of it). 242, raised
+  // by measure.
+  // 242.1 with a transaction run again after a conflict telling what it did once (a bulk's verdicts, migrate()'s
+  // counts, /mql's; 2026-12-19) (242.082 KB measured, 106 B of it). 242.1, raised by measure.
+  // 242.2 with a slot's holder handed to its handle (review №11, L-1; 2026-12-20) (242.177 KB measured, 97 B of it).
+  // 242.2, raised by measure.
+  // 243.15 with one writer and several kept apart over one database (the `writers.json` mark, `peekLock`,
+  // `heldNames`, a lock read and never taken; review №11, M-1; 2026-12-20) (243.132 KB measured, 978 B of it).
+  // 243.15, raised by measure.
+  // 243.5 with the slots' origins the database's own (`slot.<name>.json` in the root, `core.siblings`,
+  // `core.learnOrigins`) and one name across slots (review №11, S-5 and L-7; 2026-12-20) (243.483 KB measured, 360 B
+  // of it). 243.5, raised by measure.
+  // 243.75 with what several writers are asked checked at the door (`lock: false`, `closeDuplicates`, a slot's
+  // option with one writer, a key's `check: 'catalog'`), a wait for a slot cut by `lock.signal`, the lease's length
+  // a timer's period (review №11, M-3, M-4, M-5, M-6, M-10; 2026-12-20) (243.721 KB measured, 243 B of it). 243.75,
+  // raised by measure.
+  // 243.8 with a peer's page marked applied by the path that landed it, a pause between the rounds of such a landing
+  // (review №11, R-1; 2026-12-20) (243.784 KB measured, 65 B of it). 243.8, raised by measure.
+  // 243.95 with a removal at the rev it was judged at and a reservation's removal from the holder judged (review
+  // №11, R-3 and R-4; 2026-12-20) (243.938 KB measured, 158 B of it). 243.95, raised by measure.
+  // 244.1 with the marker of the reserved keys only added to at an open under several writers, moved by one instance
+  // at a time (`@uniques`; review №11, SC-9; 2026-12-20) (244.053 KB measured, 117 B of it). 244.1, raised by
+  // measure.
+  // 245 with the retry levers of several writers: writers.backoff, retryFor and onConflict, a call's own retries and
+  // retryFor handed on by every write method (244.990 KB measured, 960 B of it). 245, raised by measure.
+  // 245.1 with sync.unit() refused under several writers without a shared log (245.076 KB measured, 88 B of it).
+  // 245.1, raised by measure.
+  // 245.4 with a pipeline of several writers follows the shared log's topic: the hub's turns, the seam's topic and
+  // refresh, the pipeline's reader (245.382 KB measured, 313 B of it). 245.4, raised by measure.
+  // 245.5 with several writers' rebuild of the catalog putting rows without the chain check, and the verified blocks
+  // kept by the records they name (245.490 KB measured, 111 B of it). 245.5, raised by measure.
+  // 245.95 with heard changes read again in pages; a change stream that keeps ending is one loss, asked for again
+  // after a pause (245.902 KB measured, 422 B of it). 245.95, raised by measure.
+  // 246.8 with the catalog's rows ride with the records of several writers: staged rows, the shared open (246.798 KB
+  // measured, 917 B of it). 246.8, raised by measure.
+  // 247.3 with mql: one rule of a name from outside (names.js), own-key walks, the bounds of an array's backfill and
+  // of a value's and an expression's depth (247.268 KB measured, 481 B of it). 247.3, raised by measure.
+  // 247.45 with a live thing of the maintenance contained and said; stats().maintenance (247.425 KB measured, 161 B
+  // of it). 247.45, raised by measure.
+  // 247.6 with mql: a large top-k gathered and sorted; a transaction reads a record's absence once; a static's
+  // refusal names the plugin (247.559 KB measured, 253 B of it). 247.6, raised by measure.
+  // 247.95 with the lock's takeover under a claim on one incarnation, a store's failure no lost lease, listeners
+  // contained (247.913 KB measured, 340 B of it). 247.95, raised by measure.
+  // 248.15 with a named lock leaves nothing behind: one async scope, the counts of a week swept (248.136 KB
+  // measured, 211 B of it). 248.15, raised by measure.
+  // 248.65 with a named lock's waiters stand in a line of tickets: first come first served among the instances
+  // (248.630 KB measured, 506 B of it). 248.65, raised by measure.
+  // 248.85 with a wait that may last for good asks further and further apart; a slot's scan tries the free ones
+  // (248.810 KB measured, 189 B of it). 248.85, raised by measure.
+  // 248.9 with a served engine's lease door; a shared channel's unsent call; shared.locks by the facade's lease
+  // (248.881 KB measured, 73 B of it). 248.9, raised by measure.
+  // 249.05 with a fresh row: an insert reads its absent record once; IndexedDB's ids from a block (249.021 KB
+  // measured, 144 B of it). 249.05, raised by measure.
+  // 249.1 with plain dispatchers on one writer's path; the catalog row's _id cell; a resting SQLite poll; a MongoDB
+  // transaction's bound (249.093 KB measured, 73 B of it). 249.1, raised by measure.
+  // 250.55 with what the instances do is told: conflicts, locks, the maintenance, the follow (250.550 KB measured,
+  // 1492 B of it). 250.55, raised by measure.
+  // 250.6 with the engines' shared module, src/concurrent.js (/idb), and the bound of an upload's call (/all)
+  // (250.555 KB measured, 5 B of it). 250.6, raised by measure.
+  // 250.9 with the reservations' upkeep moved to a module of its own, src/reservations.js: its wrapper, its requires
+  // and what the facade hands it (250.865 KB measured, 318 B of it). 250.9, raised by measure.
+  // 250.95 with the mark of a key pair being made (src/crypto/keys.js): a pair cut short between its halves is made
+  // again (250.918 KB measured, 54 B of it). 250.95, raised by measure.
+  // 251 with db.locks.query() says since and expiresAt, stats().locks counts (250.981 KB measured, 65 B of it). 251,
+  // raised by measure.
+  // 251.25 with the engines count their reservations (uniques.count), stats().uniques (251.245 KB measured, 270 B of
+  // it). 251.25, raised by measure.
+  // 251.4 with a named lock held is a span (syncom.lock), a span says its slot (251.360 KB measured, 118 B of it).
+  // 251.4, raised by measure.
+  // 251.55 with the instance that leads the maintenance sweeps the lock names' counts (251.535 KB measured, 179 B of
+  // it). 251.55, raised by measure.
+  // 251.65 with the catalog's map of local ids made at its first asking; a projected row copied as it is built
+  // (251.626 KB measured, 93 B of it). 251.65, raised by measure.
+  // 251.95 with a bulk reads its rows' records in one read of the engine (tx[WARM], core.warm) (251.902 KB measured,
+  // 284 B of it). 251.95, raised by measure.
+  // 252.15 with /mql holds an update to the fields it touched ([VIEW], tx[CHANGED]) (252.113 KB measured, 216 B of
+  // it). 252.15, raised by measure.
+  // 252.2 with close() awaits the blocks' closers ahead of the engine; a connector's lastPull/lastPush (252.173 KB
+  // measured, 61 B of it). 252.2, raised by measure.
+  // 252.45 with the temporary files a crash left are swept (fsi.sweep, db.sweep, Database#tidy) (252.417 KB
+  // measured, 250 B of it). 252.45, raised by measure.
+  // 253.3 with createDatabase({ mql }) narrows what a caller may hand the driver syntax (src/mql/settings.js)
+  // (253.300 KB measured, 904 B of it). 253.3, raised by measure.
+  // 253.85 with several writers land what the medium holds: a staged set the group's own, a strict reread of a
+  // conflict, a reading held to this instance's landings, held batches landed again (code review №12, cluster 1)
+  // (253.831 KB measured, 544 B of it). 253.85, raised by measure.
+  // 254.5 with the instances of a database several write fenced by nothing from outside: the slots asked before a
+  // drop's lock, a copy refused, an open's own mark taken off, an encrypted record refused and said with its sid, a
+  // node's state told the slot's (code review №12, cluster 2) (254.500 KB measured, 685 B of it). 254.5, raised by
+  // measure.
+  // 254.9 with an open and a close in their order, their observers contained: a logger contained, a sweep listed as
+  // it goes and stopped before the lock goes, a key of a temporary file refused, a stale mark of a key pair taken
+  // away, an open on its way waited for, a pipeline stopped with its database, a slow close step said (code review
+  // №12, cluster 3) (254.878 KB measured, 389 B of it). 254.9, raised by measure.
+  // 255.9 with what a pipeline makes is bounded: the letters of a value, the stages, the rows handed out, one budget
+  // of nulls an update, a heap for a sort before a limit (code review №12, cluster 4) (255.888 KB measured, 1034 B
+  // of it). 255.9, raised by measure.
+  // 256.15 with a pattern refused wherever it is, a cursor builder's spec held, nothing of a stored value a
+  // prototype, a filter's levels and a path's segments counted (code review №12, cluster 4) (256.149 KB measured,
+  // 268 B of it). 256.15, raised by measure.
+  // 256.35 with an insertMany's unnamed documents minted ahead and read in one read, one bound and one list (code
+  // review №12, cluster 4) (256.305 KB measured, 159 B of it). 256.35, raised by measure.
+  // 256.45 with a catalog row counted once, nothing kept where nobody saves, the catalog saved as of the applied
+  // position (code review №12, cluster 5) (256.442 KB measured, 141 B of it). 256.45, raised by measure.
+  // 256.65 with an insert reads its record once, a full cache evicts by one walk, a key pair one listing, a write's
+  // keys walked once (code review №12, cluster 5) (256.631 KB measured, 193 B of it). 256.65, raised by measure.
+  // 257.35 with what a slot no instance holds left out of the shared log relayed by the maintenance leader, a
+  // pipeline's turn read strictly (code review №12, cluster 6) (257.340 KB measured, 726 B of it). 257.35, raised by
+  // measure.
+  // 257.45 with a pipeline's rebuild reads the topic on, a hub saves its cursor once a second, a turn carries its
+  // stamp (code review №12, cluster 6) (257.417 KB measured, 79 B of it). 257.45, raised by measure.
+  // 258.05 with what a follower heard is read, never taken as read: the catch-up whole or made again, the storm
+  // bounded, the follow event (code review №12, cluster 7) (258.026 KB measured, 624 B of it). 258.05, raised by
+  // measure.
+  // 258.6 with a lease neither hangs nor lies: a hung beat late at its fence, renewals bounded, torn reads read
+  // twice, deep claims taken (code review №12, cluster 8) (258.591 KB measured, 578 B of it). 258.6, raised by
+  // measure.
+  // 258.9 with a slot's lease, the maintenance and the named locks say what happens to them (code review №12,
+  // cluster 9) (258.880 KB measured, 302 B of it). 258.9, raised by measure.
+  // 259.15 with who holds a lock, and what the instances count, said where it was dropped (code review №12, cluster
+  // 9) (259.147 KB measured, 277 B of it). 259.15, raised by measure.
+  // 259.45 with the names of locks and the slots grow without a cost that grows faster (code review №12, cluster 10)
+  // (259.427 KB measured, 286 B of it). 259.45, raised by measure.
+  // 260.3 with several writers under load: a hot record holds up nothing else, SQLite lets the timers run, two
+  // builds share their rows (code review №12, cluster 11) (260.299 KB measured, 893 B of it). 260.3, raised by
+  // measure.
+  // 260.7 with a follower of a database several instances write (code review №12, cluster 12) (260.696 KB measured,
+  // 407 B of it). 260.7, raised by measure.
+  // 261.1 with the engine contract, its wrappers and the port (code review №12, cluster 13) (261.097 KB measured,
+  // 410 B of it). 261.1, raised by measure.
+  // 261.15 with one rule in one place (code review №12, cluster 14) (261.140 KB measured, 44 B of it). 261.15,
+  // raised by measure.
+  // 261.25 with a Web Lock taken by another context told as lost (code review №12, cluster 15) (261.208 KB measured,
+  // 70 B of it). 261.25, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 261.25 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -899,7 +1327,13 @@ const ENTRIES = [
   // 45.45 with one rule of what a word tells (src/vector.js `newsOf`, `wordsOf`), said a scope at a time, taken
   // whenever its own node says it and said again to a host that names the pusher only now (2026-12-15) (45.440 KB
   // measured, 287 B of it). 45.45, raised by measure.
-  { label: 'text — browser (@alexify/syncom/text)', entry: 'src/text/text.js', platform: 'browser', budget: 45.45 },
+  // 45.55 with _id is no field on any path: isField in the op model, every kind's key refused locally (45.517 KB
+  // measured, 108 B of it). 45.55, raised by measure.
+  // 45.6 with /mql holds an update to the fields it touched ([VIEW], tx[CHANGED]) (45.563 KB measured, 33 B of it).
+  // 45.6, raised by measure.
+  // 45.65 with one rule in one place (code review №12, cluster 14) (45.645 KB measured, 52 B of it). 45.65, raised
+  // by measure.
+  { label: 'text — browser (@alexify/syncom/text)', entry: 'src/text/text.js', platform: 'browser', budget: 45.65 },
   // The tree kind alone, with the fractional indexes a place is made of and
   // the argument checks it shares with the core (5.1 measured).
   // 5.5 with the field-name check unset shares with it (src/args.js).
@@ -942,7 +1376,24 @@ const ENTRIES = [
     // 7.25 with the same check (src/shape.js; 2026-12-15) (7.210 KB measured, 18 B of it). 7.25, raised by measure.
     // 7.35 with a word on a joined state taken on proof (src/word.js), and the proofs of the streams the log let go
     // of kept (src/proofs.js) (2026-12-15) (7.312 KB measured, 104 B of it). 7.35, raised by measure.
-    budget: 7.35,
+    // 7.4 with the unique keys' reservations in the storage (`unique: 'storage'`, a key's `check`: the landing's write
+    // set, the engines' `uniques` stores, the backfill; 2026-12-19) (7.359 KB measured, 38 B of it). 7.4, raised by
+    // measure.
+    // 7.45 with the mark of a key pair being made (src/crypto/keys.js): a pair cut short between its halves is made
+    // again (7.430 KB measured, 51 B of it). 7.45, raised by measure.
+    // 7.5 with an open and a close in their order, their observers contained: a logger contained, a sweep listed as
+    // it goes and stopped before the lock goes, a key of a temporary file refused, a stale mark of a key pair taken
+    // away, an open on its way waited for, a pipeline stopped with its database, a slow close step said (code review
+    // №12, cluster 3) (7.454 KB measured, 25 B of it). 7.5, raised by measure.
+    // 7.55 with an insert reads its record once, a full cache evicts by one walk, a key pair one listing, a write's
+    // keys walked once (code review №12, cluster 5) (7.534 KB measured, 73 B of it). 7.55, raised by measure.
+    // 7.65 with the names of locks and the slots grow without a cost that grows faster (code review №12, cluster 10)
+    // (7.610 KB measured, 78 B of it). 7.65, raised by measure.
+    // 7.7 with the engine contract, its wrappers and the port (code review №12, cluster 13) (7.691 KB measured, 45 B
+    // of it). 7.7, raised by measure.
+    // 7.8 with one rule in one place (code review №12, cluster 14) (7.753 KB measured, 63 B of it). 7.8, raised by
+    // measure.
+    budget: 7.8,
   },
   // The chain: the blocks, SHA-256 through Web Crypto, the plugin. 2.9 with the digest module's SHA-256 in JavaScript,
   // which the chain does not call (a browser split of its own was not worth 0.4 KB). 3, raised by name.
@@ -954,7 +1405,16 @@ const ENTRIES = [
   // place of array destructuring, the helpers the lint split out (4.111 KB measured). 4.15, raised by name.
   // 4.25 with the case-safe file names of the files engine and the files the log does not replay written whole (the
   // alexiskills review, E1; 2026-11-28) (4.212 KB measured). 4.25, raised by measure.
-  { label: 'chain — browser (@alexify/syncom/chain)', entry: 'src/chain/chain.js', platform: 'browser', budget: 4.25 },
+  // 4.3 with the unique keys' reservations in the storage (`unique: 'storage'`, a key's `check`: the landing's write
+  // set, the engines' `uniques` stores, the backfill; 2026-12-19) (4.265 KB measured, 36 B of it). 4.3, raised by
+  // measure.
+  // 4.35 with the temporary files a crash left are swept (fsi.sweep, db.sweep, Database#tidy) (4.301 KB measured, 14
+  // B of it). 4.35, raised by measure.
+  // 4.45 with the names of locks and the slots grow without a cost that grows faster (code review №12, cluster 10)
+  // (4.414 KB measured, 88 B of it). 4.45, raised by measure.
+  // 4.5 with several writers under load: a hot record holds up nothing else, SQLite lets the timers run, two builds
+  // share their rows (code review №12, cluster 11) (4.455 KB measured, 42 B of it). 4.5, raised by measure.
+  { label: 'chain — browser (@alexify/syncom/chain)', entry: 'src/chain/chain.js', platform: 'browser', budget: 4.5 },
   // Sealed records (the RSA half) and the at-rest wrapper (AES-GCM, PBKDF2).
   // 4.1 with the key pair read through a store (engines plan, E1.3). 4.5, raised by name.
   // 5.7 with atRest over an engine (src/encryption/at-rest-engine.js: every store's value sealed, the log's entries and
@@ -1005,7 +1465,53 @@ const ENTRIES = [
     // (14.653 KB measured, 35 B of it). 14.7, raised by measure.
     // 14.75 with the browser hasher's pause by `scheduler.yield()` or a message, never a timer a browser clamps (code
     // review №8, P-5; 2026-12-13) (14.710 KB measured, 58 B of it). 14.75, raised by measure.
-    budget: 14.75,
+    // 15.85 with the lock key a lease that frees itself and fences its holder (src/lock.js `KvLease`, src/readonly.js
+    // `leasedDb`, src/runtime.js) (2026-12-18) (15.812 KB measured, 1119 B of it). 15.85, raised by measure.
+    // 16.05 with every record's storage-local `_id` (src/local-id.js, the engines' counters and rowid, the catalog's
+    // eighth cell, the cursor's `_id`, `localIdRule`) and MongoDB's own `_id` (2026-12-18) (16.007 KB measured, 204 B
+    // of it). 16.05, raised by measure.
+    // 16.35 with named locks (src/named-lock.js and the keyed lease of src/lock.js, the `locks` namespace let through
+    // the gated views, an engine's `mutex` carried and waited for across a port; 2026-12-19) (16.318 KB measured, 319 B
+    // of it). 16.35, raised by measure.
+    // 16.45 with the unique keys' reservations in the storage (`unique: 'storage'`, a key's `check`: the landing's
+    // write set, the engines' `uniques` stores, the backfill; 2026-12-19) (16.417 KB measured, 101 B of it). 16.45,
+    // raised by measure.
+    // 16.5 with several writers (`writers: 'many'`: src/slot.js and the named lock it holds a slot by, a write landed
+    // with its log group, the tries again from prepare, the rev carried; 2026-12-19) (16.474 KB measured, 58 B of it).
+    // 16.5, raised by measure.
+    // 16.7 with one writer and several kept apart over one database (the `writers.json` mark, `peekLock`,
+    // `heldNames`, a lock read and never taken; review №11, M-1; 2026-12-20) (16.666 KB measured, 197 B of it).
+    // 16.7, raised by measure.
+    // 17 with the lock's takeover under a claim on one incarnation, a store's failure no lost lease, listeners
+    // contained (16.950 KB measured, 285 B of it). 17, raised by measure.
+    // 17.45 with a named lock's waiters stand in a line of tickets: first come first served among the instances
+    // (17.443 KB measured, 482 B of it). 17.45, raised by measure.
+    // 17.5 with a wait that may last for good asks further and further apart; a slot's scan tries the free ones
+    // (17.460 KB measured, 23 B of it). 17.5, raised by measure.
+    // 17.6 with what the instances do is told: conflicts, locks, the maintenance, the follow (17.598 KB measured,
+    // 141 B of it). 17.6, raised by measure.
+    // 17.65 with the mark of a key pair being made (src/crypto/keys.js): a pair cut short between its halves is made
+    // again (17.637 KB measured, 40 B of it). 17.65, raised by measure.
+    // 17.7 with the temporary files a crash left are swept (fsi.sweep, db.sweep, Database#tidy) (17.663 KB measured,
+    // 27 B of it). 17.7, raised by measure.
+    // 18.05 with the instances of a database several write fenced by nothing from outside: the slots asked before a
+    // drop's lock, a copy refused, an open's own mark taken off, an encrypted record refused and said with its sid,
+    // a node's state told the slot's (code review №12, cluster 2) (18.020 KB measured, 365 B of it). 18.05, raised
+    // by measure.
+    // 18.15 with an insert reads its record once, a full cache evicts by one walk, a key pair one listing, a write's
+    // keys walked once (code review №12, cluster 5) (18.116 KB measured, 70 B of it). 18.15, raised by measure.
+    // 18.7 with a lease neither hangs nor lies: a hung beat late at its fence, renewals bounded, torn reads read
+    // twice, deep claims taken (code review №12, cluster 8) (18.663 KB measured, 560 B of it). 18.7, raised by
+    // measure.
+    // 18.8 with the names of locks and the slots grow without a cost that grows faster (code review №12, cluster 10)
+    // (18.771 KB measured, 95 B of it). 18.8, raised by measure.
+    // 18.95 with the engine contract, its wrappers and the port (code review №12, cluster 13) (18.902 KB measured,
+    // 109 B of it). 18.95, raised by measure.
+    // 19.15 with one rule in one place (code review №12, cluster 14) (19.143 KB measured, 246 B of it). 19.15,
+    // raised by measure.
+    // 19.2 with a Web Lock taken by another context told as lost (code review №12, cluster 15) (19.182 KB measured,
+    // 40 B of it). 19.2, raised by measure.
+    budget: 19.2,
   },
   // The backends as blocks: the Map in memory; the multi-level cache over
   // several (with the contract check it shares with the core).
@@ -1032,7 +1538,29 @@ const ENTRIES = [
     // 6.2 with a session's buffer as long as the blob was said to be, a one-part put with no head asked first, a
     // host's `has` at the probe alone for a small upload (code review №8, P-7, P-8, P-9; 2026-12-13) (6.190 KB
     // measured, 98 B of it). 6.2, raised by measure.
-    budget: 6.2,
+    // 6.4 with every record's storage-local `_id` (src/local-id.js, the engines' counters and rowid, the catalog's
+    // eighth cell, the cursor's `_id`, `localIdRule`) and MongoDB's own `_id` (2026-12-18) (6.370 KB measured, 177 B of
+    // it). 6.4, raised by measure.
+    // 6.75 with the unique keys' reservations in the storage (`unique: 'storage'`, a key's `check`: the landing's write
+    // set, the engines' `uniques` stores, the backfill; 2026-12-19) (6.739 KB measured, 374 B of it). 6.75, raised by
+    // measure.
+    // 6.8 with several writers (`writers: 'many'`: src/slot.js and the named lock it holds a slot by, a write landed
+    // with its log group, the tries again from prepare, the rev carried; 2026-12-19) (6.790 KB measured, 52 B of it).
+    // 6.8, raised by measure.
+    // 6.85 with a removal at the rev it was judged at and a reservation's removal from the holder judged (review
+    // №11, R-3 and R-4; 2026-12-20) (6.808 KB measured, 18 B of it). 6.85, raised by measure.
+    // 6.9 with an open and a close in their order, their observers contained: a logger contained, a sweep listed as
+    // it goes and stopped before the lock goes, a key of a temporary file refused, a stale mark of a key pair taken
+    // away, an open on its way waited for, a pipeline stopped with its database, a slow close step said (code review
+    // №12, cluster 3) (6.854 KB measured, 17 B of it). 6.9, raised by measure.
+    // 7 with the names of locks and the slots grow without a cost that grows faster (code review №12, cluster 10)
+    // (6.994 KB measured, 135 B of it). 7, raised by measure.
+    // 7.05 with several writers under load: a hot record holds up nothing else, SQLite lets the timers run, two
+    // builds share their rows (code review №12, cluster 11) (7.026 KB measured, 34 B of it). 7.05, raised by
+    // measure.
+    // 7.2 with the engine contract, its wrappers and the port (code review №12, cluster 13) (7.178 KB measured, 155
+    // B of it). 7.2, raised by measure.
+    budget: 7.2,
   },
   // 1.7 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
   // place of array destructuring, the helpers the lint split out (1.655 KB measured). 1.7, raised by name.
@@ -1040,7 +1568,13 @@ const ENTRIES = [
     label: 'layered — browser (@alexify/syncom/layered)',
     entry: 'src/layered/layered.js',
     platform: 'browser',
-    budget: 1.7,
+    // 1.75 with the temporary files a crash left are swept (fsi.sweep, db.sweep, Database#tidy) (1.733 KB measured,
+    // 39 B of it). 1.75, raised by measure.
+    // 1.8 with an open and a close in their order, their observers contained: a logger contained, a sweep listed as
+    // it goes and stopped before the lock goes, a key of a temporary file refused, a stale mark of a key pair taken
+    // away, an open on its way waited for, a pipeline stopped with its database, a slow close step said (code review
+    // №12, cluster 3) (1.752 KB measured, 19 B of it). 1.8, raised by measure.
+    budget: 1.8,
   },
   // The sync of ops: the manager and the hosting unit, measured ALONE with
   // the op model (packOps), the vectors, the hooks, the scopes and the
@@ -1228,7 +1762,33 @@ const ENTRIES = [
   // measured, 148 B of it). 51.05, raised by measure.
   // 51.1 with the pushes and the uploads to a host held behind the proof of the key (src/sync/manager.js
   // `#proveFirst`) (2026-12-15) (51.059 KB measured, 36 B of it). 51.1, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 51.1 },
+  // 51.15 with a database's name (src/options.js `name`, src/database.js `#loadName`, src/logger.js `withFields`, the
+  // telemetry's `syncom.db`) and the writers of a process held by medium and path (src/registry.js, `closeDuplicates`)
+  // (2026-12-18) (51.130 KB measured, 73 B of it). 51.15, raised by measure.
+  // 51.2 with named locks (src/named-lock.js and the keyed lease of src/lock.js, the `locks` namespace let through the
+  // gated views, an engine's `mutex` carried and waited for across a port; 2026-12-19) (51.195 KB measured, 54 B of
+  // it). 51.2, raised by measure.
+  // 51.3 with several writers hosting over the shared log and their maintenance on one instance (src/maintenance.js,
+  // `db.maintenance` as a sweep's and a pipeline's leader; 2026-12-19) (51.269 KB measured, 75 B of it). 51.3, raised
+  // by measure.
+  // 51.4 with sync.unit() refused under several writers without a shared log (51.378 KB measured, 97 B of it). 51.4,
+  // raised by measure.
+  // 51.6 with a pipeline of several writers follows the shared log's topic: the hub's turns, the seam's topic and
+  // refresh, the pipeline's reader (51.597 KB measured, 224 B of it). 51.6, raised by measure.
+  // 51.65 with a lock names the space its pid is a pid of (51.604 KB measured, 8 B of it). 51.65, raised by measure.
+  // 51.7 with what the instances do is told: conflicts, locks, the maintenance, the follow (51.650 KB measured, 36 B
+  // of it: 52 890 bytes against the 52 889.6 of 51.65). 51.7, raised by measure.
+  // 51.75 with /mql holds an update to the fields it touched ([VIEW], tx[CHANGED]) (51.703 KB measured, 24 B of it).
+  // 51.75, raised by measure.
+  // 51.8 with an insertMany's unnamed documents minted ahead and read in one read, one bound and one list (code
+  // review №12, cluster 4) (51.762 KB measured, 17 B of it). 51.8, raised by measure.
+  // 52 with what a slot no instance holds left out of the shared log relayed by the maintenance leader, a pipeline's
+  // turn read strictly (code review №12, cluster 6) (51.966 KB measured, 209 B of it). 52, raised by measure.
+  // 52.1 with a pipeline's rebuild reads the topic on, a hub saves its cursor once a second, a turn carries its
+  // stamp (code review №12, cluster 6) (52.067 KB measured, 104 B of it). 52.1, raised by measure.
+  // 52.4 with one rule in one place (code review №12, cluster 14) (52.354 KB measured, 285 B of it). 52.4, raised by
+  // measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 52.4 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1257,7 +1817,17 @@ const ENTRIES = [
     // private fields, which a minifier keeps) (8.854 KB measured). 8.9, raised by measure.
     // 9 with what waits for a newer schema version bounded, counted and told (src/hold.js `isTooNew`, `waitingOf`;
     // `log.pinned`) (2026-12-15) (8.967 KB measured, 81 B of it). 9, raised by measure.
-    budget: 9,
+    // 9.2 with the unique keys' reservations in the storage (`unique: 'storage'`, a key's `check`: the landing's write
+    // set, the engines' `uniques` stores, the backfill; 2026-12-19) (9.173 KB measured, 208 B of it). 9.2, raised by
+    // measure.
+    // 9.25 with mql: one rule of a name from outside (names.js), own-key walks, the bounds of an array's backfill
+    // and of a value's and an expression's depth (9.206 KB measured, 7 B of it). 9.25, raised by measure.
+    // 9.3 with a pattern refused wherever it is, a cursor builder's spec held, nothing of a stored value a
+    // prototype, a filter's levels and a path's segments counted (code review №12, cluster 4) (9.259 KB measured, 11
+    // B of it). 9.3, raised by measure.
+    // 9.35 with one rule in one place (code review №12, cluster 14) (9.316 KB measured, 59 B of it). 9.35, raised by
+    // measure.
+    budget: 9.35,
   },
   // The OpenTelemetry adapter: the tracer and meter resolved, the instruments, the gauges.
   // 4.1 with nine instruments more — the query cache, live changes, plans, bulk rows, pipeline turns and lag, cleanup, dumps, named inserts (review №6, E7; 2026-11-02). 4.5, raised by name.
@@ -1278,7 +1848,14 @@ const ENTRIES = [
     // `log.pinned`) (2026-12-15) (5.281 KB measured, 39 B of it). 5.3, raised by measure.
     // 5.4 with the attachments' bytes brought four at once, with a signal, progress, a span and a count
     // (blobs/carry.js) (2026-12-15) (5.373 KB measured, 94 B of it). 5.4, raised by measure.
-    budget: 5.4,
+    // 5.55 with a database's name (src/options.js `name`, src/database.js `#loadName`, src/logger.js `withFields`, the
+    // telemetry's `syncom.db`) and the writers of a process held by medium and path (src/registry.js,
+    // `closeDuplicates`) (2026-12-18) (5.529 KB measured, 160 B of it). 5.55, raised by measure.
+    // 5.95 with what the instances do is told: conflicts, locks, the maintenance, the follow (5.908 KB measured, 389
+    // B of it). 5.95, raised by measure.
+    // 6.05 with who holds a lock, and what the instances count, said where it was dropped (code review №12, cluster
+    // 9) (6.034 KB measured, 94 B of it). 6.05, raised by measure.
+    budget: 6.05,
   },
   // Queries: the predicate, the planner and the cursor, measured ALONE with
   // the catalog's value keys it shares with the core.
@@ -1308,7 +1885,31 @@ const ENTRIES = [
   // raised by measure.
   // 18.1 with the modules in order: the functions above the classes, the exports in the order of the file (the
   // alexiskills review, E12; 2026-11-28) (18.058 KB measured). 18.1, raised by measure.
-  { label: 'query — browser (@alexify/syncom/query)', entry: 'src/query/query.js', platform: 'browser', budget: 18.1 },
+  // 18.15 with the record id named sid everywhere — the op's key, rows, the contract, the seam (2026-12-18) (18.108 KB
+  // measured, 8 B of it). 18.15, raised by measure.
+  // 18.65 with every record's storage-local `_id` (src/local-id.js, the engines' counters and rowid, the catalog's
+  // eighth cell, the cursor's `_id`, `localIdRule`) and MongoDB's own `_id` (2026-12-18) (18.600 KB measured, 504 B of
+  // it). 18.65, raised by measure.
+  // 18.7 with the unique keys' reservations in the storage (`unique: 'storage'`, a key's `check`: the landing's write
+  // set, the engines' `uniques` stores, the backfill; 2026-12-19) (18.683 KB measured, 82 B of it). 18.7, raised by
+  // measure.
+  // 18.8 with `sid` narrowed by the catalog's rows, an `_id` of another collection left out, an `$elemMatch` of
+  // `$and`/`$or`/`$nor` a filter (2026-12-19) (18.765 KB measured, 84 B of it). 18.8, raised by measure.
+  // 19.1 with the catalog's rows ride with the records of several writers: staged rows, the shared open (19.063 KB
+  // measured, 281 B of it). 19.1, raised by measure.
+  // 19.2 with the catalog's map of local ids made at its first asking; a projected row copied as it is built (19.155
+  // KB measured, 86 B of it). 19.2, raised by measure.
+  // 19.25 with an insertMany's unnamed documents minted ahead and read in one read, one bound and one list (code
+  // review №12, cluster 4) (19.201 KB measured, 16 B of it). 19.25, raised by measure.
+  // 19.35 with a catalog row counted once, nothing kept where nobody saves, the catalog saved as of the applied
+  // position (code review №12, cluster 5) (19.305 KB measured, 106 B of it). 19.35, raised by measure.
+  // 19.4 with the names of locks and the slots grow without a cost that grows faster (code review №12, cluster 10)
+  // (19.391 KB measured, 88 B of it). 19.4, raised by measure.
+  // 19.5 with several writers under load: a hot record holds up nothing else, SQLite lets the timers run, two builds
+  // share their rows (code review №12, cluster 11) (19.495 KB measured, 107 B of it). 19.5, raised by measure.
+  // 19.55 with the engine contract, its wrappers and the port (code review №12, cluster 13) (19.526 KB measured, 32
+  // B of it). 19.55, raised by measure.
+  { label: 'query — browser (@alexify/syncom/query)', entry: 'src/query/query.js', platform: 'browser', budget: 19.55 },
   // Versions: the fold of the log, the tags, the view at a tag — measured
   // ALONE with the write path, the snapshot pages and the patches it shares
   // with the core.
@@ -1370,7 +1971,42 @@ const ENTRIES = [
     // (2026-12-15) (44.956 KB measured, 21 B of it). 45, raised by measure.
     // 45.25 with what waits for a newer schema version bounded, counted and told (src/hold.js `isTooNew`,
     // `waitingOf`; `log.pinned`) (2026-12-15) (45.203 KB measured, 253 B of it). 45.25, raised by measure.
-    budget: 45.25,
+    // 45.45 with every record's storage-local `_id` (src/local-id.js, the engines' counters and rowid, the catalog's
+    // eighth cell, the cursor's `_id`, `localIdRule`) and MongoDB's own `_id` (2026-12-18) (45.421 KB measured, 197 B
+    // of it). 45.45, raised by measure.
+    // 45.95 with several writers (`writers: 'many'`: src/slot.js and the named lock it holds a slot by, a write landed
+    // with its log group, the tries again from prepare, the rev carried; 2026-12-19) (45.922 KB measured, 513 B of it).
+    // 45.95, raised by measure.
+    // 46 with syncom's own locks named apart (`@slot.<name>`, `@maintenance`, refused by `db.locks`) and a conflict
+    // logged at debug (2026-12-19) (45.954 KB measured, 33 B of it). 46, raised by measure.
+    // 46.35 with the retry levers of several writers: writers.backoff, retryFor and onConflict, a call's own retries
+    // and retryFor handed on by every write method (46.318 KB measured, 329 B of it). 46.35, raised by measure.
+    // 46.4 with mql: one rule of a name from outside (names.js), own-key walks, the bounds of an array's backfill
+    // and of a value's and an expression's depth (46.353 KB measured, 12 B of it). 46.4, raised by measure.
+    // 46.45 with mql: a large top-k gathered and sorted; a transaction reads a record's absence once; a static's
+    // refusal names the plugin (46.428 KB measured, 77 B of it). 46.45, raised by measure.
+    // 46.5 with _id is no field on any path: isField in the op model, every kind's key refused locally (46.482 KB
+    // measured, 56 B of it). 46.5, raised by measure.
+    // 46.75 with what the instances do is told: conflicts, locks, the maintenance, the follow (46.750 KB measured,
+    // 274 B of it). 46.75, raised by measure.
+    // 46.8 with a named lock held is a span (syncom.lock), a span says its slot (46.757 KB measured, 7 B of it).
+    // 46.8, raised by measure.
+    // 46.85 with a bulk reads its rows' records in one read of the engine (tx[WARM], core.warm) (46.839 KB measured,
+    // 84 B of it). 46.85, raised by measure.
+    // 46.9 with /mql holds an update to the fields it touched ([VIEW], tx[CHANGED]) (46.883 KB measured, 45 B of
+    // it). 46.9, raised by measure.
+    // 47.25 with the instances of a database several write fenced by nothing from outside: the slots asked before a
+    // drop's lock, a copy refused, an open's own mark taken off, an encrypted record refused and said with its sid,
+    // a node's state told the slot's (code review №12, cluster 2) (47.223 KB measured, 348 B of it). 47.25, raised
+    // by measure.
+    // 47.3 with a catalog row counted once, nothing kept where nobody saves, the catalog saved as of the applied
+    // position (code review №12, cluster 5) (47.265 KB measured, 23 B of it). 47.3, raised by measure.
+    // 47.35 with an insert reads its record once, a full cache evicts by one walk, a key pair one listing, a write's
+    // keys walked once (code review №12, cluster 5) (47.328 KB measured, 65 B of it). 47.35, raised by measure.
+    // 47.5 with several writers under load: a hot record holds up nothing else, SQLite lets the timers run, two
+    // builds share their rows (code review №12, cluster 11) (47.462 KB measured, 137 B of it). 47.5, raised by
+    // measure.
+    budget: 47.5,
   },
   // Local documents: a store over the `local` kv namespace, the plugin — measured with the kv namespace and the
   // contained event it shares with the core (collections plan, C4.1). 2.3 measured; 2.5.
@@ -1382,7 +2018,101 @@ const ENTRIES = [
   // place of array destructuring, the helpers the lint split out (3.120 KB measured). 3.15, raised by name.
   // 3.2 with the case-safe file names of the files engine and the files the log does not replay written whole (the
   // alexiskills review, E1; 2026-11-28) (3.169 KB measured). 3.2, raised by measure.
-  { label: 'local — browser (@alexify/syncom/local)', entry: 'src/local/local.js', platform: 'browser', budget: 3.2 },
+  // 3.25 with every record's storage-local `_id` (src/local-id.js, the engines' counters and rowid, the catalog's
+  // eighth cell, the cursor's `_id`, `localIdRule`) and MongoDB's own `_id` (2026-12-18) (3.201 KB measured, 3 B of
+  // it). 3.25, raised by measure.
+  // 3.3 with the collection hook's symbol (src/symbols.js `COLLECTION_METHODS`) it bundles (2026-12-19) (3.273 KB
+  // measured, 34 B of it). 3.3, raised by measure.
+  // 3.35 with the catalog's rows ride with the records of several writers: staged rows, the shared open (3.304 KB
+  // measured, 9 B of it). 3.35, raised by measure.
+  // 3.4 with /mql holds an update to the fields it touched ([VIEW], tx[CHANGED]) (3.358 KB measured, 39 B of it).
+  // 3.4, raised by measure.
+  // 3.45 with an insertMany's unnamed documents minted ahead and read in one read, one bound and one list (code
+  // review №12, cluster 4) (3.409 KB measured, 14 B of it). 3.45, raised by measure.
+  // 3.55 with the names of locks and the slots grow without a cost that grows faster (code review №12, cluster 10)
+  // (3.503 KB measured, 96 B of it). 3.55, raised by measure.
+  // 3.6 with the engine contract, its wrappers and the port (code review №12, cluster 13) (3.589 KB measured, 45 B
+  // of it). 3.6, raised by measure.
+  { label: 'local — browser (@alexify/syncom/local)', entry: 'src/local/local.js', platform: 'browser', budget: 3.6 },
+  // Named locks over the database's medium: Web Locks, the engine's own (MongoDB's mutex), or the `locks` kv
+  // namespace held as the database's lock is — measured with the lock's lease it shares with the core (2026-12-18).
+  // 6.453 measured; 6.5.
+  // 6.55 with syncom's own locks named apart (`@slot.<name>`, `@maintenance`, refused by `db.locks`) and a conflict
+  // logged at debug (2026-12-19) (6.512 KB measured, 17 B of it). 6.55, raised by measure.
+  // 6.6 with a grant naming its holder (`holder`, what a slot's handle is opened with; review №11, L-1; 2026-12-20)
+  // (6.559 KB measured, 48 B of it). 6.6, raised by measure.
+  // 7 with one writer and several kept apart over one database (the `writers.json` mark, `peekLock`, `heldNames`, a
+  // lock read and never taken; review №11, M-1; 2026-12-20) (7.000 KB measured, 452 B of it). 7, raised by measure.
+  // 7.05 with what several writers are asked checked at the door (`lock: false`, `closeDuplicates`, a slot's option
+  // with one writer, a key's `check: 'catalog'`), a wait for a slot cut by `lock.signal`, the lease's length a
+  // timer's period (review №11, M-3, M-4, M-5, M-6, M-10; 2026-12-20) (7.007 KB measured, 7 B of it). 7.05, raised
+  // by measure.
+  // 7.35 with the lock's takeover under a claim on one incarnation, a store's failure no lost lease, listeners
+  // contained (7.326 KB measured, 307 B of it). 7.35, raised by measure.
+  // 7.4 with a fencing token is one up or the clock in ms, counted a tick past the lock's making (7.385 KB measured,
+  // 49 B of it). 7.4, raised by measure.
+  // 7.65 with a named lock leaves nothing behind: one async scope, the counts of a week swept (7.603 KB measured,
+  // 223 B of it). 7.65, raised by measure.
+  // 8.1 with a named lock's waiters stand in a line of tickets: first come first served among the instances (8.083
+  // KB measured, 492 B of it). 8.1, raised by measure.
+  // 8.2 with a wait that may last for good asks further and further apart; a slot's scan tries the free ones (8.162
+  // KB measured, 85 B of it). 8.2, raised by measure.
+  // 8.25 with a served engine's lease door; a shared channel's unsent call; shared.locks by the facade's lease
+  // (8.236 KB measured, 76 B of it). 8.25, raised by measure.
+  // 8.8 with what the instances do is told: conflicts, locks, the maintenance, the follow (8.776 KB measured, 553 B
+  // of it). 8.8, raised by measure.
+  // 8.85 with db.locks.query() says since and expiresAt, stats().locks counts (8.822 KB measured, 47 B of it). 8.85,
+  // raised by measure.
+  // 8.95 with a named lock held is a span (syncom.lock), a span says its slot (8.928 KB measured, 108 B of it).
+  // 8.95, raised by measure.
+  // 9 with /mql holds an update to the fields it touched ([VIEW], tx[CHANGED]) (8.978 KB measured, 33 B of it). 9,
+  // raised by measure.
+  // 9.05 with a pattern refused wherever it is, a cursor builder's spec held, nothing of a stored value a prototype,
+  // a filter's levels and a path's segments counted (code review №12, cluster 4) (9.003 KB measured, 10 B of it).
+  // 9.05, raised by measure.
+  // 9.5 with a lease neither hangs nor lies: a hung beat late at its fence, renewals bounded, torn reads read twice,
+  // deep claims taken (code review №12, cluster 8) (9.500 KB measured, 495 B of it). 9.5, raised by measure.
+  // 9.6 with a slot's lease, the maintenance and the named locks say what happens to them (code review №12, cluster
+  // 9) (9.571 KB measured, 77 B of it). 9.6, raised by measure.
+  // 9.7 with who holds a lock, and what the instances count, said where it was dropped (code review №12, cluster 9)
+  // (9.651 KB measured, 82 B of it). 9.7, raised by measure.
+  // 9.8 with the names of locks and the slots grow without a cost that grows faster (code review №12, cluster 10)
+  // (9.784 KB measured, 136 B of it). 9.8, raised by measure.
+  // 9.85 with several writers under load: a hot record holds up nothing else, SQLite lets the timers run, two builds
+  // share their rows (code review №12, cluster 11) (9.813 KB measured, 28 B of it). 9.85, raised by measure.
+  // 10.05 with one rule in one place (code review №12, cluster 14) (10.021 KB measured, 175 B of it). 10.05, raised
+  // by measure.
+  // 10.1 with a Web Lock taken by another context told as lost (code review №12, cluster 15) (10.076 KB measured, 57
+  // B of it). 10.1, raised by measure.
+  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 10.1 },
+  // MongoDB's driver syntax over the collections: the filter, update and pipeline translated, the cursors, the
+  // expressions — measured with the shapes, the order of values and the errors it shares with the core (2026-12-19).
+  // 18.332 measured; 18.35.
+  // 18.45 with its counts and ids those of the try that landed, a conflict having run a transaction again
+  // (2026-12-19) (18.403 KB measured, 73 B of it). 18.45, raised by measure.
+  // 19.1 with mql: one rule of a name from outside (names.js), own-key walks, the bounds of an array's backfill and
+  // of a value's and an expression's depth (19.074 KB measured, 661 B of it). 19.1, raised by measure.
+  // 21.7 with mql: one base module of the zone; $push, $min and $max over a path by the core's own functions (21.661
+  // KB measured, 2649 B of it). 21.7, raised by measure.
+  // 21.75 with mql: a large top-k gathered and sorted; a transaction reads a record's absence once; a static's
+  // refusal names the plugin (21.719 KB measured, 59 B of it). 21.75, raised by measure.
+  // 21.85 with _id is no field on any path: isField in the op model, every kind's key refused locally (21.809 KB
+  // measured, 92 B of it). 21.85, raised by measure.
+  // 22.15 with a bulk reads its rows' records in one read of the engine (tx[WARM], core.warm) (22.126 KB measured,
+  // 325 B of it). 22.15, raised by measure.
+  // 22.35 with /mql holds an update to the fields it touched ([VIEW], tx[CHANGED]) (22.315 KB measured, 194 B of
+  // it). 22.35, raised by measure.
+  // 23.3 with createDatabase({ mql }) narrows what a caller may hand the driver syntax (src/mql/settings.js) (23.252
+  // KB measured, 959 B of it). 23.3, raised by measure.
+  // 24.15 with what a pipeline makes is bounded: the letters of a value, the stages, the rows handed out, one budget
+  // of nulls an update, a heap for a sort before a limit (code review №12, cluster 4) (24.147 KB measured, 917 B of
+  // it). 24.15, raised by measure.
+  // 24.5 with a pattern refused wherever it is, a cursor builder's spec held, nothing of a stored value a prototype,
+  // a filter's levels and a path's segments counted (code review №12, cluster 4) (24.453 KB measured, 313 B of it).
+  // 24.5, raised by measure.
+  // 24.55 with one rule in one place (code review №12, cluster 14) (24.536 KB measured, 48 B of it). 24.55, raised
+  // by measure.
+  { label: 'mql — browser (@alexify/syncom/mql)', entry: 'src/mql/mql.js', platform: 'browser', budget: 24.55 },
   // Persistent app state by name and path, over a record or a local document — measured with the paths and the
   // shapes it shares with the core (collections plan, C4.2). 2.9 measured; 3.
   // 3.1 (over by bytes) with isQuotaError's walk of the cause in errors.js, which it bundles (review №7, E7.3; 2026-11-07).
@@ -1427,7 +2157,55 @@ const ENTRIES = [
   // move reads it (2026-12-15) (11.151 KB measured, 133 B of it). 11.2, raised by measure.
   // 11.85 with the attachments' bytes brought four at once, with a signal, progress, a span and a count
   // (blobs/carry.js) (2026-12-15) (11.828 KB measured, 655 B of it). 11.85, raised by measure.
-  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 11.85 },
+  // 12.95 with the lock key a lease that frees itself and fences its holder (src/lock.js `KvLease`, src/readonly.js
+  // `leasedDb`, src/runtime.js) (2026-12-18) (12.911 KB measured, 1109 B of it). 12.95, raised by measure.
+  // 13.05 with every record's storage-local `_id` (src/local-id.js, the engines' counters and rowid, the catalog's
+  // eighth cell, the cursor's `_id`, `localIdRule`) and MongoDB's own `_id` (2026-12-18) (13.020 KB measured, 105 B of
+  // it). 13.05, raised by measure.
+  // 13.35 with named locks (src/named-lock.js and the keyed lease of src/lock.js, the `locks` namespace let through the
+  // gated views, an engine's `mutex` carried and waited for across a port; 2026-12-19) (13.312 KB measured, 300 B of
+  // it). 13.35, raised by measure.
+  // 13.4 with the unique keys' reservations in the storage (`unique: 'storage'`, a key's `check`: the landing's write
+  // set, the engines' `uniques` stores, the backfill; 2026-12-19) (13.356 KB measured, 45 B of it). 13.4, raised by
+  // measure.
+  // 13.45 with several writers (`writers: 'many'`: src/slot.js and the named lock it holds a slot by, a write landed
+  // with its log group, the tries again from prepare, the rev carried; 2026-12-19) (13.402 KB measured, 47 B of it).
+  // 13.45, raised by measure.
+  // 13.6 with one writer and several kept apart over one database (the `writers.json` mark, `peekLock`, `heldNames`,
+  // a lock read and never taken; review №11, M-1; 2026-12-20) (13.574 KB measured, 139 B of it). 13.6, raised by
+  // measure.
+  // 13.65 with the catalog's rows ride with the records of several writers: staged rows, the shared open (13.602 KB
+  // measured, 8 B of it). 13.65, raised by measure.
+  // 13.9 with the lock's takeover under a claim on one incarnation, a store's failure no lost lease, listeners
+  // contained (13.868 KB measured, 273 B of it). 13.9, raised by measure.
+  // 14.35 with a named lock's waiters stand in a line of tickets: first come first served among the instances
+  // (14.332 KB measured, 450 B of it). 14.35, raised by measure.
+  // 14.5 with what the instances do is told: conflicts, locks, the maintenance, the follow (14.468 KB measured, 123
+  // B of it). 14.5, raised by measure.
+  // 14.55 with the mark of a key pair being made (src/crypto/keys.js): a pair cut short between its halves is made
+  // again (14.511 KB measured, 44 B of it). 14.55, raised by measure.
+  // 14.6 with /mql holds an update to the fields it touched ([VIEW], tx[CHANGED]) (14.562 KB measured, 35 B of it).
+  // 14.6, raised by measure.
+  // 14.9 with the instances of a database several write fenced by nothing from outside: the slots asked before a
+  // drop's lock, a copy refused, an open's own mark taken off, an encrypted record refused and said with its sid, a
+  // node's state told the slot's (code review №12, cluster 2) (14.895 KB measured, 341 B of it). 14.9, raised by
+  // measure.
+  // 14.95 with an open and a close in their order, their observers contained: a logger contained, a sweep listed as
+  // it goes and stopped before the lock goes, a key of a temporary file refused, a stale mark of a key pair taken
+  // away, an open on its way waited for, a pipeline stopped with its database, a slow close step said (code review
+  // №12, cluster 3) (14.918 KB measured, 24 B of it). 14.95, raised by measure.
+  // 15 with an insert reads its record once, a full cache evicts by one walk, a key pair one listing, a write's keys
+  // walked once (code review №12, cluster 5) (14.995 KB measured, 58 B of it). 15, raised by measure.
+  // 15.5 with a lease neither hangs nor lies: a hung beat late at its fence, renewals bounded, torn reads read
+  // twice, deep claims taken (code review №12, cluster 8) (15.474 KB measured, 490 B of it). 15.5, raised by
+  // measure.
+  // 15.6 with the names of locks and the slots grow without a cost that grows faster (code review №12, cluster 10)
+  // (15.574 KB measured, 92 B of it). 15.6, raised by measure.
+  // 15.65 with the engine contract, its wrappers and the port (code review №12, cluster 13) (15.628 KB measured, 31
+  // B of it). 15.65, raised by measure.
+  // 15.9 with one rule in one place (code review №12, cluster 14) (15.853 KB measured, 230 B of it). 15.9, raised by
+  // measure.
+  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 15.9 },
   // Connectors: a collection kept in step with a backend through pull/push handlers, the checkpoint in the `connector`
   // kv namespace (sync-parity plan, S2). The plan said 5; measured alone it brings shape.js (the id check, the canonical
   // JSON it compares a document by) and the emitter — 7.0; 7.5, raised by name.
@@ -1467,7 +2245,29 @@ const ENTRIES = [
     // 11.2 with the upload queue a kv key an entry with no bound, in a namespace of its own (`uploads` in
     // KV_NAMESPACES — 7 B in every bundle that carries engine.js), a follower hub's `lost` (code review №8, SC-2,
     // SC-3; 2026-12-13) (11.156 KB measured, 7 B of it). 11.2, raised by measure.
-    budget: 11.2,
+    // 11.25 with every record's storage-local `_id` (src/local-id.js, the engines' counters and rowid, the catalog's
+    // eighth cell, the cursor's `_id`, `localIdRule`) and MongoDB's own `_id` (2026-12-18) (11.202 KB measured, 3 B of
+    // it). 11.25, raised by measure.
+    // 11.35 with several writers hosting over the shared log and their maintenance on one instance (src/maintenance.js,
+    // `db.maintenance` as a sweep's and a pipeline's leader; 2026-12-19) (11.336 KB measured, 88 B of it). 11.35,
+    // raised by measure.
+    // 11.4 with the collection hook's symbol (src/symbols.js `COLLECTION_METHODS`) it bundles (2026-12-19) (11.365 KB
+    // measured, 30 B of it). 11.4, raised by measure.
+    // 11.45 with a bulk reads its rows' records in one read of the engine (tx[WARM], core.warm) (11.407 KB measured,
+    // 14 B of it). 11.45, raised by measure.
+    // 11.6 with close() awaits the blocks' closers ahead of the engine; a connector's lastPull/lastPush (11.576 KB
+    // measured, 139 B of it). 11.6, raised by measure.
+    // 11.65 with an open and a close in their order, their observers contained: a logger contained, a sweep listed
+    // as it goes and stopped before the lock goes, a key of a temporary file refused, a stale mark of a key pair
+    // taken away, an open on its way waited for, a pipeline stopped with its database, a slow close step said (code
+    // review №12, cluster 3) (11.606 KB measured, 31 B of it). 11.65, raised by measure.
+    // 11.75 with the names of locks and the slots grow without a cost that grows faster (code review №12, cluster
+    // 10) (11.714 KB measured, 89 B of it). 11.75, raised by measure.
+    // 11.8 with the engine contract, its wrappers and the port (code review №12, cluster 13) (11.785 KB measured, 49
+    // B of it). 11.8, raised by measure.
+    // 11.95 with one rule in one place (code review №12, cluster 14) (11.912 KB measured, 130 B of it). 11.95,
+    // raised by measure.
+    budget: 11.95,
   },
   // The connector's adapters, each over an injected client or fetch — the plan said 2 KB each (sync-parity plan, S2).
   { label: 'connector/couchdb — browser', entry: 'src/connector/couchdb.js', platform: 'browser', budget: 2 },
@@ -1490,7 +2290,10 @@ const ENTRIES = [
   // 2.7 with the connectors' fixes: a record's data never over the MongoDB adapter's fields, a conflict whose record
   // cannot be read parked, CouchDB's long poll backed off and ended at a final status (the alexiskills review, E4;
   // 2026-11-28) (2.689 KB measured). 2.7, raised by measure.
-  { label: 'connector/gdrive — browser', entry: 'src/connector/gdrive.js', platform: 'browser', budget: 2.7 },
+  // 2.75 with a pattern refused wherever it is, a cursor builder's spec held, nothing of a stored value a prototype,
+  // a filter's levels and a path's segments counted (code review №12, cluster 4) (2.701 KB measured, 8 B of it).
+  // 2.75, raised by measure.
+  { label: 'connector/gdrive — browser', entry: 'src/connector/gdrive.js', platform: 'browser', budget: 2.75 },
   // OneDrive's first upload asks Graph to fail where the file is there (conflictBehavior=fail), and a 409 is tried
   // like a 412: 2.0 measured, at the line (review №7, E5.3; 2026-11-07). 2.25, raised by name.
   // 2.3 with the connectors' fixes: a record's data never over the MongoDB adapter's fields, a conflict whose record
@@ -1563,7 +2366,15 @@ const ENTRIES = [
     // 131 B of it). 12.1, raised by measure.
     // 12.15 with a sweep that marks what is held for a newer schema version (2026-12-15) (12.117 KB measured, 25 B of
     // it). 12.15, raised by measure.
-    budget: 12.15,
+    // 12.2 with the collection hook's symbol (src/symbols.js `COLLECTION_METHODS`) it bundles (2026-12-19) (12.170 KB
+    // measured, 24 B of it). 12.2, raised by measure.
+    // 12.25 with what the instances do is told: conflicts, locks, the maintenance, the follow (12.224 KB measured,
+    // 39 B of it). 12.25, raised by measure.
+    // 12.3 with /mql holds an update to the fields it touched ([VIEW], tx[CHANGED]) (12.276 KB measured, 31 B of
+    // it). 12.3, raised by measure.
+    // 12.35 with an insertMany's unnamed documents minted ahead and read in one read, one bound and one list (code
+    // review №12, cluster 4) (12.301 KB measured, 16 B of it). 12.35, raised by measure.
+    budget: 12.35,
   },
   // Several instances over one database: the election, the facade over a leader or a follower, the forwarded writes
   // and the recorded transaction — the plan said 6 KB (sync-parity plan, S3).
@@ -1601,7 +2412,20 @@ const ENTRIES = [
     // tab's refusal; code review №8, S-2; 2026-12-13) (9.429 KB measured, 88 B of it). 9.45, raised by measure.
     // 9.5 with the promise of a follower's raw blobs handle kept, so puts that come together share one (`#openRaw`;
     // code review №8, R-12; 2026-12-13) (9.483 KB measured, 56 B of it). 9.5, raised by measure.
-    budget: 9.5,
+    // 9.55 with a database's name (src/options.js `name`, src/database.js `#loadName`, src/logger.js `withFields`, the
+    // telemetry's `syncom.db`) and the writers of a process held by medium and path (src/registry.js,
+    // `closeDuplicates`) (2026-12-18) (9.514 KB measured, 32 B of it). 9.55, raised by measure.
+    // 9.8 with `shared.locks`: the named locks over a handle of the engine of their own, through a promotion
+    // (2026-12-19) (9.761 KB measured, 245 B of it). 9.8, raised by measure.
+    // 10.05 with a plugin's collection methods on a SharedCollection: a reader over the current instance, a writer
+    // forwarded with its RegExps portable (2026-12-19) (10.008 KB measured, 253 B of it). 10.05, raised by measure.
+    // 10.15 with `branch()` and `openShared()` refused under several writers (ALX_ERR_MANY_WRITERS; review №11, G-6;
+    // 2026-12-20) (10.105 KB measured, 100 B of it). 10.15, raised by measure.
+    // 10.25 with the engine contract, its wrappers and the port (code review №12, cluster 13) (10.237 KB measured,
+    // 95 B of it). 10.25, raised by measure.
+    // 10.45 with one rule in one place (code review №12, cluster 14) (10.432 KB measured, 199 B of it). 10.45,
+    // raised by measure.
+    budget: 10.45,
   },
   // What a test stands on: the in-process link, the mesh and the memory engine it re-exports (3.6 KB of the row) —
   // the plan said 3 KB for the link and the mesh alone; 6.5 measured (sync-parity plan, S6). 7, set by name.
@@ -1626,7 +2450,34 @@ const ENTRIES = [
   // 10.25 with a session's buffer as long as the blob was said to be, a one-part put with no head asked first, a
   // host's `has` at the probe alone for a small upload (code review №8, P-7, P-8, P-9; 2026-12-13) (10.208 KB
   // measured, 94 B of it). 10.25, raised by measure.
-  { label: 'testing — browser', entry: 'src/testing/testing.js', platform: 'browser', budget: 10.25 },
+  // 10.3 with a database's name (src/options.js `name`, src/database.js `#loadName`, src/logger.js `withFields`, the
+  // telemetry's `syncom.db`) and the writers of a process held by medium and path (src/registry.js, `closeDuplicates`)
+  // (2026-12-18) (10.294 KB measured, 72 B of it). 10.3, raised by measure.
+  // 10.5 with every record's storage-local `_id` (src/local-id.js, the engines' counters and rowid, the catalog's
+  // eighth cell, the cursor's `_id`, `localIdRule`) and MongoDB's own `_id` (2026-12-18) (10.474 KB measured, 182 B of
+  // it). 10.5, raised by measure.
+  // 10.55 with named locks (src/named-lock.js and the keyed lease of src/lock.js, the `locks` namespace let through the
+  // gated views, an engine's `mutex` carried and waited for across a port; 2026-12-19) (10.524 KB measured, 52 B of
+  // it). 10.55, raised by measure.
+  // 10.9 with the unique keys' reservations in the storage (`unique: 'storage'`, a key's `check`: the landing's write
+  // set, the engines' `uniques` stores, the backfill; 2026-12-19) (10.896 KB measured, 380 B of it). 10.9, raised by
+  // measure.
+  // 11 with several writers (`writers: 'many'`: src/slot.js and the named lock it holds a slot by, a write landed with
+  // its log group, the tries again from prepare, the rev carried; 2026-12-19) (10.951 KB measured, 57 B of it). 11,
+  // raised by measure.
+  // 11.05 with the engines count their reservations (uniques.count), stats().uniques (11.003 KB measured, 18 B of
+  // it). 11.05, raised by measure.
+  // 11.1 with a pattern refused wherever it is, a cursor builder's spec held, nothing of a stored value a prototype,
+  // a filter's levels and a path's segments counted (code review №12, cluster 4) (11.054 KB measured, 11 B of it).
+  // 11.1, raised by measure.
+  // 11.2 with the names of locks and the slots grow without a cost that grows faster (code review №12, cluster 10)
+  // (11.181 KB measured, 130 B of it). 11.2, raised by measure.
+  // 11.25 with several writers under load: a hot record holds up nothing else, SQLite lets the timers run, two
+  // builds share their rows (code review №12, cluster 11) (11.213 KB measured, 32 B of it). 11.25, raised by
+  // measure.
+  // 11.4 with the engine contract, its wrappers and the port (code review №12, cluster 13) (11.354 KB measured, 145
+  // B of it). 11.4, raised by measure.
+  { label: 'testing — browser', entry: 'src/testing/testing.js', platform: 'browser', budget: 11.4 },
   // Agent tools: the definitions per collection and the argument check — the plan said 2 KB (sync-parity plan, S6).
   // 2.7 with `$regex` refused at the door, the `tools` allowlist, `annotations` on every tool and `changes` paged by
   // `limit` through `log.read` (review №7, E5.4; 2026-11-07). 2.75, raised by name — the plan's cap.
@@ -1636,7 +2487,11 @@ const ENTRIES = [
   // 3.1 with events that never end the process: the presence and undo events contained, syncom's own listeners left by
   // a bare off(), the Emitter's ArgumentErrors (the alexiskills review, E5; 2026-11-28) (3.079 KB measured). 3.1,
   // raised by measure.
-  { label: 'mcp — browser', entry: 'src/mcp/mcp.js', platform: 'browser', budget: 3.1 },
+  // 3.15 with the collection hook's symbol (src/symbols.js `COLLECTION_METHODS`) it bundles (2026-12-19) (3.113 KB
+  // measured, 32 B of it). 3.15, raised by measure.
+  // 3.2 with /mql holds an update to the fields it touched ([VIEW], tx[CHANGED]) (3.175 KB measured, 33 B of it).
+  // 3.2, raised by measure.
+  { label: 'mcp — browser', entry: 'src/mcp/mcp.js', platform: 'browser', budget: 3.2 },
   // Pipelines: a handler over a collection's turns, checkpointed in the `pipeline` kv namespace (collections plan, C4.7).
   // 3.0 with a replay and a rebuild paged, live turns joined while one is handled (review №6, E5.4; 2026-11-02). 3.25,
   // raised by name.
@@ -1656,7 +2511,33 @@ const ENTRIES = [
     // 4 with events that never end the process: the presence and undo events contained, syncom's own listeners left by
     // a bare off(), the Emitter's ArgumentErrors (the alexiskills review, E5; 2026-11-28) (3.952 KB measured). 4,
     // raised by measure.
-    budget: 4,
+    // 4.05 with the unique keys' reservations in the storage (`unique: 'storage'`, a key's `check`: the landing's write
+    // set, the engines' `uniques` stores, the backfill; 2026-12-19) (4.007 KB measured, 36 B of it). 4.05, raised by
+    // measure.
+    // 4.1 with several writers hosting over the shared log and their maintenance on one instance (src/maintenance.js,
+    // `db.maintenance` as a sweep's and a pipeline's leader; 2026-12-19) (4.079 KB measured, 65 B of it). 4.1, raised
+    // by measure.
+    // 4.15 with the collection hook's symbol (src/symbols.js `COLLECTION_METHODS`) it bundles (2026-12-19) (4.109 KB
+    // measured, 31 B of it). 4.15, raised by measure.
+    // 5 with a pipeline of several writers follows the shared log's topic: the hub's turns, the seam's topic and
+    // refresh, the pipeline's reader (4.955 KB measured, 866 B of it). 5, raised by measure.
+    // 5.05 with /mql holds an update to the fields it touched ([VIEW], tx[CHANGED]) (5.008 KB measured, 30 B of it).
+    // 5.05, raised by measure.
+    // 5.1 with an open and a close in their order, their observers contained: a logger contained, a sweep listed as
+    // it goes and stopped before the lock goes, a key of a temporary file refused, a stale mark of a key pair taken
+    // away, an open on its way waited for, a pipeline stopped with its database, a slow close step said (code review
+    // №12, cluster 3) (5.066 KB measured, 60 B of it). 5.1, raised by measure.
+    // 5.45 with a pipeline's rebuild reads the topic on, a hub saves its cursor once a second, a turn carries its
+    // stamp (code review №12, cluster 6) (5.447 KB measured, 368 B of it). 5.45, raised by measure.
+    // 5.55 with the names of locks and the slots grow without a cost that grows faster (code review №12, cluster 10)
+    // (5.529 KB measured, 84 B of it). 5.55, raised by measure.
+    // 5.6 with several writers under load: a hot record holds up nothing else, SQLite lets the timers run, two
+    // builds share their rows (code review №12, cluster 11) (5.568 KB measured, 39 B of it). 5.6, raised by measure.
+    // 5.65 with the engine contract, its wrappers and the port (code review №12, cluster 13) (5.611 KB measured, 44
+    // B of it). 5.65, raised by measure.
+    // 5.85 with one rule in one place (code review №12, cluster 14) (5.835 KB measured, 229 B of it). 5.85, raised
+    // by measure.
+    budget: 5.85,
   },
   // Tombstone cleanup: a tombstone's file folded into its catalog row (collections plan, C4.5–C4.6).
   // 3.0 with a sweep spanned and counted through the writer (review №6, E7; 2026-11-02). 3.25, raised by name.
@@ -1676,7 +2557,11 @@ const ENTRIES = [
     // 3.95 with one rule of what a word tells (src/vector.js `newsOf`, `wordsOf`), said a scope at a time, taken
     // whenever its own node says it and said again to a host that names the pusher only now (2026-12-15) (3.902 KB
     // measured, 272 B of it). 3.95, raised by measure.
-    budget: 3.95,
+    // 4 with /mql holds an update to the fields it touched ([VIEW], tx[CHANGED]) (3.982 KB measured, 38 B of it). 4,
+    // raised by measure.
+    // 4.05 with an insertMany's unnamed documents minted ahead and read in one read, one bound and one list (code
+    // review №12, cluster 4) (4.006 KB measured, 14 B of it). 4.05, raised by measure.
+    budget: 4.05,
   },
 ];
 
@@ -1730,13 +2615,19 @@ const COMPOSITE = [
   'src/telemetry/telemetry.js',
   'src/query/query.js',
   'src/versions/versions.js',
-  // The local plugin is registered by `/all` too (src/all/all.js PLUGINS); the other side stores
+  // The local, locks and mql plugins are registered by `/all` too (src/all/all.js PLUGINS); the other side stores
   // (state, dump, pipeline, cleanup) are functions over a database, not plugins, and `/all` ships none.
   'src/local/local.js',
+  'src/locks/locks.js',
+  'src/mql/mql.js',
   'src/memory/memory.js',
   'src/layered/layered.js',
 ];
-const COMPOSITE_TOLERANCE_KB = 0.3;
+// What the composite carries that `/all` does not is `/layered`, and what bundling the entries side by side costs:
+// 256 B apart until `layered()` learned to pass a backend's `sweep` on (the temporary files a crash left), 309 B
+// with it (0.302 KB, measured; held to the bytes `/all` measures, not to its row's rounded figure, which read 321).
+// Raised by measure from 0.3.
+const COMPOSITE_TOLERANCE_KB = 0.35;
 const composite = () => ({
   contents: COMPOSITE.map((entry, i) => `import * as m${i} from './${entry}'; globalThis.m${i} = m${i};`).join('\n'),
   resolveDir: ROOT,
@@ -1750,6 +2641,8 @@ const kb = (bytes) => {
 const main = async () => {
   const rows = [];
   const over = [];
+  // `/all`'s bytes as measured: the composite is held to them, not to the row's figure rounded to a tenth of a KB.
+  let allBytes = 0;
   for (const { label, entry, platform, budget } of ENTRIES) {
     // The browser entry is bundled through the self-contained plugin, so an
     // import that does not belong fails the build here rather than inflating a
@@ -1760,6 +2653,7 @@ const main = async () => {
     if (budget !== undefined && gzip > budget * 1024) {
       over.push(`${entry}: ${kb(gzip)} min+gzip is over its ${budget} KB budget`);
     }
+    if (label.startsWith('all — browser')) allBytes = gzip;
     rows.push({
       label,
       raw: kb(raw.length),
@@ -1772,8 +2666,7 @@ const main = async () => {
   // The composite against `/all`: nothing bundled twice.
   const allRow = rows.find((row) => row.label.startsWith('all — browser'));
   const whole = gzipSync(await bundle(composite(), 'browser', true), { level: 9 }).length;
-  const allGzip = Number.parseFloat(allRow.gzip) * 1024;
-  if (Math.abs(whole - allGzip) > COMPOSITE_TOLERANCE_KB * 1024) {
+  if (Math.abs(whole - allBytes) > COMPOSITE_TOLERANCE_KB * 1024) {
     over.push(
       `the core and every block together weigh ${kb(whole)}, /all ${allRow.gzip}: more than ${COMPOSITE_TOLERANCE_KB} KB apart — something is bundled twice`,
     );

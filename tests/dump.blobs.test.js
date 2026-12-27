@@ -66,10 +66,10 @@ const filled = async (t, where, options) => {
   const one = await db.Post.insert({ n: 1 });
   const two = await db.Post.insert({ n: 2 });
   const tag = await db.Tag.insert({ n: 3 });
-  const a = await db.attachments.put(one.id, 'a.txt', 'AAA', { type: 'text/plain' });
-  await db.attachments.put(two.id, 'a.txt', 'AAA', { type: 'text/plain' });
-  const b = await db.attachments.put(two.id, 'b.txt', 'BBBB', { type: 'text/plain' });
-  const c = await db.attachments.put(tag.id, 't.txt', 'CCCCC', { type: 'text/plain' });
+  const a = await db.attachments.put(one.sid, 'a.txt', 'AAA', { type: 'text/plain' });
+  await db.attachments.put(two.sid, 'a.txt', 'AAA', { type: 'text/plain' });
+  const b = await db.attachments.put(two.sid, 'b.txt', 'BBBB', { type: 'text/plain' });
+  const c = await db.attachments.put(tag.sid, 't.txt', 'CCCCC', { type: 'text/plain' });
   return { db, one, two, tag, a, b, c };
 };
 
@@ -85,8 +85,8 @@ describe('dumps: the blobs exported', () => {
       const plain = carried(await exportJSON(db, { collections: ['Post'], meta: false }));
       assert.deepStrictEqual([...(await saved(exportBlobs(db, plain))).keys()].sort(), [a.digest, b.digest].sort());
       // A name taken off, a record deleted: their blobs lie in the store until a sweep, and are nobody's.
-      await db.attachments.remove(two.id, 'b.txt');
-      await db.delete(tag.id);
+      await db.attachments.remove(two.sid, 'b.txt');
+      await db.delete(tag.sid);
       assert.deepStrictEqual([...(await saved(exportBlobs(db, await exportJSON(db)))).keys()], [a.digest]);
     }
   });
@@ -176,8 +176,8 @@ describe('dumps: the blobs imported', () => {
           const target = await openAt(t, MEDIA[name]());
           const result = await importJSON(target, dump, { mode, blobs: sources[given] });
           assert.deepStrictEqual(result, { mode, records: 3, blobs: 3, missing: [] }, label);
-          assert.strictEqual(text((await target.attachments.get(two.id, 'b.txt')).bytes), 'BBBB', label);
-          assert.deepStrictEqual(await target.attachments.list(one.id), [{ name: 'a.txt', ...a }], label);
+          assert.strictEqual(text((await target.attachments.get(two.sid, 'b.txt')).bytes), 'BBBB', label);
+          assert.deepStrictEqual(await target.attachments.list(one.sid), [{ name: 'a.txt', ...a }], label);
           assert.deepStrictEqual(missed(target), [], label);
         }
       }
@@ -190,7 +190,7 @@ describe('dumps: the blobs imported', () => {
     const dump = carried(await exportJSON(db));
     const target = await openAt(t);
     await importJSON(target, dump, { blobs: exportBlobs(db, dump) });
-    assert.strictEqual(text((await target.attachments.get(two.id, 'b.txt')).bytes), 'BBBB');
+    assert.strictEqual(text((await target.attachments.get(two.sid, 'b.txt')).bytes), 'BBBB');
   });
 
   it('should hand out the plain bytes of an engine sealed at rest, and seal what it takes', async (t) => {
@@ -201,7 +201,7 @@ describe('dumps: the blobs imported', () => {
     assert.strictEqual(text(files.get(b.digest)), 'BBBB');
     const target = await openAt(t, at());
     assert.strictEqual((await importJSON(target, dump, { blobs: (digest) => files.get(digest) })).blobs, 3);
-    assert.strictEqual(text((await target.attachments.get(two.id, 'b.txt')).bytes), 'BBBB');
+    assert.strictEqual(text((await target.attachments.get(two.sid, 'b.txt')).bytes), 'BBBB');
   });
 
   it('should ask for the bytes it lacks alone, and take a dump a page at a time', async (t) => {
@@ -209,7 +209,7 @@ describe('dumps: the blobs imported', () => {
     const files = await saved(exportBlobs(db, await exportJSON(db)));
     const target = await openAt(t);
     const holder = await target.Post.insert({});
-    await target.attachments.put(holder.id, 'mine', 'BBBB');
+    await target.attachments.put(holder.sid, 'mine', 'BBBB');
     const asked = [];
     const blobs = (digest) => {
       asked.push(digest);
@@ -257,7 +257,7 @@ describe('dumps: the blobs imported', () => {
       missed(target).map((line) => line.blobs),
       [3],
     );
-    assert.strictEqual((await target.Post.get(two.id)).n, 2);
+    assert.strictEqual((await target.Post.get(two.sid)).n, 2);
     for (const none of [null, undefined]) {
       const result = await importJSON(target, dump, {
         blobs: (digest) => (digest === a.digest ? files.get(digest) : none),
@@ -270,7 +270,7 @@ describe('dumps: the blobs imported', () => {
     const result = await importJSON(target, dump, { blobs: (digest) => files.get(digest) });
     assert.deepStrictEqual(result, { mode: 'merge', records: 3, blobs: 2, missing: [] });
     assert.strictEqual(target.log.length, log, 'the records were here: the bytes alone came');
-    assert.strictEqual(text((await target.attachments.get(two.id, 'b.txt')).bytes), 'BBBB');
+    assert.strictEqual(text((await target.attachments.get(two.sid, 'b.txt')).bytes), 'BBBB');
   });
 
   it('should land no record where bytes are not what their digest names or their source fails, and go on from there', async (t) => {
@@ -334,8 +334,8 @@ describe('dumps: the blobs imported', () => {
     };
     await importJSON(target, dump, { blobs });
     assert.deepStrictEqual(swept, [0, 0, 0]);
-    assert.strictEqual(await target.attachments.has(one.id, 'a.txt'), true);
-    assert.strictEqual(await target.attachments.has(two.id, 'b.txt'), true);
+    assert.strictEqual(await target.attachments.has(one.sid, 'a.txt'), true);
+    assert.strictEqual(await target.attachments.has(two.sid, 'b.txt'), true);
     assert.strictEqual(target.attachments.stats().pending, 0, 'let go of after');
     await assert.rejects(importJSON(await openAt(t), dump, { blobs: () => Promise.reject(new Error('no')) }));
   });
@@ -374,7 +374,7 @@ describe('migrateStorage({ mode: "merge" }) and the blobs', () => {
       const result = await migrateStorage({ from: db, to: target, mode: 'merge', batch: 1 });
       assert.deepStrictEqual(result, { mode: 'merge', records: 3, blobs: 2, missing: [c.digest] }, name);
       assert.strictEqual(missed(target).length, 1, 'said once');
-      assert.strictEqual(text((await target.attachments.get(two.id, 'b.txt')).bytes), 'BBBB');
+      assert.strictEqual(text((await target.attachments.get(two.sid, 'b.txt')).bytes), 'BBBB');
       // Into a database without the plugin: the records, and the word that no bytes came.
       const bare = await openAt(t, MEDIA[name](), { plugins: [] });
       const moved = await migrateStorage({ from: db, to: bare, mode: 'merge' });

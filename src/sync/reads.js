@@ -155,12 +155,12 @@ const walkScoped = async (host, cursor, scopes, { limit, offset, budget }) => {
   const bounded = budget === Infinity ? cursor : cursor.limit(budget);
   for await (const candidate of bounded.stream({ batch: SCOPED_BATCH })) {
     read++;
-    if (row(candidate.id)?.encrypted === true) continue;
+    if (row(candidate.sid)?.encrypted === true) continue;
     let scope = undefined;
     try {
-      scope = host.scopeOf(candidate.id, candidate);
+      scope = host.scopeOf(candidate.sid, candidate);
     } catch (error) {
-      host.logger.warn({ event: 'sync.query.scope', id: candidate.id, err: error });
+      host.logger.warn({ event: 'sync.query.scope', sid: candidate.sid, err: error });
       continue;
     }
     if (!isInScope(scope, scopes)) continue;

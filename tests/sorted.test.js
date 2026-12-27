@@ -1,6 +1,6 @@
 'use strict';
 
-// The sorted index (src/sorted.js): chunked sorted arrays of (keys, id)
+// The sorted index (src/sorted.js): chunked sorted arrays of (keys, sid)
 // entries — insert, remove, seek, iterate forward and backward by group,
 // build once, ordinal — held against a sorted copy.
 
@@ -13,7 +13,7 @@ let seed = 7;
 const random = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
 const entry = (i) => ({
   keys: [`org${Math.floor(random() * 5)}`, Math.floor(random() * 50)],
-  id: `r${String(i).padStart(5, '0')}`,
+  sid: `r${String(i).padStart(5, '0')}`,
 });
 const walk = (iterator) => {
   const out = [];
@@ -21,14 +21,14 @@ const walk = (iterator) => {
   return out;
 };
 const sorted = (entries) => entries.slice().sort(compareEntries);
-const ids = (entries) => entries.map((e) => e.id);
-// The result's one order, backwards: the groups of equal keys from the last down, the ids of each forward.
+const sids = (entries) => entries.map((e) => e.sid);
+// The result's one order, backwards: the groups of equal keys from the last down, the sids of each forward.
 const backwards = (entries) => {
   const groups = new Map();
   for (const e of sorted(entries)) {
     const key = e.keys.join('\u0000');
     if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(e.id);
+    groups.get(key).push(e.sid);
   }
   const out = [];
   for (const key of [...groups.keys()].reverse()) out.push(...groups.get(key));
@@ -43,11 +43,11 @@ describe('the sorted index', () => {
     for (let i = 0; i < 3000; i++) {
       const e = entry(i);
       entries.push(e);
-      index.insert(e.keys, e.id);
+      index.insert(e.keys, e.sid);
     }
     assert.strictEqual(index.size, 3000);
     assert.ok(index.chunks >= Math.ceil(3000 / CHUNK), `split into chunks (${index.chunks})`);
-    assert.deepStrictEqual(walk(index.iterate(index.start, index.end, false)), ids(sorted(entries)));
+    assert.deepStrictEqual(walk(index.iterate(index.start, index.end, false)), sids(sorted(entries)));
     assert.strictEqual(index.k, 2);
     assert.throws(() => new SortedIndex(0), INVALID_ARGUMENT);
   });
@@ -59,21 +59,21 @@ describe('the sorted index', () => {
     for (let i = 0; i < 2000; i++) {
       const e = entry(i);
       entries.push(e);
-      index.insert(e.keys, e.id);
+      index.insert(e.keys, e.sid);
     }
     const before = index.chunks;
     assert.strictEqual(index.remove(['nope', 1], 'r00000'), false, 'other keys: a miss');
-    assert.strictEqual(index.remove(entries[0].keys, 'zzz'), false, 'another id: a miss');
+    assert.strictEqual(index.remove(entries[0].keys, 'zzz'), false, 'another sid: a miss');
     let removed = 0;
     for (let i = 0; i < entries.length; i++) {
-      if (i % 4 !== 3) removed += index.remove(entries[i].keys, entries[i].id) ? 1 : 0;
+      if (i % 4 !== 3) removed += index.remove(entries[i].keys, entries[i].sid) ? 1 : 0;
     }
     assert.strictEqual(removed, 1500);
     assert.strictEqual(index.size, 500);
     assert.ok(index.chunks < before, `neighbours merged (${index.chunks} < ${before})`);
     const kept = entries.filter((_, i) => i % 4 === 3);
-    assert.deepStrictEqual(walk(index.iterate(index.start, index.end, false)), ids(sorted(kept)));
-    for (const e of kept) assert.strictEqual(index.remove(e.keys, e.id), true);
+    assert.deepStrictEqual(walk(index.iterate(index.start, index.end, false)), sids(sorted(kept)));
+    for (const e of kept) assert.strictEqual(index.remove(e.keys, e.sid), true);
     assert.strictEqual(index.size, 0);
     assert.strictEqual(index.chunks, 1, 'the one empty chunk stays');
     assert.deepStrictEqual(walk(index.iterate(index.start, index.end, false)), []);
@@ -88,34 +88,34 @@ describe('the sorted index', () => {
     for (let i = 0; i < 1500; i++) {
       const e = entry(i);
       entries.push(e);
-      index.insert(e.keys, e.id);
+      index.insert(e.keys, e.sid);
     }
     const all = sorted(entries);
     // A prefix: every entry of org2, in order.
     const from = index.seek(['org2'], 1, null, true);
     const to = index.seek(['org2'], 1, null, false);
-    assert.deepStrictEqual(walk(index.iterate(from, to, false)), ids(all.filter((e) => e.keys[0] === 'org2')));
+    assert.deepStrictEqual(walk(index.iterate(from, to, false)), sids(all.filter((e) => e.keys[0] === 'org2')));
     // A range on the second key within the prefix: [10, 20) and (10, 20].
     const lower = index.seek(['org2', 10], 2, null, true);
     const upper = index.seek(['org2', 20], 2, null, true);
     assert.deepStrictEqual(
       walk(index.iterate(lower, upper, false)),
-      ids(all.filter((e) => e.keys[0] === 'org2' && e.keys[1] >= 10 && e.keys[1] < 20)),
+      sids(all.filter((e) => e.keys[0] === 'org2' && e.keys[1] >= 10 && e.keys[1] < 20)),
     );
     const above = index.seek(['org2', 10], 2, null, false);
     const through = index.seek(['org2', 20], 2, null, false);
     assert.deepStrictEqual(
       walk(index.iterate(above, through, false)),
-      ids(all.filter((e) => e.keys[0] === 'org2' && e.keys[1] > 10 && e.keys[1] <= 20)),
+      sids(all.filter((e) => e.keys[0] === 'org2' && e.keys[1] > 10 && e.keys[1] <= 20)),
     );
-    // An id tie-break: after one entry of a group of equal keys.
+    // A sid tie-break: after one entry of a group of equal keys.
     const group = all.filter((e) => e.keys[0] === 'org1' && e.keys[1] === 7);
     assert.ok(group.length > 2, 'a group to page through');
-    const after = index.seek(group[1].keys, 2, group[1].id, false);
-    assert.strictEqual(index.at(after), group[2].id);
+    const after = index.seek(group[1].keys, 2, group[1].sid, false);
+    assert.strictEqual(index.at(after), group[2].sid);
     assert.deepStrictEqual(index.keysAt(after), group[2].keys);
-    const at = index.seek(group[1].keys, 2, group[1].id, true);
-    assert.strictEqual(index.at(at), group[1].id);
+    const at = index.seek(group[1].keys, 2, group[1].sid, true);
+    assert.strictEqual(index.at(at), group[1].sid);
     // Before the first and past the last.
     assert.deepStrictEqual(index.seek(['', -1], 2, null, true), index.start);
     assert.deepStrictEqual(index.seek(['zzz'], 1, null, true), index.end);
@@ -135,7 +135,7 @@ describe('the sorted index', () => {
     for (let i = 0; i < 1200; i++) {
       const e = entry(i);
       entries.push(e);
-      index.insert(e.keys, e.id);
+      index.insert(e.keys, e.sid);
     }
     const all = sorted(entries);
     assert.deepStrictEqual(walk(index.iterate(index.start, index.end, true)), backwards(entries));
@@ -143,7 +143,7 @@ describe('the sorted index', () => {
     const from = index.seek(['org3'], 1, null, true);
     const to = index.seek(['org3'], 1, null, false);
     const org3 = entries.filter((e) => e.keys[0] === 'org3');
-    assert.deepStrictEqual(walk(index.iterate(from, to, false)), ids(sorted(org3)));
+    assert.deepStrictEqual(walk(index.iterate(from, to, false)), sids(sorted(org3)));
     assert.deepStrictEqual(walk(index.iterate(from, to, true)), backwards(org3));
     // From a position inside a group: a page's edge — the rest of the edge's group from there, then the groups below.
     const groups = new Map();
@@ -154,17 +154,17 @@ describe('the sorted index', () => {
     }
     const big = [...groups.values()].find((g) => g.length >= 4);
     const edge = big[1];
-    const position = index.seek(edge.keys, 2, edge.id, false);
+    const position = index.seek(edge.keys, 2, edge.sid, false);
     const expected = [];
     let below = false;
     for (const key of [...groups.keys()].reverse()) {
       const group = groups.get(key);
       if (group === big) {
         below = true;
-        for (const e of group) if (e.id > edge.id) expected.push(e.id);
+        for (const e of group) if (e.sid > edge.sid) expected.push(e.sid);
         continue;
       }
-      if (below) for (const e of group) expected.push(e.id);
+      if (below) for (const e of group) expected.push(e.sid);
     }
     assert.deepStrictEqual(walk(index.iterate(index.start, index.end, true, position)), expected);
     // An empty range, either way.
@@ -182,7 +182,7 @@ describe('the sorted index', () => {
     index.build(entries.slice(700));
     assert.strictEqual(index.size, 1300);
     assert.strictEqual(index.chunks, Math.ceil(1300 / CHUNK));
-    assert.deepStrictEqual(walk(index.iterate(index.start, index.end, false)), ids(sorted(entries)));
+    assert.deepStrictEqual(walk(index.iterate(index.start, index.end, false)), sids(sorted(entries)));
     index.build([]);
     assert.strictEqual(index.size, 1300, 'nothing new: as it was');
     const fresh = new SortedIndex(1);
@@ -198,7 +198,7 @@ describe('the sorted index', () => {
     for (let i = 0; i < 1100; i++) {
       const e = entry(i);
       entries.push(e);
-      index.insert(e.keys, e.id);
+      index.insert(e.keys, e.sid);
     }
     assert.strictEqual(index.ordinal(index.start), 0);
     assert.strictEqual(index.ordinal(index.end), 1100);
@@ -223,8 +223,8 @@ describe('the sorted index', () => {
         assert.strictEqual(actual, expected, `${String(order[i])} vs ${String(order[j])}`);
       }
     }
-    assert.strictEqual(compareEntries({ keys: ['a', 1], id: 'x' }, { keys: ['a', 1], id: 'y' }), -1);
-    assert.strictEqual(compareEntries({ keys: ['a', 2], id: 'x' }, { keys: ['a', 1], id: 'y' }), 1);
-    assert.strictEqual(compareEntries({ keys: ['a', 1], id: 'x' }, { keys: ['a', 1], id: 'x' }), 0);
+    assert.strictEqual(compareEntries({ keys: ['a', 1], sid: 'x' }, { keys: ['a', 1], sid: 'y' }), -1);
+    assert.strictEqual(compareEntries({ keys: ['a', 2], sid: 'x' }, { keys: ['a', 1], sid: 'y' }), 1);
+    assert.strictEqual(compareEntries({ keys: ['a', 1], sid: 'x' }, { keys: ['a', 1], sid: 'x' }), 0);
   });
 });

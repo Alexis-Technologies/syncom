@@ -35,8 +35,8 @@ const phone = await createDatabase({ path: 'phone', schema, logger: false, sync:
 await laptop.sync.addNode({ url: 'ws://127.0.0.1:8301/api' });
 await phone.sync.addNode({ url: 'ws://127.0.0.1:8302/api' });
 const fromLaptop = await laptop.Task.insert({ title: 'Written on the laptop', done: false });
-await wait(async () => (await phone.Task.get(fromLaptop.id)) !== null);
-assert.equal((await phone.Task.get(fromLaptop.id)).title, 'Written on the laptop');
+await wait(async () => (await phone.Task.get(fromLaptop.sid)) !== null);
+assert.equal((await phone.Task.get(fromLaptop.sid)).title, 'Written on the laptop');
 // Each hub has an epoch of its own: a cursor names a position in one hub's log.
 assert.notEqual(hub1.log.epoch, hub2.log.epoch);
 assert.equal(laptop.sync.listNodes()[0].remote.epoch, hub1.log.epoch);
@@ -67,7 +67,7 @@ const client = await createDatabase({
 await client.sync.addNode({ url: 'wss://hubs.example.com/api' });
 await client.sync.awaitInSync();
 const first = await client.Task.insert({ title: 'Through hub A', done: false });
-await wait(async () => (await hubB.Task.get(first.id)) !== null);
+await wait(async () => (await hubB.Task.get(first.sid)) !== null);
 const bootstraps = [];
 client.sync.on('bootstrap', (event) => bootstraps.push(event));
 // #region epoch
@@ -80,7 +80,7 @@ await client.sync.enableNode('wss://hubs.example.com/api', false);
 await client.sync.enableNode('wss://hubs.example.com/api', true);
 await wait(() => client.sync.peers()[0]?.subscribed && client.sync.peers()[0].node === hubB.nodeId);
 const later = await hubA.Task.insert({ title: 'Landed on hub A after the move', done: false });
-await wait(async () => (await client.Task.get(later.id)) !== null);
+await wait(async () => (await client.Task.get(later.sid)) !== null);
 assert.deepEqual(bootstraps, [], 'resumed from its cursor on hub B');
 assert.ok(hubA.sync.shared().relayed >= 1);
 for (const db of [client, hubB, hubA]) await db.close();
@@ -119,15 +119,15 @@ const tablet = await createDatabase({
 await tablet.sync.addNode({ url: 'wss://hubs.example.com/api' });
 await tablet.sync.awaitInSync();
 const seed = await writer.Task.insert({ title: 'From the writer', done: false });
-await wait(async () => (await tablet.Task.get(seed.id)) !== null);
+await wait(async () => (await tablet.Task.get(seed.sid)) !== null);
 tabletTarget = 'ws://127.0.0.1:8306/api';
 await tablet.sync.enableNode('wss://hubs.example.com/api', false);
 await tablet.sync.enableNode('wss://hubs.example.com/api', true);
 await wait(() => tablet.sync.peers()[0]?.subscribed && tablet.sync.peers()[0].node === follower.nodeId);
 // Its push goes to the follower, which forwards it to the inbox; the writer lands it.
 const viaFollower = await tablet.Task.insert({ title: 'Pushed to the follower', done: false });
-await wait(async () => (await writer.Task.get(viaFollower.id)) !== null);
-await wait(async () => (await follower.Task.get(viaFollower.id)) !== null);
+await wait(async () => (await writer.Task.get(viaFollower.sid)) !== null);
+await wait(async () => (await follower.Task.get(viaFollower.sid)) !== null);
 assert.ok(follower.sync.shared().forwarded >= 1);
 // An attachment goes up through the follower too. It forwards the entry, answers "not yet" until the writer has
 // landed it, then takes the bytes — a stream over the WebSocket — into the database's blob store, the one the
@@ -135,9 +135,9 @@ assert.ok(follower.sync.shared().forwarded >= 1);
 const uploadErrors = [];
 tablet.sync.on('error', (error) => uploadErrors.push(error));
 const photo = new Uint8Array(200_000).fill(7);
-await tablet.attachments.put(viaFollower.id, 'photo.jpg', photo, { type: 'image/jpeg' });
-await wait(() => writer.attachments.has(viaFollower.id, 'photo.jpg'));
-assert.equal((await writer.attachments.get(viaFollower.id, 'photo.jpg', { fetch: false })).bytes.length, 200_000);
+await tablet.attachments.put(viaFollower.sid, 'photo.jpg', photo, { type: 'image/jpeg' });
+await wait(() => writer.attachments.has(viaFollower.sid, 'photo.jpg'));
+assert.equal((await writer.attachments.get(viaFollower.sid, 'photo.jpg', { fetch: false })).bytes.length, 200_000);
 assert.deepEqual(uploadErrors, [], 'the wait for the writer is not reported');
 // A fresh client cannot bootstrap from a follower: it serves no snapshot.
 const fresh = await createDatabase({ path: 'fresh', schema, logger: false, sync: { connect } });

@@ -105,7 +105,7 @@ describe('open({ defer }): record files lag the log by the window, never the rea
     const id = await storage.insert({ n: 1 });
     await storage.update(id, { local: true });
     assert.strictEqual(await file(dir, id), null);
-    const peer = { origin: 'peer', seq: 1, ts: Date.now() + 1, type: 'set', id, data: { peer: true } };
+    const peer = { origin: 'peer', seq: 1, ts: Date.now() + 1, type: 'set', sid: id, data: { peer: true } };
     await storage.applyRemote([peer]);
     const written = await file(dir, id);
     assert.deepStrictEqual(
@@ -236,7 +236,7 @@ describe('open({ defer }): record files lag the log by the window, never the rea
     const { storage } = await openTemp(t, { defer: 60_000 });
     const id = await storage.insert({ n: 1 });
     assert.strictEqual(storage.stats().defer.positions, 1);
-    await storage.applyRemote([{ origin: 'peer', seq: 1, ts: Date.now() + 1, type: 'set', id, data: { m: 1 } }]);
+    await storage.applyRemote([{ origin: 'peer', seq: 1, ts: Date.now() + 1, type: 'set', sid: id, data: { m: 1 } }]);
     assert.deepStrictEqual([storage.stats().deferred, storage.stats().defer.positions], [0, 0]);
   });
 });

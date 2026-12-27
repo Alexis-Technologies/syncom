@@ -37,15 +37,15 @@ assert.equal(typeof room.quota, 'number');
 assert.equal(await board.persist(), true);
 
 // #region compact
-for (const letter of 'olleh') await board.splice(task.id, 'notes', 0, 0, letter); // typed backwards: five runs
-await board.push(task.id, 'steps', ['write', 'test', 'ship']);
-for (let i = 0; i < 20; i++) await board.move(task.id, 'steps', 0, 2); // reordered over and over
+for (const letter of 'olleh') await board.splice(task.sid, 'notes', 0, 0, letter); // typed backwards: five runs
+await board.push(task.sid, 'steps', ['write', 'test', 'ship']);
+for (let i = 0; i < 20; i++) await board.move(task.sid, 'steps', 0, 2); // reordered over and over
 
-console.log(await board.compact(task.id)); // 3: a write of the registers, one op per list and text
-console.log(await board.Task.get(task.id)); // reads exactly as before
+console.log(await board.compact(task.sid)); // 3: a write of the registers, one op per list and text
+console.log(await board.Task.get(task.sid)); // reads exactly as before
 // { title: 'Ship it', done: false, '$type': 'Task', notes: 'hello', steps: [ 'ship', 'write', 'test' ] }
 // #endregion compact
-assert.deepEqual(await board.Task.get(task.id), {
+assert.deepEqual(await board.Task.get(task.sid), {
   title: 'Ship it',
   done: false,
   $type: 'Task',
@@ -55,7 +55,7 @@ assert.deepEqual(await board.Task.get(task.id), {
 await board.close();
 
 // A record file torn or edited behind syncom's back.
-const file = `board/data/${task.id}.json`;
+const file = `board/data/${task.sid}.json`;
 const stored = JSON.parse(readFileSync(file, 'utf8'));
 stored.data.title = 'Edited on disk';
 writeFileSync(file, JSON.stringify(stored));
@@ -63,14 +63,14 @@ writeFileSync(file, JSON.stringify(stored));
 // #region repair
 const reopened = await createDatabase({ path: 'board', schema: { entities: { Task: {} } } });
 try {
-  await reopened.Task.get(task.id);
+  await reopened.Task.get(task.sid);
 } catch (error) {
   if (error.code !== 'ALX_ERR_INTEGRITY') throw error;
   // look at the file first: it is evidence. Then rebuild the record from this node's log.
-  console.log(await reopened.repair(task.id)); // { ops: 30, alive: true }: the entries it replayed
+  console.log(await reopened.repair(task.sid)); // { ops: 30, alive: true }: the entries it replayed
 }
-console.log((await reopened.Task.get(task.id)).title); // 'Ship it'
+console.log((await reopened.Task.get(task.sid)).title); // 'Ship it'
 // #endregion repair
-assert.equal((await reopened.Task.get(task.id)).title, 'Ship it');
+assert.equal((await reopened.Task.get(task.sid)).title, 'Ship it');
 await assert.rejects(reopened.repair('never-written'), { code: 'ALX_ERR_UNRECOVERABLE' });
 await reopened.close();

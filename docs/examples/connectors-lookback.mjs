@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 
 // A stand-in for your backend's API, in memory: rows stamped `updatedAt`, and a change feed ordered by that stamp,
-// then by id — `changedAfter({ at, id }, limit)` answers the rows after that position. `write()` plays the backend's
+// then by its id — `changedAfter({ at, id }, limit)` answers the rows after that position. `write()` plays the backend's
 // own writers, which may stamp a row before it becomes visible.
 const createApi = () => {
   const rows = new Map();
@@ -35,6 +35,7 @@ const replication = replicate(board, {
   collection: 'Task',
   pull: {
     // The checkpoint is the newest position pulled through: `{ at, id }`, the stamp and the id that breaks its ties.
+    // A row's `id` is the backend's name for it; a document names the record by its `sid`.
     async handler(checkpoint, batchSize) {
       const mark = checkpoint ?? { at: 0, id: '' };
       // A run under way reads on after its last page; a new one starts LOOKBACK before the checkpoint.
@@ -43,7 +44,7 @@ const replication = replicate(board, {
       const ahead = last !== undefined && last.updatedAt > mark.at;
       const newest = ahead ? { at: last.updatedAt, id: last.id } : { at: mark.at, id: mark.id };
       return {
-        documents: rows.map(({ id, data, deleted }) => (deleted ? { id, deleted } : { id, data })),
+        documents: rows.map(({ id, data, deleted }) => (deleted ? { sid: id, deleted } : { sid: id, data })),
         // Never behind the checkpoint handed in. A full page says where the next one reads on.
         checkpoint: rows.length === batchSize ? { ...newest, from: { at: last.updatedAt, id: last.id } } : newest,
         // How many of the documents, the first ones, are at or behind that checkpoint: read again.
@@ -68,7 +69,9 @@ assert.equal(replication.stats().applied, 3);
 // A pull that only reads again moves no count and makes no write; the checkpoint stays where it was.
 const before = { stats: replication.stats(), checkpoint: replication.checkpoint.pull, log: board.log.length };
 await replication.reSync();
-assert.deepEqual(replication.stats(), { ...before.stats, pulls: before.stats.pulls + 1 });
+// One pull more and nothing else counted — but when the backend last answered one.
+const { lastPull } = replication.stats();
+assert.deepEqual(replication.stats(), { ...before.stats, pulls: before.stats.pulls + 1, lastPull });
 assert.deepEqual(replication.checkpoint.pull, before.checkpoint);
 assert.equal(board.log.length, before.log);
 await replication.cancel();
@@ -85,7 +88,7 @@ const plain = replicate(board, {
       const rows = await api.changedAfter(mark, batchSize);
       const last = rows.at(-1);
       return {
-        documents: rows.map(({ id, data, deleted }) => (deleted ? { id, deleted } : { id, data })),
+        documents: rows.map(({ id, data, deleted }) => (deleted ? { sid: id, deleted } : { sid: id, data })),
         checkpoint: last === undefined ? mark : { at: last.updatedAt, id: last.id },
       };
     },

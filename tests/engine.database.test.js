@@ -26,16 +26,16 @@ const counting = (inner) => {
         ...db,
         pieces: {
           ...db.pieces,
-          remove(id, name) {
+          remove(sid, name) {
             calls.besides++;
-            return db.pieces.remove(id, name);
+            return db.pieces.remove(sid, name);
           },
         },
         copies: {
           ...db.copies,
-          put(tag, id, text) {
+          put(tag, sid, text) {
             calls.besides++;
-            return db.copies.put(tag, id, text);
+            return db.copies.put(tag, sid, text);
           },
         },
         write(batch) {

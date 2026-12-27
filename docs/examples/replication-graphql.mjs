@@ -25,8 +25,8 @@ const createServer = () => {
   const sinks = new Set();
   let changes = 0;
   const requests = [];
-  const save = (id, data) => {
-    tasks.set(id, { data: structuredClone(data), change: ++changes });
+  const save = (sid, data) => {
+    tasks.set(sid, { data: structuredClone(data), change: ++changes });
     for (const sink of [...sinks]) sink.next({ data: { taskChanged: changes } });
   };
   const resolvers = {
@@ -36,7 +36,7 @@ const createServer = () => {
         .sort((a, b) => a[1].change - b[1].change)
         .slice(0, limit);
       return {
-        documents: page.map(([id, task]) => ({ id, data: task.data, deleted: task.data === null })),
+        documents: page.map(([sid, task]) => ({ sid, data: task.data, deleted: task.data === null })),
         checkpoint: page.length > 0 ? page.at(-1)[1].change : (since ?? 0),
       };
     },
@@ -44,12 +44,12 @@ const createServer = () => {
     pushTasks: ({ rows }) => {
       const conflicts = [];
       for (const row of rows) {
-        const held = tasks.get(row.id)?.data ?? null;
+        const held = tasks.get(row.sid)?.data ?? null;
         if (!('assumed' in row) || canonical(held) !== canonical(row.assumed)) {
-          conflicts.push({ id: row.id, data: held, deleted: held === null });
+          conflicts.push({ sid: row.sid, data: held, deleted: held === null });
           continue;
         }
-        save(row.id, row.deleted ? null : row.data);
+        save(row.sid, row.deleted ? null : row.data);
       }
       return { conflicts };
     },
@@ -63,7 +63,7 @@ const createServer = () => {
   return {
     requests,
     save,
-    read: (id) => tasks.get(id)?.data ?? null,
+    read: (sid) => tasks.get(sid)?.data ?? null,
     execute,
     async fetch(url, init) {
       requests.push({ url, headers: init.headers });
@@ -102,14 +102,14 @@ const replication = replicate(board, {
     headers: { authorization: `Bearer ${token}` },
     pull: {
       query: `query PullTasks($since: Int, $limit: Int!) {
-        pullTasks(since: $since, limit: $limit) { documents { id data deleted } checkpoint }
+        pullTasks(since: $since, limit: $limit) { documents { sid data deleted } checkpoint }
       }`,
       variables: (checkpoint, batchSize) => ({ since: checkpoint, limit: batchSize }),
       read: (data) => data.pullTasks, // { documents, checkpoint }
     },
     push: {
       query: `mutation PushTasks($rows: [TaskRow!]!) {
-        pushTasks(rows: $rows) { conflicts { id data deleted } }
+        pushTasks(rows: $rows) { conflicts { sid data deleted } }
       }`,
       variables: (rows) => ({ rows }),
       read: (data) => data.pushTasks.conflicts,
@@ -135,7 +135,7 @@ await replication.awaitInSync();
 server.save('t2', { title: 'Review the PR', done: false }); // another client's mutation
 // taskChanged fires, the connector pulls, and t2 lands here
 // #endregion use
-assert.deepEqual(server.read(task.id), { title: 'Write the docs', done: false });
+assert.deepEqual(server.read(task.sid), { title: 'Write the docs', done: false });
 await waitUntil(async () => (await board.Task.get('t2')) !== null);
 assert.deepEqual(await board.Task.get('t2'), { title: 'Review the PR', done: false, $type: 'Task' });
 

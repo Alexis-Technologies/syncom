@@ -26,14 +26,13 @@
 // with the `cause`, and the caller's `'mismatch'`: bytes that came and were not the digest's): the caller's to log,
 // and to send the bytes over the link instead — after a mismatch as after a failure, so what the host sees next
 // does not tell it whether its URL answered.
-// Requires direct-body.js and errors.js only.
+// Requires direct-body.js, errors.js and sleep.js only.
 
 const { bodyOf, isPublicHost } = require('./direct-body.js');
 const { SyncomError, ArgumentError } = require('../../errors.js');
+const { MAX_TIMER } = require('../../sleep.js');
 
 const DEFAULT_TIMEOUT = 30_000;
-// A timer takes 2^31 − 1 ms at most.
-const MAX_TIMER = 2 ** 31 - 1;
 const OK = 200;
 const HEADER = /^(?:content-type|x-amz-[a-z0-9-]+)$/;
 const BINARY = 'application/octet-stream';
@@ -261,4 +260,4 @@ const directPut = async ({ fetch: fetcher, origins, timeout }, put, reading, sen
   return true;
 };
 
-module.exports = { MAX_TIMER, directFailed, dialerDirect, urlOf, directGet, directPut };
+module.exports = { directFailed, dialerDirect, urlOf, directGet, directPut };

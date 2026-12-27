@@ -15,27 +15,32 @@
 // error }`, `log` the log store's getters after a log call (the OpLog reads
 // them at once, so the proxy keeps the last answer); `{ id, h, subscribe:
 // true }` → events `{ event: id, message }` until `{ id, h, unsubscribe }`;
-// `{ id, h, lock: options }` → `{ id, ok: { id: lockId, gen, expiresAt } }`, `{ lost: lockId, error }`
-// once when the lease goes, `{ leaseEvent: lockId, lease: event }` as the lease lives. A callback never crosses: `onFail` is `ok: false`
+// `{ id, h, lock: options }` → `{ id, ok: { id: lockId, gen, expiresAt } }` and `{ id, h, mutex: { name, options } }`
+// → `{ id, ok: { id: lockId, token, expiresAt } }` (a named lock the engine holds), `{ lost: lockId, error }`
+// once when the lease goes, `{ leaseEvent: lockId, lease: event }` as the lease lives. A callback never crosses:
+// `onFail` is `ok: false`
 // with the error beside it, `entriesBetween` the entries it would answer —
-// the scrubbed ones alone — sent along.
+// the scrubbed ones alone — sent along. A record's `_id` crosses as the
+// medium answered it, in a record read and in `write`'s `{ assigned }` — the
+// Map as its entries, rebuilt on this side (a port need not clone a Map).
 //
 // The served side trusts the port as it trusts the process, no further: a
 // call names a store and a method of the contract (src/engine.js) and
 // nothing else — not a `lock`, a files engine's `fsi`, an inherited
-// `valueOf` — every key, id, tag and path is checked before a store sees it
-// (a key becomes a file name there, a value a filter), `remove(path)` takes
+// `valueOf` — every key, sid, tag, path and reservation is checked before a
+// store sees it (a key becomes a file name there, a value a filter), `remove(path)` takes
 // what this port opened or what `allow` lists, and an answer that does not
 // clone crosses as an error. A port that closes, a worker that exits, fails
 // every call waiting and every call after as `ALX_ERR_ENGINE_UNREACHABLE`; so does a
-// call past `timeout`. Requires engine.js, shape.js, errors.js, blobs/door.js,
-// write-set.js and wire-error.js only — the port is the platform's (worker_threads,
+// call past `timeout`. Requires engine.js, shape.js, errors.js, blobs/door.js, write-set.js, wire-error.js and sleep.js
+// only — the port is the platform's (worker_threads,
 // a browser's MessageChannel).
 
 const { checkEngine, checkEngineDb, capabilitiesOf, isKvKey, isKvNamespace } = require('../engine.js');
 const { isDigest, checkBlobBytes, MAX_STORED_BYTES } = require('../blobs/door.js');
 const { checkWriteSet } = require('../write-set.js');
-const { isRecordId } = require('../shape.js');
+const { isPeriod, sleep } = require('../sleep.js');
+const { isRecordSid } = require('../shape.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { packError, unpackError } = require('../wire-error.js');
 
@@ -44,6 +49,10 @@ const LOG_GETTERS = ['journaled', 'sealedTo', 'open', 'segments', 'corrupt', 'he
 const ARGS_MAX = 4;
 
 const refused = (what) => new ArgumentError(`serveEngine(): ${what}`);
+// The longest prefix a `kv.list` is asked for over the port: a name's tickets ask for 129 characters.
+const MAX_PREFIX = 256;
+// The databases one port may hold open on the served side at once.
+const MAX_HANDLES = 1024;
 // A blob's digest: hex, 64 characters (SHA-256) — the contract's `isDigest`.
 const digest = (value) => {
   if (!isDigest(value)) throw refused(`${JSON.stringify(value)} is not a digest`);
@@ -60,8 +69,8 @@ const namespace = (value) => {
   if (!isKvNamespace(value)) throw refused(`${JSON.stringify(value)} is not a namespace`);
   return value;
 };
-const recordId = (value) => {
-  if (!isRecordId(value)) throw refused(`${JSON.stringify(value)} is not a record id`);
+const recordSid = (value) => {
+  if (!isRecordSid(value)) throw refused(`${JSON.stringify(value)} is not a record sid`);
   return value;
 };
 const integer = (value, what) => {
@@ -76,6 +85,56 @@ const plain = (value, what) => {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw refused(`${what} is an object`);
   return value;
 };
+// A seq of the log: a positive safe integer — one past 2^53 walked the served side's scrub without end.
+const seqOf = (value, what) => {
+  if (!Number.isSafeInteger(value) || value < 1) throw refused(`${what} is a positive safe integer`);
+  return value;
+};
+// The entries a scrub was handed whose seqs lie in `[from, to]`, in seq order — the ones held walked, never every
+// integer between (a range to 2^53 never ended).
+const heldBetween = (held) => (from, to) => {
+  const seqs = [];
+  for (const seq of held.keys()) if (seq >= from && seq <= to) seqs.push(seq);
+  seqs.sort((a, b) => a - b);
+  const out = [];
+  for (let i = 0; i < seqs.length; i++) out.push(held.get(seqs[i]));
+  return out;
+};
+// What a group's append says: `{ first, last, sealedTo }` and nothing else — a group's write set (`with`) does not
+// cross the port (several writers' alone, and no proxy is one of them): it reached the engine unchecked.
+const APPEND_OPTIONS = new Set(['first', 'last', 'sealedTo']);
+const appendOptions = (options) => {
+  plain(options, 'options');
+  for (const option of Object.keys(options)) {
+    if (option === 'with') throw refused("log.append's `with` (a group's write set) does not cross the port");
+    if (!APPEND_OPTIONS.has(option)) throw refused(`log.append takes no ${JSON.stringify(option)}`);
+  }
+  if (options.first !== undefined) seqOf(options.first, 'first');
+  if (options.last !== undefined) seqOf(options.last, 'last');
+  if (options.sealedTo !== undefined) integer(options.sealedTo, 'sealedTo');
+  return options;
+};
+// A number of ms a timer takes: 1 to 2^31 − 1.
+const periodOf = (value, what) => {
+  if (!isPeriod(value)) throw refused(`${what} is a number of ms`);
+  return value;
+};
+// What a lease may be asked over a port: how long it lasts and how often it is asked again, each a number a timer
+// takes — an object there was an expression of the caller's in MongoDB's pipeline, run by the server — and whether
+// it stands in the line of its name's waiters. The engine is asked to hold or to refuse at once, whatever the
+// message says: a wait is the other side's (a try a call), since one that waited here took its lock after its port
+// had closed, with nobody left to let go of it.
+const leaseOptions = (given, label) => {
+  const { staleAfter, poll, queue } = plain(given ?? {}, label);
+  const options = { mode: 'fail' };
+  if (staleAfter !== undefined) options.staleAfter = periodOf(staleAfter, `${label}: staleAfter`);
+  if (poll !== undefined) options.poll = periodOf(poll, `${label}: poll`);
+  if (queue !== undefined) {
+    if (typeof queue !== 'boolean') throw refused(`${label}: queue is a boolean`);
+    options.queue = queue;
+  }
+  return options;
+};
 const pathOf = (value) => {
   if (typeof value !== 'string' || value.length === 0) throw refused('a path is a text');
   for (let i = 0; i < value.length; i++) {
@@ -83,6 +142,16 @@ const pathOf = (value) => {
     if (code < 0x20 || code === 0x7f) throw refused('a path holds no control character');
   }
   return value;
+};
+
+// What a write set made, as it crosses: the `_id`s it assigned as entries — none where the engine answered nothing.
+const assignedOver = (written) => {
+  const out = [];
+  const assigned = written?.assigned;
+  if (assigned instanceof Map) {
+    for (const entry of assigned) out.push(entry);
+  }
+  return { assigned: out };
 };
 
 // What a port may call of a database, store by store, and what each call
@@ -96,26 +165,41 @@ const kvValue = (ns, k, value) => {
   kvKey(ns, k);
   text(value, 'a value');
 };
-const oneId = (id) => {
-  recordId(id);
+const oneSid = (sid) => {
+  recordSid(sid);
 };
-const pieceName = (id, name) => {
-  recordId(id);
+const pieceName = (sid, name) => {
+  recordSid(sid);
   key(name, 'piece');
 };
-const copyKey = (tag, id) => {
+const copyKey = (tag, sid) => {
   key(tag, 'tag');
-  recordId(id);
+  recordSid(sid);
 };
 const tagName = (tag) => {
   key(tag, 'tag');
+};
+// A unique key's entity and key: non-empty texts, as a write set's reservation names them (src/write-set.js).
+const uniqueName = (value, what) => {
+  if (typeof value !== 'string' || value.length === 0) throw refused(`${what} is a non-empty text`);
+};
+const uniqueKey = (entity, k) => {
+  uniqueName(entity, 'an entity');
+  uniqueName(k, 'a unique key');
 };
 const CHECKS = Object.freeze({
   kv: Object.freeze({
     get: kvKey,
     has: kvKey,
-    list: (ns) => {
+    list: (ns, options) => {
       namespace(ns);
+      // `{ prefix }`, a hint of the keys asked for: a text a key could begin with, or nothing.
+      if (options === undefined) return;
+      plain(options, 'options');
+      const { prefix } = options;
+      if (prefix !== undefined && (typeof prefix !== 'string' || prefix.length > MAX_PREFIX)) {
+        throw refused('a prefix is a text of 256 characters at most');
+      }
     },
     put: (ns, k, value, options) => {
       kvValue(ns, k, value);
@@ -125,17 +209,17 @@ const CHECKS = Object.freeze({
     create: kvValue,
   }),
   records: Object.freeze({
-    get: oneId,
-    raw: oneId,
-    has: oneId,
-    getMany: (ids) => {
-      list(ids, 'ids');
-      for (let i = 0; i < ids.length; i++) recordId(ids[i]);
+    get: oneSid,
+    raw: oneSid,
+    has: oneSid,
+    getMany: (sids) => {
+      list(sids, 'sids');
+      for (let i = 0; i < sids.length; i++) recordSid(sids[i]);
     },
-    ids: (options) => {
+    sids: (options) => {
       if (options === undefined) return;
       plain(options, 'options');
-      if (options.after !== undefined && options.after !== null) recordId(options.after);
+      if (options.after !== undefined && options.after !== null) recordSid(options.after);
       if (options.limit !== undefined && !(typeof options.limit === 'number' && options.limit > 0)) {
         throw refused('limit is a positive number');
       }
@@ -143,8 +227,8 @@ const CHECKS = Object.freeze({
   }),
   pieces: Object.freeze({
     get: pieceName,
-    getMany: (id, names) => {
-      recordId(id);
+    getMany: (sid, names) => {
+      recordSid(sid);
       list(names, 'names');
       for (let i = 0; i < names.length; i++) key(names[i], 'piece');
     },
@@ -161,12 +245,28 @@ const CHECKS = Object.freeze({
     },
     remove: digest,
   }),
+  uniques: Object.freeze({
+    get: (entity, k, value) => {
+      uniqueKey(entity, k);
+      text(value, 'a value');
+    },
+    list: (entity, k, options) => {
+      uniqueKey(entity, k);
+      if (options === undefined) return;
+      plain(options, 'options');
+      if (options.after !== undefined && options.after !== null) text(options.after, 'after');
+      if (options.limit !== undefined && !(typeof options.limit === 'number' && options.limit > 0)) {
+        throw refused('limit is a positive number');
+      }
+    },
+    count: () => {},
+  }),
   copies: Object.freeze({
     get: copyKey,
     has: copyKey,
-    ids: tagName,
-    put: (tag, id, copy) => {
-      copyKey(tag, id);
+    sids: tagName,
+    put: (tag, sid, copy) => {
+      copyKey(tag, sid);
       text(copy, 'a copy');
     },
     remove: copyKey,
@@ -177,7 +277,7 @@ const CHECKS = Object.freeze({
     append: (entries, headers, options) => {
       list(entries, 'entries');
       if (headers !== null && headers !== undefined) list(headers, 'headers');
-      plain(options, 'options');
+      appendOptions(options);
     },
     seal: (entries, from, to) => {
       list(entries, 'entries');
@@ -197,6 +297,7 @@ const CHECKS = Object.freeze({
     },
     scrub: (seqs, options, entries) => {
       list(seqs, 'seqs');
+      for (let i = 0; i < seqs.length; i++) seqOf(seqs[i], 'a seq');
       plain(options, 'options');
       list(entries, 'entries');
     },
@@ -301,6 +402,8 @@ const serveEngine = (engine, port, { allow = null, logger = null } = {}) => {
   const engineCalls = {
     hello: async () => ({ name: inner.name, capabilities: inner.capabilities }),
     async open(message) {
+      // A port opens so many databases at most: each is a handle the served side keeps until the port closes.
+      if (handles.size >= MAX_HANDLES) throw refused(`a port holds ${MAX_HANDLES} databases at most: close one first`);
       const path = permitted(message.open, false);
       const db = checkEngineDb(await inner.open(path, { durable: message.options?.durable === true }), 'serveEngine()');
       const handle = next++;
@@ -310,12 +413,33 @@ const serveEngine = (engine, port, { allow = null, logger = null } = {}) => {
     },
     remove: async (message) => void (await inner.remove(permitted(message.remove, true))),
   };
+  // A lease's loss, told over the port once.
+  const lostOver = (lockId) => (error) => send({ lost: lockId, error: packError(error) });
+  // A lease held for the other side: kept to let go of, its life told over the port where the engine tells it.
+  const watch = (lockId, held) => {
+    locks.set(lockId, held);
+    if (typeof held.subscribe !== 'function') return;
+    const stop = held.subscribe((event) => {
+      const packed = event.error === undefined ? event : { ...event, error: packError(event.error) };
+      send({ leaseEvent: lockId, lease: packed });
+    });
+    leases.set(lockId, stop);
+  };
+  // A lease granted for the other side, kept — or, where the port stopped while the engine was asked, let go of at
+  // once: nobody is left to release it (a slot taken so stayed taken until its lease lapsed, renewed by no one).
+  const kept = async (lockId, held) => {
+    if (!isStopped) return void watch(lockId, held);
+    await held.release();
+    throw refused('the port closed while its lease was asked for');
+  };
   // What a message asks of a database opened over this port, by its shape — a store's method otherwise.
-  const DATABASE_KINDS = ['subscribe', 'unsubscribe', 'lock', 'release', 'close'];
+  const DATABASE_KINDS = ['subscribe', 'unsubscribe', 'lock', 'mutex', 'release', 'held', 'sweep', 'close'];
   const databaseCalls = {
     subscribe(message, db) {
       if (message.subscribe !== true) throw refused('subscribe is true');
       if (db.changes === undefined) throw refused('the engine has no change stream');
+      // An id is one subscription: one used again let the first go unheard, and never stopped.
+      if (subscriptions.has(message.id)) throw refused(`a subscription ${JSON.stringify(message.id)} is live already`);
       const stop = db.changes.subscribe((data) => send({ event: message.id, message: data }));
       subscriptions.set(message.id, stop);
       return true;
@@ -328,20 +452,31 @@ const serveEngine = (engine, port, { allow = null, logger = null } = {}) => {
     async lock(message, db) {
       if (typeof db.lock !== 'function') throw refused('the engine has no lease');
       const lockId = next++;
-      const held = await db.lock({
-        ...plain(message.lock, 'lock options'),
-        onLost: (error) => send({ lost: lockId, error: packError(error) }),
-      });
-      locks.set(lockId, held);
-      // The lease's life, where the engine tells it: every event over the port, its error packed.
-      if (typeof held.subscribe === 'function') {
-        const stop = held.subscribe((event) => {
-          const packed = event.error === undefined ? event : { ...event, error: packError(event.error) };
-          send({ leaseEvent: lockId, lease: packed });
-        });
-        leases.set(lockId, stop);
-      }
-      return { id: lockId, gen: held.gen, expiresAt: held.expiresAt ?? null };
+      const held = await db.lock({ ...leaseOptions(message.lock, 'lock options'), onLost: lostOver(lockId) });
+      await kept(lockId, held);
+      return { id: lockId, gen: held.gen, expiresAt: held.expiresAt ?? null, replaced: held.replaced ?? null };
+    },
+    async mutex(message, db) {
+      if (typeof db.mutex !== 'function') throw refused('the engine has no named locks');
+      const { name: lockName, options = {} } = plain(message.mutex, 'mutex');
+      if (!isRecordSid(lockName)) throw refused(`${JSON.stringify(lockName)} is not a lock's name`);
+      const lockId = next++;
+      const held = await db.mutex(lockName, { ...leaseOptions(options, 'mutex options'), onLost: lostOver(lockId) });
+      await kept(lockId, held);
+      return { id: lockId, token: held.token, expiresAt: held.expiresAt ?? null, replaced: held.replaced ?? null };
+    },
+    // What is leased now, read: the engine's own word, where it has one.
+    async held(message, db) {
+      if (typeof db.held !== 'function') throw refused('the engine says nothing of what is held');
+      const prefix = message.held;
+      if (typeof prefix !== 'string' || prefix.length > MAX_PREFIX) throw refused('held takes a prefix, a text');
+      return db.held(prefix);
+    },
+    // The temporary files a crash left taken out by the one that holds the lock — over the port, the other side:
+    // how many (0 where the medium stages nothing).
+    async sweep(message, db) {
+      if (message.sweep !== true) throw refused('sweep is true');
+      return typeof db.sweep === 'function' ? db.sweep() : 0;
     },
     async release(message) {
       const held = locks.get(message.release);
@@ -390,14 +525,7 @@ const serveEngine = (engine, port, { allow = null, logger = null } = {}) => {
       const entries = args[2];
       const held = new Map();
       for (let i = 0; i < entries.length; i++) held.set(entries[i].seq, entries[i]);
-      const entriesBetween = (from, to) => {
-        const out = [];
-        for (let seq = from; seq <= to; seq++) {
-          if (held.has(seq)) out.push(held.get(seq));
-        }
-        return out;
-      };
-      await log.scrub(seqs, { ...options, entriesBetween });
+      await log.scrub(seqs, { ...options, entriesBetween: heldBetween(held) });
     },
   };
   // A store's method: named by the contract, its arguments checked, called.
@@ -405,7 +533,9 @@ const serveEngine = (engine, port, { allow = null, logger = null } = {}) => {
     const { store, method } = message;
     const args = list(message.args, 'args');
     if (args.length > ARGS_MAX) throw refused('too many arguments');
-    if (store === 'write') return void (await db.write(checkWriteSet(args[0], isRecordId, 'serveEngine()')));
+    if (store === 'write') {
+      return assignedOver(await db.write(checkWriteSet(args[0], isRecordSid, 'serveEngine()', db.capabilities)));
+    }
     const checks = typeof store === 'string' && Object.hasOwn(CHECKS, store) ? CHECKS[store] : null;
     if (checks === null || typeof method !== 'string' || !Object.hasOwn(checks, method)) {
       throw refused(`no ${store}.${method}`);
@@ -441,6 +571,11 @@ const serveEngine = (engine, port, { allow = null, logger = null } = {}) => {
       }
     } catch (error) {
       answer = { id: message.id, error: packError(error) };
+      // Said on this side too: a refusal of the call (warn: the other side asked what the contract refuses), and a
+      // failure of the engine (debug: the other side is told, with its cause).
+      const where = { event: 'engines.serve.refused', store: message.store ?? null, method: message.method ?? null };
+      if (error instanceof ArgumentError) logger?.warn?.({ ...where, err: error });
+      else logger?.debug?.({ ...where, event: 'engines.serve.failed', err: error });
     }
     try {
       // A blob's bytes moved, not copied (up to 64 MiB once cloned on each side): only a whole buffer of its own —
@@ -508,13 +643,17 @@ const serveEngine = (engine, port, { allow = null, logger = null } = {}) => {
 // never closes its port, and every call waited on it for good.
 const DEFAULT_TIMEOUT = 30_000;
 
-const remoteEngine = (port, { name, capabilities, timeout = DEFAULT_TIMEOUT } = {}) => {
+const remoteEngine = (port, { name, capabilities: declared, timeout = DEFAULT_TIMEOUT } = {}) => {
   if (typeof name !== 'string' || name.length === 0) {
     throw new ArgumentError('remoteEngine(): name — or connectEngine(port)');
   }
-  if (typeof capabilities !== 'object' || capabilities === null) {
+  if (typeof declared !== 'object' || declared === null) {
     throw new ArgumentError('remoteEngine(): capabilities');
   }
+  // One writer's engine on this side: a slot (`open(path, { slot })`) and a group's write set (`append(…, { with })`)
+  // do not cross the port, so several writers never share a log through it. And what the proxy serves alone: the
+  // catalog's store does not cross either (`indexes`, `catalogRows` false), whatever the served engine keeps.
+  const capabilities = capabilitiesOf({ ...declared, concurrent: false, indexes: false, catalogRows: false });
   if (typeof timeout !== 'number' || !(timeout >= 0)) {
     throw new ArgumentError('remoteEngine(): timeout is ms, 0 for none');
   }
@@ -592,6 +731,23 @@ const remoteEngine = (port, { name, capabilities, timeout = DEFAULT_TIMEOUT } = 
     });
   const value = async (body) => (await ask(body)).ok;
 
+  // A lease the served side holds for this one: its loss and its life heard by its id, let go of by it.
+  const leaseOver = (handle, lockId, expiresAt, onLost) => {
+    if (onLost !== null) losses.set(lockId, onLost);
+    return {
+      // The served side's estimate, on its clock.
+      expiresAt,
+      subscribe(listener) {
+        leaseListeners.set(lockId, listener);
+        return () => void leaseListeners.delete(lockId);
+      },
+      async release() {
+        losses.delete(lockId);
+        leaseListeners.delete(lockId);
+        await value({ h: handle, release: lockId });
+      },
+    };
+  };
   const openDb = (path, handle) => {
     const method = (store, methodName) => {
       return (...args) => value({ h: handle, store, method: methodName, args });
@@ -608,23 +764,26 @@ const remoteEngine = (port, { name, capabilities, timeout = DEFAULT_TIMEOUT } = 
       get: method('records', 'get'),
       raw: method('records', 'raw'),
       has: method('records', 'has'),
-      getMany: async (ids) => new Map(await value({ h: handle, store: 'records', method: 'getMany', args: [ids] })),
-      ids: method('records', 'ids'),
+      getMany: async (sids) => new Map(await value({ h: handle, store: 'records', method: 'getMany', args: [sids] })),
+      sids: method('records', 'sids'),
     };
     const pieces = {
       get: method('pieces', 'get'),
-      getMany: async (id, names) =>
-        new Map(await value({ h: handle, store: 'pieces', method: 'getMany', args: [id, names] })),
+      getMany: async (sid, names) =>
+        new Map(await value({ h: handle, store: 'pieces', method: 'getMany', args: [sid, names] })),
       remove: method('pieces', 'remove'),
     };
     const copies = {
       get: method('copies', 'get'),
       has: method('copies', 'has'),
-      ids: method('copies', 'ids'),
+      sids: method('copies', 'sids'),
       put: method('copies', 'put'),
       remove: method('copies', 'remove'),
       drop: method('copies', 'drop'),
     };
+    const uniques = capabilities.uniques
+      ? { get: method('uniques', 'get'), list: method('uniques', 'list'), count: method('uniques', 'count') }
+      : undefined;
     const blobs = capabilities.blobs
       ? {
           get: method('blobs', 'get'),
@@ -668,7 +827,8 @@ const remoteEngine = (port, { name, capabilities, timeout = DEFAULT_TIMEOUT } = 
         return false;
       },
       // A native store seals a range by its count — the rows are there — so the entries go as their seqs; the files
-      // journal reads the lines it holds and needs an entry only for a line it lacks, so a served files engine gets them whole.
+      // journal reads the lines it holds and needs an entry only for a line it lacks, so a served files engine gets
+      // them whole.
       seal(entries, from, to) {
         if (name === 'files') return logCall('seal', [entries, from, to]);
         const seqs = [];
@@ -679,13 +839,13 @@ const remoteEngine = (port, { name, capabilities, timeout = DEFAULT_TIMEOUT } = 
       drop: (segment) => logCall('drop', [{ from: segment.from, to: segment.to }]),
       saveIndex: (index) => logCall('saveIndex', [index]),
       // The scrubbed entries as they are now, sent along: the served store swaps them into what it holds.
-      scrub(seqs, { id, ids, sealedTo, entriesBetween }) {
+      scrub(seqs, { sid, sids, sealedTo, entriesBetween }) {
         const entries = [];
         for (let i = 0; i < seqs.length; i++) {
           const held = entriesBetween(seqs[i], seqs[i]);
           if (held.length === 1) entries.push(held[0]);
         }
-        return logCall('scrub', [seqs, { id, ids, sealedTo }, entries]);
+        return logCall('scrub', [seqs, { sid, sids, sealedTo }, entries]);
       },
     };
     const db = {
@@ -696,10 +856,16 @@ const remoteEngine = (port, { name, capabilities, timeout = DEFAULT_TIMEOUT } = 
       pieces,
       copies,
       log,
-      write: (batch) => value({ h: handle, store: 'write', args: [batch] }),
+      write: async (batch) => {
+        const written = await value({ h: handle, store: 'write', args: [batch] });
+        return { assigned: new Map(written?.assigned ?? []) };
+      },
       close: () => value({ h: handle, close: true }),
     };
     if (blobs !== undefined) db.blobs = blobs;
+    if (uniques !== undefined) db.uniques = uniques;
+    // A sweep asked here is the served side's: the lock this side holds is the one that guards it.
+    db.sweep = () => value({ h: handle, sweep: true });
     if (capabilities.changeStream) {
       db.changes = {
         subscribe(listener) {
@@ -723,33 +889,61 @@ const remoteEngine = (port, { name, capabilities, timeout = DEFAULT_TIMEOUT } = 
       };
     }
     if (capabilities.lock === 'native') {
-      // A signal is this side's and crosses no port: the wait is cut short here, the lease let go of if it came after.
-      db.lock = async ({ onLost = null, signal = null, ...options }) => {
-        if (signal?.aborted) throw signal.reason;
-        const { id: lockId, gen, expiresAt } = await value({ h: handle, lock: options });
-        if (onLost !== null) losses.set(lockId, onLost);
-        return {
-          gen,
-          // The served side's estimate, on its clock.
-          expiresAt,
-          subscribe(listener) {
-            leaseListeners.set(lockId, listener);
-            return () => void leaseListeners.delete(lockId);
-          },
-          async release() {
-            losses.delete(lockId);
-            leaseListeners.delete(lockId);
-            await value({ h: handle, release: lockId });
-          },
-        };
+      // The engine's lease, and a named lock it holds itself (MongoDB's), as they cross. A wait is THIS side's:
+      // every try is one call that holds or refuses at once (the served side asks its engine `'fail'`, whatever it
+      // is sent), so a signal — which crosses no port — cuts it short here, a wait longer than a call's timeout is
+      // no unreachable engine, and nothing is granted over there to a port that closed meanwhile.
+      const waited = async (given, tryOnce, still) => {
+        const { signal = null, mode = 'fail', timeout: waitMs = Infinity, staleAfter, poll, queue } = given;
+        const options = { staleAfter, poll, queue };
+        const deadlineMs = Number.isFinite(waitMs) ? Date.now() + waitMs : Infinity;
+        for (;;) {
+          if (signal?.aborted) throw signal.reason;
+          try {
+            return await tryOnce(options);
+          } catch (error) {
+            if (mode !== 'wait' || error?.code !== 'ALX_ERR_LOCKED') throw error;
+            // Who held it at the last try, and why the medium said so (`busy`), as its refusal named them.
+            if (Date.now() >= deadlineMs) throw still(waitMs, error);
+            await sleep(Math.min(poll ?? 100, deadlineMs - Date.now()), signal);
+          }
+        }
       };
+      db.lock = async (given = {}) => {
+        const still = (ms, last) =>
+          new SyncomError(`Database at ${path} is still leased after ${ms} ms`, {
+            code: 'ALX_ERR_LOCKED',
+            path,
+            holder: last.holder ?? undefined,
+            reason: last.reason ?? undefined,
+          });
+        const answer = await waited(given, (options) => value({ h: handle, lock: options }), still);
+        const lease = leaseOver(handle, answer.id, answer.expiresAt, given.onLost ?? null);
+        return { gen: answer.gen, replaced: answer.replaced ?? null, ...lease };
+      };
+      db.mutex = async (lockName, given = {}) => {
+        const still = (ms, last) =>
+          new SyncomError(`Lock ${lockName} of ${path} is still held after ${ms} ms`, {
+            code: 'ALX_ERR_LOCKED',
+            path,
+            lock: lockName,
+            holder: last.holder ?? undefined,
+            reason: last.reason ?? undefined,
+          });
+        const tryOnce = (options) => value({ h: handle, mutex: { name: lockName, options } });
+        const answer = await waited(given, tryOnce, still);
+        const lease = leaseOver(handle, answer.id, answer.expiresAt, given.onLost ?? null);
+        return { token: answer.token, replaced: answer.replaced ?? null, ...lease };
+      };
+      // What is leased now, the engine's word — a slot's opener asks it before it tries a slot.
+      db.held = (prefix) => value({ h: handle, held: prefix });
     }
     return Object.freeze(db);
   };
 
   return Object.freeze({
     name,
-    capabilities: capabilitiesOf(capabilities),
+    capabilities,
     open: async (path, options = {}) =>
       openDb(path, await value({ open: path, options: { durable: options.durable === true } })),
     remove: (path) => value({ remove: path }),

@@ -75,7 +75,7 @@ const MAX_WALK = MAX_DEPTH;
 // root, 50 ms in a random tree and 100 ms at worst (bench/tree.js); an op
 // folds one move, or the moves newer than it. An outline of thousands of nodes moved
 // about a few times each fits; a field at the bound takes nothing more
-// until a reset — `compact(id)` makes one move per node.
+// until a reset — `compact(sid)` makes one move per node.
 const MAX_MOVES = 1 << 16;
 // The level of a node no reading shows.
 const HIDDEN = MAX_DEPTH + 1;

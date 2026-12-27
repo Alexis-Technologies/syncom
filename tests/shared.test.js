@@ -142,7 +142,18 @@ describe('Shared database', () => {
     never.release();
   });
 
-  it('should re-arm the heartbeat election: a leader that yielded claims again when the other says bye; a stolen lock is a loss', async () => {
+  it('should re-arm the heartbeat election: a leader that yielded claims again when the other says bye; a stolen lock is a loss', async (t) => {
+    // The beats are the mock's, so nobody is quiet for longer than the test says: on the wall's clock a loop held up
+    // past `misses` beats (a loaded CI) let A lead again — as it should — before the test had looked at its loss.
+    t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.now() });
+    // What was posted is heard: the channel delivers on a microtask.
+    const heard = () => new Promise((resolve) => setImmediate(resolve));
+    const beats = async (count) => {
+      for (let i = 0; i < count; i++) {
+        t.mock.timers.tick(10);
+        await heard();
+      }
+    };
     const Channel = createBroadcastChannels();
     const name = 'syncom:leader:rearm';
     const a = elect({ name, channel: new Channel(name), heartbeat: 10, misses: 2, token: 'b' });
@@ -150,26 +161,38 @@ describe('Shared database', () => {
     const losses = [];
     a.onLead(() => leads.push(Date.now()));
     a.onLost(() => losses.push(Date.now()));
-    await led(a);
-    // A smaller token leads too (a partition healed): A yields — once, told once.
+    await beats(1);
+    assert.deepStrictEqual([a.leader, leads.length], [true, 1]);
+    // A smaller token leads too (a partition healed): A yields — once, told once, however long the other beats.
     const rival = new Channel(name);
-    rival.postMessage({ syncom: name, t: 'lead', token: 'a' });
-    await waitUntil(() => losses.length === 1);
-    assert.strictEqual(a.leader, false);
-    // The rival says bye: A claims again at the next beat — the election is not one shot.
-    rival.postMessage({ syncom: name, t: 'bye', token: 'a' });
-    await waitUntil(() => leads.length === 2);
-    assert.strictEqual(a.leader, true);
+    const say = async (kind) => {
+      rival.postMessage({ syncom: name, t: kind, token: 'a' });
+      await heard();
+    };
+    await say('lead');
+    assert.deepStrictEqual([a.leader, losses.length], [false, 1]);
+    for (let i = 0; i < 5; i++) {
+      await beats(1);
+      await say('lead');
+    }
+    assert.deepStrictEqual([a.leader, leads.length, losses.length], [false, 1, 1]);
+    // The rival says bye: A claims again at the next beat, not after `misses` of them — the election is not one shot.
+    await say('bye');
+    await beats(1);
+    assert.deepStrictEqual([a.leader, leads.length], [true, 2]);
     // yield() steps aside and claims nothing until request(); then it leads once nobody beats.
     a.yield();
     assert.strictEqual(a.leader, false);
-    await sleep(60);
+    await beats(6);
     assert.strictEqual(a.leader, false, 'suspended: no claim');
     a.request();
-    await waitUntil(() => a.leader);
-    assert.strictEqual(leads.length, 3);
+    await beats(1);
+    assert.strictEqual(a.leader, false, 'a beat of quiet is not `misses` of them');
+    await beats(1);
+    assert.deepStrictEqual([a.leader, leads.length], [true, 3]);
     a.release();
     rival.close();
+    t.mock.timers.reset();
     // Web Locks: yield() lets the lock go to the next in line, request() asks again; a lock stolen is a loss.
     const locks = createFakeLocks();
     const first = elect({ name: 'w', locks, token: 'first' });
@@ -308,7 +331,7 @@ describe('Shared database', () => {
         return true;
       },
     );
-    await assert.rejects(() => b.set('bad id!', { a: 1 }), { name: 'DataError', code: 'ALX_ERR_INVALID_ID' });
+    await assert.rejects(() => b.set('bad id!', { a: 1 }), { name: 'DataError', code: 'ALX_ERR_INVALID_SID' });
     await assert.rejects(
       () => b.transact(async (tx) => tx.update(id, 7)),
       (error) => error.name === 'TypeError' || error.code !== undefined,
@@ -331,7 +354,7 @@ describe('Shared database', () => {
     assert.strictEqual(updates.at(-1), 'renamed');
     assert.strictEqual(typeof b.observe, 'undefined');
     assert.strictEqual((await doc.data()).title, 'renamed');
-    assert.strictEqual(doc.id, id);
+    assert.strictEqual(doc.sid, id);
     assert.strictEqual(doc.document?.constructor?.name, 'Document');
     doc.close();
     assert.strictEqual(locks.held(`syncom:leader:shared`), true);
@@ -547,15 +570,15 @@ describe('Shared database', () => {
     await waitUntil(() => b.hasRecord(id) && b.hasRecord(own));
     assert.strictEqual(await tasks.count({}), 2);
     assert.strictEqual((await tasks.get(id)).title, 'from the follower');
-    assert.strictEqual((await tasks.findByIds([id, own])).size, 2);
+    assert.strictEqual((await tasks.findBySids([id, own])).size, 2);
     assert.deepStrictEqual(await tasks.distinct('slug'), ['one', 'two']);
     await tasks.update(id, { done: true });
     await tasks.unset(id, ['done']);
     await tasks.set(id, { title: 'set whole', slug: 'one' });
     assert.deepStrictEqual(await a.get(id), { $type: 'Task', title: 'set whole', slug: 'one' });
-    const up = await tasks.upsert({ id: 'fixed', title: 'upserted', slug: 'three' });
+    const up = await tasks.upsert({ sid: 'fixed', title: 'upserted', slug: 'three' });
     assert.strictEqual(up, 'fixed');
-    assert.strictEqual(await tasks.insertIfAbsent({ id: 'fixed', title: 'again', slug: 'x' }), 'fixed');
+    assert.strictEqual(await tasks.insertIfAbsent({ sid: 'fixed', title: 'again', slug: 'x' }), 'fixed');
     assert.strictEqual((await a.get('fixed')).title, 'upserted');
     // A bulk: one transaction on the leader, the verdicts back with the errors made again (a unique key taken).
     const bulk = await tasks.bulkInsert([{ title: 'ok', slug: 'four' }, { title: 'dup', slug: 'one' }, 7]);
@@ -572,8 +595,8 @@ describe('Shared database', () => {
     assert.strictEqual(await a.has('fixed'), false);
     // The same shape from the leader's facade.
     const leaderBulk = await a.collection('Task').bulkUpsert([
-      { id: 'l1', slug: 'five' },
-      { id: 'l2', slug: 'one' },
+      { sid: 'l1', slug: 'five' },
+      { sid: 'l2', slug: 'one' },
     ]);
     assert.deepStrictEqual(leaderBulk.success, ['l1']);
     assert.strictEqual(leaderBulk.error[0].error.code, 'ALX_ERR_VALIDATION_FAILED');
@@ -673,7 +696,7 @@ describe('Shared database', () => {
     });
     crossed.length = 0;
     assert.deepStrictEqual([...(await whole(await b.attachments.stream(id, 'elsewhere')))], [4, 2]);
-    assert.deepStrictEqual(asked, [{ digest, id, name: 'elsewhere' }]);
+    assert.deepStrictEqual(asked, [{ digest, sid: id, name: 'elsewhere' }]);
     assert.deepStrictEqual(
       crossed.map(([method]) => method),
       ['fetchBlob'],
@@ -804,7 +827,7 @@ describe('Shared database', () => {
     });
     const answer = await served.fetchBlob.handler({}, { id: 'p:1', args: ['b'.repeat(64), id, 'elsewhere'] });
     assert.deepStrictEqual(answer, { ok: true, value: { length: 1 } });
-    assert.deepStrictEqual(asked, { digest: 'b'.repeat(64), id, name: 'elsewhere' });
+    assert.deepStrictEqual(asked, { digest: 'b'.repeat(64), sid: id, name: 'elsewhere' });
     await a.transact(async (tx) =>
       tx.update(id, { '_attachments/elsewhere': { digest: 'b'.repeat(64), type: 'x', length: 1 } }),
     );
@@ -1172,24 +1195,24 @@ describe('Shared database', () => {
   });
 
   it('should keep the name, code and fields of an error described and revived on the channel; the wrpc channel names the unit', async () => {
-    const error = new SyncomError('no such record', { code: 'ALX_ERR_NOT_FOUND', id: 'x', path: 'p' });
+    const error = new SyncomError('no such record', { code: 'ALX_ERR_NOT_FOUND', sid: 'x', path: 'p' });
     const described = describeError(error);
     assert.deepStrictEqual(described, {
       name: 'SyncomError',
       message: 'no such record',
       code: 'ALX_ERR_NOT_FOUND',
-      fields: { id: 'x', path: 'p' },
+      fields: { sid: 'x', path: 'p' },
     });
     const back = revive(JSON.parse(JSON.stringify(described)));
     assert.ok(back instanceof SyncomError);
     assert.strictEqual(back.code, 'ALX_ERR_NOT_FOUND');
-    assert.strictEqual(back.id, 'x');
+    assert.strictEqual(back.sid, 'x');
     const typed = revive(
-      describeError(new DataError('bad', { code: 'ALX_ERR_INVALID_ID', details: { entity: 'Task', field: 'key' } })),
+      describeError(new DataError('bad', { code: 'ALX_ERR_INVALID_SID', details: { entity: 'Task', field: 'key' } })),
     );
     assert.ok(typed instanceof DataError);
     assert.strictEqual(typed.name, 'DataError');
-    assert.strictEqual(typed.code, 'ALX_ERR_INVALID_ID');
+    assert.strictEqual(typed.code, 'ALX_ERR_INVALID_SID');
     assert.deepStrictEqual(typed.details, { entity: 'Task', field: 'key' });
     const wrong = revive(describeError(new ArgumentError('wrong')));
     assert.ok(wrong instanceof ArgumentError);
@@ -1213,6 +1236,19 @@ describe('Shared database', () => {
     channel.close();
     assert.deepStrictEqual(calls, [['syncom-db/set', ['x', {}]], 'closed']);
     assert.strictEqual(createSharedChannel(client, { unit: 'db' }).client, client);
+    // A call the transport refused at once never left (`sent: false`): wrpc's 503 whose cause is its ClosedError.
+    // One cut by a connection that closed under it — a 503 with no such cause — may have reached the leader.
+    const failing = (failure) => createSharedChannel({ call: async () => Promise.reject(failure), close() {} });
+    const closed = Object.assign(new Error('Not connected'), { name: 'ClosedError' });
+    const refused = Object.assign(new Error('Not connected'), { code: 503, cause: closed });
+    await assert.rejects(failing(refused).call('set', []), (thrown) => thrown === refused && thrown.sent === false);
+    const cut = Object.assign(new Error('Connection closed'), { code: 503 });
+    await assert.rejects(failing(cut).call('set', []), (thrown) => thrown === cut && thrown.sent === undefined);
+    const other = Object.assign(new Error('no'), { code: 403, cause: closed });
+    await assert.rejects(failing(other).call('set', []), (thrown) => thrown === other && !('sent' in thrown));
+    // An error that takes no property is handed on as it is.
+    const frozen = Object.freeze(Object.assign(new Error('Not connected'), { code: 503, cause: closed }));
+    await assert.rejects(failing(frozen).call('set', []), (thrown) => thrown === frozen);
     assert.throws(() => createSharedChannel({}), { name: 'ArgumentError' });
     assert.throws(() => createSharedChannel(client, { unit: '' }), { name: 'ArgumentError' });
     assert.deepStrictEqual(TX_WRITERS.includes('insert'), false);
@@ -1232,15 +1268,15 @@ describe('Shared database', () => {
       code: 'ENOENT',
       fields: {},
     });
-    const data = new SyncomError('gone', { code: 'ALX_ERR_NOT_FOUND', id: 'x' });
-    assert.deepStrictEqual(describeError(data).fields, { id: 'x' });
+    const data = new SyncomError('gone', { code: 'ALX_ERR_NOT_FOUND', sid: 'x' });
+    assert.deepStrictEqual(describeError(data).fields, { sid: 'x' });
     // Described fields that would reach the prototype or the error's own are never laid on.
     const hostile = {
       name: 'SyncomError',
       code: 'ALX_ERR_NOT_FOUND',
       message: 'm',
       fields: JSON.parse(
-        '{"__proto__":{"evil":true},"constructor":"x","prototype":1,"code":"OTHER","name":"Nope","id":"ok"}',
+        '{"__proto__":{"evil":true},"constructor":"x","prototype":1,"code":"OTHER","name":"Nope","sid":"ok"}',
       ),
     };
     const revived = revive(hostile);
@@ -1249,7 +1285,7 @@ describe('Shared database', () => {
     assert.strictEqual(revived.constructor, SyncomError);
     assert.strictEqual(revived.code, 'ALX_ERR_NOT_FOUND');
     assert.strictEqual(revived.name, 'SyncomError');
-    assert.strictEqual(revived.id, 'ok');
+    assert.strictEqual(revived.sid, 'ok');
     const plain = revive({ name: 'TypeError', message: 'm', fields: JSON.parse('{"__proto__":{"evil":true}}') });
     assert.strictEqual(Object.getPrototypeOf(plain), TypeError.prototype);
     assert.strictEqual(plain.evil, undefined);

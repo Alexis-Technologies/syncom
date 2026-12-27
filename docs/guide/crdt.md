@@ -113,7 +113,7 @@ Because `merge` adds numbers, a delta from `diff` is not a plain patch where num
 To set an absolute number, write it to the database with `update()`, which stores it as a register.
 :::
 
-Inside a database, `db.diff(id, from, to)` from the versions plugin is a different function: it returns
+Inside a database, `db.diff(sid, from, to)` from the versions plugin is a different function: it returns
 the patches between two versions of a record ([Versions](./versions)).
 
 ## Coming from RxDB

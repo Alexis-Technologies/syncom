@@ -11,8 +11,8 @@ export interface StateOptions {
 
 export interface State {
   readonly name: string;
-  /** The record or local key: `state.<name>`. */
-  readonly id: string;
+  /** The record's sid, or the local key: `state.<name>`. */
+  readonly sid: string;
   readonly local: boolean;
   readonly state: true;
   /** The value at `path` (`undefined` for none), or the whole object. */

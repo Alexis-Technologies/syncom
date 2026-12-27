@@ -27,10 +27,10 @@ if (!isMainThread) {
 
   const board = await createDatabase({ path: 'board', engine, schema: { entities: { Task: {} } } });
   const task = await board.Task.insert({ title: 'Written through a worker' });
-  console.log(engine.name, await board.Task.get(task.id)); // sqlite { title: 'Written through a worker', $type: 'Task' }
+  console.log(engine.name, await board.Task.get(task.sid)); // sqlite { title: 'Written through a worker', $type: 'Task' }
   // #endregion main
   assert.equal(engine.name, 'sqlite');
-  assert.deepEqual(await board.Task.get(task.id), { title: 'Written through a worker', $type: 'Task' });
+  assert.deepEqual(await board.Task.get(task.sid), { title: 'Written through a worker', $type: 'Task' });
 
   // #region close
   await board.close(); // the database first

@@ -5,7 +5,7 @@
 </script>
 
 <ul>
-  {#each $openTasks as row (row.id)}
+  {#each $openTasks as row (row.sid)}
     <li>{row.title}</li>
   {/each}
 </ul>

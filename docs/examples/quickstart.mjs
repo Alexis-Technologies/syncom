@@ -16,7 +16,7 @@ const board = await createDatabase({
 
 // #region insert
 const task = await board.Task.insert({ title: 'Write the docs', done: false });
-console.log(task.id); // a UUID, generated for you
+console.log(task.sid); // a UUID, generated for you
 // #endregion insert
 
 // #region query
@@ -32,13 +32,13 @@ assert.deepEqual(
 );
 
 // #region update
-await board.Task.update(task.id, { done: true }); // a plain field: the last write wins
-await board.inc(task.id, 'votes', 1); // a counter: increments from every node add up
-await board.add(task.id, 'tags', ['docs']); // a set: concurrent adds are all kept
-console.log(await board.Task.get(task.id));
+await board.Task.update(task.sid, { done: true }); // a plain field: the last write wins
+await board.inc(task.sid, 'votes', 1); // a counter: increments from every node add up
+await board.add(task.sid, 'tags', ['docs']); // a set: concurrent adds are all kept
+console.log(await board.Task.get(task.sid));
 // { title: 'Write the docs', done: true, $type: 'Task', votes: 1, tags: [ 'docs' ] }
 // #endregion update
-assert.deepEqual(await board.Task.get(task.id), {
+assert.deepEqual(await board.Task.get(task.sid), {
   title: 'Write the docs',
   done: true,
   $type: 'Task',
@@ -58,10 +58,10 @@ await new Promise((resolve) => setTimeout(resolve, 20));
 stop();
 
 // #region delete
-await board.Task.delete(task.id);
-console.log(await board.Task.get(task.id)); // null
+await board.Task.delete(task.sid);
+console.log(await board.Task.get(task.sid)); // null
 // #endregion delete
-assert.equal(await board.Task.get(task.id), null);
+assert.equal(await board.Task.get(task.sid), null);
 
 // #region host
 // server.mjs: the node the others dial, here the `board` database opened above

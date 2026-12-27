@@ -106,10 +106,10 @@ describe('formats before the first release', () => {
     const start = Date.UTC(2026, 0, 1);
     const iso = (ms) => new Date(start + ms).toISOString();
     const own = {
-      mongodb: { at: start + 5000, id: 'z' },
-      supabase: { at: iso(5000), id: 'z' },
-      appwrite: { updatedAt: iso(5000), id: 'z' },
-      firestore: { seconds: start / 1000 + 5, nanoseconds: 0, id: 'z' },
+      mongodb: { at: start + 5000, sid: 'z' },
+      supabase: { at: iso(5000), sid: 'z' },
+      appwrite: { updatedAt: iso(5000), sid: 'z' },
+      firestore: { seconds: start / 1000 + 5, nanoseconds: 0, sid: 'z' },
     };
     const mongo = createFakeMongo().db('app').collection('tasks');
     const table = createFakeSupabase();

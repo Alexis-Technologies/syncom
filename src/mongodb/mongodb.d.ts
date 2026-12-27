@@ -13,10 +13,18 @@ export interface MongoLikeSession {
   endSession(): Promise<unknown>;
 }
 
-/** What the engine asks of a database: its collections, and a drop. The driver's `Db` fits. */
+/**
+ * What the engine asks of a database: its collections, and a drop. The driver's `Db` fits. With change streams it
+ * also asks, where the Db answers them, the server's version (6.0 or later: `admin().serverInfo()`, else
+ * `command({ buildInfo: 1 })`) and for `records` to keep the pre-image of a change (`createCollection`, else
+ * `command({ collMod })`); a Db that answers neither is taken at its word.
+ */
 export interface MongoLikeDb {
   collection(name: string): object;
   dropDatabase(): Promise<unknown>;
+  admin?(): { serverInfo(): Promise<{ version?: string }> };
+  command?(command: Record<string, unknown>): Promise<unknown>;
+  createCollection?(name: string, options?: Record<string, unknown>): Promise<unknown>;
 }
 
 /**
@@ -35,13 +43,34 @@ export interface MongoEngineOptions {
   db?: MongoLikeDb;
   /** The MongoDB database every path lives in; `'syncom'` by default. */
   name?: string;
-  /** Land a write set in one session transaction (a replica set): `capabilities.atomicBatch`. Default false. */
+  /**
+   * Land a write set in one session transaction (a replica set): `capabilities.atomicBatch` — and, with `changes`,
+   * `capabilities.concurrent` (several instances write a database at once, each through a slot). Default false.
+   */
   transactions?: boolean;
-  /** Whether the deployment has change streams (a replica set): `db.changes`, `capabilities.changeStream`. Default true. */
+  /**
+   * How long a transaction may be run again, in ms: the driver runs one again for as long as it conflicts or the
+   * server is away — two minutes of its own, the write queue held behind it. Past this bound it is not begun again,
+   * and the write set rejects `ALX_ERR_ENGINE_UNREACHABLE` (`reason: 'timeout'`, `tries`, the last failure as
+   * `cause`) having landed nothing. Unset: the driver's own two minutes. A statement the server never answers is
+   * the client's to bound (`socketTimeoutMS`).
+   */
+  transactionTimeout?: number;
+  /**
+   * Whether the deployment has change streams (a replica set of MongoDB 6.0 or later — a deletion is heard by its
+   * pre-image; an older server is refused at the first open): `db.changes`, `capabilities.changeStream`. Default true.
+   */
   changes?: boolean;
 }
 
-/** The engine over MongoDB: six collections keyed by the database's path, a bulk write per collection per write set, a lease per path (`capabilities.lock: 'native'`). */
+/**
+ * The engine over MongoDB: ten collections keyed by the database's path, a document's `_id` MongoDB's own ObjectId
+ * (a record answers it as `_id`, `capabilities.localId`, and its count of writes as `rev`), a bulk write per collection
+ * per write set, a lease per path (`capabilities.lock: 'native'`). Under `transactions` with change streams it is
+ * `capabilities.concurrent`: `open(path, { slot })` keys the log by the slot, a write set's row is checked against the
+ * `rev` it was based on and `uniques.claim` against the value's holder (`ALX_ERR_WRITE_CONFLICT`), and the log store's
+ * `append(…, { with })` lands a write set in the group's transaction.
+ */
 export interface MongoEngine extends Engine {
   readonly name: 'mongodb';
   /** The MongoDB database every path lives in. */

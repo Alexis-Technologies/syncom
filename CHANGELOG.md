@@ -57,6 +57,85 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed (breaking)
 
+- **`syncom.lock.wait` is `syncom.open.lock.wait` (code review №12, cluster 9; the owner's decision 11).** What
+  `createDatabase()` spent taking its lock or slot had a name one letter from the named locks' `syncom.locks.wait`;
+  renamed, no alias.
+- **Sixteen names are no longer free for an entity's `statics` under `/all`.** `@alexify/syncom/all` registers the
+  `mql` plugin, which puts MongoDB's driver methods on every collection: `find`, `findOne`, `countDocuments`,
+  `estimatedDocumentCount`, `aggregate`, `insertOne`, `insertMany`, `updateOne`, `updateMany`, `replaceOne`,
+  `deleteOne`, `deleteMany`, `findOneAndUpdate`, `findOneAndReplace`, `findOneAndDelete`, `bulkWrite`. An entity that
+  declares a static under one of them — `statics: { find() { … } }` opened as it was before the plugin — is refused
+  at `createDatabase()` and at `addCollections()`: a static never shadows a collection's method. The refusal names
+  the plugin now (`statics.find is the collection method find() of the 'mql' plugin — rename the static, or open
+  without the plugin`), where it said "a member of every Collection already" of a name no Collection of the core
+  has. Rename the static, or open through the core with the plugins listed by hand, `mql` left out.
+- **The record id is `sid`, everywhere.** The id of one record was `id` in a row, on a `Document`, in an op and in
+  every format that holds one, beside a node's id, a list element's, a mark's, a tree node's, a blob's and an event's;
+  it is `sid` now, the one name for it, and the others keep theirs. A row reads `{ ...data, sid }` — a cursor's,
+  `fetch()`'s, a live result's, `populate`'s, the MCP tools', a connector's, a dump's (`{ sid, data, meta }`) — and
+  `Document#sid`, `Reference#sid` and `TextHandle#sid` name it; a query says `sid` (`select({ sid: { $in: sids } })`,
+  `order('sid')`, a page token `{ keys, sid }`), and a `TextIndex` answers `{ sid, score }`.
+  `createDatabase({ getSid })` mints it (and still the node id of a fresh directory), `Database.generateSid()` is the
+  default, `findBySids(sids)` reads many, and an entity's `sidField` (`sid`, or the schema's `<entity>Id`) or a
+  composite `sid: { fields, separator }` derives it; `ALX_ERR_INVALID_SID` and `ALX_ERR_SID_IMMUTABLE` are the codes,
+  and an error that names a record carries `sid` (`sids` on `ALX_ERR_UNPERSISTED`), as the events and the hooks'
+  contexts do (`change { sid, action }`, a commit's changes, a conflict, a bulk's verdicts, a push's refusals). An op's
+  key is `sid`, in the header's slot and `packOps`' as before — both positional, so a fingerprint, a digest and a
+  signature are the bytes they were and `PROTOCOL` stays 1 — while a chain block's data is `{ sid, hash }`, its hash
+  with it. The engine contract has `records.sids()` and `copies.sids(tag)` and a write set's rows `{ sid, … }`:
+  MongoDB's field and SQLite's column are `sid` (their indexes and keys too), IndexedDB's key paths `['p', 'sid']`,
+  `['p', 'sid', 'name']` and `['p', 'tag', 'sid']`. `syncom/blob` and `syncom/blobPut` take `{ digest, sid, name }`,
+  an upload waiting on disk is `{ v, url, sid, name, at }`, a connector's checkpoint `{ at, sid }`,
+  `{ seconds, nanoseconds, sid }` or `{ updatedAt, sid }` (a backend's own `_id`, `$id` or `id` stays its own), the
+  span attribute `syncom.record.sid`, and every log line's field that named a record `sid` (`sids` for a list). A
+  development database of an earlier build is deleted, not migrated. The longer name costs bytes, the budgets raised
+  by measure: the main entry 88.1 (88.098 KB, 43 B of it, and 6 B the name's registry check left over the budget of
+  the commit before), `/all` 215.45 (215.429 KB, 58 B), `/query` 18.15 (18.108 KB, 8 B).
+- **A database has a name.** `createDatabase({ name })` was an alias of `path`; it is now what the database is called
+  — its path where it is given none, and the path its name where that is absent. Every log record carries it as
+  `db`, every span and metric as `syncom.db`, the `lease` event and the shared facade's events as `name`, the messages
+  of its errors (`Database 'inbox' at tenant-7/inbox …`) and `stats().name`; `db.name` reads it. It is kept with the
+  database at its first open (`name.json` of its root namespace): an open that names none takes it, a follower reads
+  its writer's, and one that names another rejects with `ALX_ERR_NAME_MISMATCH` (`DataError`, `{ name, stored, path }`).
+  A branch is called `<parent's name>:<path>` unless named. Budgets raised by measure: the main entry 88.05 (88.036
+  KB, 772 B of it), `/all` 215.4 (215.353 KB, 960 B), `/telemetry` 5.55 (5.529 KB, 160 B), `/sync` 51.15 (51.130 KB,
+  73 B), `/testing` 10.3 (10.294 KB, 72 B), `/branch` 7.75 (7.700 KB, 40 B), `/shared` 9.55 (9.514 KB, 32 B).
+- **Every record has a storage-local `_id`.** The medium's own id of the record's document: MongoDB's ObjectId (as
+  its 24-hex string), SQLite's rowid, a counter of the IndexedDB, memory and files engines — never replicated, never
+  in an op, a snapshot or a dump, stable while the document lives. A query's rows carry it (`{ ...data, sid, _id }`),
+  so do `doc._id` and `db.localIdOf(sid)`; it is queryable and sortable (`select({ _id })`, `{ _id: { $in } }`,
+  `order('_id')`, `index: ['_id']`), answered from the catalog (its row's eighth cell). `get()` leaves it out — what
+  feeds a connector or an attachment never carries it — and it is read-only: a whole record written leaves an `_id`
+  key out, a field write, an operator or an unset naming it is an `ArgumentError`. The engine contract answers it on
+  every read and `write()` resolves `{ assigned }` for the records a set made (`capabilities.localId`). SQLite's
+  `records` table keys by `id INTEGER PRIMARY KEY AUTOINCREMENT` (a record made again never gets an id back), the files
+  engine reserves its counter ahead in `^ids.json`, IndexedDB counts in its meta store, and `atRest()` stores a record
+  as `{ sealed }` so the inner engine keeps its own `_id` in the clear. Budgets raised by measure: the main entry 89.65
+  (89.624 KB, 1563 B of it), `/all` 217.25 (1852 B), `/query` 18.65 (504 B), `/idb` 8.25 (326 B), `/encryption` 16.05
+  (204 B), `/versions` 45.45 (197 B), `/testing` 10.5 (182 B), `/engines` 14.75 (180 B), `/memory` 6.4 (177 B), `/dump`
+  13.05 (105 B), `/local` 3.25 and `/connector` 11.25 (3 B each).
+- **MongoDB's `_id` is MongoDB's.** Every collection's documents keep the ObjectId the driver gives them; syncom's
+  key is a unique compound index over the flat fields (`{ p, sid }`, `{ p, ns, key }`, `{ p, seq }`…, the lease
+  `{ p }`, the shared log's `{ topic, n }`), its fence the same E11000 on that index. A follower hears a deletion by
+  its pre-image (`changeStreamPreAndPostImages` on `records`), so change streams need MongoDB 6.0 or later — an older
+  server is an `ArgumentError` at the first open unless `changes: false`.
+
+- **The lock key is a lease that frees itself.** A `lock.json` was held for as long as its pid was alive, whatever
+  its age: a worker thread that crashed or was `terminate()`d without `close()`, a container restarted under the same
+  pid, or a pid another process took kept the database locked until the process restarted. `lock.json` now names its
+  holder (`{ id, pid, threadId, host, started, space, since, ttl }`) and is never written again; the holder beats under a key
+  of its own (`lock.<id>.beat`) every third of `lock.staleAfter`, which is 30 s now (it was 30 minutes for a lock whose
+  pid could not be checked). A lock is stale once its process is known gone (another pid of the host, dead; this pid
+  of an earlier start) or once it was not beaten for its holder's lease. The holder fences itself: two thirds of the
+  lease without a beat that landed (a blocked event loop, a laptop that slept, a clock that jumped) is no longer safe
+  to beat plainly, so it takes its lock again under an exclusive claim on its own incarnation
+  (`lock.json.takeover.<id>`) while its writes wait, and goes on where nobody took it; where the lock or the claim is
+  another opener's it is `ALX_ERR_LEASE_LOST` (`reason: 'taken'`), and the database is read-only from there.
+  `stats().lock.expiresAt` and the `lease` event now speak of the lock key too. Node.js's `navigator.locks` is one
+  thread's (a worker's lock is not seen by another thread), so it is still never used for the lock. Budgets raised
+  by measure: the main entry 87.3 (87.282 KB, 1557 B of it), `/all` 214.45 (214.415 KB, 1590 B), `/engines` 14.55
+  (14.542 KB, 1112 B), `/encryption` 15.85 (15.812 KB, 1119 B), `/dump` 12.95 (12.911 KB, 1109 B).
+
 - **`branchInfo().missing` is `{ count, sample }`.** It listed every digest a branch was made without: a fork with
   `attachments: false` of a store of 5 000 files wrote 335 KB of them into `branch.json`, read whole at every
   `branchInfo()`. It counts them and names the first hundred.
@@ -127,8 +206,9 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   each read their own and both hold the database — minting the same seqs, which is what the lock exists to prevent.
   A backend without `create` and without Web Locks is now `ALX_ERR_LOCK_UNSUPPORTED` (a `DataError`; `lock: false`
   opens it), and the IndexedDB file store (`createIdbFsi`) has an exclusive `create` through `add()`. A stale lock is
-  taken over by one opener at a time, under the exclusive `lock.json.takeover`: two that read the same stale lock
-  once both removed it, the second removing the first's new one. `lock: 'wait'` gives up after 60 seconds by default
+  taken over by one opener at a time, under an exclusive claim on the incarnation it read
+  (`lock.json.takeover.<id>`): two that read the same stale lock once both removed it, the second removing the
+  first's new one. `lock: 'wait'` gives up after 60 seconds by default
   (`timeout: Infinity` waits for good), and under Web Locks too, through the request's signal: it ignored `timeout`
   there and waited forever. The poll is jittered and the owner id comes from `crypto.getRandomValues`.
 
@@ -202,7 +282,7 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 - `delete()` leaves a tombstone on disk; `list()`, `get()` and `has()` hide it.
 - The browser bundle budget was raised from 5 KB to 14 KB min+gzip for the
   replication engine.
-- **Node.js ≥ 22 is required** (was `>=18`).
+- **Node.js ≥ 24 is required** (was `>=18`).
 - Browser modules follow the `*.browser.js` pattern:
   `src/{crypto,fsi,sync}-browser.js` → `src/{crypto,fsi,sync}.browser.js`.
 - The default storage directory is `syncom` (was `gs`).
@@ -213,6 +293,269 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   files that were never written.
 
 ### Added
+
+- **A follower of a database several instances write (code review №12, cluster 12; the owner's decisions 14 and
+  17).** `createDatabase({ readOnly: true })` over a database marked several instances' — or beside `writers: 'many'` —
+  follows them: no slot and no place in their pool, over any engine they share (SQLite's file too), the catalog's rows
+  read (or every record), what each slot lands heard through the engine's change stream and read without its chain
+  block, and nothing written — no node, no name, no keys (a pair a plugin needs is made in memory), no chain
+  (`validate()` is `ALX_ERR_NO_CHAIN`). It fell as `ALX_ERR_READ_ONLY … kv.put refused` at its open, and `readOnly`
+  beside `writers: 'many'` was a `TypeError`. `stats().writers` is `{ mode: 'many', slot: null, origin: null }`; as a
+  host it refuses a push (`READ_ONLY`): no instance of several reads the inbox. Every SQLite handle has `changes` (one
+  of no slot hears every slot's rows), and the key pairs of a follower of several writers live in the read-only wrapper's memory (a follower of one writer reads the writer's). MANY-28.
+  Budgets raised by measure: the main entry 111.1 (111.074 KB, 405 B of it), `/all` 260.7 (260.696 KB, 407 B).
+- **A database narrows what a caller may hand the driver syntax.** `/mql` is an API for the application's own
+  code: a `$regex` runs as it is given and a stage holds 100 000 rows. An application that lets a request's caller
+  build a filter can now say so: `createDatabase({ mql: { regex: false, limits: { stageRows, pattern, batch } } })`.
+  `regex: false` refuses a pattern — a `RegExp`, a `$regex` — anywhere in a filter, an update, a projection, a
+  pipeline or a bulk's operations, before anything is read or written; `limits` lowers how many rows a stage holds,
+  how long a pattern is, and how many documents one `insertMany()` or `bulkWrite()` takes (unbounded by default).
+  A setting only narrows — a limit past the bound it lowers is an `ArgumentError` at the open — and a database that
+  sets none pays nothing: its methods are not wrapped. MQL-10. Budgets raised by measure: `/mql` 23.3 (23.252 KB, 959
+  B of it), `/all` 253.3 (253.300 KB, 904 B).
+- **A connector says when its backend last answered.** `replication.stats()` has `lastPull` and `lastPush`: when
+  the backend last answered a pull (a page, or a page of its stream) and a push, in ms, `null` before the first.
+  They are kept with the checkpoint, so a restart says how long the backend has gone unread before it reads it
+  again.
+- **The instance that leads the maintenance sweeps the lock names' counts.** The count a named lock leaves in the
+  medium was taken out a week on only by an instance that let go of a lock (at its first release and every 256th),
+  so a database whose instances no longer used `db.locks` kept every count it ever made. Whoever leads the
+  maintenance sweeps them too — one writer at its open, an instance of several once the `@maintenance` lock is its
+  own — and a day apart while it leads, in the background, with or without the locks plugin. The maintenance is
+  still asked for only from the first live thing on: an instance nothing asked to lead sweeps nothing. Budgets
+  raised by measure: the main entry 105.05 (105.043 KB, 177 B of it), `/all` 251.55 (251.535 KB, 179 B).
+- **A named lock held is a span, and a span says its slot.** `db.locks.request()` holds its name under a span,
+  `syncom.lock`, from the grant to the release — the writes `fn` makes are its children — with the fencing token,
+  how it ended (`released` / `lost`) and the lock's name, an identity key now (`syncom.lock.name`: off under
+  `includeIdentity: false`, as a record's sid is). With several writers every span carries `syncom.slot`, the slot
+  of the instance that made it: on spans and log records alone, never a metric's label. A plugin's `setup(ctx)` is
+  handed `slot`. Budgets raised by measure: `/all` 251.4 (251.360 KB, 118 B of it), `/locks` 8.95 (8.928 KB, 108 B),
+  `/versions` 46.8 (46.757 KB, 7 B).
+- **`stats().uniques`, and the engines count their reservations.** `db.stats().uniques` is `{ storage, catalog,
+  duplicates, reservations, countedAt }`: how many unique keys the storage checks and how many the catalog alone,
+  the duplicates a backfill found since the open, and how many reservations the storage held at `countedAt`. The
+  number is the engine's — a new member of the contract, `uniques.count()`, every reservation of the database: one
+  indexed count over SQLite, IndexedDB and MongoDB, one listing of the namespace over the files engine (no file
+  read), carried over a port — asked for in the background when `stats()` is asked and the number is a minute old,
+  so `stats()` itself still reads memory alone; `null` until the first count is in and where the engine keeps no
+  reservations. A count that fails is `uniques.count.failed` (warn). Budgets raised by measure: the main entry 104.9
+  (104.866 KB, 253 B of it), `/all` 251.25 (251.245 KB, 270 B), `/idb` 10.6 (10.570 KB, 23 B), `/testing` 11.05
+  (11.003 KB, 18 B).
+- **A named lock says since when, and `stats()` counts them.** `db.locks.query()` answers `since` and `expiresAt`
+  for a lock held — when it was granted, when its lease lapses unless renewed (`null` under Web Locks, where a lock
+  is never lost) — and `since` for a request that waits; `db.stats().locks` is `{ held, pending }`, the two counts
+  and never a name (`null` without the plugin). Budgets raised by measure: `/all` 251 (250.981 KB, 65 B of it),
+  `/locks` 8.85 (8.822 KB, 47 B).
+- **What the instances over one medium do is told.** Several writers, their leases and their named locks were
+  nearly silent; an operator could not tell a conflict storm from an idle fleet, who held a lock that refused an
+  open, or how far behind an instance was. New, all of it off the hot path of one writer:
+  - **conflicts** — `stats().conflicts` (`{ retried, exhausted }`), the counter `syncom.write.conflicts` (by
+    `syncom.result`, `syncom.path`: `write` / `transact` / `page`, and `syncom.reason` where a write was given up)
+    and the histogram `syncom.write.attempts`; a `syncom.commit` span of a transaction made again carries
+    `syncom.attempts`, and a transaction's ops are counted once, for the try that landed (two inserts met by two
+    conflicts read as six commits). A hook's context says which try it runs in: `ctx.attempt` (1; past it where
+    several writers made the write again — `beforeWrite` and the validator run at every try, `afterWrite` once);
+  - **locks** — `ALX_ERR_LOCKED` by the lock key names its `holder` (`{ pid, host, since, ttl }`); log events
+    `storage.lock.takeover` (whose stale lock an open took over), `storage.lease.fenced` (a holder that could not
+    beat in time took its lock again and writes on) and `storage.slot.held` (the slot of an instance of several
+    writers, how long it asked, the token — the slot is on every log record of the instance after it, and the wait
+    is `syncom.lock.wait`); the histograms `syncom.locks.wait` and `syncom.locks.held` of `db.locks`, by how each
+    ended, never by a lock's name;
+  - **the maintenance and the others** — the counter `syncom.maintenance.changes` (by `syncom.leader`),
+    `stats().follow` for an instance of several writers too, with `waiting` (the records heard and not read again
+    yet), and the counter `syncom.follow.records`;
+  - **reservations and the open** — `uniques.backfill` and `uniques.duplicate` (never the value; also counted as a
+    `unique` conflict: the `conflict` event of a backfill at an open has no listener yet), `open.duplicate.closed`,
+    `name.unreadable`, and a marker of the reserved keys that does not read is `ALX_ERR_CORRUPT` naming it (it was
+    a bare `SyntaxError`).
+
+  The writer contract gains `recordWriteConflict`, `recordLock`, `recordMaintenance` and `recordFollow`, each
+  optional. `syncom.db` is an identity key now: off every span and every metric under `includeIdentity: false`
+  (a hub that opens a database a tenant minted a series a tenant). Budgets raised by measure: the main entry 104.35
+  (104.313 KB, 905 B of it), `/all` 250.55 (250.550 KB, 1492 B), `/locks` 8.8 (8.776 KB, 553 B), `/telemetry` 5.95
+  (5.908 KB, 389 B), `/versions` 46.75 (46.750 KB, 274 B), `/encryption` 17.6 (17.598 KB, 141 B), `/dump` 14.5 (14.468
+  KB, 123 B), `/engines` 17.3 (17.282 KB, 122 B), `/attachments` 12.25 (12.224 KB, 39 B), `/sync` 51.7 (51.650 KB, 36 B).
+
+- **The catalog's rows ride with the records over MongoDB and IndexedDB too.** `capabilities.catalogRows` is
+  true wherever an engine is `concurrent`: MongoDB under `transactions` with change streams — the rows a set carries
+  are a bulk write of `catalog` in its transaction, made once the records' answered the `_id`s; a row laid at a rev
+  is left out where the transaction reads another — and IndexedDB with a channel: a tenth object store, `catalog`
+  (`[p, sid]`, made at version 1 with the others: a development database is deleted, not upgraded), put in the
+  set's readwrite transaction, a row laid at a rev only where the set's one round of reads found its record at it.
+  One writer's catalog over IndexedDB stays the one value of `meta`; a whole save of it clears the rows. An instance
+  of several writers opens from the rows on every medium that carries them. Budgets raised by measure: `/idb` 10.25
+  (10.239 KB, 328 B of it).
+- **Several writers open from the catalog's rows, which ride with the records (SQLite).** An instance of
+  `writers: 'many'` built its catalog from the records at every open — every record read and its row derived. Where
+  the engine says `capabilities.catalogRows` (SQLite here; MongoDB and IndexedDB in the entry above), every
+  write set that writes, seals or removes a record carries its catalog row (`catalog: { put: [[sid, row, rev?]],
+  remove: [sid] }`, landed in the set's transaction — a row of a record the set makes takes the `_id` the engine
+  gives it), so the rows in the engine are in step with the records, and an instance opens from them:
+  `catalog.rows()`, then the records' sids LISTED — a record whose row is of another build (a row is stamped with
+  the definitions and the schema version it was derived under) or that has none (what one writer wrote) is read,
+  and its row laid at the rev read, never over one another instance wrote since. One more instance over 50 000
+  records opens in 68 ms where it took 224 (one writer reopens in 64); over 10 000, 13 ms where it took 41. One
+  writer that opens after several rebuilds its catalog (the head several write, `'~rows'`, is no index key).
+  Budgets raised by measure: the main entry 101.7 (101.672 KB, 885 B of it), `/all` 246.8 (246.798 KB, 917 B),
+  `/query` 19.1 (19.063 KB, 281 B), `/engines` 16.2 (16.159 KB, 144 B), `/local` 3.35 (3.304 KB, 9 B), `/dump` 13.65
+  (13.602 KB, 8 B).
+- **How a write is made again after a conflict is the application's to say (several writers).** With
+  `writers: 'many'` a write another instance moved first was made again 8 times at most (`writers.retries`), after a
+  pause fixed in the code, and a transaction's `fn` always ran again. Four levers now, the defaults as they were:
+  `writers.backoff: { step, max }` — the pause before a try, a random wait of up to `step` ms doubled at every try,
+  `max` at most (4 and 250; `{ step: 0, max: 0 }` none); `writers.retryFor` — a time in ms no try starts past
+  (`Infinity`), whichever of it and `retries` comes first giving the write up; `writers.onConflict(info)` — the
+  application's word before each new try of a local write or transaction (`{ kind, sid, sids, uniques, attempt,
+  elapsed }`), `false` giving it up there, run as a hook (a throw is the write's `ALX_ERR_HOOK_FAILED`, a write from
+  it `ALX_ERR_IN_HOOK`); and `retries` / `retryFor` on ONE call, over the database's — in the options of every write
+  method (`set`, `insert`, `update`, `swap`, `modify`, `unset`, `inc`, `add`, `remove`, `delete`, `purge`, the list,
+  text and tree methods, `applyDelta`, `applyPatches`, `restore`, `compact`, a Document's `save`, a collection's
+  writes, bulks and `remove()`, a cursor's `update`/`modify`/`delete`, the driver syntax's writers) and of
+  `transact()` for its `fn`: `{ retries: 1 }` runs it once and rejects at a conflict. A write given up says why:
+  `ALX_ERR_WRITE_CONFLICT` carries `reason` (`'retries'`, `'time'`, `'refused'`) and `elapsed` beside `attempts`, and
+  `sid` is `null` for a transaction whose conflict names no record (it was the text `'(a transaction)'`). A peer's page
+  is landed again by `retries`, `backoff` and `retryFor` alone. `{ mode: 'one' }` refuses the new options as it does
+  the others; `collection.remove()` takes `retries` and `retryFor` beside `purge` and `actor`. Types: `WritersOptions`,
+  `RetryOptions` (what `WriteOptions`, `StorageDataOptions` and so `TransactOptions`, `UpdateOptions`, `DeleteOptions`
+  extend), `WriteConflictInfo`, and `retries`/`retryFor` in `MqlWriteOptions`. Budgets raised by measure: the main
+  entry 100.15 (100.135 KB, 828 B of it), `/all` 245 (244.990 KB, 960 B), `/versions` 46.35 (46.318 KB, 329 B),
+  `/undo` 9.35 (9.329 KB, 35 B).
+- **Named locks.** `@alexify/syncom/locks`, in `/all`: `db.locks.request(name, [options], fn)` holds a name for one
+  instance at a time among every instance over the database's medium while `fn` runs, and resolves to what `fn` answers
+  — Web Locks' shape, with `ifAvailable` (`fn(null)` where the name is held), `timeout` (60 s, then `ALX_ERR_LOCKED`,
+  which now names the `lock`; `0` tries once) and `signal`; `query()` says what this instance holds, in the order
+  granted, and waits for, in the order asked. The requests of a name queue in one instance, and one from inside its own
+  `fn` is an `ArgumentError`. Every grant hands `fn` a fencing token (`lock.token`), above every one granted for the
+  name before, for what the lock guards to refuse a stale holder by. The medium is Web Locks in a browser, the engine's
+  own where it has one (`EngineDb.mutex`: MongoDB's `mutexes` collection, unique `{ p, name }`, the database lease's
+  code over another key, its `gen` the token; carried over a port, the caller's side waiting, and through `atRest()` and
+  `blobsEngine()`), else the `locks` kv namespace, held as the database's lock key is (src/lock.js `acquireKey`, the
+  lease over any key, `acquireLock` its root keys as before) and counted in `<name>~gen`. A lock lost while `fn` runs
+  aborts `lock.signal`, and `request()` rejects with the new `ALX_ERR_LOCK_LOST` (`path`, `lock`, `reason: 'taken' |
+  'late'`, `cause`) whatever `fn` answered; `close()` refuses what waits and lets go of what is held, `ALX_ERR_CLOSED`.
+  A follower takes named locks (the read-only and the leased views let the `locks` namespace and `mutex` through),
+  `copyEngine()` never copies them, and `openShared()`'s `shared.locks` holds one over a handle of the engine of its
+  own, through a promotion or a demotion. A lock that could not be let go of is the `locks.release.failed` warning. A
+  named lock is shared by the instances over one medium, never by nodes that replicate. The Named locks guide, and a
+  section of Leader election on several servers: the leader across machines is whoever holds the database's lock or the
+  engine's lease, its address the application's to keep, and `channel({ path, generation })` dials it anew. A wait for a
+  lock — the database's, an engine's lease, a named one — never sleeps past its deadline (it overshot by up to a poll).
+  Budgets raised by measure: the main entry 90 (89.957 KB, 341 B of it), `/all` 219.95 (2765 B), `/engines` 15.4 (676
+  B), `/encryption` 16.35 (319 B), `/dump` 13.35 (300 B), `/shared` 9.8 (245 B), `/sync` 51.2 (54 B), `/testing` 10.55
+  (52 B); `/locks` 6.5 (6.453 KB), new.
+- **Unique keys the storage keeps.** `createDatabase({ unique: 'storage' })`, or a key's own `{ fields, check: 'storage'
+  }` in an entity's `unique` (`'catalog'`, the default, the catalog's map alone): the engine keeps a reservation per
+  value a live record holds — the value and the smallest sid among its holders — written by the landing in the same
+  write set as the records (atomic where the engine has transactions), the values a deferred row moved before it landed
+  included. Two records of one value (peers that wrote apart) leave it to the smaller sid, the next one by sid once it
+  lets go. A key that comes to be checked by the storage is backfilled from the catalog at the open or at
+  `addCollections()` (every other holder told as `conflict`, `op: null`), one that no longer is has its reservations
+  dropped, against the marker `uniques/keys.json`. The engine contract: `capabilities.uniques`, the write set's
+  `uniques` (`drop`, `remove`, `put`), the store `db.uniques` (`get`, `list`) — memory, files (the `uniques` namespace),
+  SQLite, IndexedDB and MongoDB (a `uniques` collection, fenced) keep them, an engine across a port carries them,
+  `atRest()` keeps none (a value would be in the clear: a key checked by the storage is an `ArgumentError` over it),
+  `copyEngine()` leaves them for the target to make. With one writer a local write is refused by the catalog as before;
+  the reservations are what holds the constraint among several writers. Budgets raised by measure: the main entry 92.25
+  (92.210 KB, 2307 B of it), `/all` 222.85 (2945 B), `/engines` 15.8 (387 B), `/testing` 10.9 (380 B), `/memory` 6.75
+  (374 B), `/idb` 8.5 (268 B), `/schema` 9.2 (208 B), `/encryption` 16.45 (101 B), `/query` 18.7 (82 B), `/blobs` 7.05
+  (50 B), `/dump` 13.4 (45 B), `/signing` 7.4 (38 B), `/chain` 4.3 and `/pipeline` 4.05 (36 B each).
+- **Several writers over one MongoDB.** `createDatabase({ writers: 'many' })` (or `{ mode: 'many', instance, slots,
+  retries }`): every instance writes, each through a SLOT of its own — `instance`'s, else the first free of `slots`
+  (64), held by the named lock `@slot.<name>` — and a slot is a node: its identity and origin, its op log (the engine
+  opens the log per slot, `open(path, { slot })`), its keys and its chain's index, under `~<slot>` namespaces of the kv
+  (src/slot.js), over the records, reservations, blocks and attachments every instance shares. A local write lands with
+  its log group in ONE transaction (src/log.js `land`: the group carries the records its ops made), each record at the
+  `rev` it was read at; where another instance moved one first nothing lands (`ALX_ERR_WRITE_CONFLICT`), the records are
+  read again and the write is made again from its prepare — `expect`, `swap`, an insert's absence, the validator and a
+  unique value (claimed in the same transaction) decided again over the storage — with a growing pause, `retries` (8)
+  times, then the conflict with `sid` and `attempts`; a transaction's `fn` runs again. A peer's page lands after its log
+  as before, its records applied again over what another instance moved. The others' writes are heard through the change
+  stream. Needs `capabilities.concurrent` (MongoDB with `transactions` and `changes`): `defer: 0`, `unique: 'storage'`,
+  a catalog built at every open; `tag()`, a database with tags and `drop()` are `ALX_ERR_MANY_WRITERS`, a follower a
+  `TypeError`. MongoDB: log documents keyed `{ p, s, seq }`, a record's `rev` counted up at every write, a write set's
+  row based on a `rev`, `uniques.claim`, `log.append(…, { with })` landing a set with its group, `revs` in the answer;
+  served over a port and under `atRest()` an engine says `concurrent: false`. `stats().writers`. Budgets raised by
+  measure: the main entry 95.65 (95.604 KB, 3476 B of it — the named lock a slot is held by joins the core), `/all`
+  225.35 (2579 B), `/versions` 45.95 (513 B), `/engines` 15.85 (85 B), `/encryption` 16.5 (58 B), `/testing` 11 (57 B),
+  `/idb` 8.55 (53 B), `/memory` 6.8 (52 B), `/dump` 13.45 (47 B).
+- **Several writers host, and keep their maintenance on one instance.** With `sync.sharedLog` (`mongoSharedLog()`) every
+  instance of `writers: 'many'` hosts: it relays what it accepts to the topic, serves every feed from it, and shadows
+  the others' entries (they are in the records already) — its hello answers its relayed vector joined with the shadow,
+  no inbox is read — so a client resumes on any instance. `db.maintenance` (`{ db, isLeader(), live(make) }`, a shared
+  leader's shape) says where what writes for the whole database runs: the writer with one, the holder of the named lock
+  `@maintenance` with several (src/maintenance.js); `cleanup()` and `createPipeline()` take it as their `leader` and are
+  a `TypeError` without one under several writers, `replicate()` is `ALX_ERR_MANY_WRITERS`.
+  tests/many-writers.mongodb.test.js: three processes over one replica set. Budgets raised by measure: the main entry
+  96.15 (96.104 KB, 511 B of it), `/all` 225.95 (608 B), `/connector` 11.35 (88 B), `/sync` 51.3 (75 B), `/pipeline` 4.1
+  (65 B).
+- **Several writers over one SQLite file.** `sqliteEngine()` is `capabilities.concurrent`: the handles of the engine and
+  of every other connection to the file — another engine of the process, another process on the host (WAL) — and for
+  `:memory:` the engine's handles alone. A slot's log rows keyed `(p, s, seq)`, its index and segments
+  `index:<slot>`/`segments:<slot>`; a record's `rev` (1 at its INSERT, one up at every UPDATE, both RETURNING it: `revs`
+  for every record a set wrote); a set's revs and claims checked as the first statements of its `BEGIN IMMEDIATE`,
+  refused whole (`ALX_ERR_WRITE_CONFLICT { sids, uniques }`); `log.append(…, { with })`. A slot's handle notes every set
+  that writes or removes a record in a `changes` table (its token, the sids, `n` one up from the path's last), and its
+  `db.changes` reads the rows past its cursor every `poll` ms (`sqliteEngine({ poll })`, 50) where `PRAGMA data_version`
+  moved, or at once after a set of the engine's own — one `{ p, records }` a poll, never its own; a row trimmed past a
+  reader (a minute is kept, the path's last always) is `ALX_ERR_FOLLOW_LOST` `reason: 'trimmed'`. Engines of one process
+  over one file share the file's lane; `busy_timeout` is set before `journal_mode`. A handle without a slot notes
+  nothing. A record's text no longer carries a stored object's own `_id`/`rev`, and a record a set made and removed is
+  not in its `assigned`. tests/many-writers.sqlite.test.js: the suite over a file and `:memory:`, two engines over a
+  file, three processes over one file.
+- **Several writers over IndexedDB.** `idbEngine()` is `concurrent` where there is a channel (`channel: null` refuses
+  `writers: 'many'`: the others would never be heard); a slot's log keyed `[p, s, seq]` with its index and segments
+  under `index:<slot>`/`segments:<slot>` (the log store's key changed at version 1: delete a development database); a
+  record's `rev`, counted at every write of a slot's handle from the row its set reads in its own transaction (a handle
+  without a slot reads what it read before, so a rewrite by `_id` reads back as rev 1); a set based on revs or claims
+  read and checked in its readwrite transaction before any write, refused whole (`ALX_ERR_WRITE_CONFLICT { sids, uniques
+  }`); `uniques.claim`; `log.append(…, { with })` in one transaction; `revs` beside `assigned`, a removed sid in
+  neither; a token per handle, so two instances over one engine in one tab hear each other. Slots and the maintenance
+  lock are Web Locks in a browser. The IndexedDB guide's "Write from several tabs".
+- **syncom's own locks are named apart.** The slots and the maintenance of several writers are the named locks
+  `@slot.<name>` and `@maintenance`, and `db.locks.request()` refuses a name that starts with `@` (`ArgumentError`): a
+  lock of the application's could have been a slot. A group that met another writer's write is `log.append.conflict` at
+  debug — the write is made again — never `log.append.failed` nor counted among the failures. Budgets raised by measure:
+  `/idb` 9.4 (9.387 KB, 881 B of it, its several writers), the main entry 96.2 (96.164 KB, 62 B), `/all` 226.05 (83 B),
+  `/versions` 46 (33 B), `/locks` 6.55 (17 B).
+- **MongoDB driver syntax over the collections (`@alexify/syncom/mql`).** `createDatabase({ plugins: [query, mql] })`
+  (in `/all`) puts the driver's methods on every collection: `find()` (a `FindCursor`: `sort`, `skip`, `limit`,
+  `project`, `toArray`, `next`, `hasNext`, `tryNext`, `forEach`, `map`, `rewind`, `close`, `clone`, `for await`, read a
+  page at a time), `findOne()`, `countDocuments()`, `estimatedDocumentCount()`, `aggregate()` (an `AggregationCursor`),
+  `insertOne()`, `insertMany()`, `updateOne()`, `updateMany()`, `replaceOne()`, `deleteOne()`, `deleteMany()`,
+  `findOneAndUpdate()`, `findOneAndReplace()`, `findOneAndDelete()`, `bulkWrite()`. A document is `{ _id, sid, ...data
+  }` — `_id` the storage's own id (an answer waits for the landing that names it: `insertedId`, `upsertedId`, beside
+  `insertedSid`/`upsertedSid`), `sid` the record's; both work in a filter, a sort and a projection, and `_id` given to
+  an insert is an `ArgumentError`. A filter is translated into syncom's query (null as a field not there, BSON `$type`
+  aliases over an array's elements, a field-level `$not`, a RegExp as a value or in `$in`, a Date its ISO text,
+  `$comment` dropped, `$text: { $search }`); `$where`, `$expr`, `$jsonSchema`, the geospatial and bitwise operators are
+  refused by name. An update over a field is syncom's operators by the field's kind; over a path into one (`a.b`,
+  `items.0`) it runs in memory as MongoDB's and sets the field whole; `$setOnInsert`, `$pullAll`, `$currentDate` and a
+  `$pull` by a condition are translated; positional updates refused. Every write is a transaction, the matches read
+  again inside it; an upsert inserts the filter's equalities with the update laid. A bulk that a write of it was
+  refused rejects with the new `ALX_ERR_BULK_WRITE` (`writeErrors`, `result`, JSON). A pipeline's leading `$match`,
+  `$sort`, `$skip`, `$limit` go to the cursor; `$match`, `$project`, `$addFields`/`$set`, `$unset`, `$group` (`$sum`,
+  `$avg`, `$min`, `$max`, `$first`, `$last`, `$push`, `$addToSet`, `$count`), `$sort`, `$skip`, `$limit`, `$count` and
+  `$unwind` run in memory over the stream, a stage holding 100 000 rows at most (the new `ALX_ERR_STAGE_LIMIT`), with
+  the field paths, `$literal`, arithmetic, comparison, boolean, `$cond`, `$ifNull`, `$concat`, `$toLower`, `$toUpper`,
+  `$size`, `$arrayElemAt` and `$in` expressions. `distinct()` stays the collection's own. The core's seam: a plugin's
+  `collection: { methods, writers }` hook (src/writes.js `withCollectionMethods`), bound on every Collection and laid on
+  `/shared`'s SharedCollection through `Symbol.for('syncom.collectionMethods')` — a follower runs the readers over its own
+  instance and forwards the writers to the leader (a RegExp as `{ $regex, $options }`); a name a Collection answers to,
+  or an entity's `statics` named like one, is refused. syncom's own operators take `$mul` and `$push`'s `$position`,
+  `$slice` and `$sort` (a register's array; a list the first two). The catalog answers `{ sid }`/`{ sid: { $in } }` from
+  its rows, and `{ _id }` keeps to the collection asked (a record of another collection came back). An `$elemMatch` of
+  `$and`/`$or`/`$nor`/`$not` is a filter of the element. The MongoDB syntax guide and reference, MQL-1..8,
+  tests/mql.test.js and its lean twin, and tests/mql.mongodb.test.js — the same calls against a real MongoDB under
+  `MONGODB_URL`, the answers compared. Budgets raised by measure: the main entry 97.4 (97.393 KB, 1258 B of it), `/all`
+  242 (16354 B), `/shared` 10.05 (253 B), `/query` 18.8 (84 B), `/presence` 4.9 (35 B), `/local` 3.3 (34 B),
+  `/connector` 11.4 (30 B), `/mcp` 3.15 (32 B), `/attachments` 12.2 (24 B), `/pipeline` 4.15 (31 B); `/mql` 18.35
+  (18.332 KB), new.
+
+- **A second writer of one database in a process is met before its engine opens.** The writers of a process are held
+  by their engine (or the files engine's backend) and path (src/registry.js): a second one is `ALX_ERR_LOCKED` at once
+  under `lock: 'fail'` (`is open in this process already`), waits for the first under `'wait'`, and
+  `closeDuplicates: true` closes the instance before it first — a module a dev server reloads. A follower and
+  `lock: false` are never counted.
 
 - **Quill.** `@alexify/syncom/quill`: `createQuill(storage, id, path, { Quill }, options)` — Quill 2's own class,
   injected — and `attach(quill)`. The document is held as the ProseMirror adapter holds one: a marker per block-level
@@ -1617,6 +1960,108 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed
 
+- **One rule in one place (code review №12, cluster 14).** A pause a signal cuts short was written seven times and a
+  timer's period checked four times by three rules — `staleAfter: 1000.5` passed the open and was refused at a served
+  MongoDB's door: `src/sleep.js` (`sleep`, `idle` — a loop's pause that keeps no process alive — `MAX_TIMER`,
+  `isPeriod`, a whole number of ms) is the one; `lock.staleAfter` and `lock.poll` are whole numbers of ms now. A record
+  sid's class, said in four modules and held equal by a test, is said once (`src/sid.js`, with the least of some
+  sids); a removal's sid once (`sidOfRemoval`, src/concurrent.js); every `ALX_ERR_MANY_WRITERS` is made by one
+  constructor (`manyWritersSaying`, six were made by hand). The cursor's row symbol is `ROW_VIEW`, apart from a
+  transaction's `[VIEW]`, and the seam the facade hands its blocks (`db[SOURCE]`) is held to a list as the core is.
+  Five messages said `Storage at …` beside the others' `Database at …`, `Catalog({ fsi, path })` was the tests' alone
+  (gone: a store or a rows store), and two exports nobody took are taken out (`slot.js` `NODE_NAMESPACES`,
+  `nodeNamespace`; `/mql`'s runtime `MqlCursor`, the type stays).
+  Budgets raised by measure: the main entry 111.4 (111.387 KB, 79 B of it), `/sync` 52.4 (52.354 KB, 285 B), `/encryption` 19.15 (19.143 KB, 246 B), `/dump` 15.9 (15.853 KB, 230 B), `/pipeline` 5.85 (5.835 KB, 229 B), `/engines` 19.5 (19.453 KB, 202 B), `/shared` 10.45 (10.432 KB, 199 B), `/locks` 10.05 (10.021 KB, 175 B), `/connector` 11.95 (11.912 KB, 130 B), `/branch` 8.05 (8.021 KB, 127 B), `/signing` 7.8 (7.753 KB, 63 B), `/inspect` 5.8 (5.799 KB, 60 B), `/presence` 5.05 (5.005 KB, 59 B), `/schema` 9.35 (9.316 KB, 59 B), `/undo` 9.6 (9.554 KB, 52 B), `/text` 45.65 (45.645 KB, 52 B), `/mql` 24.55 (24.536 KB, 48 B), `/all` 261.15 (261.140 KB, 44 B), `/idb` 11.05 (11.027 KB, 30 B).
+- **`updateMany()` of the driver syntax no longer reads every record three times.** To say `modifiedCount`,
+  `/mql` read a record, let the update read it again, read it a third time after and compared the two readings
+  whole. The update takes the reading its caller holds, and the transaction says which fields its ops changed
+  in the record: those are compared, one by one, and the record is read again only where a change is a path
+  into a field — and once for the record a `findOneAndUpdate` answers. `modifiedCount` is what it was, MongoDB's:
+  a field laid as it was, a counter moved by nothing, a pull of nothing modify nothing (twenty-one operators'
+  cases held to their counts, the same before and after). Measured over 2 000 records in memory, the best of five:
+  an `$inc` 74 911 → 93 522 records a second, a `$set` of the value already there 82 408 → 101 879. Two members
+  of the seam between the database and its plugins, by symbols: the public `Transaction` is as it was.
+  Budgets raised by measure: the main entry 105.45 (105.403 KB, 73 B of it), `/all` 252.15 (252.113 KB, 216 B), `/mql`
+  22.35 (22.315 KB, 194 B), `/versions` 46.9 (46.883 KB, 45 B), `/local` 3.4 (3.358 KB, 39 B), `/cleanup` 4 (3.982 KB,
+  38 B), `/dump` 14.6 (14.562 KB, 35 B), `/undo` 9.5 (9.479 KB, 33 B), `/text` 45.6 (45.563 KB, 33 B), `/locks` 9
+  (8.978 KB, 33 B), `/mcp` 3.2 (3.175 KB, 33 B), `/branch` 7.9 (7.876 KB, 31 B), `/presence` 4.95 (4.924 KB, 31 B),
+  `/attachments` 12.3 (12.276 KB, 31 B), `/pipeline` 5.05 (5.008 KB, 30 B), `/sync` 51.75 (51.703 KB, 24 B).
+- **A bulk reads its rows' records in one read of the engine.** `bulkInsert()`, `bulkUpsert()` and `bulkRemove()`,
+  and the driver syntax's `insertMany()`, `updateMany()` and `deleteMany()`, each asked the engine for every
+  record on its own before writing it — a round trip a row over MongoDB. The transaction reads the records its
+  rows name ahead of its writes, in one `records.getMany` a page: 100 named inserts were 100 point reads and are
+  one page read and none. A row with no sid of its own is still made under a minted one and read by itself. No
+  contract of an engine changed.
+  Budgets raised by measure: the main entry 105.35 (105.332 KB, 238 B of it), `/mql` 22.15 (22.126 KB, 325 B), `/all`
+  251.95 (251.902 KB, 284 B), `/versions` 46.85 (46.839 KB, 84 B), `/connector` 11.45 (11.407 KB, 14 B).
+- **A tag, an open and a covered select no longer pay for the `_id` nobody asked by.** The whole benchmark at the
+  end of this work showed three rows slower than before it — `tag()` 16 to 19 %, a covered `select` 14 %, the open
+  of 10 000 records in memory 12 % — put down to the `_id` in every catalog row and not looked into. Profiled, the
+  cause was two things. The catalog kept a map of every row's `_id` to its sid, a `Map.set` a row at every load,
+  at every tag and at every open, for the one question a query by `_id` asks: it is made from the rows the first
+  time one is asked and kept in step from then on. And a covered select copied every projected row through JSON
+  and back — nine tenths of its time, a seventh of that the field more: a projection is an object of its own, so
+  it is copied as it is built, a value that is an object alone through JSON. Measured against the commit before
+  this work, the best of five runs: a covered equality over 2 000 rows 37 068 → 349 810 a second (31 483 before
+  the fix), `tag()` + `untag()` over 1 000 records 3 789 → 3 521 (3 174), the open 341 → 325 (289). What is left
+  of the last two is the `_id` written and read with every row — the format, not a map. No format changed.
+  Budgets raised by measure: the main entry 105.1 (105.100 KB, 58 B of it), `/all` 251.65 (251.626 KB, 93 B), `/query`
+  19.2 (19.155 KB, 86 B).
+- **One writer's path is as short as it was, an idle SQLite reader rests, and a MongoDB transaction has a bound.**
+  Five things the instances' work had made cost more than they should. (1) A write of one writer made more
+  promises than before the lease: the gated view's `log.append` was an async function awaiting nothing, and
+  `#persistBatch` an async wrapper of the landing — both are plain dispatchers now (an update with the deferred
+  window: 66.4 promises → 62.4, as on main; an insert 78.2 → 74.2). (2) `catalog.json` grew by 28 % a row with
+  `_id`, 11 bytes of it a `false,null` a live record's row carried for nothing: `_id` is the sixth cell now, ahead
+  of the two few rows have (`[sid, type, v, encrypted, fields, _id, gone, eighth]`; nothing is published, and a
+  catalog of the older cells is rebuilt from the records). (3) The files engine wrote a set's reservations one
+  file after another — a key that comes to be reserved, 10 000 values, 10 000 writes in a row at the open: eight
+  at a time now, as its other files are. (4) A SQLite engine that listens for other writers asked the file
+  `PRAGMA data_version` twenty times a second for good: the poll rests — every `poll` ms (50) while there is news,
+  twice as far apart after every poll that found none, up to ten polls, every `poll` again from the first news —
+  and a set kicks a poll only where another handle of the engine listens (a writer alone on its connection read
+  its own change row back at every write). A write of another process is heard within half a second after a quiet
+  spell, within `poll` among writes. (5) `mongoEngine({ transactionTimeout })`: the driver runs a transaction
+  again for as long as it conflicts or the server is away, two minutes of its own, the write queue held behind
+  it; past the engine's bound the transaction is not begun again and the write set rejects
+  `ALX_ERR_ENGINE_UNREACHABLE` (`reason: 'timeout'`, `tries`, the last failure as `cause`), nothing landed. Held
+  against a real server: a write over a record another transaction holds gave up after 256 ms at a bound of 200,
+  and was still being tried after 2.5 s without one. (The driver's own `timeoutMS` is no option of
+  `withTransaction` in 7.8, which is why the bound is the engine's.) Budgets raised by measure: the main entry 103.45
+  (103.430 KB, 67 B of it), `/all` 249.1 (249.093 KB, 73 B).
+- **An insert of one writer reads its absent record once again.** A record's `_id` cost an insert a second read of
+  the record that is not there: the core reads the medium for the sid and finds none, and the files engine and
+  IndexedDB then read it again to learn the `_id` of the row they would overwrite — IndexedDB reading and writing
+  its counter beside. A write set's row says `fresh: true` now where the core read and found no record (one
+  writer's word, in the contract and `checkWriteSet`), and an engine takes it at that: the files engine reads
+  nothing more (2.00 reads an insert → 1.00, as before `_id`), and an IndexedDB handle without a slot hands the
+  `_id`s out of a block of 256 it reserved in the counter — no read of the counter or the row and no write of the
+  counter an insert; two tabs count in blocks of their own, an aborted set reserves nothing, a block's rest is
+  skipped and never handed out twice. Measured (best of 5, this machine's disk): IndexedDB (the fake) 4 499 → 5 638
+  inserts a second, 5 662 before `_id`; files with the deferred window 8 941 → 9 500 (9 903 before `_id`), at
+  `defer: 0` within the noise. Budgets raised by measure: the main entry 103.4 (103.364 KB, 108 B of it), `/idb` 10.5
+  (10.456 KB, 204 B), `/all` 249.05 (249.021 KB, 144 B), `/engines` 17.2 (17.163 KB, 35 B).
+- **An instance that waits costs its medium little.** An instance of several writers that did not lead the
+  maintenance asked for `@maintenance` ten times a second for as long as another led, and one that waited for a slot
+  as often; over MongoDB an ask was two round trips, and a scan for a slot tried every held one on the way (slot K:
+  K tries that failed). Eight idle instances were 140 calls a second, sixty-four about 1260. A wait that may last
+  for good asks twice as far apart each time now, up to twenty polls (2 s at the default `lock.poll`; a third of
+  the lease at most): the maintenance changes hands within that of a close, a slot is taken within that of its
+  release. Over MongoDB an ask is one statement (the lease's `take`, since the token's commit), and a scan for a
+  slot reads which slots are held once (`db.held`) and tries a free one alone. A `db.locks.request()` still asks
+  every `lock.poll`: its wait is expected to end. Measured over 600 ms at a poll of 10 ms: one patient waiter 7
+  statements over MongoDB (60), a handful of reads over the kv (120). Budgets raised by measure: the main entry 103.3
+  (103.259 KB, 182 B of it), `/all` 248.85 (248.810 KB, 189 B), `/locks` 8.2 (8.162 KB, 85 B), `/encryption` 17.5
+  (17.460 KB, 23 B).
+- **`/mql` is quicker where it was measurably slow.** A `$sort` with a `$limit` after it kept the first `limit`
+  rows in order as they came, each put in its place by a shift of the rows after it — O(n·k): 20 000 of 50 000 kept
+  took 771 ms where the scan takes 235. Past 1 024 rows kept, the rows are gathered to twice the limit (100 000 at
+  most), sorted and cut back, a row no better than the worst kept passed by: 327 ms, the same rows in the same
+  order, never more held than a stage may hold. And an insert inside a transaction read the engine twice for its own
+  record — its absence, then its prepare — so `insertMany`, a collection's bulk and any `transact()` of N named
+  inserts made 2N point reads: a record read as absent stays so for the transaction until one of its ops makes it
+  (N reads). Budgets raised by measure: the main entry 102.05 (102.007 KB, 129 B of it), `/all` 247.6 (247.559 KB, 253
+  B), `/versions` 46.45 (46.428 KB, 77 B), `/mql` 21.75 (21.719 KB, 59 B).
 - **A small blob costs fewer asks and less memory (code review №8, P-6, P-7, P-8, P-9).** Four small things on
   the path of every small attachment. A write session's buffer is as long as the blob was said to be
   (`write({ length })`), where it was a whole part — a mebibyte, four over MongoDB, for a blob of a kilobyte:
@@ -2331,6 +2776,627 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A follower of several writers opens with a schema (code review №12, cluster 16, found in a real browser).** Each
+  instance of `writers: 'many'` keeps its schema's version file (`schema.json`) under its slot, so a follower — which
+  holds no slot and reads the database's root — found none and wrote one, and its open failed with
+  `ALX_ERR_READ_ONLY … kv.put refused`: every follower of several writers whose database had a schema. A read-only
+  database writes no version file now (src/schema/api.js `loadVersion`); MANY-28's test opens its writers and
+  followers with a schema, on every medium.
+
+- **A Web Lock another context takes is a lost lock (code review №12, cluster 15).** In a browser a named lock, and
+  the lock of an open database, is a Web Lock, and code in another tab or worker of the origin may take its name with
+  `steal: true`: the holder's request rejected after its grant, and that rejection said nothing to anyone — `fn` ran
+  on under a `lock.signal` that never aborted, and the database wrote on with its lock gone. The holder hears it now:
+  a named lock's signal aborts with `ALX_ERR_LOCK_LOST { reason: 'taken' }` and its request rejects with it, the
+  database's lock is `ALX_ERR_LEASE_LOST { reason: 'taken' }` and the database read-only from there (`webLock`'s
+  `onLost`, src/lock.js). The browser twin of the locks suite held LOCK-3 with `if (browser) return;`; it steals the
+  name through Web Locks now (the mock Web Locks of tests/utils/browser-env.js have `steal`), and BACK-4 names the
+  database's case. Budgets raised by measure: the main entry 111.45 (111.421 KB, 35 B of it), `/all` 261.25 (261.208
+  KB, 70 B), `/locks` 10.1 (10.076 KB, 57 B), `/encryption` 19.2 (19.182 KB, 40 B).
+
+- **The engine contract, its wrappers and the port (code review №12, cluster 13; the owner's decision 12).** A member
+  added to the contract and passed by one wrapper alone was lost under the others in silence: `sweep` under the
+  blobs wrapper, the at-rest wrapper and the port (FS-8 undone for `blobsEngine(filesEngine(fsi), store)`), `held`
+  over the port (a database several wrote over a served MongoDB could not be dropped nor taken back by one writer),
+  a row's `fresh` under the at-rest wrapper — each hands it on, and `tests/package/engine-wrappers.test.js` holds
+  every wrapper to a model database with every member, or to the reason it leaves one. The proxy of a port said
+  `indexes` and `catalogRows` for a catalog it does not serve: false. An engine of its own lease that writes for
+  several instances and has no `held` is refused at its open (it passed in one place and failed in another). A write
+  set's removal at a rev (`[sid, rev]`) was refused by the check the files engine and a served engine run, and
+  the memory engine took it as written and deleted nothing: the shape is the contract's, and a medium refuses what it
+  does not honour — a removal at a rev, a claim, the catalog's rows (`checkHonoured`). At the served side's door a
+  group's append took `with` unchecked (a write set landed with the group: refused by name, as anything but `first`,
+  `last`, `sealedTo`), and `log.scrub([2 ** 53])` walked the served thread for good (a seq is a positive safe integer,
+  and the entries between two are the ones held, here and under the at-rest wrapper); a subscription id used twice
+  left the first unheard for good (refused), a port held databases without bound (1 024), an error crossed without
+  its cause (one level, `{ name, message, code }`), and the served side said none of its refusals
+  (`engines.serve.refused`, warn; `engines.serve.failed`, debug). ENG-12, ENG-17, ENG-18.
+  Budgets raised by measure: the main entry 111.35 (111.310 KB, 241 B of it), `/engines` 19.3 (19.256 KB, 773 B),
+  `/all` 261.1 (261.097 KB, 410 B), `/memory` 7.2 (7.178 KB, 155 B), `/testing` 11.4 (11.354 KB, 145 B), `/encryption`
+  18.95 (18.902 KB, 109 B), `/shared` 10.25 (10.237 KB, 95 B), `/blobs` 7.3 (7.286 KB, 59 B), `/connector` 11.8
+  (11.785 KB, 49 B), `/signing` 7.7 (7.691 KB, 45 B), `/local` 3.6 (3.589 KB, 45 B), `/pipeline` 5.65 (5.611 KB, 44
+  B), `/query` 19.55 (19.526 KB, 32 B), `/dump` 15.65 (15.628 KB, 31 B).
+
+- **Several writers under load: a hot record holds up nothing else, SQLite lets the timers run, two builds share
+  their rows (code review №12, cluster 11; the owner's decisions 6, 7 and 8).** A write that met a conflict was made
+  again inside the instance's queue, its pauses with it: while one record two instances fought over waited out its
+  tries, every write of the instance waited (49 writes in 6 s where 2 965 went through). One try is a turn of the
+  queue now, the reread and the pause outside it, and a write of the same record asked meanwhile waits for it, so the
+  two land in the order they were asked. A run of awaited writes over node:sqlite never went back to the event loop
+  (20 000 inserts, no timer fired): a slot's beats starved and an opener took a live writer's slot — the lane lets
+  the loop run every 8 ms. A catalog row was stamped with the definitions of every collection: an API server that
+  defines `Task` and a worker that defines `Task` and `Job` read every record and laid every row again at each
+  other's every open — a row is stamped by its collection's definition, a row of a collection an instance defines
+  none of is taken as it is, and a row derived anew is laid by the maintenance leader alone. `catalog.rows({ after,
+  limit })` lists the rows a page by sid (`next` where it goes on): every row in one answer was 0.9 s at 200 000
+  records. The MongoDB guide says what a change stream's lookup costs across paths. MANY-7, MANY-19, MANY-23.
+  Budgets raised by measure: the main entry 110.7 (110.679 KB, 851 B of it), `/all` 260.3 (260.299 KB, 893 B),
+  `/versions` 47.5 (47.462 KB, 137 B), `/query` 19.5 (19.495 KB, 107 B), `/idb` 11 (10.952 KB, 98 B), `/chain` 4.5
+  (4.455 KB, 42 B), `/pipeline` 5.6 (5.568 KB, 39 B), `/blobs` 7.25 (7.229 KB, 35 B), `/memory` 7.05 (7.026 KB, 34 B),
+  `/testing` 11.25 (11.213 KB, 32 B), `/locks` 9.85 (9.813 KB, 28 B), `/engines` 18.55 (18.501 KB, 19 B).
+
+- **The names of locks and the slots grow without a cost that grows faster (code review №12, cluster 10).** The counts
+  of the named locks were swept every 256th release, a sweep reading every count: 2 048 names asked for once read 7 176
+  of them, 100 000 a week 19.5 million an instance — the next sweep comes once as many releases went by as the
+  namespace held keys at the last (256 at least), and 2 048 names read fewer than 3 × 2 048. A waiter of a named lock
+  read the tickets of every name waited for at every poll (500 others, 501 keys): `kv.list(ns, { prefix })` answers the
+  keys a prefix begins — a range of the index over SQLite, MongoDB and IndexedDB, a narrowed answer over the files
+  engine, a hint an engine of your own may leave alone — and a waiter asks for its name's. MongoDB's `held(prefix)`
+  read every mutex the path ever held and filtered them in the client, at every open and every round of a wait for a
+  slot: a range of the `{ p, name }` index. An open read the root's every key and then each slot's node one after
+  another, a round trip a slot: their prefix listed, 32 files at a time. A peer's page named origins this instance
+  learnt of — a read of the root — before its check: after it, from the ops it passed. SQLite kept a lane for every
+  file name a process ever opened: the last engine over a file lets its lane go at its close; and a trim of `changes`
+  read every row of a path for its unindexed `at`: by the primary key, through the rows it takes. LOCK-1, LOCK-6,
+  ENG-2, MANY-12.
+  Budgets raised by measure: the main entry 109.85 (109.847 KB, 194 B of it), `/all` 259.45 (259.427 KB, 286 B),
+  `/engines` 18.5 (18.481 KB, 154 B), `/locks` 9.8 (9.784 KB, 136 B), `/memory` 7 (6.994 KB, 135 B), `/testing` 11.2
+  (11.181 KB, 130 B), `/idb` 10.9 (10.857 KB, 118 B), `/local` 3.55 (3.503 KB, 96 B), `/encryption` 18.8 (18.771 KB,
+  95 B), `/dump` 15.6 (15.574 KB, 92 B), `/blobs` 7.2 (7.191 KB, 89 B), `/connector` 11.75 (11.714 KB, 89 B), `/chain`
+  4.45 (4.414 KB, 88 B), `/query` 19.4 (19.391 KB, 88 B), `/pipeline` 5.55 (5.529 KB, 84 B), `/signing` 7.65 (7.610
+  KB, 78 B).
+
+- **Who holds a lock, and what the instances count, said where it was dropped (code review №12, cluster 9; the
+  owner's decision 11).** MongoDB's lease and its named locks named nobody: their documents carry `pid`, `host`,
+  `since` and `ttl` as a lock key's body does (format 1), so `ALX_ERR_LOCKED` names its `holder` there too; a wait
+  given up — the database's, a named lock's, a slot an instance named, over a port as well — named none where one at
+  once did; a take MongoDB ran out of time on behind a transaction read as a lock held, and is `reason: 'busy'`; a
+  takeover was said of one writer's lock key alone, and is said of a slot and of MongoDB's lease, never of one let go
+  of (a release lays `pid` null); what the open said of its lock was said before the database's name was read, under
+  its path, and is said after it. A backfill that found 1 000 duplicates was 1 000 lines of warn: the first 32, and
+  `unsaid` on `uniques.backfill`. The rows an open took and derived, the orphans let go of and the counts of names
+  swept were counted and thrown away (`catalog.rows`, `tombstones.orphans`, `uniques.orphans`, `locks.swept`, debug),
+  and a whole reading after a loss was missing from `syncom.follow.records`. The adapter's instruments are one table
+  made whole or not at all: a meter that threw halfway left the instruments made before it recording, and the reset
+  named 20 of 50. `storage.slot.held` says `ms`, as every other duration. LOCK-8, UNIQ-3, TEL-1.
+  Budgets raised by measure: the main entry 109.7 (109.657 KB, 261 B of it), `/all` 259.15 (259.147 KB, 277 B),
+  `/telemetry` 6.05 (6.034 KB, 94 B), `/locks` 9.7 (9.651 KB, 82 B), `/engines` 18.35 (18.331 KB, 72 B).
+
+- **A slot's lease, the maintenance and the named locks say what happens to them (code review №12, cluster 9).** A
+  slot's lease told nothing until it was lost — six beats that failed made no line and no event: it tells `late`,
+  `renewed` and the rest as one writer's lock does (the grants' `subscribe`), `stats().lock.late` says a run of late
+  renewals is on, and `storage.lease.renewed` says it ended. An instance that lost its slot kept `@maintenance`: the
+  cleanup and the pipelines stood still, and no other instance led until it was restarted — it gives the lead up with
+  the slot (`Maintenance.giveUp`). `maintenance.ask.failed` was a line a second while the medium was away: once a run,
+  and `maintenance.ask.recovered` at its end; `maintenance.leader` of a loss says its `reason` and `err`. A
+  named lock the database's close let go of was counted `lost` — an alert on lost locks at every deploy — and a wait
+  its caller cut short an `error`: they are `closed` and `aborted`, and the span of a closed hold carries no error
+  status. `storage.lease.fenced` is warn. LOCK-3, MANY-24.
+  Budgets raised by measure: the main entry 109.45 (109.406 KB, 231 B of it), `/all` 258.9 (258.880 KB, 302 B),
+  `/locks` 9.6 (9.571 KB, 77 B).
+- **A lease neither hangs nor lies (code review №12, cluster 8).** A beat the medium never answered — a call that
+  hangs rather than fails — was never late and never lost: the holder of a named lock went on while another instance
+  took the name once the beat was stale, two holders at once. A beat not answered by the fence is `late` now; a lease
+  nothing asks is lost there, before anyone may take the name, and a gated one refuses its writes
+  (`ALX_ERR_ENGINE_UNREACHABLE`, `reason: 'timeout'`) after `poll` ms of waiting rather than waiting without end;
+  a close waits for a hung beat that long. MongoDB's renewals answer within their margin (`maxTimeMS` and a timer) or
+  fail — a hung one held `isRenewing`, and every lease of the engine with it — and its `expiresAt` counts from when
+  a renewal was asked, as the server's does. A grant that could not read its lock back after its count rejected and
+  left the lease beating for good: it lets go. Decision 10: a beat is written atomic, node:fs's `create` is exclusive
+  AND whole (a file of its own linked in place), and a lock or a beat that does not parse is judged only after two
+  equal reads `poll` apart — a beat read between its truncation and its write took a live holder's lock. A stale lock
+  beneath four stale claims could never be taken and `'fail'` never answered: the deepest claim past two leases is
+  removed, and `'fail'` answers after one more try. A clock set back spun the grant's count for as long as it went
+  back (bounded now), a dead holder's beat from the future kept its lock live until this clock passed it (judged by
+  whether it moves), and a beat that answered past the fence was laid as a plain beat (it takes the lock again). An
+  open of several writers waited for the unique keys' marker lock with no bound: `lock.timeout` and `lock.signal`
+  hold it. LOCK-1, LOCK-3, UNIQ-3.
+  Budgets raised by measure: the main entry 109.2 (109.185 KB, 521 B of it), `/all` 258.6 (258.591 KB, 578 B),
+  `/encryption` 18.7 (18.663 KB, 560 B), `/locks` 9.5 (9.500 KB, 495 B), `/dump` 15.5 (15.474 KB, 490 B), `/engines`
+  18.3 (18.260 KB, 471 B).
+- **What a follower heard is read, never taken as read (code review №12, cluster 7).** A follower — or an instance of
+  several writers — that lost its change stream read every record again, and a reading that FAILED was taken as done:
+  `follow.recovered` said, `stats().follow` counted it, and the instance read the old record and missed the new ones
+  for good. `#catchUp` says whether it read whole (`{ isWhole, records }`); one that did not keeps the loss open and
+  is made again after a pause that grows, and the loss is said recovered only of a reading that read every record
+  over a stream still up. A stream that ended a moment after each subscription was asked for again at once at every
+  reading that finished — 162 subscriptions and readings a second: one that ends before it outlived the pause it came
+  after is the same run, asked for again after a pause that grows. A page of what was heard whose read failed was
+  taken out of the set and never read (and a record that did not read was a log line each, 200 for one transaction):
+  it goes back to the set, read again after a pause, said once a page (`follow.failed`, `count`), counted in
+  `stats().follow.failed` — `EntryStore.index` tells such a failure to what hears, which it had logged and passed.
+  Past `HEARD_MAX` sids waiting every record is read only where the catalog holds fewer than that; what is heard while
+  an open runs is bounded the same way. Several writers heard a record with a read and two hashes of its chain block
+  (200 block reads for 200 records): it is read without that check now, kept. New: the `follow` event (`{ state:
+  'lost' | 'recovered', ms, records }`, the owner's decision 11), and `reason` and `slot` on `ALX_ERR_FOLLOW_LOST` and
+  `ALX_ERR_LEASE_LOST`. MANY-22.
+  Budgets raised by measure: the main entry 108.7 (108.676 KB, 671 B of it), `/all` 258.05 (258.026 KB, 624 B).
+- **A pipeline's rebuild reaches the live turns, and a hub saves its cursor once a second (code review №12, cluster
+  6).** A pipeline of several writers that rebuilt — no position, or one the topic no longer had — waited for its
+  pages to drain before it read the topic again; a rebuild longer than the hub's ring (1 024 entries) and the
+  topic's retention found its position gone and rebuilt again, without end under a steady stream of writes. The topic
+  is read on while the pages drain: the sids its turns name are gathered (no record read yet, so the reader keeps pace)
+  and handed over as live turns after the last page, read strictly a page at a time. Every entry a hub passed was a
+  save of its cursor — a fenced transaction of every instance at every write of any over MongoDB (26 to 82 calls a
+  write for one to eight instances): a hub saves its cursors and watermark once a second at most, and at its stop. A
+  turn of the shared log carries its newest op's stamp, so `syncom.pipeline.lag` is measured under several writers
+  too. The guides say that `mongoSharedLog()` keeps every entry unless its `retention.maxEntries` bounds a topic.
+  MANY-20, SHARED-3.
+  Budgets raised by measure: `/pipeline` 5.45 (5.447 KB, 368 B of it), `/sync` 52.1 (52.067 KB, 104 B), `/all` 257.45
+  (257.417 KB, 79 B).
+- **What a slot no instance holds left out of the shared log reaches it, and a pipeline's turn is never passed
+  unread (code review №12, cluster 6).** Under several writers a write lands — records and the slot's log in one
+  transaction — before its hub appends it to the shared log, and nothing but a start of the SAME slot appended what a
+  hub had not: an instance gone between the two (a crash, a broker away until it closed) left its write out of the
+  topic, so the clients of every hub and every pipeline missed a confirmed write until a pod came back under that
+  slot's name — never, where the pool shrank or the name went. The maintenance leader relays it now: as it comes to
+  lead and every `writers.relay` ms (30 000 by default; the owner's decision), each slot no instance holds is held
+  for the while (`'fail'`), its log opened read-only, its tail above its watermark appended under the slot's node
+  (`SharedHub.relayOf`), its watermark moved, the slot let go of (`shared.relay.stranded`, `shared.relay.failed`). A
+  pipeline of several writers read a turn's records through a refresh that swallowed a failed read, took the turn as
+  read and moved its position first — a record landed while the medium was away was handed over to nobody, the
+  pipeline running on: a turn's records are read strictly (the seam's `refresh` rejects for a record not read) and
+  the position moves once the turn is taken, so the turn is read again after the pause. MANY-4, MANY-20.
+  Budgets raised by measure: the main entry 108.05 (108.021 KB, 539 B of it), `/all` 257.35 (257.340 KB, 726 B),
+  `/sync` 52 (51.966 KB, 209 B).
+- **An insert reads its record once, a full cache evicts by one walk, a key pair is one listing (code review №12,
+  cluster 5).** The notes of the sids read and found absent — what tells the engine a record is made where none was
+  (`fresh`), so it reads no file to keep its `_id` — were let go of all at once at 4 096: a transaction of 10 000
+  inserts read 18 192 record files, not 10 000, and a bulk's page read ahead (`tx[WARM]`) noted none. The notes hold
+  a whole batch (`MAX_BATCH`), the oldest let go of one at a time, a page read ahead notes its own, and several
+  writers — who write no `fresh` — note nothing. A cache at its bound began a walk of its oldest entries at every
+  write, passing again every pinned entry and every hole the walks before had left (an insert into a full cache was a
+  tenth slower): the walk is one, kept from a write to the next, never taking the newest. An open asked a key pair
+  three times whether its halves and the mark of its making were there: one listing of the store now. The read-only
+  gate's `append` made a closure a group where the lease holds, and a write's keys were walked twice, by
+  `localIdRule` and by `opOf`: once, `_id` dropped from a whole record and refused from a set in that one walk. A
+  bench row, `insert — small record, the cache full`. TXN-5, EVT-7.
+  Budgets raised by measure: the main entry 107.5 (107.494 KB, 120 B of it), `/all` 256.65 (256.631 KB, 193 B),
+  `/signing` 7.55 (7.534 KB, 73 B), `/encryption` 18.15 (18.116 KB, 70 B), `/versions` 47.35 (47.328 KB, 65 B),
+  `/dump` 15 (14.995 KB, 58 B), `/engines` 17.8 (17.800 KB, 57 B).
+- **A catalog row is counted once, and nothing is kept where nobody saves (code review №12, cluster 5).** The
+  catalog kept every sid put since its last save for a rows store to write, and nothing let them go where no rows
+  store was there to: a text catalog (`catalog.json`, the files engine and any fsi), and every catalog of several
+  writers and of a follower, which is never saved at all — 101 bytes a record put and taken away, for good (400 000
+  of them, 40 MB of nothing). A text store keeps nothing of what changed now (it writes every row), and a catalog
+  nobody saves counts and keeps nothing: `stats().catalog.dirty` is 0 under several writers and on a follower. Under
+  the deferred window — the default — a record's row was counted at its hold and again as its landing gave it its
+  `_id`: a catalog saved one and a half times as often, and a rows store (SQLite, MongoDB, IndexedDB, memory) wrote
+  1.65 rows an insert, once without the `_id`. A held row is counted at its landing alone (`put(sid, view, true)`),
+  and a rows store writes each row once. The catalog is saved as of the newest position every entry up to which is
+  applied (`log.appliedEventId`), so what it holds of a record not landed yet is read again at the next open.
+  QUERY-2.
+  Budgets raised by measure: the main entry 107.4 (107.377 KB, 147 B of it), `/all` 256.45 (256.442 KB, 141 B),
+  `/query` 19.35 (19.305 KB, 106 B), `/versions` 47.3 (47.265 KB, 23 B).
+- **An `insertMany` of documents that name no sid reads them in one read; one bound, one list (code review №12,
+  cluster 4).** Each document an `insertMany()` or a `bulkWrite()` inserted without a `sid` was a point read of its
+  own — the sid minted at its insert, read to see it absent: 500 of 2 012 statements of one call. The sids of a page's
+  unnamed documents are minted ahead and read with the named ones in the page's one read (a transaction's
+  `tx[MINT](count)`, beside `tx[WARM]`). `/mql`'s bound of a value's depth is taken from the core's
+  (`MAX_JSON_DEPTH`), and a test holds a pattern's to the cursor's (`MAX_REGEX`) and the methods walked at the door
+  (`WALKED`) to the plugin's methods. The guide said `watch()`, `createIndex()`, `listCollections()` and
+  `db.collection()` were an `ArgumentError` that names them: they are not on a collection at all, as it says now.
+  TXN-5.
+  Budgets raised by measure: the main entry 107.25 (107.233 KB, 79 B of it), `/all` 256.35 (256.305 KB, 159 B),
+  `/sync` 51.8 (51.762 KB, 17 B), `/query` 19.25 (19.201 KB, 16 B), `/attachments` 12.35 (12.301 KB, 16 B), `/undo`
+  9.55 (9.503 KB, 14 B), `/local` 3.45 (3.409 KB, 14 B), `/cleanup` 4.05 (4.006 KB, 14 B).
+- **A pattern the database refuses is refused wherever it is, and nothing of a stored value is a prototype (code
+  review №12, cluster 4).** `regex: false` and `limits.pattern` went round two ways: the walk for a pattern stopped,
+  silent, past 64 levels, and a filter of 32 `$and`s — one the translation takes, two levels each — ran `^(a+)+$` at
+  its bottom for two seconds; and `find().project({ tags: { $elemMatch: { $regex } } })` came after the method's door.
+  The walk goes as deep as every level a translation takes (a filter's 32, two a level, around a value's 64) and
+  refuses a call deeper than that rather than leaving it unwalked; a FindCursor hands a builder's spec to the
+  database's check. A refusal by a setting says which: an `ArgumentError` gains `details` (null by default, and
+  `{ setting: 'regex' | 'pattern' | 'batch' | 'stages' }` for /mql's). An exclusion projection and an `$unset` stage
+  laid a stored value's own `__proto__` key — a peer's record, a JSON body's — on the copy they handed out, which made
+  it the copy's prototype (`profile.admin === true`): a projection leaves it out; /shared's `portable` kept it from
+  crossing at all, so the leader ran a follower's filter less the condition the follower's own instance refuses — it
+  crosses as an own key now. Four bare RangeErrors of the stack are `ArgumentError`s: a `$not` in a `$not` and an
+  `$elemMatch` in an `$elemMatch`, nested by the thousand, went round the filter's count of levels, and a path of
+  20 001 segments ended an upsert's and a projection's walks — a dotted path has 64 segments at most, as deep as a
+  value nests. MQL-8, MQL-9, MQL-10.
+  Budgets raised by measure: `/mql` 24.5 (24.453 KB, 313 B of it), `/all` 256.15 (256.149 KB, 268 B), `/blobs` 7.15
+  (7.104 KB, 12 B), `/schema` 9.3 (9.259 KB, 11 B), `/testing` 11.1 (11.054 KB, 11 B), `/locks` 9.05 (9.003 KB, 10 B),
+  `/connector/gdrive` 2.75 (2.701 KB, 8 B).
+- **What a pipeline makes is bounded in every database (code review №12, cluster 4).** `aggregate()` bounded the
+  rows a stage holds and nothing it made or handed out, and `limits.stageRows` changed neither: 23 stages of
+  `$set … $concat ['$name', '$name']` (1.1 KB) made a field of ten letters 83 886 080 long and the process died of
+  its heap on the sixth row, and an `$unwind` after a `$set` of an array made 10 000 rows of one record under
+  `stageRows: 10`. Now a value a stage makes holds 16 777 216 letters at most — a text's own, every key's of an array
+  or an object and one each other value, measured once an object where it is laid (a value named twice, a stage after
+  a stage, doubles without a copy), a text held to it as `$concat`, `$toLower` and `$toUpper` make it, a `$group`'s
+  array as it grows, a computed field of a `find()` projection as a `$project`'s; a pipeline has 100 stages at most
+  (an `ArgumentError`) and hands out 100 000 rows, the cursor's own included — `ALX_ERR_STAGE_LIMIT` gains `limit`
+  (`'stageRows'`, `'text'`, `'rowsOut'`; `stage: null` for the rows handed out). The database lowers each:
+  `mql.limits.text`, `limits.stages`, `limits.rowsOut`; a lowered `stageRows` holds the cursor's leading `$sort` too,
+  which holds what it sorts. An update's array index was bounded a path, so a ladder — `tags.1000`, `tags.2000`… a
+  thousand paths of 16 KB — made an array of a million elements, 5 MB replicated as one op, and 16 000 paths ended a
+  process of 512 MiB: the 1 000 nulls are one budget of the update (an upsert's record and the rest run over it
+  after its insert spend one). A `$sort` before a `$limit` as large as the bound sorted every row it held again at
+  each better row — 20 000 that came worst first took 37 s, 100 000 never finished, the event loop held throughout:
+  it keeps the best rows in a heap, the worst on top, sorts once at the end, and reads a row's keys once (each
+  comparison split every path again). `maxTimeMS` is said to be taken and not applied. MQL-7, MQL-9, MQL-10.
+  Budgets raised by measure: `/all` 255.9 (255.888 KB, 1034 B of it), `/mql` 24.15 (24.147 KB, 917 B).
+- **An open and a close in their order, their observers contained (code review №12, cluster 3).** A logger that
+  threw was the operation's failure: at `maintenance.leader` it was an unhandled rejection and the live things were
+  never made again, at `storage.slot.held` it failed the open; a logger's level is contained now, as a telemetry
+  writer's method is, and the maintenance's chain ends in a catch. The temporary files a crash left were swept with
+  the directory's whole listing in hand — a chain's directory keeps a file a landed batch for good, and 200 000 of
+  them cost every writer's open 76 MB and 180 ms that `close()` then waited for — and the lock was let go of while the
+  sweep still ran, so it could unlink the next holder's own temporary files: a sweep reads its directory as it lists
+  it (`fsi.sweep(dir, { signal })`, `db.sweep({ signal })`, the wrappers passing the signal on), and a close stops it
+  and lets the lock go only after it, and after the count of the reservations and the sweep of the lock names' counts.
+  A kv key that ends as a temporary file does (`report.tmp~`) was hidden from its namespace's listing and taken away by
+  the next sweep: `isKvKey` refuses it. A mark of a key pair's making that a crash left beside a whole pair stayed, and
+  would let a half lost later be made again in silence: it goes at the next load. A second open of a database this
+  process was still opening judged it half made — `closeDuplicates` failed with a bare TypeError, or closed the
+  first in the middle of its open: it is judged once that open is done (src/registry.js `openingAt`). A pipeline's
+  batch that waited at a plain close was told as `ALX_ERR_PIPELINE_FAILED` (`ALX_ERR_CLOSED`): a pipeline stops with its
+  database now, through its closers, its queue left for the next start. A step of a close that takes five seconds is
+  said while it runs (`close.step.slow`, which step), and a connector that fails to cancel at a close says so
+  (`connector.cancel.failed`). SEC-8, BACK-6, TEL-4, PIPE-4.
+  Budgets raised by measure: the main entry 107.2 (107.150 KB, 376 B of it), `/all` 254.9 (254.878 KB, 389 B),
+  `/pipeline` 5.1 (5.066 KB, 60 B), `/connector` 11.65 (11.606 KB, 31 B), `/signing` 7.5 (7.454 KB, 25 B), `/dump`
+  14.95 (14.918 KB, 24 B), `/layered` 1.8 (1.752 KB, 19 B), `/memory` 6.9 (6.854 KB, 17 B).
+- **Nothing from outside fences the instances of a database several write (code review №12, cluster 2).** A
+  `dropDatabase()` of such a database took the engine's lease before it asked whether a slot was held: it refused
+  as it should (`ALX_ERR_LOCKED`), but over MongoDB the lease's generation was one up already, and every instance
+  opened before it lost its lease at its next write — read-only until restarted. `copyEngine()` (and so
+  `rotateAtRest()`) never asked at all: it copied a live database of several writers, slots and all, behind their
+  backs, and fenced them the same way. The slots are asked before any lock now — one helper for an open, a drop and a
+  copy (`refuseHeldSlots`) — and a copy of such a database is refused (`ALX_ERR_MANY_WRITERS`, `details.feature:
+  'copy'`, `path`). An open of several writers that failed after it marked the database (`writers.json`) left the
+  mark, and the next plain open was refused although nobody had written it as several: the mark it made is taken
+  off where no slot is held. An encrypted record is one node's — sealed under that node's key — and under several
+  writers every instance is a node of its own: what one sealed, the next could not read, nor the same process back
+  as another slot, and the error was the cipher's own, with no code (`ERR_OSSL_RSA_OAEP_DECODING_ERROR`).
+  `encrypted: true` under `writers: 'many'` is refused (`ALX_ERR_MANY_WRITERS`, `'encrypted'`), and a sealed record
+  this node's key does not open is `ALX_ERR_DECRYPT_FAILED` with its `sid` and `reason: 'key'`, under one writer too.
+  What is a node's — its local documents, the nodes it dials, its keys — is its slot's: an instance that took the
+  first free slot rather than one it names says so once, at the first such write (`storage.slot.unnamed`). MANY-3,
+  MANY-11.
+  Budgets raised by measure: the main entry 106.8 (106.785 KB, 575 B of it), `/all` 254.5 (254.500 KB, 685 B),
+  `/engines` 17.75 (17.713 KB, 380 B), `/encryption` 18.05 (18.020 KB, 365 B), `/versions` 47.25 (47.223 KB, 348 B),
+  `/dump` 14.9 (14.895 KB, 341 B), `/idb` 10.75 (10.710 KB, 143 B).
+- **What several writers land is what the medium holds (code review №12, cluster 1).** Five ways an instance of
+  `writers: 'many'` came to read, or to leave on the medium, something no write made. A group given up after a
+  conflict left its staged set to the next group handed its seqs — a peer's page, which stages nothing — and that
+  group laid it: the instance read a write that never landed and its slot's chain named a block that never landed
+  (`validate()` false, after a reopen too); a staged set is now the group's own. A conflict's reread that failed was
+  logged and passed, and a holder this instance had not heard yet had no row here: its reservation went as an
+  orphan's, and two records held one unique value; the reread is strict now — a holder is judged only from its
+  record as read, and a read that fails is the write's failure. A record read before a write of this instance landed
+  was laid over that write when the read answered late: the instance read its own acknowledged write undone until
+  the record moved again; a reading now leaves alone what landed here since it began. A record held after a peer's
+  page failed to land could not be written by its instance until the next open — its entry kept no rev, and every
+  try met the conflict with the medium healthy; the instance now lands the held batch again itself, in the
+  background (`storage.held.landed`, `storage.held.failed`), or at once where a local write meets one of its
+  records. And a reservation a record let go of was removed by its value alone, another instance's holder's too: it
+  goes now only where it names the holder judged. MANY-2, MANY-15, MANY-17, MANY-21.
+  Budgets raised by measure: the main entry 106.25 (106.224 KB, 579 B of it), `/all` 253.85 (253.831 KB, 544 B).
+- **A temporary file a crash left is removed.** The files engine writes what the log does not replay — its index,
+  `node.json`, the catalog, a blob, a reservation — to a temporary file and renames it into place; a process killed
+  between the two left that file behind for good: nothing listed it, nothing removed it, and every crash in that
+  window added one. The next open that takes the database's lock sweeps them, in the background (`storage.temp.swept`
+  says how many; `close()` waits for it): a backend may have `sweep(dir)` — `node:fs` does, and `withSync`,
+  `atRest()` and `layered()` pass it on — the files engine's database `sweep()`, over every directory that takes an
+  atomic write. A temporary name carries its process's own mark now (its pid and when it began: a pid alone is 1 in
+  every container), so a sweep never takes a file that is on its way to its name. Never under `lock: false`: only the
+  lock says that no other process writes the directory.
+  Budgets raised by measure: the main entry 105.7 (105.658 KB, 212 B of it), `/all` 252.45 (252.417 KB, 250 B),
+  `/layered` 1.75 (1.733 KB, 39 B), `/encryption` 17.7 (17.663 KB, 27 B), `/chain` 4.35 (4.301 KB, 14 B); and how
+  far the core and every block bundled together may be from `/all`, 0.3 → 0.35 KB — they are 309 B apart where
+  they were 256 (the composite carries `/layered`, `/all` does not), now held to `/all`'s measured bytes, not to
+  its figure rounded to a tenth.
+- **A connector's checkpoint is written before its database's engine closes.** A connector was canceled by the
+  database's `close` event, which is told last — after the engine closed — and never waited for: a push that was
+  with the backend when `close()` was called ended afterwards, and its checkpoint was saved into nothing
+  (`connector.checkpoint.failed`, or no word at all), so the next start pushed the rows again. `close()` cancels
+  the connectors first and waits for them — what is in flight ends, the checkpoint is written — and closes the
+  engine after. Budgets raised by measure: the main entry 105.5 (105.451 KB, 49 B of it), `/connector` 11.6 (11.576
+  KB, 139 B), `/all` 252.2 (252.173 KB, 61 B).
+- **A node whose first open was killed between the two files of a key pair opens again (code review №11, 12.7:
+  `SIGKILL` after every file the files engine writes).** A new node writes its signing pair and its sealing pair, a
+  file a half. A process killed after the public half left a directory that refused every open after
+  (`ALX_ERR_KEYS_INCOMPLETE`): half a pair is never replaced, since a private key lost must not be hidden behind a
+  new one. A pair being made is marked now (`<public file>.making`, put before the first half and removed after the
+  second): under the mark, what is there of the pair was never used — the open that made it did not finish — and
+  the pair is made again. Half a pair with no mark is refused as before. Budgets raised by measure: `/all` 250.95
+  (250.918 KB, 54 B of it), `/signing` 7.45 (7.430 KB, 51 B), `/engines` 17.35 (17.326 KB, 45 B), `/dump` 14.55
+  (14.511 KB, 44 B), `/encryption` 17.65 (17.637 KB, 40 B).
+- **A SQLite file held by another connection is said with a code (code review №11, 12.5: three processes over one
+  file).** A write that waited `busy_timeout` (5 s) for the file's write lock — another process in a long
+  transaction, a backup — rejected with the driver's bare `database is locked`. It rejects with
+  `ALX_ERR_ENGINE_UNREACHABLE` (`reason: 'busy'`, `ms`, SQLite's failure as `cause`): nothing of it landed, and the
+  instance writes on. A lock held for less is waited out, as before.
+- **An opener no longer hangs for a minute behind a holder frozen inside a MongoDB transaction (code review №11,
+  12.4: a real `SIGSTOP`).** A slot's holder writes its lease document first in every transaction, which is what
+  keeps a takeover from landing beside it. A holder stopped in the middle of one keeps that document locked until
+  the server ends the transaction (`transactionLifetimeLimitSeconds`: 58 and 85 s measured against a replica set),
+  and the statement that takes a lease waited behind it for as long: an open with `lock: 'fail'` took a minute to
+  say the slot was held, and a wait ran past its `timeout`. The statement is given a third of the lease on the
+  server (`maxTimeMS`) — less where the wait has less left, a second at least — and one that ran out of it is the lock held: the opener
+  is told in 0.6 s. The slot itself is free when the server ends the transaction — said in the guide.
+- **An upload over a link no longer spins a timer every millisecond (code review №11, G-16).** The call that
+  carries an attachment's bytes up is bounded by no clock of the link's (a default of seconds failed a long upload
+  for good), so it asked for the longest a timer takes, 2^31 − 1 ms. wrpc keeps a call's deadline on a timer of its
+  own and rounds it up by a thirty-second: past 2^31 − 1 Node.js sets a timer to 1 ms, and it fired — and warned
+  (`TimeoutOverflowWarning`, 4 000 of them in one run of the suite) — every millisecond for as long as the upload
+  lasted. The call asks for 2^30 ms, twelve days.
+- **A follower's `shared.locks` is held by the lease the shared database was asked for, and a write over a dead
+  wrpc transport is told as never sent.** Two things of `/shared`. A follower's own database is opened without a
+  lock, and `shared.locks` took its lease from that database: `openShared({ lock: { staleAfter, poll } })` was
+  ignored on a follower, whose named locks lived 30 s and polled every 100 ms whatever was asked; the lock store
+  takes the facade's `lock` now (held to numbers a timer takes). And `createSharedChannel()` never said
+  `sent: false`: wrpc answers a call on a dead transport with a 503 and no such word, so a follower's write made
+  after the leader's socket had closed — which went nowhere — rejected `ALX_ERR_LEADER_LOST` with
+  `maybeApplied: true`. The channel reads wrpc's own mark of a packet its transport refused at once (the 503 whose
+  cause is the transport's `ClosedError`) and says `sent: false`, so the write is tried again at the next leader; a
+  call cut by a connection that closed under it still says nothing, and is never run twice.
+- **A named lock goes to the instance that came first.** Among instances a name had no order: whoever polled first
+  after a release took it, so of ten instances waiting for one name the one that had waited longest could wait for
+  good (0 of 12 rounds granted in the order asked; every waiter polling the lock, 657 reads in a third of a second
+  where ten waited). An instance that waits keeps a TICKET in the medium now — `<name>~<when>~<id>` in a new kv
+  namespace `waits`, its body a lock's, written again every third of the waiter's lease, stale as a lock is and
+  taken out by whoever meets it so; over MongoDB a document of a new collection `waits` (`since` and `seen` the
+  server's clock, a TTL on `seen`) — and the lock is asked for only by the one with no live ticket before its own.
+  A newcomer that will not wait passes none: `ifAvailable` answers `fn(null)` while another instance waits for the
+  name, free or not. The head of the line polls the lock alone, as a lone waiter did, and the k-th in line looks
+  every k polls: 12 of 12 rounds in order, 266 reads. The tickets order, the lock's exclusive create still excludes
+  — clocks apart cost a place in line, never two holders. A slot of several writers stands in no line (it is tried,
+  the next one tried), nor does a wait over a port (a try a call). `engine.mutex(name, { queue: false })` asks past
+  the line. Held against a real MongoDB too (six waiters, five rounds: in order). The `waits` namespace is the
+  medium's as `locks` is: a follower writes it, a slot's handle is not asked for it, `copyEngine()` leaves it
+  behind, `remove(path)` sweeps it. Budgets raised by measure: the main entry 103.1 (103.088 KB, 521 B of it), `/all`
+  248.65 (248.630 KB, 506 B), `/locks` 8.1 (8.083 KB, 492 B), `/engines` 16.95 (16.920 KB, 482 B), `/encryption` 17.45
+  (17.443 KB, 482 B), `/dump` 14.35 (14.332 KB, 450 B), `/idb` 10.3 (10.257 KB, 18 B).
+- **A named lock leaves nothing behind for good.** Every name ever asked of `db.locks` stayed: in the instance, an
+  async context a name (434 B each, measured over 20 000 names), and in the medium its count — a key of the `locks`
+  kv namespace, a file of the files engine, a document of MongoDB's `mutexes` — so a lock an order or a tenant grew
+  a database without bound. One async context tells every name's `fn` apart now (`taskScope().holds(tag)`), and a
+  name's count is kept a week: every instance takes the counts older than that out of the `locks` namespace at its
+  first release and every 256th after (a name locked now is skipped; a failure is the `locks.sweep.failed` warning,
+  never a release's), and MongoDB's documents go by a TTL index on `expires` — a release lapses its document a
+  millisecond back on the server's clock, where it was the epoch. A name asked for again after its count went is
+  granted from the clock, above every token it handed out. The database's own lease document is never swept: its
+  generation is the fence. Budgets raised by measure: the main entry 102.6 (102.579 KB, 158 B of it), `/locks` 7.65
+  (7.603 KB, 223 B), `/all` 248.15 (248.136 KB, 211 B).
+- **A fencing token never comes again: the clock is in it.** `lock.token` of a named lock was a count, one up at
+  every grant — and over the `locks` kv namespace a count can go BACK: the kv has no compare-and-set, so a holder
+  whose write of the count stalled past its lease (a process stopped, a mount that hung) laid its old number over
+  the newer ones, and the next holder was handed a token handed out before (6, 7, then 7 again) — the one thing a
+  fencing token must not do. A token is now the larger of one above the name's last and the clock in milliseconds,
+  the holder's read a tick past the making of its lock (so two grants never count in one millisecond; a millisecond
+  at most, at a grant) and over MongoDB the server's own (`$toLong` of `$$NOW`, in the statement that takes the
+  document). So a token is a large number whose ORDER alone means something: it is no longer `1` at a name's first
+  grant, nor one above the last. The count is kept as `{ gen, at }`. Tokens stay in order while the instances'
+  clocks agree to within the time between two grants. MongoDB's lease and its named locks are made, taken and
+  waited for in ONE statement now (`findOneAndUpdate` by the key, upserted, its pipeline taking a document that
+  lapsed and laying a live one back as it is): it was an `insertOne` that failed and then a second statement — two
+  round trips a poll of everyone who waits — and a new lease's first expiry was on the client's clock for a round
+  trip; no client clock is trusted now. The database's own generation (the fence) stays a count. Held against a
+  real server: it refuses `$expr` in the predicate of an upsert (code 224), which the fake did not say and now
+  does. Budgets raised by measure: the main entry 102.45 (102.425 KB, 56 B of it), `/locks` 7.4 (7.385 KB, 49 B).
+- **Two containers given one host name no longer take each other's live lock.** A lock key is stale at once where
+  its process is known gone — another pid of this host that is dead, or this very pid with another start time, "the
+  pid's last incarnation". "This host" was `os.hostname()` alone, and a pid is a pid of one pid namespace: two
+  containers with the same `hostname:` over one volume each run as pid 1, started at their own time, so each read
+  the other's live `lock.json` as its own pid's earlier incarnation and took it over at the open — two writers of
+  one directory, which is what the lock exists to prevent. A lock names the SPACE its pid is a pid of now (`space`:
+  on Linux the kernel's boot id and the pid namespace, `/proc/sys/kernel/random/boot_id` and `/proc/self/ns/pid`;
+  `null` where the platform tells neither), and a lock of another space is judged as another host's is: by its
+  beat alone. The cost is a container that crashed: the next one waits out the lease (`lock.staleAfter`, 30 s)
+  where a restart under the same pid was taken over at once — it cannot see whether that process is gone. The same
+  for a named lock of the `locks` namespace, a slot and a claim. Budgets raised by measure: `/sync` 51.65 (51.604 KB,
+  8 B of it).
+- **A stale lock is taken over under a claim on the lock that was read, a store that fails loses no lease, and a
+  listener that throws ends no beat.** Three things of the lock key's lease (the database's `lock.json`, a named
+  lock of the `locks` namespace, a slot). (1) The takeover's guard was ONE key for every incarnation of the lock,
+  and a stale guard — its opener died mid-takeover — was taken by a read, a remove and a create, which two openers
+  could each do: both then held the database (20 of 400 seeded orders of three openers' calls, 6 of 400 of two's).
+  The right to move a lock is now a CLAIM on the incarnation that was read, `lock.json.takeover.<id>` (a named
+  lock's `<name>~takeover~<id>`), made exclusively: two openers that judged one lock stale cannot both make it, one
+  made for an incarnation that is gone moves nothing, and a claim an opener died holding is moved the same way,
+  under a claim on its own incarnation (three deep at most). `isLockKey` takes the claims by their prefix. A holder
+  lets go under the claim on its own id too: `release()` read the lock and removed it in two calls with nothing held
+  between, and removed the lock an opener had just taken over (6 of 400 orders). (2) A holder past two thirds of its
+  lease takes its lock again, and a STORE that failed there was a lost lease after one call — the database read-only
+  for good (`ALX_ERR_READ_ONLY`) with `lock.json` still naming it and nobody else in. A store's failure is no other
+  opener: the lease stays `late`, the write that asked is refused with the store's error, the lock is asked for
+  again every `lock.poll` ms, and the database writes on once the store answers; `ALX_ERR_LEASE_LOST` is `reason:
+  'taken'` alone for the lock key (`'late'` stays the engine's lease's, MongoDB's). A slot's lock, whose holder the
+  medium asks at every write, does the same. A named lock of `/locks` does not — nothing asks it before its holder's
+  work goes on — and is still told lost there (`ALX_ERR_LOCK_LOST`, `reason: 'late'`), while the lock is its own.
+  (3) A listener of the lease was called bare: one that threw ended the kv lease's beats (the lease lapsed unsaid,
+  `stats().lock.lost` false), and over MongoDB a `renewed` that threw was read as a renewal that failed — late, then
+  lost, with the server holding the lease. Each listener is contained. Nothing is published: a `lock.json.takeover`
+  an earlier build left is no key of the lock any more and is removed by hand. Budgets raised by measure: the main
+  entry 102.4 (102.366 KB, 296 B of it), `/all` 247.95 (247.913 KB, 340 B), `/locks` 7.35 (7.326 KB, 307 B),
+  `/encryption` 17 (16.950 KB, 285 B), `/engines` 16.45 (16.429 KB, 276 B), `/dump` 13.9 (13.868 KB, 273 B).
+- **A wait for a named lock that is given up says the time that was asked for.** `ALX_ERR_LOCKED` of a
+  `db.locks.request(name, { timeout })` over the `locks` kv namespace said "still held after 39 ms" for a timeout of
+  40: the message was made from what was left of the time when the key was asked for, a millisecond or more short.
+  It names the timeout its caller gave.
+- **A transaction run again after a conflict tells what it did once.** Under several writers a conflict runs a
+  transaction's `fn` again over the records as they are now; a bulk's verdicts (`bulkInsert`, `bulkUpsert`,
+  `bulkDelete`), the fields `migrate()` laid again and `/mql`'s counts and ids (`matchedCount`, `modifiedCount`,
+  `deletedCount`, `insertMany`'s ids) were gathered outside `fn` and counted every try — `updateOne` answered
+  `matchedCount: 3`. They are the try's that landed now, and `transact()` says that `fn` may run again. MANY-9. Budgets
+  raised by measure: `/all` 242.1 (242.082 KB, 106 B of it), `/mql` 18.45 (18.403 KB, 73 B).
+- **An update operator of `/mql` gives one verdict, over a field and over a path into one; a Date in an expression
+  is a Date.** The driver syntax ran an operator over a field (`count`) through syncom's own operators and over a
+  path into a field (`o.count`) through a second implementation of them, written anew — and the two had parted in
+  one `updateOne`: over a path, `$min` and `$max` compared a number with a text, and `$push` took `$sort: "asc"`,
+  `$slice: 1.5` and `$position: "x"`, each of which the core refuses over a field. `applyTo` runs `$push` with its
+  modifiers and `$min`/`$max` through the core's `pushOf`, `pushedInto` and `better` now (src/operators.js exports
+  them); the copies are gone. And the zone had two meanings of "a plain object": the expressions' took a Date for
+  one, so `{ $gte: ['$at', new Date(…)] }` compared against an object of no fields — always false — and a Date
+  projected as a literal read `{}`. One `isPlainObject`, one `valueOf` and one `refuse` a zone now (src/mql/base.js):
+  a Date in an expression is the ISO text it is stored and compared as. Budgets raised by measure: `/mql` 21.7 (21.661
+  KB, 2649 B of it).
+- **A live thing of the maintenance that throws no longer takes the others, or the process, with it.** With
+  several writers, what writes for the whole database follows the named lock `@maintenance` through
+  `db.maintenance.live(make)`: at every change of the lock each live thing is stopped and made again. One whose
+  `make` threw there ended the walk — every live thing after it was left unmade on the new leader, a pipeline or a
+  cleanup among them, with no word in any log — and the throw went up a promise nobody held: an unhandled rejection,
+  which ends a Node.js process by default. Each live thing is made and stopped on its own now: a `make` that throws,
+  a stop it promised that fails and a stop that throws are said (`maintenance.live.failed`,
+  `maintenance.stop.failed`, warn) and the rest are made as ever. The change of the lock is said too
+  (`maintenance.leader { leader, token }`, info), and `stats().maintenance` answers `{ leader, changes, live }`.
+  Budgets raised by measure: the main entry 101.9 (101.851 KB, 182 B of it), `/all` 247.45 (247.425 KB, 161 B).
+- **What another instance wrote is read again in pages, and a change stream that keeps ending is one loss.** A
+  follower, and every instance of several writers, read each change it heard with a read of its own, one after
+  another: MongoDB's change stream tells of one document a message, so a transaction of a thousand records was a
+  thousand reads on every instance that heard it. The records heard wait as a set now — each once — and are read
+  a page of 500 a read, from the next turn of the event loop on (the messages of one write set come in one turn);
+  past 50 000 waiting, every record is read again instead. And a stream that ENDED was subscribed again at once,
+  told (`ALX_ERR_FOLLOW_LOST`) and followed by a reading of every record, each time: over a medium that is down —
+  every stream it is asked for ends — that was 720 events, subscriptions and readings in 300 ms. A loss is told
+  once now: the stream is asked for again at once, then after a pause (0.25 s doubled at every try, jittered, 30 s
+  at most; a timer `close()` clears), one reading of every record is queued at a time, and `follow.recovered`
+  (`ms`) says when it follows again — a reading finished over a stream still up. Where no stream is to be had when
+  it is asked for, it is asked for again after the pause (it was never asked for again). `stats().follow` counts
+  `lost` and `recovered`. Budgets raised by measure: the main entry 100.85 (100.808 KB, 469 B of it), `/all` 245.95
+  (245.902 KB, 422 B).
+- **An instance of several writers no longer checks every record against the chain at its open.** Such an
+  instance builds its catalog from the records at EVERY open (none saves one), and it verified each record against
+  its chain block on the way: a block read and two hashes a record — a block a record there — through a cache of
+  eight blocks that a walk in sid order over blocks laid in write order missed almost every time. One more instance
+  of `writers: 'many'` over SQLite opened in 0.8 s over 10 000 records, 4.4 s over 20 000 and 8.3 s over 30 000; it
+  takes 54, 92 and 166 ms now (the same machine, the review's probe). The rebuild of several writers — and their
+  reading of every record again after a lost change stream — puts the rows alone and keeps no entry
+  (`EntryStore.index(sid, stored, { verify: false })`); a record is held to its block when it is READ, as any cold
+  read: one edited under its block is `ALX_ERR_INTEGRITY` there, as before. One writer's rebuild (an open with no
+  catalog to read back) checks every record still and leaves out one that fails — over blocks kept by the records
+  they name now (16 384 between them, the least lately used let go of first) instead of the last eight whatever
+  they held: a block is read once a batch there, not once a record. `bench/engines.js` measures the open of one
+  more instance of several writers, chain on, over 10 000 and 50 000 records (24 and 4 opens a second).
+  Budgets raised by measure: the main entry 100.35 (100.350 KB, 161 B of it), `/all` 245.5 (245.490 KB, 111 B).
+- **A pipeline of several writers handles every instance's writes, and no longer begins anew at a change of
+  leader.** Under `db.maintenance` it followed the op log of the instance that led — its own slot's ops alone — so
+  the writes of every other instance were never handed to the handler, and each new leader, whose log is another
+  epoch, handed every record of the source over again: a handler with effects outside the database repeated them.
+  With `writers: 'many'` the turns are now the entries of the SHARED LOG's topic (`sync.sharedLog`): every
+  instance's writes in the one order the medium gave them, read by the holder of the maintenance from a checkpoint
+  that is a position of the topic and the database's (`{ topic, at }` in the `pipeline` kv namespace), so the next
+  leader reads on from it. A batch there is `{ sids, changes: null, … }` — the handler reads the records, which are
+  read again from the engine first (the instance that wrote them landed them before it appended the entry; this one
+  may not have heard). Without a shared log `createPipeline()` is `ALX_ERR_MANY_WRITERS`
+  (`details.feature: 'pipeline'`); a position the topic no longer has (trimmed past it: `pipeline.position.lost`) is
+  a rebuild, every record once; a read that fails is read again, backed off (`pipeline.read.failed`).
+  `PipelineBatch.eventId` is `string | null`. Budgets raised by measure: the main entry 100.2 (100.192 KB, 59 B of
+  it), `/pipeline` 5 (4.955 KB, 866 B), `/all` 245.4 (245.382 KB, 313 B), `/sync` 51.6 (51.597 KB, 224 B).
+- **An instance of several writers no longer hosts from its own log.** With `writers: 'many'` an instance's op log
+  holds its own slot's ops alone, and `sync.unit()` without `sync.sharedLog` served a feed from it: a client of one
+  instance never received a record another instance made, and received an update of such a record without its
+  `write` — a partial record, with no error anywhere. Hosting takes the log the instances share now:
+  `sync.unit()` without one is `ALX_ERR_MANY_WRITERS` (`details.feature: 'hosting'`). Over a shared log every
+  instance hosts as before — MongoDB's `mongoSharedLog()`, or any log of wrpc's BrokerLog shape, over SQLite and
+  IndexedDB too (tested there). Budgets raised by measure: `/sync` 51.4 (51.378 KB, 97 B of it), `/all` 245.1 (245.076
+  KB, 88 B).
+- **An open no longer drops the reservations another instance checks (several writers).** The marker of the keys
+  the storage reserves is the database's, and it was derived from each opener's own schema: with `writers: 'many'`
+  an instance whose schema lacked a unique key — the old build while a deploy rolls — dropped every reservation of
+  it, the next instance that named it backfilled them all again, and between the two the values were guarded by the
+  catalogs' pre-checks alone. With several writers an open now only ADDS keys (the marker keeps every key some
+  instance checks), a key is dropped by the instance that holds the maintenance alone, at a change of its
+  collections, and one instance at a time moves the marker (the named lock `@uniques`, taken only where there is
+  something to move, the marker read again under it). Budgets raised by measure: the main entry 99.35 (99.326 KB, 114
+  B of it), `/all` 244.1 (244.053 KB, 117 B).
+- **What a write set removes says what its writer judged (several writers).** Two removals knew nothing of what
+  another instance had done since they were decided. A tombstone's fold removed the record by its sid: the
+  maintenance leader judged it from a catalog row the change stream updates later, so a record another instance had
+  REVIVED meanwhile went with the tombstone — an acknowledged write gone, both instances reading `null`. And the
+  repair of an orphan reservation removed it by its value: one a third instance had claimed between the judgment and
+  the removal was deleted, the retry claimed the value again, and two records held one unique value. A removal may
+  now be `[sid, rev]` — the record goes only at the rev it was judged at, another rev failing the set with
+  `ALX_ERR_WRITE_CONFLICT` (MongoDB, SQLite, IndexedDB; `EntryStore.foldMany` under several writers, a conflict left
+  for the next sweep) — and a reservation's removal may name the holder it judged as a fourth cell
+  (`[entity, key, value, sid]`: taken only where its row still names that sid, on every engine that keeps
+  reservations). Budgets raised by measure: the main entry 99.25 (99.215 KB, 137 B of it), `/idb` 9.95 (9.914 KB, 279
+  B), `/all` 243.95 (243.938 KB, 158 B), `/memory` 6.85 (6.808 KB, 18 B).
+- **A peer's page whose landing failed is replayed under several writers too.** With `writers: 'many'` a log group
+  was marked applied as it was appended — right for a local write, whose records land in the group's transaction,
+  wrong for a peer's page and a joined snapshot, whose records land after it: a landing that then failed (a disk
+  full, a quota, a conflict past its retries) left the group marked, the next roll sealed it, and no open replayed
+  it. The peer had been answered, so it kept the write nowhere: gone from the records while every other node held
+  it. A group that staged nothing is now marked applied by the path that landed its records, as with one writer
+  (`ALX_ERR_UNPERSISTED`, held in memory, replayed at the next open). The retries of such a landing pause as a local
+  write's do (eight rounds took a millisecond and met the same writer eight times), and a change heard from another
+  instance no longer drops an entry held for the replay. Budgets raised by measure: the main entry 99.1 (99.081 KB, 46
+  B of it), `/all` 243.8 (243.784 KB, 65 B).
+- **What one writer alone may do is refused under several, as the code now says it is.** `branch()` and
+  `openShared()` opened over `writers: 'many'` — a fork is read off one writer's log and catalog at a point no other
+  instance moves, and a leader with its followers is one writer: both are `ALX_ERR_MANY_WRITERS` now
+  (`details.feature` `'branch'`, `'shared'`), beside `tag()`, a database with tags, `drop()` and `replicate()`. The
+  typings said "the versions plugin, `drop()` and a follower" (the versions plugin's history reads on, a follower is
+  a `TypeError`, a connector was missing). A dump is imported as any other write — held by a test — and
+  `rotateAtRest()` has nothing to rotate: a database sealed at rest is one writer's. Budgets raised by measure:
+  `/shared` 10.15 (10.105 KB, 100 B of it), `/branch` 7.85 (7.817 KB, 84 B).
+- **What several writers are asked is checked at the door.** Options that were taken and then not acted on, or acted
+  on wrongly: `writers: 'many'` with `lock: false` opened and `db.stats()` threw a bare `TypeError` (a slot is held by
+  a lock whatever is asked — refused now, as is `closeDuplicates`, which closed nothing); `{ mode: 'one', slots, … }`
+  was returned before its other keys were read (a slot's option with one writer is a `TypeError`); a unique key's own
+  `check: 'catalog'` passed under several writers, where each instance has a catalog of its own, so two instances
+  took one value (refused at the open and at `addCollections()`); `lock.signal` cut a wait for the lock and not one
+  for a slot (`acquireSlot` and MongoDB's lease wait take it now, sleep a jittered `poll`, and read the signal before
+  every try; `db.maintenance`'s close waits for its ask). And `lock.staleAfter`, which became a timer's period with
+  the lease, took any positive number: `Infinity`, `2 ** 33` or `0.5` beat the lock every millisecond with a
+  `TimeoutOverflowWarning` each — `staleAfter` is 30 to 2 147 483 647 ms now and `poll` 1 to 2 147 483 647, and
+  MongoDB's lease refuses a length that is no number before the server hears of it (it is an operand of the server's
+  clock). Budgets raised by measure: the main entry 99.05 (99.036 KB, 211 B of it), `/all` 243.75 (243.721 KB, 243 B),
+  `/locks` 7.05 (7.007 KB, 7 B).
+- **A database several instances write is one database: its slots' origins its own, one name.** Each slot is a node,
+  and a slot knew its own origin alone: a peer's op that named a SIBLING slot's origin was applied and logged by
+  another slot — two different ops under one `(origin, seq)`, which every reader of the feed then refused as an
+  equivocation (one writer has always taken its own origin from a peer as a duplicate). A slot now says its node in
+  the database's root namespace (`slot.<name>.json`, `{ origin }`) and every instance reads them — again at the first
+  page that names an origin it never met, so a slot taken later is known — and `admit` takes any slot's origin as the
+  database's own: a duplicate, neither applied nor logged. And the name: `name.json` was read through the slot's
+  view, so each slot kept a name of its own and a second instance under another name opened; it is the root's now,
+  `ALX_ERR_NAME_MISMATCH` across slots as for one writer. Budgets raised by measure: the main entry 98.85 (98.830 KB,
+  368 B of it), `/all` 243.5 (243.483 KB, 360 B).
+- **One writer and several never write one database at once.** The lock of one writer and the slots of several were
+  two exclusions that never asked each other: a default `createDatabase()` — a script, a tool, an instance left on
+  the old option — opened beside live `writers: 'many'` instances. Over SQLite and IndexedDB both wrote, one of them
+  at no `rev` (lost updates); over MongoDB the one writer's lease, a generation up, fenced every slot
+  (`ALX_ERR_LEASE_LOST` on the whole fleet). The first `'many'` open now MARKS the database (`writers.json` of its
+  root namespace, kept) and reads one writer's lock before the mark and again with its slot held
+  (`ALX_ERR_LOCKED` while one writer holds the database); an open without `writers: 'many'` is refused while the mark
+  is there — `ALX_ERR_MANY_WRITERS` with `details.feature: 'one'`, before it takes the lock or the engine's lease —
+  and `writers: 'one'` given by name makes the database one writer's again, refused while any slot is held.
+  `dropDatabase()` knows such a database by its mark (it held no identity in its root and read as "no database") and
+  drops it while no slot is held. A lock is read, never taken, to look: `peekLock()` and `heldNames()`
+  (src/lock.js, src/named-lock.js), Web Locks through `query()`, and an engine that holds leases itself says
+  `db.held(prefix)` → `{ lock, names }` (MongoDB, on the server's clock). Budgets raised by measure: the
+  main entry 98.5 (98.471 KB, 1004 B of it), `/all` 243.15 (243.132 KB, 978 B), `/locks` 7 (7.000 KB, 452 B),
+  `/encryption` 16.7 (16.666 KB, 197 B), `/engines` 16.05 (16.002 KB, 160 B), `/dump` 13.6 (13.574 KB, 139 B),
+  `/blobs` 7.1 (7.063 KB, 15 B).
+- **A slot is its holder's where a write lands (several writers).** A slot of `writers: 'many'` is held by a named
+  lock, and nothing asked that lock before a write: an instance away past its lease — a process stopped, an event
+  loop blocked, a laptop asleep — came back and wrote on while the next instance held its slot, under the same
+  origin. Both writes were answered, and one op lay over the other in the slot's log (MongoDB wiped the entries at
+  and past its first seq, SQLite replaced the row): an acknowledged op gone from the log, the stream's chain broken
+  for every peer. The slot's handle is now opened as the HOLDER of its lock — `engine.open(path, { slot, holder })`,
+  `holder` what the lock answered (`EngineMutex.holder`, MongoDB's `{ name, owner, gen }`; `{ name, id }` of a lock
+  kept in the `locks` kv namespace; none under Web Locks, which are never lost) — and the MEDIUM refuses a write of a
+  holder it no longer knows: `ALX_ERR_LEASE_LOST` with `slot`, nothing landed, the instance read-only at once
+  instead of at its lease's next renewal. MongoDB writes to the lock's document inside every transaction of the
+  handle (a write, so a takeover and the transaction conflict; a read would leave a window between the snapshot and
+  the commit) and wipes after a failed group under the same check; SQLite and IndexedDB read the lock's row first in
+  every writing transaction, under the transaction's own write lock. A handle opened without a holder — one writer,
+  a tool reading a slot's log — is as it was. Budgets raised by measure: the main entry 97.5 (97.490 KB, 94 B of it),
+  `/idb` 9.65 (9.642 KB, 261 B), `/locks` 6.6 (6.559 KB, 48 B), `/all` 242.2 (242.177 KB, 97 B).
 - **`diffSpans` never pairs a block's slot with an embed.** The diff read a block marker's slot and an embed's as one
   character, so a block that gave way to an image could stay as the image's slot, the marker set over it. The field
   keeps marks on a block's slot that no reading shows; they came to show on the image, and a peer's change to the image
@@ -3572,6 +4638,48 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Security
 
+- **A served engine takes of a lease's options only what a lease may be asked.** `serveEngine()` handed the
+  options of a `lock` and a `mutex` call to its engine as the port sent them. An object as `staleAfter` became an
+  expression in MongoDB's lease pipeline: against a real server (7.0) a `{ $function }` there ran the caller's
+  JavaScript on the server and set the lease's expiry (86 400 s in the probe). And `mode: 'wait'` was run over
+  there: a request that waited took `@slot.0` after its port had closed, with nobody left to release it, and held
+  the slot until its lease lapsed. The served side takes `staleAfter` and `poll` — each an integer of ms a timer
+  takes — and `queue`, a boolean; anything else is a `TypeError` before the engine is reached (0 statements reached
+  the server in the same probe), and it asks its engine to hold or refuse at once whatever the message says. The
+  wait is the proxy's for the engine's lease as it was for a named lock: `createDatabase({ lock: 'wait' })` over a
+  `remoteEngine` is a try a call, cut by `lock.signal` on its own side. A lease the engine grants after the port
+  stopped is let go of at once. (MongoDB's own door, `hold()`, has refused a `staleAfter` that is no number since
+  the options' commit.) Budgets raised by measure: `/engines` 17.15 (17.129 KB, 193 B of it), `/locks` 8.25 (8.236 KB,
+  76 B), `/all` 248.9 (248.881 KB, 73 B).
+- **`_id` is no field of a record, on any path.** A record's `_id` is the storage's own id of it — answered beside
+  the data, used by `{ _id }` queries, never replicated — and only `set`, a whole write and `unset` kept it out of
+  the data. Locally `inc(sid, '_id', 5)`, `add`, `push`, a list's, a text's and a tree's methods and the update
+  operators made a field `_id`, which became an op and replicated; and a PEER's op or a snapshot's record could
+  carry one whatever the local rule said: `get()` of such a record answered another record's storage id, the log
+  relayed it, and its owner could not take it off (`unset(['_id'])` was refused). One rule now (`isField`,
+  src/paths.js: a path that is not `_id` nor under it). Locally every method that writes a field refuses it, the
+  kinds' and the patches' too, and a whole record or a tombstone's data that carries it is written without it.
+  From a peer a `write` or a `set` lands without the field, an op of another kind on it is `malformed`
+  (`ALX_ERR_OP_REFUSED`, logged and relayed: no gap), and a record joined as state loses it from every map of its
+  meta, so from its data. An app state's path may not be `_id` either. Budgets raised by measure: the main entry 102.1
+  (102.077 KB, 72 B of it), `/text` 45.55 (45.517 KB, 108 B), `/mql` 21.85 (21.809 KB, 92 B), `/undo` 9.45 (9.432 KB,
+  79 B), `/versions` 46.5 (46.482 KB, 56 B).
+- **A filter, an update, a projection or a pipeline of `/mql` can no longer write `Object.prototype` or end the
+  process.** Two ways into `Object.prototype` from a caller's input: a projection that computed a field under
+  `__proto__` (`find`, `findOne`, `$project`, a `findOneAnd…` projection — `compute` read `out['__proto__']`, which is
+  the prototype of every object, and wrote into it), and an upsert's filter (`{ "__proto__.x": … }`, alone, under
+  `$eq`, under `$and`, in a `bulkWrite` — `layAt` walked to it the same way). One `findOne` copied a field of a
+  record onto every object of the process. Every name is held to one rule now (src/mql/names.js: a segment of the
+  core's — non-empty, no control character, never `__proto__` — and no operator) wherever one is taken: a path of a
+  filter, a sort, a projection, an update, `$unset`, `$unwind` and its `includeArrayIndex`, `$group`'s fields,
+  `$count`, `$addFields`/`$set`, a key of an expression's object; a key `__proto__` of a document or a value is
+  refused; and the walks that make a property on the way read own keys alone. And one update ended the process:
+  `{ $set: { "tags.16000000": "x" } }` padded the array with nulls up to the index — and stored and replicated them
+  — until the heap ran out; an index more than 1 000 past the array's end is an `ArgumentError` now. A value or an
+  expression nested by the thousand ended the recursion that walks it as a bare `RangeError`: a value nests 64
+  levels (the bound of every write) and an expression 64, each an `ArgumentError`. Budgets raised by measure: `/mql`
+  19.1 (19.074 KB, 661 B of it), `/all` 247.3 (247.268 KB, 481 B), `/versions` 46.4 (46.353 KB, 12 B), `/schema` 9.25
+  (9.206 KB, 7 B), `/undo` 9.4 (9.354 KB, 6 B).
 - **A peer is told of no scope it was not granted.** `hello` answered the host's whole vector, so a client of one scope
   learned the name of every other, who writes there and how many ops; a host that had joined a state said each of them
   twice. The vector at `hello` and beside a snapshot holds the global streams, those of the scopes granted and the
@@ -3803,6 +4911,64 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Documentation
 
+- **The README runs as written, and the references say what the code keeps (code review №12, cluster 15; the owner's
+  decision 12).** The README's first two examples threw as written — `@alexify/syncom` alone has no chain and no
+  schema plugin: `ALX_ERR_NO_CHAIN`, `ALX_ERR_PLUGIN_MISSING`. Every block of the README is a region of a file of
+  `docs/examples/` now (`readme.js`, `readme-quickstart.mjs`, `readme-sync.mjs`, `readme-browser.mjs`), run by the
+  suite, and `tests/package/readme.test.js` holds each block to its region. The table of wire.md of what each native
+  engine keeps showed MongoDB with a JSON `_id`, a log keyed without its slot and nine of eleven SQLite tables: it is
+  rewritten, and `tests/package/layouts.test.js` holds it to IndexedDB's `STORES`, SQLite's `CREATE TABLE`s and
+  MongoDB's collections. `stats()` answered `commits` and `handles` its type did not name, and api.md left out
+  `writers`, `late` and a slot's lock: `tests/package/stats.test.js` holds the keys of the three equal, and api.md
+  says what `stats()` tells of the instance and what of the database. The engines' reference names five optional
+  members, `held(prefix)`, `sweep(options)` and the `lease` event's `name`; api.md mongoEngine's ten collections and
+  `transactionTimeout`, the lock's object form with `signal` and fsi's optional members; the guides which engines
+  take several writers (SQLite does, memory does not) and the backoff's first pause (under 8 ms before the second try, not
+  4: the MongoDB guide said 4). JSDoc blocks of `index.d.ts`,
+  `src/inspect/inspect.d.ts` and `src/sync/sync.d.ts` that sat away from their declarations are back beside them,
+  and tsd holds the telemetry writer's four methods of several writers, `EngineWriteRecord.fresh`,
+  `WriteConflictInfo.uniques` and `transactionTimeout`. This file said Node.js ≥ 22 where `engines` says `>=24`.
+  The matrices have three rows more, each cell of another project decided from its source and its docs (several by
+  running two processes): named locks for application code, several processes writing one database and MongoDB's
+  driver syntax, in `docs/comparison.json` and `docs/comparison-rxdb.json` (304 rows). RxDB's MongoDB storage drops a
+  write another process overtook between its read and its replace while the call resolves — the driver's `ok: 1`
+  read as success — and its footnote says so; the `scaleOut` note says FoundationDB has no change stream, and
+  syncom's `scaleOut` names hubs that all write. The scaling guide points at several writers.
+
+- **In a browser a path is held once in the origin, and the guide says so.** The lock of an open database is a Web
+  Lock named after its `path`, and a Web Lock is the origin's: two IndexedDB engines of different `name`s, or an
+  IndexedDB engine and OPFS, cannot hold one `path` at a time — the second open is `ALX_ERR_LOCKED`, where two
+  storages elsewhere hold one path each (a lock file lies in its storage). Nothing changes in the code: the
+  browser twin of the database-name suite found it, and it is left so by decision. The IndexedDB page and "Open one
+  instance per path" tell it: give every database of an origin a `path` of its own.
+- **The engine's benchmarks, measured again at the end of this branch (code review №11, 12.9).** The whole
+  `pnpm bench` twice on `main` and twice here (Apple M3 Max, Node.js 24.14.1), compared by the best run of a row:
+  218 of 235 rows within 10 % — `applyOp`, `OpLog.append` and `packOps` among them. Faster: a transaction of 1 000
+  inserts (files +23 %, IndexedDB +22 %, SQLite +38 %: a new record's `_id` from a block reserved once, a row said
+  `fresh` read once), a single insert over SQLite (+15 %), a connector's restart (+37 %). Slower, and what it buys:
+  `tag()` (−16 to −19 %), a covered `select` (−14 %) and an open of 10 000 records in memory (−12 %) — every row of
+  the catalog carries its record's `_id` now, which a tag writes, a covered select answers and an open loads and
+  indexes. The rows that moved in the sequence and tree engines (untouched here) stand as far apart between two
+  runs of one tree as between the trees. New rows: an open of several writers over SQLite with the chain on —
+  10 000 records in 14 ms, 50 000 in 71 ms. Measured once more after the round that followed (the branch before
+  it against its end, twice each, by the best run of a row): 225 of 237 rows within 10 %, and the three rows found
+  slower above are back — a covered `select` at twelve times what it was (359 000 a second), `tag()` 11 to 19 %
+  faster, the open 15 % (under Changed: "A tag, an open and a covered select…"). Two rows say nothing of the code:
+  `history(id, { limit: 50 })` and a keystroke's `diff` of a text give one of two numbers each (860 or 1 120, and
+  405 000 or 620 000 a second) by the directory one and the same commit is run from — V8 collects the old
+  generation 44 times in one and 4 times in the other. The charts and tables of the benchmarks page are from the
+  last run.
+- **A guide page for several writers, and the pages that were a branch behind (code review №11, G-15).**
+  [Several writers](docs/guide/several-writers.md): how to open one database from every process, how to name the
+  instances and size the pool of slots, what happens when two instances write one record and the four levers over
+  it (`retries`, `retryFor`, `backoff`, `onConflict`), `db.maintenance`, what `stats()` tells and what several
+  writers may not do; its example runs in the suite. The README's table has rows for several writers and named
+  locks; the install page links the README's size table instead of two numbers that were 26 and 69 KB behind; the
+  filesystem page lists `locks/`, `waits/` and `uniques/`; the MongoDB engine's collections are counted as they
+  are (ten, the leases, the named locks and their waiters). In the types: `stats().lock.kind` may be `'slot'`, an
+  object given for `writers` is several writers', `revs` is said as each engine answers it, the `lease` event and
+  `ALX_ERR_LEASE_LOST` are the lock key's and a slot's as well as MongoDB's; the header of `src/engine.js` names
+  the members a medium has beyond its stores (`lock`, `mutex`, `held`, `changes`, `catalog`, `blobs`).
 - **Three places described a blob's seal as it was before it was sealed in segments (code review №8, G-1).**
   ATTACH-4 of INVARIANTS.md ("the seal's 28 bytes", and a register's `length` "within 64 MiB": it is no cap), the
   title of the test it cites, and the blobs contract of the engines' reference. The seal adds 1 084 bytes to a blob
@@ -3830,6 +4996,84 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Tooling
 
+- **A test file's report arrives whole.** Under `--test-force-exit` Node.js ends a test file's process with up to 64 KB
+  of its report still waiting for the pipe to the runner: the tests ran and the exit code was right, but green runs were
+  short of tests (27 and 12 of some 4 150 here, 26 in a job of CI), a red one could leave out the name of what failed,
+  and on 24.14.1 a report cut in the middle of a message left the runner spinning for good.
+  `tests/utils/whole-report.js`, preloaded by `test`, `test:package` and `test:coverage`, makes the exit wait for the
+  pipe; the test hygiene suite holds it, the exit code with it. And four files whose process never ended without the
+  flag — a message port or the IndexedDB engine's channel left open by the test — end by themselves
+  (`tests/locks.test.js`, `tests/unique-storage.test.js`, both twins of `tests/suites/local-id.js`).
+- **The lease's `late` is held on a mock clock.** The test put its listener on after the open, and the first beat goes a
+  third of the lease (200 ms) after the lock is taken: a runner that took longer to make the keys told `late` to
+  nobody, and the job of Node.js 24.0.0 went red. The clock is the mock's, and the test says each beat: none before the
+  third, a retry a poll later, one `late` for the run of failures, the lease's own pace after it.
+- **Two tests that a loaded Windows runner told of.** The heartbeat election's test looked at a leader's loss on the
+  wall's clock: its rival said `lead` once and went quiet, so an event loop held up for 30 ms — past `misses` beats —
+  let the election lead again, as it should, before the test had looked (20 of 20 with such a pause, none with 15 ms).
+  The beats are the mock's now, and a `bye` is held to the very next beat. And six tests of several writers over one
+  SQLite file opened a second engine nobody closed, which Windows said as `EBUSY` at the removal of their directory:
+  every engine is closed, and the last test of the describe holds that no connection is left — a test, since node:test
+  tells of an `after` that fails and exits 0.
+
+- **`bench/open.js` (code review №12, cluster 16, P-12).** What an open costs where the review found it grew, and the
+  query that once stopped the event loop: an open and a close on disk under the default lock; the same over 100 000
+  chain blocks (the sweep walks them in the background, a close stops it: 386 opens a second against 404 without
+  them, where an open over 200 000 files once took 180 ms); an open of 20 000 records over one SQLite file two builds
+  of several writers share (no record read again, ~85 ms either way); and `aggregate()` with a `$sort` and a `$limit`
+  as large as the stage's bound, the rows coming worst first (35 a second of 10 000 rows; a limit of 5 000 at a bound
+  of 5 000 took 4.9 s). `bench/catalog.js` and `bench/sealed.js` hand their catalogs a store (`{ store }`): the
+  `{ fsi, path }` form went in cluster 14 with the tests moved and the benches not, and `catalog.js` stopped at its
+  first save.
+
+- **Tests that hold what their rows say (code review №12, cluster 15).** ENG-16's test asserted nothing of a
+  tombstone: it holds now that a delete's data keeps no `_id`. MANY-26 said "swap and insert-if-absent" and only
+  swapped, "… and deletes" and deleted nothing: two instances race an insert of one named record (one lands, the other
+  is `ALX_ERR_EXISTS`), a delete is read gone by every instance, and incs of a record no whole write reset since hold
+  every inc. LOCK-3's browser twin returned at once and steals through Web Locks now (Fixed above); LOCK-4's "never a
+  poll late" was `< 1000` ms for a timeout of 40 and is held to a poll of 600 ms; MANY-20's "in one order" compared a
+  Set and compares the order the writes landed in. UNIQ-1 names the test of `stats().uniques` counted a minute apart.
+  The smoke of Deno and Bun (`tests/smoke/smoke.js`) holds a named lock, writes through MongoDB's driver methods and
+  writes one database from two instances, over the driver in memory of the repository's tests. `package.json` and
+  the docs carry the keywords `locks`, `mongodb-syntax` and `multi-writer`.
+
+- **The largest modules give up what stands alone (code review №11, M-12).** Moves, no behaviour changed: the
+  MongoDB engine's leases — the statement that makes or takes one, the engine's one renewal timer, the line of a
+  name's waiters — are `src/mongodb/lease.js` (`src/mongodb/mongodb.js` 1 695 lines to 1 347); the SQLite engine's noting of a
+  slot's write set and the hub that polls for the others' are `src/sqlite/changes.js` (`src/sqlite/sqlite.js`
+  1 303 to 1 070); the upkeep of the unique keys' reservations — which keys are reserved, the marker moved to
+  them, the backfill — is `src/reservations.js`, over what the database hands it (`src/database.js` 4 195 to
+  4 071). Budgets raised by measure: the main entry 104.65 (104.610 KB, 304 B of it), `/all` 250.9 (250.865 KB, 318
+  B).
+- **Every budget of `scripts/size.js` is named in this file, and a guard holds the two together (code review №11,
+  G-3, G-4).** The first two commits of this branch raised twelve budgets and said so in their bodies alone; their
+  numbers are in their entries now, which moved under the headings they belong to (a database's name and the
+  storage's `_id` under "Changed (breaking)", the transaction told once under "Fixed").
+  `tests/package/consistency.test.js` holds every budget an entry is held to today to a mention in this section
+  beside the entry's name, so a raise without a word here fails. The budgets set before the rule and never said
+  here, as they stand (KB, minified and gzipped): `/wrpc` 2, `/contracts` 1.35, `/search` 2, `/order` 1.5,
+  `/editor` 6.5, `/codemirror` 8, `/prosemirror` 9.5, `/store` 1.5, `/inspect` 5.75, `/tree` 9.35, `/layered` 1.7,
+  `/state` 3.4, `/cleanup` 3.95, and the connectors' — connector/couchdb 2, connector/graphql 2, connector/mongodb
+  2, connector/supabase 2, connector/firestore 2.25, connector/appwrite 2.05, connector/gdrive 2.7,
+  connector/onedrive 2.3.
+- **One spelling of what the engines of several writers share, and of the sid class (code review №11, M-11).**
+  `writeConflict`, a slot's name and the meta keys of its log (`index:<slot>`, `segments:<slot>` — a stored format)
+  were written three times, in the MongoDB, SQLite and IndexedDB engines; they are `src/concurrent.js`. The class of
+  characters that names a record, a slot, an instance and a lock is said in four modules that cannot share one
+  require without shipping it to every bundle: `tests/package/sid-class.test.js` holds each copy to the one of
+  `src/shape.js`. The comparison's syncom adapter asked `/all` for an `open` that the rename took
+  (`bench/compare/adapters/syncom.js`). The SQLite and MongoDB engines no longer bundle `src/shape.js` for
+  one expression (1.1 KB less each); the IndexedDB one pays the shared module's wrapper, and `/all` the bound of an
+  upload's call (the fix below). Budgets raised by measure: `/idb` 10.55 (10.548 KB, 94 B of it), `/all` 250.6
+  (250.555 KB, 5 B).
+- **The suite no longer needs port 8222, and says what several writers hold.** The leader-election example of
+  the docs listened on 8221–8223, and 8222 is the port a NATS server's monitor answers on: the package gate was red
+  on every machine that ran one. It listens on 8231–8233, and `tests/package/docs-ports.test.js` holds the examples
+  that run to ports no common service takes by default and to a port each. The several-writers suite gained what it
+  lacked — a list and a text edited by two instances at once, a swap raced, a seeded walk of three instances, a
+  chain a slot, an attachment between instances — and runs over every medium; the maintenance's failure paths (an
+  ask that fails, a lock stolen, a close mid-ask) and the named locks over the lean core (`tests/locks.lean.test.js`)
+  have tests of their own; test titles that still said `getId` and `findByIds()` say `getSid` and `findBySids()`.
 - **The size tables are measured again, and what an entry may weigh is guarded (code review №8, G-5).** The
   README's table and the one of the entry points' page were a branch behind: `/blobs` at 2.6 KB against 7.0
   measured, `/sync` at 31.5 against 48.7, seventeen rows of fifty-two. Both are pasted from `pnpm size` as of this

@@ -4,7 +4,7 @@
 // before the op model: a delta is what `merge` lays over a value (numbers
 // added, arrays and Sets joined). Storage converges through src/ops.js,
 // never through these. Three things in the package are called a diff: this
-// one, the versions plugin's `storage.diff(id, from, to)` (patches in the
+// one, the versions plugin's `storage.diff(sid, from, to)` (patches in the
 // write API's terms, src/patch.js) and the editor's `diffSpans`/`diffBlocks`
 // (a Quill delta between two readings of a text).
 
@@ -99,7 +99,7 @@ const apply = (source, history) => {
   // `write` is a full record write: the state becomes `record.data`. A write
   // without data (a bare marker) copies the state forward. `delete` names a
   // key to drop it; without one it is the record itself that was deleted,
-  // which is the shape Storage produces (`{ type: 'delete', id }`).
+  // which is the shape Storage produces (`{ type: 'delete', sid }`).
   const handlers = {
     write: (record, state) => (record.data && typeof record.data === 'object' ? { ...record.data } : { ...state }),
     delta: (record, state) => merge(state, record.data),
