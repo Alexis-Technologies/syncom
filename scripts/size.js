@@ -408,7 +408,9 @@ const ENTRIES = [
   // 345 B of it). 111.8, raised by measure.
   // 112.2 with the scope an op declares held to its record's, a client without scopes refused (2026-12-27) (112.197 KB
   // measured, 450 B of it). 112.2, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 112.2 },
+  // 112.4 with a node bound to its user, a user's own ops and name alone (2026-12-27) (112.389 KB measured, 196 B of
+  // it). 112.4, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 112.4 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -710,7 +712,9 @@ const ENTRIES = [
     // 7.9, raised by measure.
     // 8.05 with one rule in one place (code review №12, cluster 14) (8.021 KB measured, 127 B of it). 8.05, raised
     // by measure.
-    budget: 8.05,
+    // 8.1 with a node bound to its user, a user's own ops and name alone (2026-12-27) (8.067 KB measured, 47 B of it).
+    // 8.1, raised by measure.
+    budget: 8.1,
   },
   // Presence: the emitter, the bounds, the signed entries; the identity comes from the storage.
   // 4.5 (over by bytes) with the writer's new record methods it bundles (review №6, E7; 2026-11-02). 4.75, raised by name.
@@ -1289,7 +1293,9 @@ const ENTRIES = [
   // 1027 B of it). 263.3, raised by measure.
   // 265.35 with a user's scopes asked at hello and again, a node living by its grant (2026-12-27) (265.314 KB measured,
   // 2077 B of it). 265.35, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 265.35 },
+  // 267.65 with a node bound to its user, a user's own ops and name alone (2026-12-27) (267.643 KB measured, 2384 B of
+  // it). 267.65, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 267.65 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1430,7 +1436,9 @@ const ENTRIES = [
   // (4.414 KB measured, 88 B of it). 4.45, raised by measure.
   // 4.5 with several writers under load: a hot record holds up nothing else, SQLite lets the timers run, two builds
   // share their rows (code review №12, cluster 11) (4.455 KB measured, 42 B of it). 4.5, raised by measure.
-  { label: 'chain — browser (@alexify/syncom/chain)', entry: 'src/chain/chain.js', platform: 'browser', budget: 4.5 },
+  // 4.55 with a node bound to its user, a user's own ops and name alone (2026-12-27) (4.502 KB measured, 4 B of it).
+  // 4.55, raised by measure.
+  { label: 'chain — browser (@alexify/syncom/chain)', entry: 'src/chain/chain.js', platform: 'browser', budget: 4.55 },
   // Sealed records (the RSA half) and the at-rest wrapper (AES-GCM, PBKDF2).
   // 4.1 with the key pair read through a store (engines plan, E1.3). 4.5, raised by name.
   // 5.7 with atRest over an engine (src/encryption/at-rest-engine.js: every store's value sealed, the log's entries and
@@ -1812,7 +1820,9 @@ const ENTRIES = [
   // B of it). 53.7, raised by measure.
   // 55.6 with a user's scopes asked at hello and again, a node living by its grant (2026-12-27) (55.579 KB measured,
   // 1961 B of it). 55.6, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 55.6 },
+  // 58.9 with a node bound to its user, a user's own ops and name alone (2026-12-27) (58.869 KB measured, 3369 B of
+  // it). 58.9, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 58.9 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in

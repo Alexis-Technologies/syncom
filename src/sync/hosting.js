@@ -19,10 +19,10 @@
 // hello, the push, the snapshot, the two feeds, the presence and the unit.
 
 const { packOps, unpackOps } = require('./wire.js');
-const { opKey, scopedVector } = require('../vector.js');
+const { opKey, seqAt, scopedVector } = require('../vector.js');
 const { notify } = require('../hooks.js');
 const { GLOBAL_SCOPE, isOpInScope } = require('../scope.js');
-const { isKeyId, isPlainObject, isStreamName, VERDICT } = require('../shape.js');
+const { isKeyId, isPlainObject, isStreamName, isWellFormed, VERDICT } = require('../shape.js');
 const { SIGNER, SOURCE } = require('../symbols.js');
 const { streams, sendLater } = require('./chunks.js');
 const { ArgumentError } = require('../argument-errors.js');
@@ -41,7 +41,7 @@ const {
   challengeOf,
 } = require('./rules.js');
 const { principalOf, idOf, grantedOf, allowedTo, settleRights } = require('./rights.js');
-const { peerOf, endOf, enter, prove, handPresence } = require('./sessions.js');
+const { claimNode, endOf, peerOf, enter, prove, handPresence } = require('./sessions.js');
 const { normalizeQuery, query, count } = require('./reads.js');
 const { namedBlobs, blob, blobPut } = require('./blobs/host.js');
 const { isUpdate: isPresenceUpdate, isEntry: isPresenceEntry, sized } = require('../presence/presence.js');
@@ -89,11 +89,15 @@ const nextOrIdle = (pending, ms) =>
 // How long an answer of the unit's `scopes` function stands before it is asked again.
 const REVALIDATE = 60_000;
 
+const NODES = new Set(['bind', 'prove', 'app']);
+
 // What `unit()` takes: an option it does not know is refused — a rule under another name would be no rule.
 const UNIT_OPTIONS = new Set([
   'access',
   'scopes',
   'revalidate',
+  'nodes',
+  'actor',
   'authorizeWrite',
   'tracked',
   'pageSize',
@@ -220,6 +224,8 @@ const greet = async (host, context, args, keep) => {
   const principal = principalOf(context);
   const { vector: claimed, ...said } = args;
   let scopes = grantedOf(asked, await allowedTo(host, principal, said));
+  // And whose node it says it is. Under `prove` a node is bound once its key is shown, not at its name.
+  await claimNode(host, args.node, principal, keep && !host.prove);
   const schema = schemaOf(args.schema);
   const kinds = kindsOf(args.kinds);
   // Scopes taken back from this node (`sync.revoke`): never granted again, and named in the answer.
@@ -303,6 +309,8 @@ const greet = async (host, context, args, keep) => {
   // Less than it asked for, said: what it holds of the rest, and pushes of it, is its own to think of.
   const isWhole = asked.includes(GLOBAL_SCOPE) ? scopes.includes(GLOBAL_SCOPE) : scopes.length === asked.length;
   if (!isWhole) answer.granted = scopes;
+  // A user's node speaks for itself: what other nodes made is not taken from it (`push`), so it need not be sent.
+  if (principal !== null && !isRelayNode(host, args.node)) answer.relays = false;
   const proof = proofOf(storage, args.node, claimed, answer.vector);
   if (proof !== null) answer.proof = proof;
   if (challenge !== null) answer.challenge = challenge;
@@ -325,8 +333,33 @@ const normalizeRelays = (relays, isProving) => {
   return nodes;
 };
 
+const isRelayNode = (host, node) => host.relays !== null && host.relays.has(node);
+
 // Whether the peer of a session is one this unit takes that word of: named, and its key proved.
-const isRelay = (host, state) => host.relays !== null && state.proven === true && host.relays.has(state.node);
+const isRelay = (host, state) => state.proven === true && isRelayNode(host, state.node);
+
+// Of a page a user's node pushed, what is its own to push: its own ops, and what this host holds already (a duplicate,
+// told as one). An op another node made comes from that node, or by a relay the unit names: its user is known to
+// nobody here, and taken into the log — its payload refused, its header alone — it would stand where the real op of
+// that seq belongs, and the stream be over for the node it is named after. So it is refused as a forged one is.
+const ownOps = (host, state, ops) => {
+  if (state.principal === null || isRelay(host, state)) return { ops, foreign: 0 };
+  const { storage, shared } = host;
+  const seqs = storage.readOnly && shared !== null ? shared.vector() : null;
+  const taking = [];
+  for (const op of ops) {
+    const isOwn = op.origin === state.node || !isWellFormed(op);
+    if (isOwn || op.seq <= (seqs === null ? storage.log.seqOf(opKey(op)) : seqAt(seqs, opKey(op)))) taking.push(op);
+  }
+  return { ops: taking, foreign: ops.length - taking.length };
+};
+
+// Who the ops of a user's node may name as their author (`unit({ actor })`), or null where it is not held to one.
+const authorOf = (host, state) => {
+  if (state.principal === null || host.actor === null) return null;
+  const actor = host.actor(state.principal);
+  return { origin: state.node, actor: typeof actor === 'string' ? actor : null };
+};
 
 const push = (host) => async (context, args) => {
   const { storage, limits } = host;
@@ -344,13 +377,16 @@ const push = (host) => async (context, args) => {
   // record outside them is refused inside applyRemote, which reads the
   // record: logged withheld there, so its stream goes on, and named in
   // `refused` with `reason: 'scope'` and no record.)
-  const granted = [];
+  const scoped = [];
   let outOfScope = 0;
   for (const op of ops) {
-    if (isOpInScope(op, scopes)) granted.push(op);
+    if (isOpInScope(op, scopes)) scoped.push(op);
     else outOfScope++;
   }
   if (outOfScope > 0) refuseOps(host, state, 'scope', outOfScope);
+  const { ops: granted, foreign } = ownOps(host, state, scoped);
+  if (foreign > 0) refuseOps(host, state, 'forged', foreign);
+  const author = authorOf(host, state);
   // A hub that cannot write — a follower, a writer whose lease was lost —
   // lands nothing: over a shared log with an inbox it forwards the page for a
   // writer to land (held to the vector as the log moved it), else the client
@@ -373,7 +409,8 @@ const push = (host) => async (context, args) => {
     }
     if (forged > 0) refuseOps(host, state, 'forged', forged);
     if (unsigned > 0) refuseOps(host, state, 'unsigned', unsigned);
-    const result = await host.shared.forward(taking, node, scopes, isRelay(host, state));
+    const from = { node, scopes, isRelay: isRelay(host, state), principal: state.principal, author };
+    const result = await host.shared.forward(taking, from);
     // The attachments the page names are the writer's to land yet: their bytes are "not yet" this hub's to take
     // (`blobPut`), rather than unnamed.
     const named = [];
@@ -386,7 +423,7 @@ const push = (host) => async (context, args) => {
     }
     return {
       ...result,
-      forged: result.forged + forged,
+      forged: result.forged + forged + foreign,
       unsigned: result.unsigned + unsigned,
       outOfScope: outOfScope + result.outOfScope,
     };
@@ -398,8 +435,9 @@ const push = (host) => async (context, args) => {
   const options = { via, scopes, peer: via, bound: scopes };
   if (host.authorizeWrite !== null) options.authorize = host.authorizeWrite;
   if (isRelay(host, state)) options.adoptFrom = node;
+  if (author !== null) options.author = author;
   const { adopted = null, ...result } = await storage.applyRemote(granted, options);
-  for (const reason of ['rule', 'ahead']) {
+  for (const reason of ['rule', 'ahead', 'actor']) {
     const refusals = refusedFor(result.refused, reason);
     if (refusals > 0) refuseOps(host, state, reason, refusals);
   }
@@ -419,7 +457,7 @@ const push = (host) => async (context, args) => {
   if (adopted !== null) {
     for (const key of Object.keys(adopted)) vector[key] = storage.log.seqOf(key);
   }
-  return { vector, ...result, outOfScope: outOfScope + result.outOfScope };
+  return { vector, ...result, forged: result.forged + foreign, outOfScope: outOfScope + result.outOfScope };
 };
 
 // Over a shared log a snapshot is positioned in the log, not in this hub's
@@ -771,6 +809,7 @@ const createUnit = (
     scopeOf = null,
     isScoped = false,
     landed = null,
+    bindings = null,
   },
 ) => {
   const {
@@ -784,13 +823,23 @@ const createUnit = (
     pageSize = DEFAULT_PAGE_SIZE,
     pageBytes = DEFAULT_PAGE_BYTES,
     meta,
-    prove: proving = storage.signatures === 'require',
+    // Whose a node is, where the transport knows its callers: its first user's (`'bind'`), the holder's of its key
+    // (`'prove'`), or the application's to say (`'app'`).
+    nodes = 'bind',
+    prove: proving = nodes === 'prove' || storage.signatures === 'require',
+    // Who an op of a user's node may say wrote it: the user, by the principal's `id`; false holds it to nobody.
+    actor = (principal) => principal.id,
   } = options;
   const serveQuery = normalizeQuery(options.query);
   if (authorizeWrite !== null && typeof authorizeWrite !== 'function') {
     throw new ArgumentError('unit({ authorizeWrite }): authorizeWrite must be a function');
   }
   if (typeof proving !== 'boolean') throw new ArgumentError('unit({ prove }): prove must be a boolean');
+  if (!NODES.has(nodes)) throw new ArgumentError("unit({ nodes }): 'bind', 'prove' or 'app'");
+  if (nodes === 'prove' && !proving) throw new ArgumentError("unit({ nodes: 'prove' }): not with prove: false");
+  if (actor !== false && typeof actor !== 'function') {
+    throw new ArgumentError('unit({ actor }): a function (principal) => the name its ops carry, or false');
+  }
   if (proving && storage[SIGNER] === null) {
     throw new ArgumentError('unit({ prove }): a proof of key needs the signing plugin (@alexify/syncom/signing)');
   }
@@ -877,6 +926,9 @@ const createUnit = (
     transfers: { open: 0, byNode: new Map() },
     scopes: typeof scopes === 'function' ? scopes : null,
     revalidate,
+    nodes,
+    bindings,
+    actor: actor === false ? null : actor,
     authorizeWrite,
     prove: proving,
     relays,

@@ -95,6 +95,7 @@ const SOURCE_MEMBERS = [
   'advise',
   'alive',
   'all',
+  'alone',
   'blobStore',
   'candidates',
   'cardinality',

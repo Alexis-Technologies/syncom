@@ -57,6 +57,18 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed (breaking)
 
+- **On a host that knows its users a node is somebody's, and so is an op.** A node id was whatever its caller said,
+  and `op.actor` whatever the writer wrote: a signed-in user could greet as another's phone, push ops in its name and
+  sign an edit with a colleague's. The first user a node greets as has it now (`unit({ nodes: 'bind' })`, the default;
+  kept in the `nodes` namespace of the database, told between the hubs of a shared log), and another's hello as it is
+  403 `NODE_CLAIMED` until `sync.release(node)`; `'prove'` leaves it to the holder of its key, `'app'` to the
+  application. A user's node pushes its own ops alone, unless `unit({ relays })` names it: a hub that dials another as
+  a user has to be named, and is told what stays with it (`ALX_ERR_NOT_RELAYED`). An op that names an author names the
+  user behind the node, or is refused (`reason: 'actor'`; `unit({ actor })` reads another field, `false` holds it to
+  nobody). Without a principal — no `auth` on the server, another transport — nothing of this is asked. SYNC-42 to
+  SYNC-44. Budgets raised by measure: the main entry 112.4 (112.389 KB, 196 B of it), `/branch` 8.1 (8.067 KB, 47 B),
+  `/all` 267.65 (267.643 KB, 2384 B), `/chain` 4.55 (4.502 KB, 4 B), `/sync` 58.9 (58.869 KB, 3369 B).
+
 - **A host asks what the USER may have: `unit({ scopes })` in place of `unit({ authorize })`.** `authorize(context,
   hello)` said yes or no to a node once, at hello, and the scopes were whatever the node had named. `scopes(principal,
   hello)` answers with the scopes the user behind the node may have — `principal` as the transport knows its caller,

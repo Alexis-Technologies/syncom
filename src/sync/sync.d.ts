@@ -146,6 +146,13 @@ export interface SyncUnitOptions {
   /** Copied onto every procedure of the unit — what a wrpc `onRequest` hook reads as `context.procedure.meta`. */
   meta?: Record<string, unknown>;
   /**
+   * Whose a node is, where the transport knows its callers: the first user's that greets as it (`'bind'`, the default),
+   * the holder's of its key (`'prove'`: turns `prove` on), or the application's to say (`'app'`).
+   */
+  nodes?: 'bind' | 'prove' | 'app';
+  /** The only name an op of a user's node may carry as its author: the principal's `id` by default; false holds it to nobody. */
+  actor?: false | ((principal: Principal) => string);
+  /**
    * Which procedures this unit serves (every one by default): a peer asking for `push` where it is off is refused
    * with 403 `READ_ONLY`, for `snapshot` or `changes` with 403 `NOT_SERVED`. `blob` is `'named'` (`true`; the
    * default: a digest served to a peer that names a live record in its scopes holding it), `'any'` (by digest alone
@@ -322,6 +329,7 @@ export interface SyncEvents {
     reason:
       | 'scope'
       | 'rule'
+      | 'actor'
       | 'forged'
       | 'unsigned'
       | 'equivocation'
@@ -421,6 +429,11 @@ export interface SyncManager {
    * A grant of everything (`'*'`) is not narrowed by a scope: revoke what hello granted.
    */
   revoke(node: string, scopes: string[]): void;
+  /**
+   * Hosting side: a node nobody's again (`unit({ nodes: 'bind' })`): the next user that greets as it has it. Resolves to
+   * whether it was somebody's.
+   */
+  release(node: string): Promise<boolean>;
   /**
    * A blob fetched from the connected peers INTO this node's blobs store, by digest (`syncom/blob`): over a binary
    * stream its pieces are counted, hashed and written into a session of the store as they come — neither end holds

@@ -31,6 +31,7 @@ const { GLOBAL_SCOPE, isInScope, isOpInScope } = require('../scope.js');
 const { PROTOCOL, DEFAULT_PAGE_SIZE, schemaOf, kindsOf, proveMessage, untoldOf } = require('./protocol.js');
 const { createUnit } = require('./hosting.js');
 const { NodeRegistry } = require('./registry.js');
+const { NodeBindings } = require('./nodes.js');
 const { BlobTransfers } = require('./blobs/transfers.js');
 const { SharedHub, normalizeShared } = require('./shared.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
@@ -147,7 +148,7 @@ const standing = (kept, heldOf) => {
 };
 
 // Why a host refuses an op: its rule, and what it says nothing of the record with.
-const REFUSALS = new Set(['rule', 'scope', 'ahead']);
+const REFUSALS = new Set(['rule', 'scope', 'ahead', 'actor']);
 
 // What a refusal's report says this node did about it.
 const refusalNote = (revert, current, reason) => {
@@ -199,6 +200,8 @@ class SyncManager extends Emitter {
   // the latter saved to `revoked.json` of the root kv namespace (coalesced: one save in flight, the next after it)
   // and, over a shared log, appended to the topic for every hub to fold.
   #sessions = new Map();
+  // Whose the nodes greeted here are, where a host knows its users (src/sync/nodes.js).
+  #bindings;
   #revocations = new Map();
   #savingRevoked = Promise.resolve();
   #isSaveRevokedQueued = false;
@@ -232,6 +235,10 @@ class SyncManager extends Emitter {
     this.#sharedOptions = normalizeShared(this.#options.sharedLog);
     // The registry lives where the storage does: over its backend.
     this.#registry = new NodeRegistry(storage[DB].kv, storage.logger);
+    this.#bindings = new NodeBindings(storage, (row) => {
+      this.#endOthers(row.node, row.principal);
+      if (this.#shared !== null) this.#shared.tellBinding(row);
+    });
     this.#transfers = new BlobTransfers({
       storage,
       otel: this.#otel,
@@ -677,6 +684,36 @@ class SyncManager extends Emitter {
   }
 
   /**
+   * Hosting side: a node nobody's again (`unit({ nodes: 'bind' })`): the next user that greets as it has it — a device
+   * handed on, a database moved to another account. Resolves to whether it was somebody's.
+   */
+  async release(node) {
+    if (typeof node !== 'string' || node.length === 0) throw new ArgumentError('release(node): node must be a string');
+    if (this.#storage.readOnly) {
+      const { path } = this.#storage;
+      const message = `Database at ${path} is read-only: release the node on a hub that writes`;
+      throw new SyncomError(message, { code: 'ALX_ERR_READ_ONLY', path, lease: this.#storage.stats().lock !== null });
+    }
+    return this.#bindings.release(node);
+  }
+
+  /** Whose a node is as another hub of the shared log says it (src/sync/shared.js): a hub that writes keeps it too. */
+  async adoptBinding(row) {
+    if (!this.#storage.readOnly) this.#endOthers(row.node, await this.#bindings.adopt(row));
+  }
+
+  // A node its user's from now on: what another greeted as it before — its user until a release, or one that came
+  // second at another hub — is over. Nobody's, whoever has it open goes on until it greets again.
+  #endOthers(node, owner) {
+    if (owner === null) return;
+    const sessions = [...(this.#sessions.get(node) ?? [])];
+    for (let i = 0; i < sessions.length; i++) {
+      const { principalId } = sessions[i].state;
+      if (principalId !== null && principalId !== owner) sessions[i].end();
+    }
+  }
+
+  /**
    * Bytes a follower of this database kept in the engine's store — a peer's upload, told through the shared log's
    * inbox (src/sync/shared.js): sent on to the hosts this hub dials, which waited for them.
    */
@@ -845,6 +882,8 @@ class SyncManager extends Emitter {
       saidAgain: new Set(),
       // An op landed while the peer was behind, since the recovery under way picked what it pushes (`#catchUp`).
       hasMissed: false,
+      // Whether the ops of other nodes this host takes none of were told of since the last hello (`#unrelayed`).
+      toldUnrelayed: false,
       // The streams of joined states left out of the last push by the vector: the host has them (src/sync/outbound.js).
       covered: null,
       // The host's feed read to its end since the last page with ops (its idle page), and whether this link
@@ -1136,7 +1175,15 @@ class SyncManager extends Emitter {
     // the peer is greeted, so a push or an upload — an op that lands, the bytes owed — waits for it on its chain.
     const proof = typeof answer.challenge === 'string' ? this.#proveFirst(peer, answer) : null;
     const schema = schemaOf(answer.schema);
-    peer.remote = { id: answer.node, vector: answer.vector ?? {}, epoch: answer.epoch, kinds: kindsOf(answer.kinds) };
+    peer.remote = {
+      id: answer.node,
+      vector: answer.vector ?? {},
+      epoch: answer.epoch,
+      kinds: kindsOf(answer.kinds),
+      // Whether it takes what other nodes made from this one: a host that knows its users does from its relays alone.
+      takesRelayed: answer.relays !== false,
+    };
+    peer.toldUnrelayed = false;
     peer.ref.node = answer.node;
     // Greeted anew: what the host refused for good before is asked again, and a URL may be asked of it again.
     peer.terminal = false;
@@ -1460,12 +1507,14 @@ class SyncManager extends Emitter {
   // retain cannot be caught up from here; it will bootstrap from a node
   // that dials it, or we from it.
   async #pushFromLog(peer, reason) {
-    const { ops, first, covered } = outbound(this.#storage.log, {
+    const { ops, first, covered, unrelayed } = outbound(this.#storage.log, {
       exclude: peer.remote.id,
       vector: peer.remote.vector,
       scopes: scopesOf(peer.node),
       own: this.#storage.nodeId,
+      isOwnAlone: !peer.remote.takesRelayed,
     });
+    if (unrelayed > 0) this.#unrelayed(peer, unrelayed);
     // A state the host has already is as good as pushed: nothing waits for it, this log's retention among them.
     peer.covered = covered;
     this.#ack(peer.node, covered);
@@ -1480,6 +1529,16 @@ class SyncManager extends Emitter {
       sending.push(ops[i]);
     }
     return this.#send(peer, sending, reason);
+  }
+
+  // Ops of other nodes the host lacks and takes from none but them, or a node it names as a relay: they stay here. Told
+  // once a hello — a hub that dials another as a user would else pass nothing of its clients on, and say nothing.
+  #unrelayed(peer, count) {
+    if (peer.toldUnrelayed) return;
+    peer.toldUnrelayed = true;
+    const { url } = peer.node;
+    const message = `${url} takes from this node its own ops alone: ${count} of other nodes stay here (name it in the host's unit({ relays }) to have them)`;
+    this.#fail(peer, new SyncomError(message, { code: 'ALX_ERR_NOT_RELAYED', count, node: peer.remote.id }));
   }
 
   // Our own streams the host cannot be caught up on from this log (null
@@ -2016,6 +2075,10 @@ class SyncManager extends Emitter {
       if (op.origin === peer.remote.id || op.from === peer.remote.id) continue;
       if ((peer.remote.vector[key] ?? 0) >= op.seq || peer.rewound?.has(key)) continue;
       if (!isInScope(scope, scopesOf(peer.node))) continue;
+      if (!peer.remote.takesRelayed && op.origin !== this.#storage.nodeId) {
+        this.#unrelayed(peer, 1);
+        continue;
+      }
       if (peer.covered !== null && Object.hasOwn(peer.covered, key)) {
         // More of a state the host was not sent, since it has it. A word on what it holds is no news to it; anything
         // else is, and its stream goes from its start: by the vector, which picks it anew.
@@ -2174,6 +2237,7 @@ class SyncManager extends Emitter {
       drift: (schema, peer) => this.#drift(schema, peer),
       shared: this.#shared,
       sessions: this.#sessions,
+      bindings: this.#bindings,
       revoked: this.#revocations,
       scopeOf: (sid, data) =>
         typeof this.#options.scope === 'function' ? this.#options.scope(sid, data) : GLOBAL_SCOPE,

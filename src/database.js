@@ -1126,6 +1126,25 @@ class Database extends Emitter {
     });
   }
 
+  // One writer: nobody else writes, and `fn` is asked as it is. Several: under the named lock `@<name>`.
+  async #alone(name, fn, timeout) {
+    if (!this.#isMany) return fn();
+    const { staleAfter, poll } = this.#lockOptions ?? {};
+    const lock = await acquireNamed({
+      db: this.#slotHandle,
+      path: this.#path,
+      name: `@${name}`,
+      staleAfter,
+      poll,
+      timeout,
+    });
+    try {
+      return await fn();
+    } finally {
+      await lock.release();
+    }
+  }
+
   // Several writers: a slot held first (its lock through a handle of the database's own), the slot's handle opened —
   // its log, its node's kv — and the others heard through the change stream from before anything is loaded, as a
   // follower hears its writer. No lock of the database: every instance writes, each through its slot.
@@ -2631,6 +2650,9 @@ class Database extends Emitter {
       // A node's own state written in this instance's slot (`what`: a local document, a registered node): told once an
       // instance where the slot is the first free one of the pool rather than one the process names.
       slotBound: (what) => this.#slotBound(what),
+      // `fn()` with no other instance over this database in one of the same `name`: what a block reads and writes in the
+      // kv the instances share as one step (whose a node is). Rejects where the name is not had in `timeout` ms.
+      alone: (name, fn, timeout) => this.#alone(name, fn, timeout),
       // A plugin's own write (a local document) refused as the queue would refuse a write: closed, or read-only.
       guard: (what) => {
         if (this.#isClosed) throw new SyncomError('Storage is closed', { code: 'ALX_ERR_CLOSED' });

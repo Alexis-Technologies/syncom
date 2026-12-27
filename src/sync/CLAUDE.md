@@ -18,7 +18,9 @@ src/sync/rights.js        what a user may have here, `unit({ scopes })` asked at
                           before a page goes) — requires rules.js, scope.js, shape.js and sleep.js only
 src/sync/sessions.js      what a host keeps for a greeted peer and for how long: Session (revoke, replace, end, close), enter (a hello taken:
                           the watch of who said it, the rooms), peerOf (the peer of a call: greeted by whoever calls, its rights due asked again, proven
-                          under `prove`), endOf, prove, handPresence — requires rules.js, rights.js, protocol.js and symbols.js only
+                          under `prove`), claimNode, endOf, prove, handPresence — requires rules.js, rights.js, protocol.js, symbols.js and argument-errors.js only
+src/sync/nodes.js         NodeBindings — whose a node is (`nodes/<hash>` of the kv): ownerOf, claim, release, adopt (another hub's row,
+                          merged) — requires engine.js, shape.js, symbols.js and crypto/digest.js only
 src/sync/reads.js         the thin client's reads: query/count (normalizeQuery, the $regex gate regexRefusal, cursorOf, the scoped walk
                           walkScoped, greeted/ungreet for a hello carried by the call) — requires rules.js, sessions.js, safe-regex.js, scope.js,
                           shape.js, symbols.js and argument-errors.js only
@@ -238,6 +240,19 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   every client forget its records. An answer narrows a session, never widens it: a feed that took a scope up halfway would
   begin its streams in the middle — the next hello grants more, and the dialer bootstraps (`#granted`). `principal` is a live
   object (under wrpc the session's own state): its `id` is what is kept of it, and it never crosses the wire.
+- **A node id is what its caller says, until it is somebody's** (src/sync/nodes.js). Under `nodes: 'bind'` the first user
+  greeting as it has it, read from the MEDIUM at every hello and made under the node's own lock where several instances
+  write: a copy in memory gave one node to a user an instance. Under `prove` it is bound at the PROOF: bound at hello,
+  whoever named a phone first had it. A read that carries its hello, and a hub that cannot write, ask and never bind.
+  Between the hubs of a shared log WHOLE ROWS travel and merge (`mergeRows`), never "bound" and "released" as acts: an
+  instance behind in the topic would lay Ann's old binding over Eve's, made since, for as long as it lagged.
+- **What another node made is not a user's node to push** (`ownOps`): refused as forged, never logged, not as a withheld
+  scrub — its header would stand at a seq of a stream it does not own, and the real op of that seq be an equivocation for
+  good. A host says so at hello (`relays: false`) and the dialer keeps them (`#unrelayed` tells it, or a hub that dials
+  another as a user would lose its clients' work in silence). `unit({ relays })` is the way for a hub.
+- **An op's author is held to its user last** (`isMisattributed`, src/apply.js): after the scope and the rule, over the
+  shared log's inbox by the name the hub that knows the user sent along. `actor: 'revert'` passes: refused, the dialer's
+  own way back would be.
 - **A dialer asks for what it was registered with and lives by what it was granted** (`scopesOf`: `node.granted ?? node.scopes`):
   pushes, reads and retention go by the grant, the hello asks for the rest again. What it had and has no more is lost as a
   revoke's is (`#lose`), but on its first hello: what it wrote before is its own.

@@ -953,7 +953,8 @@ describe('syncom over a WebRTC data channel', { skip: webrtc ? false : '@alexify
     // What a browser would run: no RpcServer, no sessions — a PeerHost
     // over the host half of the transport, with `trust: 'link'` handing
     // every client a pseudo-session naming the peer, its principal under a gate.
-    const auth = gates.createAuthGate({}, { level: 'host' });
+    const authenticate = (context, { principal }) => principal && { ...principal, id: principal.peer };
+    const auth = gates.createAuthGate({ authenticate }, { level: 'host' });
     const peerHost = new webrtc.PeerHost({ router: wrpc.defineRouter({ syncom: unit }), logger: false, auth });
     t2.after(() => peerHost.close());
     const attach = (channel, peer) => peerHost.attach(new webrtc.RtcPeerTransport(channel, { peer }), { peer });

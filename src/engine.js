@@ -262,6 +262,7 @@ const KV_NAMESPACES = Object.freeze([
   'connector',
   'uploads',
   'proofs',
+  'nodes',
   'locks',
   'waits',
   'uniques',

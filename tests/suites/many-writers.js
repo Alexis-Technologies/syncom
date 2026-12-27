@@ -107,6 +107,21 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     }
   });
 
+  it('should give a node to one user of two that greet two instances as it at once', async (t) => {
+    const log = createMemorySharedLog();
+    const { open } = cluster(t, { lock: { poll: 20 }, sync: { sharedLog: log } });
+    const units = [];
+    for (let i = 0; i < 2; i++) units.push((await open()).sync.unit({ access: 'public' }));
+    const greet = (unit, id) =>
+      new MemoryLink(unit, { principal: { id } }).call('syncom/hello', { node: 'phone', version: 1 });
+    const answers = await Promise.allSettled([greet(units[0], 'ann'), greet(units[1], 'eve'), greet(units[1], 'bob')]);
+    const statuses = answers.map(({ status, reason }) => (status === 'fulfilled' ? status : reason.details.check));
+    assert.deepStrictEqual(statuses.toSorted(), ['NODE_CLAIMED', 'NODE_CLAIMED', 'fulfilled']);
+    // The same user at the other instance, at once: nothing is told between them, the medium is one.
+    const owner = ['ann', 'eve', 'bob'][statuses.indexOf('fulfilled')];
+    for (const unit of units) await greet(unit, owner);
+  });
+
   it('should refuse a push on a hub that follows several writers: no instance of them reads the inbox', async (t) => {
     const log = createMemorySharedLog();
     const { open } = cluster(t, { defer: 0, lock: { poll: 20 }, sync: { sharedLog: log } });

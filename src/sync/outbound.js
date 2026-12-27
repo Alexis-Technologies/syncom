@@ -55,15 +55,18 @@ const coveredBy = (log, { vector, scopes }) => {
 };
 
 /**
- * `{ ops, first, covered }` from `log` for a receiver `exclude` (its node id) that
- * holds `vector`, in `scopes` (null: every scope); `own` is the sender's
- * node id; `allStreams` takes `first` of every origin, not the sender's alone.
+ * `{ ops, first, covered, unrelayed }` from `log` for a receiver `exclude`
+ * (its node id) that holds `vector`, in `scopes` (null: every scope); `own`
+ * is the sender's node id; `allStreams` takes `first` of every origin, not
+ * the sender's alone; `isOwnAlone` leaves out what other nodes made, for a
+ * receiver that takes none of it, and `unrelayed` counts those ops.
  * `covered` is the streams left out because the receiver has the state they
  * carry, by the last seq of each: as good as held there.
  */
-const outbound = (log, { exclude, vector, scopes = null, own, allStreams = false }) => {
+const outbound = (log, { exclude, vector, scopes = null, own, allStreams = false, isOwnAlone = false }) => {
   const first = {};
   const picked = [];
+  let unrelayed = 0;
   const covered = coveredBy(log, { vector, scopes });
   // By stream, not over the whole log: a binary search for what the
   // receiver holds of each, the rest taken — what it lacks, not what the
@@ -86,13 +89,17 @@ const outbound = (log, { exclude, vector, scopes = null, own, allStreams = false
       if (list[mid].op.seq <= held) low = mid + 1;
       else high = mid;
     }
+    if (isOwnAlone && lead.origin !== own) {
+      unrelayed += list.length - low;
+      continue;
+    }
     for (let i = low; i < list.length; i++) picked.push(list[i]);
   }
   // In log order, as the log holds them.
   picked.sort((a, b) => a.seq - b.seq);
   const ops = [];
   for (let i = 0; i < picked.length; i++) ops.push(picked[i].op);
-  return { ops, first, covered };
+  return { ops, first, covered, unrelayed };
 };
 
 /** The sender's own streams the receiver cannot be caught up on: what it holds stops short of the first op retained. */

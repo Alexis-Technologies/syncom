@@ -51,7 +51,7 @@ const { DEFAULT_PAGE_SIZE, untoldOf, refusedFor } = require('./protocol.js');
 const { isSharedLog } = require('./shared-log.js');
 const { idle } = require('../sleep.js');
 const { vectorAdvance, opKey, parseEventId, vectorMerge, seqAt } = require('../vector.js');
-const { isPlainObject, isWellFormed } = require('../shape.js');
+const { asJson, isPlainObject, isStreamName, isWellFormed } = require('../shape.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { notify } = require('../hooks.js');
 const { randomText } = require('../random.js');
@@ -124,13 +124,19 @@ const normalizeShared = (value) => {
   return { log: given.log, topic, inbox, stopWait };
 };
 
-const entryText = (node, ops, scopes = null, isRelay = false) => {
-  const entry = { v: ENTRY_VERSION, node, ops: packOps(ops) };
-  if (scopes !== null) entry.scopes = scopes;
-  // Of the inbox: a pusher the follower's unit names in `relays`, its key proved there.
+const entryText = (node, ops) => JSON.stringify({ v: ENTRY_VERSION, node, ops: packOps(ops) });
+// Of the inbox, a push as the hub that took it knows its pusher: the scopes it was granted, whether the hub's unit names
+// it in `relays`, its key proved there, who is behind it — a copy: under wrpc it is the session's own state — and the
+// author its ops may name.
+const inboxText = (ops, { node, scopes, isRelay, principal, author }) => {
+  const entry = { v: ENTRY_VERSION, node, ops: packOps(ops), scopes };
   if (isRelay) entry.relay = true;
+  if (principal !== null) entry.principal = asJson(principal);
+  if (author !== null) entry.actor = author.actor;
   return JSON.stringify(entry);
 };
+// Whose a node is, told by the hub that bound or released it (src/sync/nodes.js): its row.
+const bindingText = (node, binding) => JSON.stringify({ v: ENTRY_VERSION, node, binding });
 const markText = (node) => JSON.stringify({ v: ENTRY_VERSION, node, mark: true });
 // What a writer did not take of an inbox entry — `[[key, seq]…]`, each op's stream key and seq — for the followers
 // to let go of the hold they keep for it.
@@ -174,13 +180,24 @@ const revokeOf = (value) => {
   return scopes.length === 0 ? null : { node: value.node, scopes };
 };
 
+// What an entry says of whose a node is, a row of src/sync/nodes.js: `{ node, principal, at, released }`, or null.
+const bindingOf = (said) => {
+  if (!isPlainObject(said) || !isStreamName(said.node)) return null;
+  const { node, principal, at, released } = said;
+  if (!Number.isFinite(at) || !Number.isFinite(released)) return null;
+  if (principal !== null && (typeof principal !== 'string' || principal.length === 0)) return null;
+  return { node, principal, at, released };
+};
+
 /**
  * What an entry of the shared log carries: `{ node, ops, scopes }` (the
  * appender's node id, the ops unpacked, the scopes an inbox entry was
  * forwarded under or null) — with `dropped` (`[[key, seq]…]`, `ops` empty)
  * for what a writer did not take of an inbox entry, with `revoke`
  * (`{ node, scopes }`, `ops` empty) for scopes a hub took back from a node,
- * with `landed` (digests, `ops` empty) for bytes a read-only hub kept —
+ * with `landed` (digests, `ops` empty) for bytes a read-only hub kept, with
+ * `binding` (`ops` empty) for whose a node is; an inbox entry with `relay`,
+ * `principal` and `actor` as the hub that forwarded it knows its pusher —
  * null for a marker, undefined for a text that is no entry of ours.
  */
 const parseEntry = (text) => {
@@ -201,8 +218,16 @@ const parseEntry = (text) => {
     return revoke === null ? undefined : { node: value.node, ops: [], scopes: null, revoke };
   }
   if (Array.isArray(value.landed)) return { node: value.node, ops: [], scopes: null, landed: value.landed };
+  if (value.binding !== undefined) {
+    const binding = bindingOf(value.binding);
+    return binding === null ? undefined : { node: value.node, ops: [], scopes: null, binding };
+  }
   if (!Array.isArray(value.ops)) return undefined;
-  return { node: value.node, ops: unpackOps(value.ops), scopes: scopesOf(value.scopes), relay: value.relay === true };
+  const entry = { node: value.node, ops: unpackOps(value.ops), scopes: scopesOf(value.scopes) };
+  entry.relay = value.relay === true;
+  if (isPlainObject(value.principal)) entry.principal = value.principal;
+  if (value.actor === null || typeof value.actor === 'string') entry.actor = value.actor;
+  return entry;
 };
 
 // A failure of the shared log as the manager reports it: `reason` names the half.
@@ -772,6 +797,9 @@ class SharedHub {
           if (typeof this.#manager.adoptRevocation === 'function') {
             this.#manager.adoptRevocation(parsed.revoke.node, parsed.revoke.scopes);
           }
+        } else if (parsed.binding !== undefined) {
+          // Whose a node is, as another hub bound it: kept by every hub with a medium of its own.
+          await this.#adoptBinding(topic, entry.id, parsed.binding);
         } else if (this.#storage.readOnly || this.#isMany) {
           if (name === 'inbox') return false;
           await this.#shadowAdvance(parsed.ops, parsed.node);
@@ -792,6 +820,16 @@ class SharedHub {
       this.#trimInbox(topic, entry.id);
     }
     return true;
+  }
+
+  // Best effort, as a revocation's append is: a medium that does not take it leaves this hub to bind the node itself.
+  async #adoptBinding(topic, id, binding) {
+    if (typeof this.#manager.adoptBinding !== 'function') return;
+    try {
+      await this.#manager.adoptBinding(binding);
+    } catch (error) {
+      this.#logger.warn({ event: 'shared.binding.failed', topic, id, err: error });
+    }
   }
 
   #trimInbox(topic, id) {
@@ -817,6 +855,9 @@ class SharedHub {
     }
     // The inbox is a client's push a follower could not land: the writer's rule rules it as it rules a push.
     if (isInbox && typeof this.#manager.authorizeWrite === 'function') options.authorize = this.#manager.authorizeWrite;
+    // Who is behind the client, and whose name its ops may carry, are the word of the hub that knows its users.
+    if (isInbox && parsed.principal !== undefined) via.principal = parsed.principal;
+    if (isInbox && parsed.actor !== undefined) options.author = { origin: parsed.node, actor: parsed.actor };
     let backoff = 0;
     for (let attempt = 1; ; attempt++) {
       try {
@@ -885,10 +926,14 @@ class SharedHub {
   async #judged(topic, entry, parsed, result) {
     const node = parsed.node;
     const tell = (reason, count) => {
-      if (count > 0) notify(this.#manager, this.#logger, 'refused', { node, reason, count, via: 'inbox' });
+      if (count === 0) return;
+      const event = { node, reason, count, via: 'inbox' };
+      if (parsed.principal !== undefined) event.principal = parsed.principal;
+      notify(this.#manager, this.#logger, 'refused', event);
     };
     tell('rule', refusedFor(result.refused, 'rule'));
     tell('ahead', refusedFor(result.refused, 'ahead'));
+    tell('actor', refusedFor(result.refused, 'actor'));
     tell('scope', result.outOfScope);
     tell('forged', result.forged);
     tell('unsigned', result.unsigned);
@@ -1132,6 +1177,13 @@ class SharedHub {
       .catch((error) => this.#logger.warn({ event: 'shared.revoke.failed', topic: this.#topic, node, err: error }));
   }
 
+  /** Whose a node is, bound or released on this hub, appended for the others: best effort, as a revocation. */
+  tellBinding(row) {
+    this.#log
+      .append(this.#topic, bindingText(this.#storage.nodeId, row), { headers: { by: this.#token } })
+      .catch((error) => this.#logger.warn({ event: 'shared.binding.failed', topic: this.#topic, err: error }));
+  }
+
   /**
    * A key a page `node` pushed here named, forwarded for the writer to land (the host's: an attachment's digest,
    * record and name): remembered FORWARD_TTL, `MAX_EXPECTED` at most, the oldest let go.
@@ -1240,7 +1292,8 @@ class SharedHub {
    * itself moves on topic entries alone, so a writer's refusal is never acked
    * for good, and a hold lapses after FORWARD_TTL. Answers what a push answers.
    */
-  async forward(ops, node, scopes, isRelay = false) {
+  async forward(ops, from) {
+    const { node, scopes, isRelay } = from;
     const shadow = this.vector();
     const now = Date.now();
     for (const item of this.#forwarded) {
@@ -1297,7 +1350,7 @@ class SharedHub {
     if (taking.length === 0) return result;
     const headers = { by: this.#token };
     for (let i = 0; i < taking.length; i += this.#pageSize) {
-      const text = entryText(node, taking.slice(i, i + this.#pageSize), scopes, isRelay);
+      const text = inboxText(taking.slice(i, i + this.#pageSize), from);
       await this.#log.append(this.#inbox, text, { headers });
     }
     for (const key of Object.keys(seqs)) this.#forwarded.set(key, { seq: seqs[key], at: now });

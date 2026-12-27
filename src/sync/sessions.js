@@ -6,12 +6,13 @@
 // identity it was given to — a logout, a token run out, another user's sign-in on the connection: what wrpc's
 // `context.watch()` tells — and with the next hello; and it narrows where scopes are taken back (`sync.revoke`). With
 // a scope goes its room, and the peer's state in it, of which the others are told. Requires rules.js, rights.js,
-// protocol.js and symbols.js only.
+// protocol.js, symbols.js and argument-errors.js only.
 
-const { refuse, refuseCall } = require('./rules.js');
+const { coded, refuse, refuseCall } = require('./rules.js');
 const { principalOf, idOf, isDue, renew, touch } = require('./rights.js');
 const { proveMessage } = require('./protocol.js');
 const { SIGNER } = require('../symbols.js');
+const { ArgumentError } = require('../argument-errors.js');
 
 const PRESENCE = 'syncom/presence';
 const roomOf = (scope) => `syncom:${scope}`;
@@ -19,6 +20,36 @@ const roomOf = (scope) => `syncom:${scope}`;
 const leaveRooms = (client, scopes) => {
   if (typeof client.leave !== 'function') return;
   for (let i = 0; i < scopes.length; i++) client.leave(roomOf(scopes[i]));
+};
+
+/**
+ * Whose node it is (`unit({ nodes: 'bind' })`), where the transport knows its callers: its first user's, and another's
+ * greeting as it is refused. `canBind` false asks alone — a hello a read carries, one whose key is still to be proved —
+ * and so does a hub that cannot write: a node nobody has greeted a writer as is not its to give away.
+ */
+const claimNode = async (host, node, principal, canBind) => {
+  if (host.nodes !== 'bind' || principal === null) return;
+  const { id } = principal;
+  if (typeof id !== 'string' || id.length === 0) {
+    const message = `unit({ nodes: 'bind' }): the principal of ${node} has no id (a string) to bind it to`;
+    host.logger.error({ event: 'sync.principal.unnamed', node, err: new ArgumentError(message) });
+    throw coded('This host cannot tell its callers apart', 500, 'PRINCIPAL_ID');
+  }
+  let isTheirs = false;
+  let isReadOnly = false;
+  try {
+    const owner = await host.bindings.ownerOf(node);
+    if (owner !== null || !canBind) isTheirs = owner === null || owner === id;
+    else if (host.storage.readOnly) isReadOnly = true;
+    else isTheirs = await host.bindings.claim(node, id);
+  } catch (error) {
+    host.logger.warn({ event: 'sync.node.unread', node, err: error });
+    throw refuse(host, 'This host cannot tell now whose node this is: ask again', 503, 'UNDECIDED', node);
+  }
+  if (isReadOnly) {
+    throw refuse(host, 'This hub is read-only: greet a hub that writes first', 403, 'READ_ONLY', node);
+  }
+  if (!isTheirs) throw refuse(host, 'This node is another user’s', 403, 'NODE_CLAIMED', node);
 };
 
 // The rooms of the scopes a persistent peer asked for: where a presence update of a scope is relayed. Joined for as
@@ -170,6 +201,9 @@ const prove = (host) => async (context, args) => {
   }
   // The identity over while the signature was read: the hello went with it.
   if (state.isOver) throw endOf(host, state);
+  // Its key shown, the node is its user's: bound at hello, whoever named it first would have had it.
+  await claimNode(host, state.node, principalOf(context), state.keep === true);
+  if (state.isOver) throw endOf(host, state);
   // Proven: the rooms joined and the presence handed now, what hello withheld.
   if (state.keep === true) joinRooms(context, state.scopes);
   state.proven = true;
@@ -285,4 +319,4 @@ class Session {
   }
 }
 
-module.exports = { endOf, peerOf, enter, prove, handPresence };
+module.exports = { claimNode, endOf, peerOf, enter, prove, handPresence };

@@ -528,7 +528,9 @@ taken on a peer's [word](#snapshot), in shards by the last two digits of the CRC
 local documents), `pipeline/` (the pipelines' checkpoints), `tags/`, `blobs/<digest>` (an attachment's bytes under
 their SHA-256, base64 text in the files engine), and the texts a block keeps in the root namespace or one of its own:
 `revoked.json` `{ v: 1, nodes: { "<node>": ["<scope>", …] } }` (the scopes a host took back from each node,
-[revoke](#the-revoke-event)), `uploads/<digest>.<node>` `{ v: 1, url, sid, name, at }` (an attachment a dialed node still
+[revoke](#the-revoke-event)), `nodes/<hash>` `{ v: 1, node, principal, at, released }`
+(whose a node is on a host that knows its users, under the SHA-256 of its id as base64url: bound at `at`, `principal`
+null for nobody's, `released` the `at` of the last binding let go of), `uploads/<digest>.<node>` `{ v: 1, url, sid, name, at }` (an attachment a dialed node still
 waits for the bytes of, a key each: `<node>` 20 characters of the SHA-256 of the node's url, `at` its place in the
 order noted — [`blobPut`](#blobput)), `shared/cursor.json` (a hub's cursors over the [shared log](#the-shared-log)),
 `connector/<name>` `{ pull, pushed, known: { "<sid>": "<22 base64url characters of the SHA-256>" | null }, refused: ["<sid>"], parked: { "<sid>": "<reason>" } }`
@@ -588,7 +590,7 @@ sequenceDiagram
 
 ```
 → { node, version: 1, vector, scopes, scoped, direction, token?, schema, kinds }
-← { node, vector, epoch, version: 1, schema, kinds, duplicate?, proof?, challenge?, granted?, revoked? }
+← { node, vector, epoch, version: 1, schema, kinds, duplicate?, proof?, challenge?, granted?, relays?, revoked? }
 ```
 
 `challenge` is there when the host asks for a proof of the key (`unit({ prove })`,
@@ -602,6 +604,10 @@ host's `scopes(principal, hello)` says, of what the node asked. The dialer
 pushes and reads those alone, keeps asking for what it was registered with, lets
 go of the records of a scope it had before and has no more, and bootstraps where
 it was granted one it had not.
+`relays: false` says the host takes from the caller the ops the caller made and
+no other node's: it knows its users, and the caller is not one of its relays
+(`unit({ relays })`). The dialer keeps the others and tells of them once
+(`ALX_ERR_NOT_RELAYED`).
 
 `vector`, both ways, is the version vector as far as the two have to do with
 each other: the global streams, those of the scopes asked for — of those
@@ -647,7 +653,10 @@ op of it names as `prev`. The answer, from the run above:
 | 409 | `SELF` | The caller's node id is the host's — a copied directory |
 | 403 | `UNSIGNED` | The host requires signatures and the node id is no key |
 | 403 | `UNAUTHORIZED` | The host's `scopes(principal, hello)` answered no list: the caller may have nothing |
-| 503 | `UNDECIDED` | The function threw: nobody can tell now, `details.reason: 'undecided'` — ask again |
+| 503 | `UNDECIDED` | The function threw: nobody can tell now, `details.reason: 'undecided'` — ask again; or whose the node is could not be read |
+| 403 | `NODE_CLAIMED` | The node is another user's (`unit({ nodes: 'bind' })`) |
+| 403 | `READ_ONLY` | The node is nobody's yet, and this hub cannot write whose it is: greet one that writes first |
+| 500 | `PRINCIPAL_ID` | The host's own fault: its transport says who calls without an `id` to bind the node to |
 | 400 | `BAD_HELLO` | More than 256 scopes asked for |
 | 400 | `UNSCOPED` | The host has a `sync.scope`, the caller none (`scoped` is not `true`), and it does not only pull |
 
@@ -685,10 +694,12 @@ tell a counter's sum from a number); `'scope'` for a record the host reads as
 outside the pusher's scopes, without `current` (handing the record over would
 be a read outside the grant); `'ahead'` for an op of a schema version more than
 the host's `schema.aheadMax` ahead of the one it runs, under `ahead: 'hold'`,
-without `current` too. Each is logged there as a withheld scrub
+without `current` too; `'actor'` for an op of the pusher's own that names
+another author than the user behind it (`unit({ actor })`), with `current` as a
+rule's refusal has it. Each is logged there as a withheld scrub
 (skipped, scrubbed, slot 20 `2`) and relayed as a no-op, so the stream has no
 gap. The pusher reports each (`ALX_ERR_WRITE_REFUSED`, with the `reason`) and sets
-itself straight after a rule's refusal of its own op: the fields the op
+itself straight after a rule's refusal, or an author's, of its own op: the fields the op
 touched brought back to `current` through the kinds' own ops — each made the
 kind `kinds` says, a field of another kind here unset and made again — or the
 record forgotten where the host holds nothing; an op whose `actor` is `revert` is
@@ -699,6 +710,8 @@ reported alone.
 moved, not the host's whole vector.
 An op that declares a scope hello did not grant is refused before anything
 reads it (`outOfScope`, not logged: a stream the peer may not write here);
+so is an op another node made, new to the host, from a user's node that is no
+relay of the unit's (`forged`, the host's `refused` event the same);
 one whose record the host reads as outside the grant is counted in
 `outOfScope` too and taken as a withheld scrub (`refused`, `reason:
 'scope'`); one that [equivocates](#the-per-stream-chain) is refused
@@ -1330,11 +1343,17 @@ headers  { "by": "<the appender's token, one per process>" }
 `ops` are the [twenty-one slots](#packed-the-twenty-one-slots), at most the
 appender's `pageSize` (500) an entry, in the order the appender accepted
 them; `scopes` rides on an inbox entry alone — the scopes the forwarding
-hub granted the client, what the landing hub bounds the ops to — and so does
-`relay`, of a client the forwarding hub's unit names in `relays`. A `mark`
+hub granted the client, what the landing hub bounds the ops to — and so do
+`relay`, of a client the forwarding hub's unit names in `relays`, `principal`,
+who is behind the client as that hub knows its users, for the landing hub's
+`authorizeWrite`, and `actor`, the only author the client's own ops may name
+(null for none; absent where the hub holds them to nobody). A `mark`
 positions a snapshot: the id its append answered is the first page's
 `eventId`. `{ v: 1, node, revoke: { node, scopes } }` is a revocation for
-every hub to fold (`sync.revoke`). `{ v: 1, node, dropped: [[key, seq]…], inbox }` names what a
+every hub to fold (`sync.revoke`), `{ v: 1, node, binding: { node, principal,
+at, released } }` whose a node is (`unit({ nodes: 'bind' })`): two such rows of
+one node merge to the last `released` of both and, of the bindings made after
+it, the earliest — the same on every hub in whatever order it hears them. `{ v: 1, node, dropped: [[key, seq]…], inbox }` names what a
 writer did not take of the inbox entry `inbox` — a gap, an equivocation —
 by stream key and seq: a follower lets go of the hold it kept on the
 client's stream for it (an op refused by the rule or as out of scope is

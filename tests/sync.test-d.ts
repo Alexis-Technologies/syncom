@@ -125,6 +125,10 @@ expectType<SyncUnit>(
   sync.unit({ access: 'public', scopes: async (principal) => (principal === null ? false : ['*']) }),
 );
 expectType<SyncUnit>(sync.unit({ scopes: '*', revalidate: 0 }));
+expectType<SyncUnit>(sync.unit({ nodes: 'prove', actor: (principal) => principal.email }));
+expectType<SyncUnit>(sync.unit({ nodes: 'app', actor: false }));
+expectError(sync.unit({ nodes: 'mine' }));
+expectType<Promise<boolean>>(sync.release('phone'));
 expectError(sync.unit({ scopes: 'design' }));
 expectError(sync.unit({ scopes: () => true }));
 expectError(sync.unit({ authorize: () => true }));
@@ -143,6 +147,7 @@ storage.sync.on('refused', (event) => {
   expectType<
     | 'scope'
     | 'rule'
+    | 'actor'
     | 'forged'
     | 'unsigned'
     | 'equivocation'

@@ -52,7 +52,9 @@ const VERIFY_CHUNK = 64;
 // of the peer that pushed the page, on a host: the records it may write.
 // `authorize`, on a host: `({ op, peer, current, after }) => boolean`, asked
 // of every op before it is applied — false refuses it (logged skipped and
-// withheld, relayed as a no-op, named in `refused` for the pusher).
+// withheld, relayed as a no-op, named in `refused` for the pusher). `author`,
+// on a host that knows its users: `{ origin, actor }`, the pusher's node and
+// the only name its ops may carry.
 const openBatch = (core, options = {}) => {
   const via = options.via ?? null;
   const scopes = options.scopes ?? null;
@@ -60,6 +62,7 @@ const openBatch = (core, options = {}) => {
   const adoptFrom = options.adoptFrom ?? null;
   const bound = options.bound ?? null;
   const authorize = options.authorize ?? null;
+  const author = options.author ?? null;
   const at = Date.now();
   return {
     core,
@@ -69,6 +72,7 @@ const openBatch = (core, options = {}) => {
     adoptFrom,
     bound,
     authorize,
+    author,
     refused: null,
     // The scopes its records were in, by sid: the batch's own ops, and the log's (`wasIn`).
     filed: null,
@@ -586,14 +590,14 @@ const reportLost = (batch, op, entry, lost) => {
 // What a record reads as for a hook: its data while alive, else null.
 const visibleOf = (entry) => (entry && isAlive(entry) ? entry.data : null);
 
-// Refused on a host — by its rule (`reason: 'rule'`), as outside the pusher's scopes or misplaced (`'scope'`), or of a schema version
-// too far ahead of the host's (`'ahead'`): the op logged as
-// a withheld scrub — skipped, its payload gone, applied nowhere it is relayed, a purge included — so its stream goes
-// on, and named in the answer for the pusher. The actor rides along: a revert the rule refuses too is told by it,
-// never reverted again (the pusher's log may have compacted the op by then). `current` — the record as it is here —
-// for a rule's refusal and an op misplaced: a record outside the grant is one the pusher may not read. With it `kinds`, its
-// fields that are no registers: a reading does not tell a counter's sum from a number, and the pusher's revert
-// makes each field what it is here.
+// Refused on a host — by its rule (`reason: 'rule'`), as by another author than its user (`'actor'`), as outside the
+// pusher's scopes or misplaced (`'scope'`), or of a schema version too far ahead of the host's (`'ahead'`): the op
+// logged as a withheld scrub — skipped, its payload gone, applied nowhere it is relayed, a purge included — so its
+// stream goes on, and named in the answer for the pusher. The actor rides along: a revert the rule refuses too is
+// told by it, never reverted again (the pusher's log may have compacted the op by then). `current` — the record as
+// it is here — for a rule's refusal and an op misplaced: a record outside the grant is one the pusher may not read.
+// With it `kinds`, its fields that are no registers: a reading does not tell a counter's sum from a number, and the
+// pusher's revert makes each field what it is here.
 const refuse = (batch, op, reason, current) => {
   withholdOp(op);
   (batch.stripped ??= new Set()).add(op);
@@ -611,6 +615,18 @@ const refuse = (batch, op, reason, current) => {
   }
   (batch.refused ??= []).push(refusal);
 };
+
+// What a revert is made under (src/sync/manager.js `#refused`): the dialer setting itself straight, nobody's work.
+const REVERT = 'revert';
+
+// Whether an op of the pusher's own (`author.origin`) names another author than the user behind it. One that names
+// nobody says nothing wrong; the ops of others a relay hands on carry claims this host cannot check.
+const isMisattributed = ({ author }, op) =>
+  author !== null &&
+  op.origin === author.origin &&
+  op.actor !== undefined &&
+  op.actor !== REVERT &&
+  op.actor !== author.actor;
 
 // `authorizeWrite` said no: refused, reported with the record as it is here.
 const refused = async (batch, op, current) => {
@@ -716,6 +732,11 @@ const applyOne = async (batch, op) => {
   // logged as a scrub leaves it — skipped and scrubbed, a no-op for every node behind this one, no gap in its
   // stream — and named in the answer, with the record as it stands here, for the pusher to set itself straight.
   if (batch.authorize !== null && (await refused(batch, op, judgedOf(batch, op, current)))) return;
+  // Last, that it is by whom it says: a name another user's work would pass under.
+  if (isMisattributed(batch, op)) {
+    core.otel.recordRejected('actor');
+    return void refuse(batch, op, 'actor', judgedOf(batch, op, current));
+  }
   if (isAhead && core.ahead === 'hold') return hold(batch, op);
   // A `false` from beforeApply skips the op HERE only. A throw aborts the
   // batch — nothing is durable yet, so the peer sees a failed push and
