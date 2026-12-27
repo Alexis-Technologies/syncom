@@ -93,6 +93,8 @@ const touchedBy = (op) => {
   if (op.type === 'write' || op.type === 'delete' || op.type === 'merge') return null;
   return typeof op.key === 'string' ? [op.key] : null;
 };
+// How many records of a scope taken back are read, and forgotten, in one turn.
+const FORGET_PAGE = 500;
 // How many refused ops that stand here a manager remembers to have told of.
 const STANDING_KEPT = 1024;
 // What a proof of this node's key signs: the host's challenge, bound to both node ids.
@@ -157,6 +159,8 @@ const standing = (kept, heldOf) => {
 
 // Why a host refuses an op: its rule, and what it says nothing of the record with.
 const REFUSALS = new Set(['rule', 'scope', 'ahead', 'actor']);
+// The ones whose record this node may read there.
+const RULED = new Set(['rule', 'actor']);
 
 // The records a refusal came with, by sid.
 const recordsBySid = (records) => {
@@ -175,7 +179,7 @@ const readingAt = (record) => {
 // What became here of an op a host refused, for its error: taken out of the record (the host holds none of it: gone
 // here too), or standing still.
 const refusalNote = (isUndone, record, reason) => {
-  if (isUndone) return record.data === null && record.meta === null ? '; forgotten here' : '; undone here';
+  if (isUndone) return record?.data === null && record.meta === null ? '; forgotten here' : '; undone here';
   if (reason === 'ahead') return ': of a schema version too far ahead of the one it runs';
   return reason === 'scope' ? ': the record is outside this node’s scopes there' : '; it stands here';
 };
@@ -1360,11 +1364,12 @@ class SyncManager extends Emitter {
     const lost = new Set();
     // Of everything, a list is left: which scopes those were is what the records held here say.
     const isList = !has.includes(GLOBAL_SCOPE);
-    const before = isList && had.includes(GLOBAL_SCOPE) ? await this.#scopesHeld() : had;
+    const held = isList && had.includes(GLOBAL_SCOPE) ? await this.#heldIn() : null;
+    const before = held === null ? had : held.keys();
     for (const scope of before) if (!isException(scope) && !isInScope(scope, has)) lost.add(scope);
     // Of everything, all but some.
     for (const scope of exceptionsOf(has)) if (isInScope(scope, had)) lost.add(scope);
-    if (lost.size > 0) await this.#lose(peer, lost, { durable: false });
+    if (lost.size > 0) await this.#lose(peer, lost, { durable: false, held });
     for (let i = 0; i < has.length; i++) if (!isException(has[i]) && !isInScope(has[i], had)) return true;
     if (!isList && !had.includes(GLOBAL_SCOPE)) return true;
     // What was left out of everything, and is no more.
@@ -1400,50 +1405,45 @@ class SyncManager extends Emitter {
 
   // Scopes this node has no more, for good (`durable`) or as far as its user goes: reported, and their records handed
   // to the `onRevoke` hook — without one, forgotten.
-  async #lose(peer, taken, { durable }) {
+  async #lose(peer, taken, { durable, held = null }) {
     this.#leftRooms(peer, taken);
     const { url } = peer.node;
     const node = peer.remote?.id ?? null;
     const scopes = [...taken];
     const message = `${url} ${durable ? 'took back' : 'grants this node’s user no more'} the scopes ${scopes.join(', ')}`;
     this.#fail(peer, new SyncomError(message, { code: 'ALX_ERR_REVOKED', scopes, node, durable }));
-    if (this.#hooks.onRevoke === null) return void (await this.#forgetScopes(taken));
-    await runHook(this.#hooks, 'onRevoke', { url, node, scopes, durable });
+    if (this.#hooks.onRevoke !== null) await runHook(this.#hooks, 'onRevoke', { url, node, scopes, durable });
+    else await this.#forgetScopes(taken, held ?? (await this.#heldIn(taken)));
   }
 
-  // The scopes of the records held here, but for the global one.
-  async #scopesHeld() {
-    const held = new Set();
-    await this.#eachScoped((sid, scope) => void held.add(scope));
-    held.delete(GLOBAL_SCOPE);
+  // The records held here by the scope each is in, but for the global one — of `names` alone where given — a Map of
+  // scope to sids.
+  async #heldIn(names = null) {
+    const held = new Map();
+    const storage = this.#storage;
+    if (typeof this.#options.scope !== 'function') return held;
+    const sids = await storage.list();
+    for (let i = 0; i < sids.length; i += FORGET_PAGE) {
+      const scopes = await storage[SOURCE].scopesOf(sids.slice(i, i + FORGET_PAGE));
+      for (let k = 0; k < scopes.length; k++) {
+        const sid = scopes[k][0];
+        const scope = scopes[k][1];
+        if (scope === GLOBAL_SCOPE || (names !== null && !names.has(scope))) continue;
+        const list = held.get(scope);
+        if (list === undefined) held.set(scope, [sid]);
+        else list.push(sid);
+      }
+    }
     return held;
   }
 
   // Every record of the scopes taken back, forgotten here.
-  async #forgetScopes(taken) {
-    await this.#eachScoped(async (sid, scope) => {
-      if (taken.has(scope)) await this.#storage.forget(sid);
-    });
-  }
-
-  // `fn(sid, scope)` of every record held here, read as a peer's record is scoped, one by one.
-  async #eachScoped(fn) {
-    const storage = this.#storage;
-    const scopeOf = this.#options.scope;
-    if (typeof scopeOf !== 'function') return;
-    const sids = await storage.list();
-    for (let i = 0; i < sids.length; i++) {
-      const sid = sids[i];
-      let scope = undefined;
-      try {
-        const data = await storage.get(sid);
-        if (data === null) continue;
-        scope = scopeOf(sid, data);
-      } catch (error) {
-        storage.logger.warn({ event: 'sync.revoke.unread', sid, err: error });
-        continue;
+  async #forgetScopes(taken, held) {
+    for (const scope of taken) {
+      const sids = held.get(scope) ?? [];
+      for (let i = 0; i < sids.length; i += FORGET_PAGE) {
+        await this.#storage[SOURCE].forget(sids.slice(i, i + FORGET_PAGE));
       }
-      await fn(sid, scope);
     }
   }
 
@@ -1657,7 +1657,7 @@ class SyncManager extends Emitter {
         isWhole = false;
       }
       if (Array.isArray(answer?.refused) && answer.refused.length > 0) {
-        await this.#refused(peer, answer.refused, answer.records);
+        await this.#refused(peer, answer.refused, answer.records, { left: answer.left });
       }
       this.#transfers.pushed(peer, noted, answer);
       sent += page.length;
@@ -1718,12 +1718,15 @@ class SyncManager extends Emitter {
   // wait for (`'ahead'`): undone here where the host hands over the record (`#undoRefused`), and reported
   // (ALX_ERR_WRITE_REFUSED) with the op as it was. `isTold`: heard on its feed, not in the answer to a push — what a
   // host of ITS refused, or its writer of a push a hub forwarded; another node's op is no error of this one then.
-  async #refused(peer, refused, records, isTold = false) {
+  // `left` names the records an answer had no room for: the feed brings them, where this node has one, and says it then.
+  async #refused(peer, refused, records, { isTold = false, left = [] } = {}) {
     const { url } = peer.node;
     const scopes = scopesOf(peer.node);
+    const later = new Set(directionOf(peer.node) !== 'push' && Array.isArray(left) ? left : []);
     const heard = [];
     for (let i = 0; i < refused.length; i++) {
-      if (isPlainObject(refused[i]) && isInScope(refused[i].scope ?? GLOBAL_SCOPE, scopes)) heard.push(refused[i]);
+      if (!isPlainObject(refused[i]) || later.has(refused[i].sid)) continue;
+      if (isInScope(refused[i].scope ?? GLOBAL_SCOPE, scopes)) heard.push(refused[i]);
     }
     // A host with fewer kinds holds the record without those fields: made of its, this node's would lose them.
     const isWhole = this.#kindsLacked(peer).length === 0;
@@ -1779,7 +1782,9 @@ class SyncManager extends Emitter {
       if (isApplied) {
         told.push({ refusal: refused[i], op, record: given.get(sid), isOwn: origin === nodeId, isUndone: false });
       }
-      if (!given.has(sid)) continue;
+      // A host that hands over no records at all (`records` null) refused a rule's own none the less: this node's log
+      // says what the record is without it, where it reaches.
+      if (!given.has(sid) && !(records === null && RULED.has(refused[i].reason))) continue;
       const touched = op === null ? null : touchedBy(op);
       let undoing = bySid.get(sid);
       if (undoing === undefined) bySid.set(sid, (undoing = { refs: [], fields: [], hasPurge: false }));
@@ -1819,7 +1824,7 @@ class SyncManager extends Emitter {
     const wakers = [...this.#wakers];
     for (let i = 0; i < wakers.length; i++) wakers[i]();
     if (this.#shared !== null && via.shared !== true) {
-      await this.#shared.tellRefused(passing, await this.#storage[SOURCE].recordsOf(undone, null));
+      await this.#shared.tellRefused(passing, undone);
     }
     return { news, failure };
   }
@@ -1970,7 +1975,7 @@ class SyncManager extends Emitter {
     // Ops refused, of this page and of those before it: undone once the page landed.
     const isRefusing = Array.isArray(value.refused);
     if (isRefusing && ops.length === 0) {
-      await this.#refused(peer, value.refused, value.records, true);
+      await this.#refused(peer, value.refused, value.records, { isTold: true });
       if (peer.closed) return;
       if (eventId) peer.node.cursor = eventId;
       return void (await this.#saveNode(peer.node));
@@ -2002,7 +2007,7 @@ class SyncManager extends Emitter {
     // them straight back to it.
     for (const op of ops) vectorAdvance(peer.remote.vector, op);
     if (isRefusing) {
-      await this.#refused(peer, value.refused, value.records, true);
+      await this.#refused(peer, value.refused, value.records, { isTold: true });
       if (peer.closed) return;
     }
     // And what its word told this node: the host holds that itself.

@@ -184,6 +184,35 @@ describe('A grant of everything but some', () => {
   });
 });
 
+describe('What a node forgets of a scope it lost', () => {
+  it('should be every record of it as it is held, whatever a read hook shows of it, a page of them in a turn', async (t) => {
+    const host = await open(t);
+    const unit = mount(host);
+    const afterRead = ({ data }) => {
+      const { team, ...rest } = data;
+      return rest;
+    };
+    const { db: phone } = await dialer(t, unit, ['a', 'b'], { hooks: { afterRead } });
+    await host.transact(async (tx) => {
+      for (let i = 0; i < 1200; i++) await tx.set(`a${i}`, { team: 'a', secret: i });
+    });
+    await host.set('b1', { team: 'b' });
+    await waitUntil(() => phone.hasRecord('b1') && phone.hasRecord('a1199'));
+    let scrubs = 0;
+    const scrub = phone.log.scrub.bind(phone.log);
+    phone.log.scrub = (...args) => {
+      scrubs++;
+      return scrub(...args);
+    };
+    await host.sync.revoke(phone.nodeId, ['a']);
+    await waitUntil(() => !phone.hasRecord('a1199'));
+    await phone.sync.awaitInSync();
+    assert.deepStrictEqual(await phone.list(), ['b1']);
+    assert.strictEqual(phone.getCachedData('a1'), null);
+    assert.strictEqual(scrubs, 3);
+  });
+});
+
 describe('What a host took back', () => {
   it('should be on the medium once revoke() says so, and be said to be not where the medium refused it', async (t) => {
     const engine = memoryEngine();

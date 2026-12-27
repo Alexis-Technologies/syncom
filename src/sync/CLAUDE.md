@@ -129,23 +129,23 @@ src/sync/outbound.js      outbound(log, { exclude, vector, scopes, own }) — th
   `withholdOp` (src/header.js): the header with `scrubbed: true` and `withheld: true` (slot 20 `2`) goes on — logged
   skipped and scrubbed, relayed, applied nowhere, a PURGE INCLUDED, where a purge's own scrub (slot 20 `1`) still purges
   where it lands — so no stream has a gap and a refused purge purges nothing behind the host. The host names what it
-  refused in the push's answer (`refused`) and hands over the records (`records`, `recordsOf` in src/bootstrap.js: as
-  the page left them, never one outside the grant), and the dialer UNDOES its own (`#refused` → the seam's `undo`,
-  src/remake.js): the op withheld in its log, the record the host's with what this log has past the host's vector over
-  it. Never by an op: an `inc` of the other sign, text typed anew are applied at the host too, over a record that never
-  had what they take back — 26 of 50 cases parted for good, and after a refused `set()` every text stood twice on every
-  node. A purge refused stands: what it took is gone. EVERY feed is told (`refusedUpTo`; over a shared log an entry of
-  the topic, `tellRefused`, a writer's of an inbox page among them): the log's entry says when it was undone
-  (`undone: [at, reason]`, with whose push it was where this node refused it: an answer is lost with its link), and the
-  word goes with the page that passes the op, never behind anything past `at`. A node that had the header alone makes
-  the record again too: one handed to it before may have held the op. A record goes with `seen`, the ops that are in it:
-  gone by the peer's vector, one older than the feed had come lost what the feed brought since. Undone one at a time
-  (`#undoRefused`), behind the writes under way (`#drained`), and judged by `tests/sync.undo.test.js`'s seeded walk:
-  every one of these was a node parted for good, found by it. A sealed record at the host is skipped before the rule is
-  asked: it has no meta to try an op over. A `beforeSend` rules a hosted page too (`manager.sendable(ops, ref)` in
-  `changes` and `sharedChanges`), never a snapshot page or a query row (records: the scopes'). An op flagged `scrubbed`
-  that carries a payload is scrubbed before it is logged (`applyOne`): the flag is the peer's word, the payload goes all
-  the same.
+  refused in the push's answer (`refused`) and hands over the records (`records`, within `pageBytes`, the rest by the
+  feed; none of a unit that serves no reads; `recordsOf` in src/bootstrap.js: as the page left them, never one outside
+  the grant), and the dialer UNDOES its own (`#refused` → the seam's `undo`, src/remake.js): the op withheld in its log,
+  the record the host's with what this log has past the host's vector over it. Never by an op: an `inc` of the other
+  sign, text typed anew are applied at the host too, over a record that never had what they take back — 26 of 50 cases
+  parted for good, and after a refused `set()` every text stood twice on every node. A purge refused stands: what it
+  took is gone. EVERY feed is told (`refusedUpTo`; over a shared log an entry of the topic, `tellRefused`, a writer's of
+  an inbox page among them): the log's entry says when it was undone (`undone: [at, reason]`, with whose push it was
+  where this node refused it: an answer is lost with its link), and the word goes with the page that passes the op,
+  never behind anything past `at`. A node that had the header alone makes the record again too: one handed to it before
+  may have held the op. A record goes with `seen`, the ops that are in it: gone by the peer's vector, one older than the
+  feed had come lost what the feed brought since. Undone one at a time (`#undoRefused`), behind the writes under way
+  (`#drained`), and judged by `tests/sync.undo.test.js`'s seeded walk: every one of these was a node parted for good,
+  found by it. A sealed record at the host is skipped before the rule is asked: it has no meta to try an op over. A
+  `beforeSend` rules a hosted page too (`manager.sendable(ops, ref)` in `changes` and `sharedChanges`), never a snapshot
+  page or a query row (records: the scopes'). An op flagged `scrubbed` that carries a payload is scrubbed before it is
+  logged (`applyOne`): the flag is the peer's word, the payload goes all the same.
 - **A host may ask for proof of the key before anything else.** `prove`: a `require` host (or `unit({ prove: true })`)
   hands a `challenge` at hello and refuses push, blobPut, snapshot, changes, query, count and blob (403 `UNPROVEN`)
   until `syncom/prove` carries its signature under the peer's key — `[1, 'prove', challenge, host, node]`, both ids

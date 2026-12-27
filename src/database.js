@@ -2744,8 +2744,11 @@ class Database extends Emitter {
       // the ops that are in it (`record.seen`). No op is made of it. Answers whether it was: false where nothing says what the record is without them.
       undo: (sid, refs, options) => this.#undo(sid, refs, options),
       // The records `sids` as a peer of `scopes` is handed them beside a refusal, and which of a hub's such a peer reads.
-      recordsOf: (sids, scopes) => recordsOf(this.#core, sids, scopes),
+      recordsOf: (sids, scopes, bytes) => recordsOf(this.#core, sids, scopes, bytes),
       readableOf: (records, scopes) => readableOf(this.#core, records, scopes),
+      // Which scope each of the records is in, and records forgotten together: what a scope taken back takes with it.
+      scopesOf: (sids) => this.#scopesOf(sids),
+      forget: (sids) => this.#forget(sids),
       // SHA-256 of a text as base64url (src/crypto/digest.js hashText): what a connector names the backend's state
       // by in its checkpoint, so that it bundles no hasher of its own.
       digest: (text) => hashText(text),
@@ -4121,17 +4124,44 @@ class Database extends Emitter {
     if (!isRecordSid(sid)) {
       throw new DataError(`forget(): ${String(sid)} is not a record sid`, { code: 'ALX_ERR_INVALID_SID' });
     }
-    // One turn of the queue: the deferred slot goes with the record (a flush after would lay it back as a file),
-    // then the log's entries are scrubbed and flagged skipped — before the next turn can write the sid again.
+    await this.#forget([sid]);
+  }
+
+  // One turn of the queue: the deferred slots go with the records (a flush after would lay them back as files), then the
+  // log's entries are scrubbed and flagged skipped, a file of it once for them all — before the next turn can write a sid
+  // again.
+  async #forget(sids) {
     await this.#run(async () => {
-      await this.#landing(() => {
-        this.#window.settle(sid, Infinity);
-        return this.#entries.remove(sid);
+      await this.#landing(async () => {
+        for (let i = 0; i < sids.length; i++) {
+          this.#window.settle(sids[i], Infinity);
+          await this.#entries.remove(sids[i]);
+        }
       });
-      await this.#log.scrub([sid], { skip: true });
+      await this.#log.scrub(sids, { skip: true });
     });
-    this.#records.delete(sid);
-    this.#emitUpdate(sid, null, {}, null, null);
+    for (let i = 0; i < sids.length; i++) {
+      this.#records.delete(sids[i]);
+      this.#emitUpdate(sids[i], null, {}, null, null);
+    }
+  }
+
+  // Which scope each of the live records `sids` is in, read off the record as it is held and past every read hook: one
+  // that hides the field a scope is read from hid the record from a revoke, and it stayed. `[[sid, scope]…]`; one the
+  // scope function throws on is told and left out.
+  async #scopesOf(sids) {
+    const scopes = [];
+    await this.#entries.loadMany(sids);
+    for (let i = 0; i < sids.length; i++) {
+      try {
+        const entry = await this.#core.current(sids[i]);
+        if (entry === null || entry.encrypted || !isAlive(entry)) continue;
+        scopes.push([sids[i], this.#core.scopeOf(sids[i], entry.data)]);
+      } catch (error) {
+        this.#logger.warn({ event: 'sync.revoke.unread', sid: sids[i], err: error });
+      }
+    }
+    return scopes;
   }
 
   /**

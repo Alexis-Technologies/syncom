@@ -55,7 +55,8 @@ const VERIFY_CHUNK = 64;
 // of every op before it is applied — false refuses it (logged skipped and
 // withheld, relayed as a no-op, named in `refused` for the pusher). `author`,
 // on a host that knows its users: `{ origin, actor }`, the pusher's node and
-// the only name its ops may carry.
+// the only name its ops may carry. `recordBytes`: how many bytes of the
+// records of refused ops the answer has (`recordsOf`, src/bootstrap.js).
 const openBatch = (core, options = {}) => {
   const via = options.via ?? null;
   const scopes = options.scopes ?? null;
@@ -64,6 +65,7 @@ const openBatch = (core, options = {}) => {
   const bound = options.bound ?? null;
   const authorize = options.authorize ?? null;
   const author = options.author ?? null;
+  const recordBytes = options.recordBytes ?? Infinity;
   const at = Date.now();
   return {
     core,
@@ -74,6 +76,7 @@ const openBatch = (core, options = {}) => {
     bound,
     authorize,
     author,
+    recordBytes,
     refused: null,
     shown: null,
     undone: null,
@@ -907,7 +910,11 @@ const applyRemote = async (core, ops, options) => {
   if (batch.adopted !== null) result.adopted = batch.adopted;
   await persist(batch);
   // And the records as the page left them, for the pusher to stand on without what was refused (src/remake.js).
-  if (batch.shown !== null) result.records = await recordsOf(core, batch.shown, batch.bound);
+  if (batch.shown !== null) {
+    const { records, left } = await recordsOf(core, batch.shown, batch.bound, batch.recordBytes);
+    result.records = records;
+    if (left.size > 0) result.left = [...left];
+  }
   await announce(batch, result);
   return result;
 };

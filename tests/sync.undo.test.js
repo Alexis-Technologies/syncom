@@ -10,6 +10,7 @@ const { createDatabase, memoryEngine } = require('../src/all/all.js');
 const lean = require('../src/index.js');
 const { sync } = require('../src/sync/sync.js');
 const { SOURCE } = require('../src/symbols.js');
+const { packOps } = require('../src/ops.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { waitUntil } = require('./utils/mesh.js');
 const { createMemorySharedLog } = require('./utils/shared-log.js');
@@ -513,6 +514,73 @@ describe('An op a host refused, at the nodes that had it from another', () => {
 });
 
 describe('A record made again', () => {
+  it('should go by the log of who wrote it at a host that hands over no record: what a sink holds is not its pushers’ to read', async (t) => {
+    const host = await open(t, 'host');
+    await host.set('salary', { amount: 9000 });
+    const allow = { snapshot: false, changes: false, blob: false };
+    const link = new MemoryLink(host.sync.unit({ access: 'public', authorizeWrite: () => false, allow }));
+    await link.call('syncom/hello', { node: 'phone', version: 1 });
+    const op = { origin: 'phone', seq: 1, ts: Date.now(), type: 'set', sid: 'salary', data: { x: 1 } };
+    const answer = await link.call('syncom/push', { ops: packOps([op]) });
+    assert.deepStrictEqual([answer.refused.length, answer.records, answer.left], [1, null, undefined]);
+    // A node that only pushes there takes its own back all the same.
+    const unit = host.sync.unit({ access: 'public', authorizeWrite, allow });
+    const kiosk = await open(t, 'kiosk', { sync: { autoStart: false, connect: async () => new MemoryLink(unit) } });
+    const refused = [];
+    kiosk.sync.on('error', (error) => refused.push([error.code, error.undone]));
+    await kiosk.set('k', { title: 'T' });
+    await kiosk.inc('k', 'hits', 1, NO);
+    await kiosk.inc('k', 'hits', 10);
+    await kiosk.sync.addNode({ url: URL, direction: 'push' });
+    await kiosk.sync.start();
+    await waitUntil(() => refused.length === 1);
+    assert.deepStrictEqual(refused, [['ALX_ERR_WRITE_REFUSED', true]]);
+    assert.strictEqual((await kiosk.get('k')).hits, 10);
+    assert.strictEqual((await host.get('k')).hits, 10);
+  });
+
+  it('should come with its record in pages the host bounds, whatever the records weigh, over a shared log too', async (t) => {
+    const log = createMemorySharedLog();
+    for (const sharedLog of [undefined, { log, inbox: false }]) {
+      const host = await open(t, `host-${sharedLog === undefined}`, { sync: { sharedLog } });
+      const big = 'x'.repeat(sharedLog === undefined ? 10_000 : 300_000);
+      for (let i = 0; i < 6; i++) await host.set(`r${i}`, { big, n: 0 });
+      const pageBytes = big.length * 2.5;
+      const answers = [];
+      const unit = host.sync.unit({ access: 'public', authorizeWrite, pageBytes });
+      const push = { ...unit.push, handler: async (...args) => note(await unit.push.handler(...args)) };
+      const note = (answer) => {
+        if (answer.refused !== undefined) answers.push(answer);
+        return answer;
+      };
+      const pages = [];
+      const changes = async function* (...args) {
+        for await (const page of unit.changes.handler(...args)) {
+          if (page.data?.refused !== undefined) pages.push(page.data);
+          yield page;
+        }
+      };
+      const { db, refused } = await dialer(t, `phone-${sharedLog === undefined}`, {
+        ...unit,
+        push,
+        changes: { ...unit.changes, handler: changes },
+      });
+      await db.transact(async (tx) => {
+        for (let i = 0; i < 6; i++) await tx.update(`r${i}`, { n: 1 }, NO);
+      });
+      await waitUntil(() => refused.length === 6);
+      assert.deepStrictEqual(
+        refused.map((error) => error.undone),
+        Array(6).fill(true),
+        'each told once, undone',
+      );
+      for (let i = 0; i < 6; i++) assert.strictEqual((await db.get(`r${i}`)).n, 0);
+      const weights = [...answers, ...pages].map((page) => JSON.stringify(page.records).length);
+      assert.ok(answers.some(({ left }) => left?.length > 0) && pages.length > 1);
+      assert.ok(Math.max(...weights) < Math.max(pageBytes, 512 * 1024) * 1.2, `${weights}`);
+    }
+  });
+
   it('should stand over a read that began before it: repair() hands no reader’s older copy to the next', async (t) => {
     const inner = memoryEngine();
     const reading = { gate: null };

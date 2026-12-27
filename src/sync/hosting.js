@@ -404,6 +404,21 @@ const forwardedOf = (host, state) => {
   return { ...(isPlainObject(picked) ? picked : null), id: idOf(state.principal) };
 };
 
+// The records of refused ops an answer has no room for: they come down the pusher's feed, with the refusals they belong
+// to — this host's log tells those itself (`refusedUpTo`), a shared log has to be told. Of a unit that serves no reads
+// nothing comes: `records` null says so, and the pusher goes by its own log.
+const tellLater = async (host, result, left, isServing) => {
+  if (!isServing) result.records = null;
+  else if (host.allow.changes) {
+    result.left = left;
+    if (host.shared === null) return;
+    const sids = new Set(left);
+    const refused = [];
+    for (const refusal of result.refused) if (sids.has(refusal.sid)) refused.push(refusal);
+    await host.shared.tellRefused(refused, sids);
+  }
+};
+
 const push = (host) => async (context, args) => {
   const { storage, limits } = host;
   const state = await peerOf(host, context, 'push');
@@ -479,7 +494,11 @@ const push = (host) => async (context, args) => {
   if (host.authorizeWrite !== null) options.authorize = host.authorizeWrite;
   if (isRelay(host, state)) options.adoptFrom = node;
   if (author !== null) options.author = author;
-  const { adopted = null, ...result } = await storage.applyRemote(granted, options);
+  // A unit that serves no reads hands none over beside a refusal either: a sink's records are not its pushers'.
+  const isServing = host.allow.snapshot || host.allow.changes;
+  options.recordBytes = isServing ? host.pageBytes : 0;
+  const { adopted = null, left = null, ...result } = await storage.applyRemote(granted, options);
+  if (left !== null) await tellLater(host, result, left, isServing);
   for (const reason of ['rule', 'ahead', 'actor']) {
     const refusals = refusedFor(result.refused, reason);
     if (refusals > 0) refuseOps(host, state, reason, refusals);
@@ -708,10 +727,36 @@ const refusedUpTo = (host, { node, scopes }, heed, sent) => {
   }
   return refused.length === 0 ? null : { refused, sids };
 };
-const withRecords = async (host, { refused, sids }, scopes) => ({
-  refused,
-  records: await host.storage[SOURCE].recordsOf(sids, scopes),
-});
+// Those refusals in pages of no more bytes of records than the unit's `pageBytes`: `{ refused, records }` each.
+const refusedPages = async function* (host, { refused, sids }, scopes) {
+  let rest = refused;
+  let waiting = sids;
+  for (;;) {
+    const { records, left } = await host.storage[SOURCE].recordsOf(waiting, scopes, host.pageBytes);
+    const page = [];
+    const later = [];
+    for (let i = 0; i < rest.length; i++) (left.has(rest[i].sid) ? later : page).push(rest[i]);
+    yield { refused: page, records };
+    if (left.size === 0) return;
+    rest = later;
+    waiting = left;
+  }
+};
+
+// Every one of `pages` but the last sent at the position `at`, each while its reader may have it; answers the last, for
+// the page it goes with.
+const allButLast = async function* (host, state, { pages, at, signal }) {
+  let last = null;
+  for await (const page of pages) {
+    if (last !== null) {
+      await settleRights(host, state, signal);
+      if (signal.aborted) return null;
+      yield host.track(at, { ops: [], eventId: at, ...last });
+    }
+    last = page;
+  }
+  return last;
+};
 
 const changes = (host) =>
   async function* (context, args, subscription = {}) {
@@ -746,7 +791,7 @@ const changes = (host) =>
         }
         const past = refusedUpTo(host, { node, scopes }, heed, cursor);
         if (past !== null) {
-          const told = await withRecords(host, past, scopes);
+          const told = yield* allButLast(host, state, { pages: refusedPages(host, past, scopes), at: cursor, signal });
           await settleRights(host, state, signal);
           if (signal.aborted) continue;
           yield host.track(cursor, { ops: [], eventId: cursor, ...told });
@@ -781,13 +826,16 @@ const changes = (host) =>
         for (const { op } of entries) {
           if (op.origin !== node && op.from !== node) ops.push(op);
         }
+        const before = cursor ?? storage.log.formatId(0);
         cursor = storage.log.formatId(entries[entries.length - 1].seq);
         feed.cursor = cursor;
         isIdle = false;
         // `beforeSend` rules a hosted page as it rules a push: an op it says no to goes as its header.
         const sent = ops.length === 0 ? ops : await host.manager.sendable(ops, state.ref);
         const due = refusedUpTo(host, { node, scopes }, heed, cursor);
-        const undone = due === null ? null : await withRecords(host, due, scopes);
+        // All but the last at the position before: a feed resumed at this one would hear no more of them.
+        const pages = due === null ? null : refusedPages(host, due, scopes);
+        const undone = pages === null ? null : yield* allButLast(host, state, { pages, at: before, signal });
         // The last thing before a page goes: whether its reader may still have it. (A hook was awaited since.)
         await settleRights(host, state, signal);
         if (signal.aborted) continue;

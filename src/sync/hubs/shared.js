@@ -106,6 +106,9 @@ const MAX_EXPECTED = 1024;
 // at random within it, so that one of them answers.
 const ASK_WAIT = 3000;
 const ANSWER_SPREAD = 500;
+// The bytes of records one word of refused ops has at most, but for a record larger than that: a broker takes entries of
+// a size (1 MB is a common bound).
+const WORD_BYTES = 512 * 1024;
 const NOOP = () => {};
 
 const token = () => `${Date.now().toString(36)}${randomText(8)}`;
@@ -1026,7 +1029,8 @@ class SharedHub {
     else via.shared = true;
     const isInbox = name === 'inbox';
     const bound = isInbox ? parsed.scopes : null;
-    const options = { via, peer: via, bound };
+    // The records of what is refused are said to the hubs, not answered to anybody.
+    const options = { via, peer: via, bound, recordBytes: 0 };
     // The hubs of one log are one host between them: each takes the others' word of what a state they joined covers,
     // or every later op of its source, read from the topic, is a gap here and for the clients of this hub. A pusher's
     // only where the follower that forwarded it was told to.
@@ -1129,7 +1133,7 @@ class SharedHub {
     tell('unsigned', result.unsigned);
     tell('equivocation', result.equivocations);
     // The client heard nothing: its push was answered by the hub that forwarded it, before anybody judged it.
-    if (result.refused !== undefined) await this.tellRefused(result.refused, result.records ?? []);
+    if (result.refused !== undefined) await this.tellRefused(result.refused, new Set(result.left));
     const { vector } = this.#storage;
     const dropped = [];
     for (let i = 0; i < parsed.ops.length; i++) {
@@ -1364,10 +1368,21 @@ class SharedHub {
 
   /**
    * Ops a host refused, undone here, or refused here of a client's push another hub forwarded: said to every hub, to
-   * undo and to tell the peers it feeds.
+   * undo and to tell the peers it feeds — with the records `sids`, in words of no more than WORD_BYTES of them.
    */
-  async tellRefused(refused, records) {
-    await this.#kept(refusedText(this.#storage.nodeId, refused, records));
+  async tellRefused(refused, sids) {
+    let waiting = sids;
+    let rest = refused;
+    for (;;) {
+      const { records, left } = await this.#storage[SOURCE].recordsOf(waiting, null, WORD_BYTES);
+      const said = [];
+      const later = [];
+      for (let i = 0; i < rest.length; i++) (left.has(rest[i].sid) ? later : said).push(rest[i]);
+      if (said.length > 0) await this.#kept(refusedText(this.#storage.nodeId, said, records));
+      if (left.size === 0) return;
+      rest = later;
+      waiting = left;
+    }
   }
 
   /** Whose a node is, bound or released on this hub, said to the others. */

@@ -2878,6 +2878,8 @@ export interface ApplyRemoteResult {
    * that is in the record.
    */
   records?: Array<(SnapshotRecord | { sid: string; data: null; meta: null }) & { seen: VersionVector }>;
+  /** The sids of such records `records` had no room for (`unit({ pageBytes })` at a host): they come down its feed. */
+  left?: string[];
   /** The streams of the `gaps`, by key: what this node holds of each and the first seq that came past it; there only when something was. */
   gapped?: Record<string, { held: number; offered: number }>;
   /** The streams moved by the word of `adoptFrom` on what a state it joined covers, by key; there only when something was. */

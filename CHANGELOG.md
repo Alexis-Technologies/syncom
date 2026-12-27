@@ -2838,6 +2838,18 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A refusal handed over records without a bound, and to whom it should not.** A push of 12 KB whose ops a rule refused
+  was answered with 20 MB of the records they named: `unit({ pageBytes })` bounds an answer and a page of a feed, and the
+  records of the others follow on the feed (`left` names them). A unit that serves neither `snapshot` nor `changes` — a
+  write-only sink — handed the records over all the same: it answers `records: null`, and the pusher takes its op back
+  by its own log. SYNC-49.
+
+- **A node could keep the records of a scope it lost.** It read each through its own read hooks, and one that hides the
+  field the scope is read from hid the record from the revoke: the record as it is held says it now. They are read and
+  forgotten 500 at a time, the log's files rewritten once a page and not once a record. SYNC-41.
+  Budgets raised by measure: the main entry 114.4 (114.362 KB, 249 B of it), `/all` 274.6 (274.588 KB, 763 B of it),
+  `/sync` 63.95 (63.930 KB, 475 B of it), `/versions` 48.7 (48.680 KB, 93 B of it).
+
 - **A host let out more than its peers were to have.** A hub that cannot write put the whole principal of a user — a
   session's own state under wrpc, tokens and all — into the shared log's inbox: it is `{ id }` now, and what
   `unit({ forward })` picks beside it. A `query` or `count` that failed at the host answered 400 with the medium's own

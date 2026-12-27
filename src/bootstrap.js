@@ -81,29 +81,45 @@ const seenOf = (log, sid, applied) => {
   return seen;
 };
 
+// Such a record, or null for one that is left out: a peer of `scopes` may not read it, it is sealed, or cannot be read.
+const recordOf = async (core, sid, scopes) => {
+  const applied = parseEventId(core.log.appliedEventId)?.seq ?? 0;
+  const seen = seenOf(core.log, sid, applied);
+  let entry = null;
+  try {
+    entry = await core.current(sid);
+  } catch (error) {
+    core.logger.warn({ event: 'snapshot.skipped', sid, err: error });
+    return null;
+  }
+  if (entry?.encrypted) return null;
+  if (core.ahead === 'hold') entry = heldOver(core, sid, entry);
+  if (entry && !isOnPage(core, sid, entry, scopes)) return null;
+  return { ...(entry ? asJson(recordFrom(sid, entry)) : { sid, data: null, meta: null }), seen };
+};
+
 /**
  * The records `sids` as a peer of `scopes` is handed them beside refused ops: as a snapshot has them, copies, `data` and
  * `meta` null for one this node holds nothing of, and with `seen`, which ops are in each — what the peer has past them
- * it lays over it. One it may not read, a sealed one and one that cannot be read are left out.
+ * it lays over it. One it may not read, a sealed one and one that cannot be read are left out. As many as `bytes` hold,
+ * one at least (none for 0): `{ records, left }`, `left` the sids that are to come, a Set — a page of ops of a few bytes
+ * may name records of megabytes.
  */
-const recordsOf = async (core, sids, scopes) => {
+const recordsOf = async (core, sids, scopes, bytes = Infinity) => {
   const records = [];
+  const left = new Set();
+  let size = 0;
+  let isFull = bytes === 0;
   for (const sid of sids) {
-    const applied = parseEventId(core.log.appliedEventId)?.seq ?? 0;
-    const seen = seenOf(core.log, sid, applied);
-    let entry = null;
-    try {
-      entry = await core.current(sid);
-    } catch (error) {
-      core.logger.warn({ event: 'snapshot.skipped', sid, err: error });
-      continue;
-    }
-    if (entry?.encrypted) continue;
-    if (core.ahead === 'hold') entry = heldOver(core, sid, entry);
-    if (entry && !isOnPage(core, sid, entry, scopes)) continue;
-    records.push({ ...(entry ? asJson(recordFrom(sid, entry)) : { sid, data: null, meta: null }), seen });
+    const record = isFull ? null : await recordOf(core, sid, scopes);
+    if (isFull) left.add(sid);
+    if (record === null) continue;
+    if (bytes !== Infinity) size += JSON.stringify(record).length;
+    isFull = size > bytes;
+    if (isFull && records.length > 0) left.add(sid);
+    else records.push(record);
   }
-  return records;
+  return { records, left };
 };
 
 /** Of such records, handed over by another hub of a shared log, the ones a peer of `scopes` may read. */

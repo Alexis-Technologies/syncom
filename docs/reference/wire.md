@@ -688,7 +688,7 @@ that answers 428 to five fresh hellos in a row is reported once as
 
 ```
 → { ops: [packed…] }
-← { vector, applied, skipped, duplicates, gaps, malformed, unsigned, forged, outOfScope, equivocations, refused?, records?, gapped? }
+← { vector, applied, skipped, duplicates, gaps, malformed, unsigned, forged, outOfScope, equivocations, refused?, records?, left?, gapped? }
 ```
 
 `refused` names the ops the host refused and took — `{ stream, origin, seq,
@@ -706,7 +706,12 @@ landed — `{ sid, data, meta, scope?, seen }` as in a [snapshot](#snapshot), `d
 and `meta` null for one it holds nothing of, `seen` the newest op of each stream
 that is in the record — each once: for every refusal of a rule
 or of an author, and one of a scope where the pusher may read the record (never
-one outside the grant), but for a sealed one. The pusher reports each refusal
+one outside the grant), but for a sealed one. As many as the unit's `pageBytes`
+hold, one at least: `left` names the sids of the others, whose refusals and
+records come down the caller's [feed](#changes), a page of `pageBytes` at a
+time. `records` is null on a unit that serves neither `snapshot` nor `changes`:
+what a sink holds is not its pushers' to read, and the pusher makes its record
+again from its own log. The pusher reports each refusal
 (`ALX_ERR_WRITE_REFUSED`, with the `reason`) and undoes its own whose record
 came: the record becomes the host's, with the ops of this node's log past `seen`
 applied over it, but for the refused ones, which its log keeps as
