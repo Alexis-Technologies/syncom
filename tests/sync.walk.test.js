@@ -9,6 +9,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { createDatabase, memoryEngine } = require('../src/all/all.js');
 const { SOURCE } = require('../src/symbols.js');
+const { isInScope } = require('../src/scope.js');
 const { createServer } = require('../src/testing/mesh.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { createMemorySharedLog } = require('./utils/shared-log.js');
@@ -72,6 +73,10 @@ describe('A walk at random', () => {
         phones.push(phone);
       }
       await Promise.all(phones.map(({ db }) => db.sync.awaitInitialReplication()));
+      const greet = async ({ db, link, asks }) => {
+        const hello = { node: db.nodeId, version: 1, scopes: asks, scoped: true };
+        await link.call('syncom/hello', hello).catch(() => {});
+      };
       const act = [
         // Written at the host or at a phone, in a team of its own choice.
         async (phone, n) => {
@@ -89,29 +94,37 @@ describe('A walk at random', () => {
           host.sync.reauthorize(below(2) === 0 ? ({ principal }) => principal.id === phone.id : null);
         },
         // Another hello on the connection, as it is or for less.
-        async ({ db, link, asks }) => {
-          const hello = { node: db.nodeId, version: 1, scopes: asks, scoped: true };
-          await link.call('syncom/hello', hello).catch(() => {});
-        },
+        (phone) => greet(phone),
         async (phone) => {
           phone.isUp = !phone.isUp;
           await phone.db.sync.enableNode(URL, phone.isUp);
         },
         // Taken back from the node, or given back to it.
-        async ({ db, taken }, n) => {
+        async (phone, n) => {
+          const { db, taken } = phone;
           if (taken.size > 0) {
             await host.sync.unrevoke(db.nodeId, below(2) === 0 ? ['*'] : [...taken.keys()]);
             return void taken.clear();
           }
           if (below(3) > 0) return;
           const team = TEAMS[below(3)];
+          // At any step of a hello of its.
+          const greeting = greet(phone);
+          for (let step = below(24); step > 0; step--) await null;
           await host.sync.revoke(db.nodeId, [team]);
+          await greeting;
           taken.set(team, n);
         },
       ];
       const odds = [0, 0, 0, 0, 1, 1, 2, 2, 3, 4, 5];
       for (let n = 1; n <= 60; n++) {
         await act[odds[below(odds.length)]](phones[below(3)], n);
+        // Whatever hello was being answered meanwhile: no session has a scope once its revoke said it was taken.
+        for (const [i, { link, taken }] of phones.entries()) {
+          const has = link.down ? [] : (link.client.data.syncom?.scopes ?? []);
+          const kept = [...taken.keys()].filter((team) => isInScope(team, has));
+          assert.deepStrictEqual(kept, [], `seed ${seed}, phone ${i}, step ${n}: granted what was taken back`);
+        }
         if (below(4) === 0) await pause(below(4));
       }
       for (const { id } of phones) rights.set(id, TEAMS);

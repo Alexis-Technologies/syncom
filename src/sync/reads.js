@@ -138,15 +138,16 @@ const cursorOf = (host, args, procedure, state) => {
   return cursor;
 };
 
-// The peer of a read: greeted before, or — a thin client over a stateless transport, where one request is one
-// client and no hello can come first — greeting with the call itself, `args.hello` the hello's own arguments, taken
+// `read(state)` for the peer of it: greeted before, or — a thin client over a stateless transport, where one request is
+// one client and no hello can come first — greeting with the call itself, `args.hello` the hello's own arguments, taken
 // as a hello is (the scopes its user may have, the revocations). Its state is this read's alone and never laid on the
 // client: a feed opened on that connection while the read ran took it for its own, and no revoke could reach it.
-const greeted = async (host, context, args, procedure) => {
-  if (context?.client?.data?.syncom || !isPlainObject(args?.hello)) return peerOf(host, context, procedure);
-  const state = await host.greet(context, args.hello);
-  checkProven(host, state, procedure);
-  return state;
+const greeted = async (host, context, args, procedure, read) => {
+  if (context?.client?.data?.syncom || !isPlainObject(args?.hello)) return read(await peerOf(host, context, procedure));
+  return host.greet(context, args.hello, (state) => {
+    checkProven(host, state, procedure);
+    return read(state);
+  });
 };
 
 // A scoped read walks the cursor — in its order, `batch` rows a page — until the window is full or the read budget
@@ -182,8 +183,7 @@ const walkScoped = async (host, cursor, scopes, { limit, offset, budget }) => {
   return { rows, capped: read >= budget && rows.length < limit };
 };
 
-const query = (host) => async (context, args) => {
-  const state = await greeted(host, context, args, 'query');
+const queryFor = async (host, args, state) => {
   let cursor = cursorOf(host, args, 'query', state);
   const cap = host.limits.rowsPerQuery;
   const limit = Number.isInteger(args.limit) && args.limit > 0 ? Math.min(args.limit, cap) : cap;
@@ -207,8 +207,10 @@ const query = (host) => async (context, args) => {
   }
 };
 
-const count = (host) => async (context, args) => {
-  const state = await greeted(host, context, args, 'count');
+const query = (host) => (context, args) =>
+  greeted(host, context, args, 'query', (state) => queryFor(host, args, state));
+
+const countFor = async (host, args, state) => {
   const cursor = cursorOf(host, args, 'count', state);
   const scopes = grant(args.scopes, state.scopes);
   try {
@@ -227,5 +229,8 @@ const count = (host) => async (context, args) => {
     throw refusalOf(host, 'count', state, error);
   }
 };
+
+const count = (host) => (context, args) =>
+  greeted(host, context, args, 'count', (state) => countFor(host, args, state));
 
 module.exports = { normalizeQuery, query, count };

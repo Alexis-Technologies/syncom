@@ -15,7 +15,7 @@ src/sync/rules.js         what the procedures stand on: a refusal on the wire (c
                           normalizeLimits, unitDirect), the push limits (limit), the scopes a read covers (grant), what a peer's key is to sign (challengeOf) — requires hooks.js, scope.js, grants.js,
                           blobs/response.js and argument-errors.js only
 src/sync/hosted.js        HostedNodes — the nodes greeted here, over every unit: sessions, hellos under way, bindings, revocations; revoke, unrevoke, reauthorize, release, tables, adopt… — requires
-                          nodes.js, revocations.js, scope.js, shape.js, hooks.js and errors.js only
+                          nodes.js, revocations.js, rights.js, scope.js, shape.js, hooks.js and errors.js only
 src/sync/rights.js        what a user may have here, `unit({ scopes })` asked at hello and again: allowedTo (the function's answer as a list, 403, or 503 UNDECIDED), grantedOf (of what the node
                           asked), isDue/renew/touch, settleRights (what a feed does before a page goes) — requires rules.js, scope.js, grants.js, shape.js, sleep.js and telemetry/writer.js only
 src/sync/sessions.js      what a host keeps for a greeted peer and for how long: stateOf (what a hello leaves), Session (revoke, unrevoke, widen, replace, end, close), enter (a hello taken: the watch
@@ -184,6 +184,12 @@ src/sync/outbound.js      outbound(log, { exclude, vector, scopes, own }) — th
   the deferred slot gone — a flush after would lay the record back — and the log's entries scrubbed and skipped in the
   same turn of the queue; never an op, the host would refuse it) and subscribes again (a feed's end never takes a newer
   handle off the peer).
+- **A hello is findable until its session is.** What a host says of a node while its hello is answered — a revoke, an
+  unrevoke, a word that rights changed, a binding another hub made — finds the hello by `host.greetings` alone (`isStale`:
+  the user is asked about again; `isMoved`: what is kept here of the node is read again), and `meet` (hosting.js) awaits
+  nothing between its last look at the two and `enter`: `land` is synchronous for a hello. An `await` put in between lost
+  a revoke whose promise had resolved, 150 of 2 000 with fifty hellos at once, and the session read on. A read that
+  carries its hello has no session at all: it stays in `greetings` until its answer is made, and is made again.
 - **What is given back is what the giver had heard of** (`sync.unrevoke`). A mark is of a scope AND a hub
   (`[scope, hub, taken, given]`, src/sync/revocations.js), merged to the greater of each number: with one pair a scope
   and the clock to judge by, a revoke another hub had made was lost to a restore that never heard of it, in silence, and
@@ -195,7 +201,7 @@ src/sync/outbound.js      outbound(log, { exclude, vector, scopes, own }) — th
 - **Who the caller is, is the transport's; what the user may have, the unit's `scopes`** (src/sync/rights.js). syncom
   keeps no token, no session and no expiry: it reads `context.principal`. The answer is a right as of when it was given:
   past `revalidate`, or once wrpc looked at the user anew or the application said so (`touch`; `reauthorize`, which a
-  hello still being answered hears by the count in `rights`: no session is there to be picked), it is asked again BEFORE
+  hello still being answered hears by `host.greetings`: no session is there to be picked), it is asked again BEFORE
   the next thing is taken or sent — `peerOf` at every door, `settleRights` as the last await before a feed's `yield`, a
   hook awaited in between or not — and a page waits while the answer is on its way too (`isDue`: `asking`). A function
   that THROWS takes nothing away and lets nothing through (503 `UNDECIDED`, the feed's position unmoved): never treat it

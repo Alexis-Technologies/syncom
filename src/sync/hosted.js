@@ -3,11 +3,12 @@
 // What a host keeps of the nodes that greeted it, over every unit of its manager: their live sessions, the hellos being
 // answered, whose each node is and what was taken back from it — and what is done to them from outside a call: scopes
 // taken back and given back, rights said to have changed, a node released, what another hub of a shared log says of
-// one. The session itself is src/sync/sessions.js. Requires nodes.js, revocations.js, scope.js, shape.js, hooks.js and
-// errors.js only.
+// one. The session itself is src/sync/sessions.js. Requires nodes.js, revocations.js, rights.js, scope.js, shape.js,
+// hooks.js and errors.js only.
 
 const { NodeBindings } = require('./nodes.js');
 const { Revocations } = require('./revocations.js');
+const { idOf } = require('./rights.js');
 const { GLOBAL_SCOPE } = require('../scope.js');
 const { isStreamName } = require('../shape.js');
 const { notify } = require('../hooks.js');
@@ -20,7 +21,8 @@ class HostedNodes {
   #shared;
   // The sessions by node, a Set each: what the units greeted.
   sessions = new Map();
-  // The hellos being answered, `{ node, principal, isStale }`: one whose user's rights changed meanwhile is asked anew.
+  // The hellos being answered, `{ node, principal, isStale, isMoved }`: one whose user's rights changed meanwhile
+  // (`isStale`), or what is kept here of its node (`isMoved`), is met anew.
   greetings = new Set();
   // Whose the nodes are, where a host knows its users (src/sync/nodes.js).
   bindings;
@@ -51,9 +53,14 @@ class HostedNodes {
     }
   }
 
-  // Scopes were given back to the node: a hello of it that is being answered may have read what was held back before.
-  #askAnew(node) {
-    for (const greeting of this.greetings) if (greeting.node === node) greeting.isStale = true;
+  // What the node may have is another thing now — taken back, given back, another user's: a hello of it that is being
+  // answered may have read what was before, and has no session to be told by. `but`: the user whose it is, whose own
+  // hello bound it.
+  #meetAnew(node, but = null) {
+    for (const greeting of this.greetings) {
+      const isTheirs = but !== null && idOf(greeting.principal) === but;
+      if (greeting.node === node && !isTheirs) greeting.isMoved = true;
+    }
   }
 
   // Scopes taken back from a node, or given back to it (`name`), told on this hub: `via` who made it so.
@@ -73,11 +80,9 @@ class HostedNodes {
   async adoptRevocation(node, marks) {
     const { held, taken, given } = await this.revocations.adopt(node, marks);
     this.#holdTo(node, held, true);
+    if (taken.length > 0 || given.length > 0) this.#meetAnew(node);
     if (taken.length > 0) this.#tell('revoke', node, taken, 'shared');
-    if (given.length > 0) {
-      this.#askAnew(node);
-      this.#tell('unrevoke', node, given, 'shared');
-    }
+    if (given.length > 0) this.#tell('unrevoke', node, given, 'shared');
     // No news here, and yet perhaps not on the medium: it failed the time before.
     if (!this.#storage.readOnly) await this.revocations.save(node);
   }
@@ -158,6 +163,7 @@ class HostedNodes {
   // second at another hub — is over. Nobody's, whoever has it open goes on until it greets again.
   #endOthers(node, owner) {
     if (owner === null) return;
+    this.#meetAnew(node, owner);
     const sessions = [...(this.sessions.get(node) ?? [])];
     for (let i = 0; i < sessions.length; i++) {
       const { principalId } = sessions[i].state;
@@ -206,6 +212,7 @@ class HostedNodes {
     const taken = scopes.slice();
     this.revocations.hold(node, taken);
     this.#holdTo(node, new Set(taken), false);
+    this.#meetAnew(node);
     this.#tell('revoke', node, taken, 'local');
     // Over a shared log every hub takes the scopes back: said to them at once, whatever this one's medium does.
     const shared = this.#shared();
@@ -241,7 +248,7 @@ class HostedNodes {
     const { back, held, marks } = given;
     this.#holdTo(node, held, true);
     if (back.length > 0) {
-      this.#askAnew(node);
+      this.#meetAnew(node);
       this.#tell('unrevoke', node, back, 'local');
     }
     // Where nothing was given back too: said again to the hubs that may not have heard.

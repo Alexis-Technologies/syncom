@@ -2866,6 +2866,14 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A revoke that came as a hello was answered could be lost, its promise resolved.** `sync.revoke()` reached the
+  sessions there were, and a hello had read what was taken back before and made its session after: fifty hellos at
+  once left 150 of 2 000 nodes reading on. So could `sync.reauthorize()` and a node another hub had bound to somebody
+  else. A hello is found by all three until its session stands, with nothing awaited in between, and is met anew; its
+  user is asked about again only where rights changed. A read that carries its hello (`query`, `count` over plain
+  HTTP) is made again too. SYNC-52. Budgets raised by measure: `/all` 278.4 (278.388 KB, 134 B of it), `/sync` 66.7
+  (66.674 KB, 181 B of it).
+
 - **A node that bootstrapped while its host was written to could lack a record for good.** The position a bootstrap goes
   on from, and the vector that says what it has seen, were the log's own as the first page was done: a record logged and
   not landed yet, or landed behind the page, was on no page and before the position. They are those of the last entry

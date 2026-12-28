@@ -6,7 +6,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { createDatabase, memoryEngine } = require('../src/all/all.js');
-const { DB } = require('../src/symbols.js');
+const { DB, CURSOR } = require('../src/symbols.js');
 const { hashText } = require('../src/crypto/digest.js');
 const { packOps, unpackOps } = require('../src/ops.js');
 const { isInScope } = require('../src/scope.js');
@@ -442,5 +442,71 @@ describe('What a host took back', () => {
     const { link, revoked } = await hello;
     await revoking;
     assert.deepStrictEqual([revoked, link.client.data.syncom.scopes], [['a'], ['b']]);
+  });
+
+  it('should hold for a hello at whatever step of it the word came: taken back, another right, another’s node', async (t) => {
+    // `word(host)` said `step` microtasks after a hello read what was taken back, the last thing it reads.
+    const saidAt = async (step, word, rights = { may: ['a', 'b'] }) => {
+      const host = await open(t, { path: `host-${step}` });
+      const { kv } = host[DB];
+      const { get } = kv;
+      let said = null;
+      kv.get = (space, ...rest) => {
+        const reading = get.call(kv, space, ...rest);
+        if (space !== 'revoked' || said !== null) return reading;
+        said = (async () => {
+          await reading;
+          for (let i = 0; i < step; i++) await null;
+          await word(host, rights);
+        })();
+        return reading;
+      };
+      const unit = mount(host, { scopes: () => rights.may });
+      const link = new MemoryLink(unit, { server: createServer(), principal: { id: 'ann' } });
+      const hello = { node: 'phone', version: 1, scopes: ['a', 'b'], scoped: true };
+      const refused = await link.call('syncom/hello', hello).then(
+        () => null,
+        (error) => error.details.check,
+      );
+      await said;
+      await quiet(1);
+      return { refused, scopes: link.client.data.syncom?.scopes ?? null };
+    };
+    const revoke = (host) => host.sync.revoke('phone', ['a']);
+    const narrow = (host, rights) => {
+      rights.may = ['b'];
+      host.sync.reauthorize();
+    };
+    const claim = (host) => host.sync.adoptBinding({ node: 'phone', principal: 'eve', at: 1, released: 0 });
+    for (let step = 0; step < 12; step++) {
+      assert.deepStrictEqual((await saidAt(step, revoke)).scopes, ['b'], `taken back ${step} steps on`);
+      assert.deepStrictEqual((await saidAt(step, narrow)).scopes, ['b'], `less to have ${step} steps on`);
+      assert.deepStrictEqual((await saidAt(step, claim)).scopes, null, `another’s ${step} steps on`);
+    }
+  });
+
+  it('should be answered to by a read that carries its hello, whatever it had read before the word', async (t) => {
+    const host = await open(t);
+    await host.set('a1', { $type: 'Task', team: 'a' });
+    await host.set('b1', { $type: 'Task', team: 'b' });
+    let asked = 0;
+    const scopes = () => {
+      asked++;
+      return ['a', 'b'];
+    };
+    const unit = mount(host, { query: true, scopes });
+    let revoking = null;
+    // The scope function is what a scoped read asks of every row: taken back in the middle of it.
+    const { query } = unit;
+    const inner = host[CURSOR];
+    const value = (...args) => {
+      revoking ??= Promise.resolve().then(() => host.sync.revoke('phone', ['a']));
+      return inner.apply(host, args);
+    };
+    Object.defineProperty(host, CURSOR, { value });
+    const hello = { node: 'phone', version: 1, scopes: ['a', 'b'], scoped: true };
+    const { rows } = await new MemoryLink({ query }).call('syncom/query', { entity: 'Task', hello });
+    await revoking;
+    assert.deepStrictEqual([rows.map(({ sid }) => sid), asked], [['b1'], 1], 'its user asked about once');
   });
 });

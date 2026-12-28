@@ -223,10 +223,13 @@ const takenFrom = async (host, node) => {
   }
 };
 
-// The peer of a hello, checked and granted its scopes: its state (`stateOf`), what it asked for, and the scopes of it
-// taken back from the node. `keep` false for a hello a read carries over a stateless transport
-// (one request, one client — src/sync/reads.js `greeted`): nothing is bound, and the state is asked about never again.
-const meet = async (host, context, args, keep) => {
+// The peer of a hello, checked and granted its scopes: `land` is handed its state (`stateOf`), what it asked for, and the
+// scopes of it taken back from the node, and answers for it. `keep` false for a hello a read carries over a stateless
+// transport (one request, one client — src/sync/reads.js `greeted`): nothing is bound, the state is asked about never
+// again, and `land` is the read. Until a hello has its session, or a read its answer, no word of what the node may have
+// finds it but by `host.greetings`: said meanwhile, the hello is met anew. Nothing is awaited between the last look and
+// the session — a revoke in between was lost, its promise resolved and the node reading on.
+const meet = async (host, context, args, { keep, land }) => {
   const { storage } = host;
   // A node id is a stream name (no `@`, no control character, 128 characters at most): it goes into the session,
   // the events, the logs and every op's `via` — a peer's text of any size and shape once went there as it came.
@@ -270,34 +273,37 @@ const meet = async (host, context, args, keep) => {
   if (args.schema !== undefined) said.schema = schema;
   if (args.kinds !== undefined) said.kinds = kinds;
   if (DIRECTIONS.has(args.direction)) said.direction = args.direction;
-  let scopes = asked;
-  let taken = null;
-  // No session is there yet to be told that rights changed (`sync.reauthorize`): this is, and it is asked again.
-  const greeting = { node: args.node, principal, isStale: true };
+  // No session is there yet to be told that rights changed (`sync.reauthorize`), that a scope was taken back or that the
+  // node is another's: this is, and it is asked again.
+  // `isStale`: what its user may have is to be asked; `isMoved`: what the host itself keeps of the node is another thing.
+  const greeting = { node: args.node, principal, isStale: true, isMoved: false };
   host.greetings.add(greeting);
   try {
-    for (let asks = 0; greeting.isStale; asks++) {
-      if (asks >= MAX_ASKS) {
-        throw refuse(host, 'What this user may have changes as it is asked: ask again', 503, 'UNDECIDED', args.node);
+    let allowed = asked;
+    for (let asks = 0; asks < MAX_ASKS; asks++) {
+      if (greeting.isStale) {
+        greeting.isStale = false;
+        allowed = grantedOf(asked, await allowedTo(host, principal, said));
       }
-      greeting.isStale = false;
-      scopes = grantedOf(asked, await allowedTo(host, principal, said));
+      greeting.isMoved = false;
       // And whose node it says it is. Under `prove` a node is bound once its key is shown, not at its name.
       await claimNode(host, args.node, principal, keep && !host.prove);
-      // And what was taken back from it.
-      taken = await takenFrom(host, args.node);
+      // And what was taken back from it: not granted, and named in the answer.
+      const taken = await takenFrom(host, args.node);
+      if (greeting.isStale || greeting.isMoved) continue;
+      const { kept: scopes, gone: revoked } = lessOf(allowed, taken);
+      const challenge = keep && host.prove ? challengeOf() : null;
+      const dueAt = standsUntil(host);
+      const granting = { principal, scopes, revoked, schema, kinds, challenge, said: keep ? said : null, dueAt };
+      const met = { state: stateOf(args, granting), asked, revoked };
+      if (keep) return land(met);
+      const answer = await land(met);
+      if (!greeting.isStale && !greeting.isMoved) return answer;
     }
+    throw refuse(host, 'What this user may have changes as it is asked: ask again', 503, 'UNDECIDED', args.node);
   } finally {
     host.greetings.delete(greeting);
   }
-  // Not granted, and named in the answer.
-  const { kept, gone: revoked } = lessOf(scopes, taken);
-  scopes = kept;
-  const challenge = keep && host.prove ? challengeOf() : null;
-  const dueAt = standsUntil(host);
-  const granting = { principal, scopes, revoked, schema, kinds, challenge, said: keep ? said : null, dueAt };
-  const state = stateOf(args, granting);
-  return { state, asked, revoked };
 };
 
 // A peer greeted, told to the application.
@@ -308,23 +314,13 @@ const announceHello = (host, { node, scopes, schema, kinds, principal }) => {
   host.drift(schema, { url: null, node });
 };
 
-// A hello: the peer met, its session on the connection, and what it goes on from.
-const hello = (host) => async (context, args) => {
+// A hello met: its session on the connection, and what it goes on from. Never awaits (`meet`).
+const welcome = (host, context, args, { state, asked, revoked }) => {
   const { storage, shared } = host;
-  const socket = watchSocket(context?.client);
-  let met = null;
-  try {
-    met = await meet(host, context, args, true);
-  } finally {
-    socket.release();
-  }
-  // The socket went while its user's rights were asked: its `close` was heard, and will not be again — a session made
-  // now would stay for as long as the database is open. Nobody is there to read an answer either.
-  if (socket.isClosed()) return null;
-  const { state, asked, revoked } = met;
-  const { node, scopes, principal, challenge } = state;
   if (context?.client) enter(host, context, state);
   announceHello(host, state);
+  // As they are now: a listener of `hello` may have taken some back.
+  const { node, scopes, principal, challenge } = state;
   if (!host.prove) handPresence(host, context, scopes);
   // Over a shared log the epoch is the log's, the same on every hub, so a
   // client moved between hubs keeps its cursor; a hub that cannot write
@@ -351,6 +347,18 @@ const hello = (host) => async (context, args) => {
   if (challenge !== null) answer.challenge = challenge;
   if (revoked.length > 0) answer.revoked = revoked;
   return answer;
+};
+
+const hello = (host) => async (context, args) => {
+  const socket = watchSocket(context?.client);
+  // The socket went while its user's rights were asked: its `close` was heard, and will not be again — a session made
+  // now would stay for as long as the database is open. Nobody is there to read an answer either.
+  const land = (met) => (socket.isClosed() ? null : welcome(host, context, args, met));
+  try {
+    return await meet(host, context, args, { keep: true, land });
+  } finally {
+    socket.release();
+  }
 };
 
 // The pushers whose word a unit takes of what their state covers (`unit({ relays })`), as a Set, or null for none. A
@@ -1102,11 +1110,16 @@ const createUnit = (
     pageBytes,
     logger: storage.logger,
     track: tracked ?? ((id, data) => ({ [TRACKED]: true, id: `${id}`, data })),
-    // What a read that carries its hello greets through (src/sync/reads.js `greeted`): the state, the read's alone.
-    greet: async (context, args) => {
-      const { state } = await meet(host, context, args, false);
-      announceHello(host, state);
-      return state;
+    // What a read that carries its hello greets through (src/sync/reads.js `greeted`): `read(state)`, the state the
+    // read's alone — made again where what the node may have changed as it was made.
+    greet: (context, args, read) => {
+      let isTold = false;
+      const land = ({ state }) => {
+        if (!isTold) announceHello(host, state);
+        isTold = true;
+        return read(state);
+      };
+      return meet(host, context, args, { keep: false, land });
     },
     presence: { timeout: presenceTimeout, rate: presenceRate, max: presenceMax, rooms: new Map() },
   };
