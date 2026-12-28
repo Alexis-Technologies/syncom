@@ -97,8 +97,13 @@ describe('A walk at random', () => {
           phone.isUp = !phone.isUp;
           await phone.db.sync.enableNode(URL, phone.isUp);
         },
+        // Taken back from the node, or given back to it.
         async ({ db, taken }, n) => {
-          if (taken.size > 0 || below(3) > 0) return;
+          if (taken.size > 0) {
+            await host.sync.unrevoke(db.nodeId, below(2) === 0 ? ['*'] : [...taken.keys()]);
+            return void taken.clear();
+          }
+          if (below(3) > 0) return;
           const team = TEAMS[below(3)];
           await host.sync.revoke(db.nodeId, [team]);
           taken.set(team, n);
@@ -111,8 +116,10 @@ describe('A walk at random', () => {
       }
       for (const { id } of phones) rights.set(id, TEAMS);
       host.sync.reauthorize();
-      for (const { db } of phones) await db.sync.enableNode(URL, false);
-      for (const { db } of phones) await db.sync.enableNode(URL, true);
+      // Every other time a node that is connected stays so: what it may have again it hears of.
+      const isRelinked = seed % 2 === 0;
+      for (const { db, isUp } of phones) if (isUp && isRelinked) await db.sync.enableNode(URL, false);
+      for (const { db, isUp } of phones) if (!isUp || isRelinked) await db.sync.enableNode(URL, true);
       for (const [i, { db, taken, id }] of phones.entries()) {
         const granted = TEAMS.filter((team) => !taken.has(team));
         const same = async () => {

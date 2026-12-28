@@ -2787,13 +2787,16 @@ export interface SyncLink {
   createStream?(name: string, size: number): SyncLinkWritable;
   /** A fire-and-forget event to the host — what presence travels as; a link without it carries the ops alone. */
   send?(event: 'syncom/presence', data: unknown): void;
-  /** The link's own events, and the host's: `syncom/presence` (a presence update), `syncom/revoke` (`{ scopes }` taken back). */
+  /**
+   * The link's own events, and the host's: `syncom/presence` (a presence update), `syncom/revoke` (`{ scopes }` taken
+   * back), `syncom/greet` (this node may have more than it was granted: a hello brings it).
+   */
   on(event: SyncLinkEvent, listener: (...args: unknown[]) => void): void;
   off(event: SyncLinkEvent, listener: (...args: unknown[]) => void): void;
   close(): void;
 }
 
-export type SyncLinkEvent = 'open' | 'close' | 'reconnect' | 'syncom/presence' | 'syncom/revoke';
+export type SyncLinkEvent = 'open' | 'close' | 'reconnect' | 'syncom/presence' | 'syncom/revoke' | 'syncom/greet';
 
 /** What the engine hands a link's `call` beside the arguments — a wrpc `CallOptions` shape; a link may ignore it. */
 export interface SyncCallOptions {

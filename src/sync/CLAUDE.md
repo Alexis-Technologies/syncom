@@ -14,15 +14,16 @@ src/sync/hosting.js       createUnit — the hosting side: hello/greet, push, sn
 src/sync/rules.js         what the procedures stand on: a refusal on the wire (coded, refuse, refuseCall), the refusals told (announceRefused, refuseOps), the unit's options (normalizeAllow,
                           normalizeLimits, unitDirect), the push limits (limit), the scopes a read covers (grant), what a peer's key is to sign (challengeOf) — requires hooks.js, scope.js, grants.js,
                           blobs/response.js and argument-errors.js only
-src/sync/hosted.js        HostedNodes — the nodes greeted here, over every unit: sessions, hellos under way, bindings, revocations; revoke, reauthorize, release, tables, adopt… — requires nodes.js,
-                          revocations.js, scope.js, shape.js, hooks.js and errors.js only
+src/sync/hosted.js        HostedNodes — the nodes greeted here, over every unit: sessions, hellos under way, bindings, revocations; revoke, unrevoke, reauthorize, release, tables, adopt… — requires
+                          nodes.js, revocations.js, scope.js, shape.js, hooks.js and errors.js only
 src/sync/rights.js        what a user may have here, `unit({ scopes })` asked at hello and again: allowedTo (the function's answer as a list, 403, or 503 UNDECIDED), grantedOf (of what the node
                           asked), isDue/renew/touch, settleRights (what a feed does before a page goes) — requires rules.js, scope.js, grants.js, shape.js, sleep.js and telemetry/writer.js only
-src/sync/sessions.js      what a host keeps for a greeted peer and for how long: stateOf (what a hello leaves), Session (revoke, replace, end, close), enter (a hello taken: the watch of who said it,
-                          the rooms), peerOf (the peer of a call: greeted by whoever calls, its rights due asked again, proven under `prove`: checkProven), claimNode, scopesFor, endOf, prove,
-                          handPresence — requires rules.js, rights.js, protocol.js, grants.js, scope.js, hooks.js, symbols.js and argument-errors.js only
+src/sync/sessions.js      what a host keeps for a greeted peer and for how long: stateOf (what a hello leaves), Session (revoke, unrevoke, widen, replace, end, close), enter (a hello taken: the watch
+                          of who said it, the rooms), peerOf (the peer of a call: greeted by whoever calls, its rights due asked again, proven under `prove`: checkProven), claimNode, scopesFor, endOf,
+                          prove, handPresence — requires rules.js, rights.js, protocol.js, grants.js, scope.js, hooks.js, symbols.js and argument-errors.js only
 src/sync/nodes.js         NodeBindings — whose a node is (`nodes/<hash>`): ownerOf, claim, release, adopt (another hub's row, merged) — requires rows.js, shape.js only
-src/sync/revocations.js   Revocations — what was taken back from a node (`revoked/<hash>`): of, hold (at once, here), save — requires rows.js, shape.js only
+src/sync/revocations.js   Revocations — what was taken back from a node and given back (`revoked/<hash>`), a mark a scope and a hub: of, hold (at once, here), save, giveBack, adopt (another hub's,
+                          merged); isMark — requires rows.js, scope.js, shape.js only
 src/sync/rows.js          NodeRows — a row a node in a kv namespace, read from the medium, changed by one at a time — requires engine.js, symbols.js, crypto/digest.js only
 src/sync/reads.js         the thin client's reads: query/count (normalizeQuery, the $regex gate regexRefusal, cursorOf, the scoped walk walkScoped, greeted for a hello carried by the call) — requires
                           rules.js, sessions.js, safe-regex.js, scope.js, shape.js, symbols.js and argument-errors.js only
@@ -175,12 +176,22 @@ src/sync/outbound.js      outbound(log, { exclude, vector, scopes, own }) — th
   (`hold`: a hello that read the row before it was written; a write that failed). A row that does not read is 503, never
   "nothing was taken", and never an empty grant: the dialer would forget its records for a bad sector of the host's. Of
   a grant of everything the rest is left, `['*', '@a']` (src/grants.js, which takes such a list apart: `lessOf`,
-  `isException`): never ask a list for `includes('*')` where `isEverything` is meant. A writer over a shared log appends
-  `{ v, node, revoke }` to the topic, every hub folds it (`adoptRevocation`: never appended again, `via: 'shared'`). The
-  dialer narrows its registry entry — of `'*'` its `granted` — reports `ALX_ERR_REVOKED` of what it had, runs `onRevoke`
-  or forgets those records (`storage.forget`: the file, the row and the deferred slot gone — a flush after would lay the
-  record back — and the log's entries scrubbed and skipped in the same turn of the queue; never an op, the host would
-  refuse it) and subscribes again (a feed's end never takes a newer handle off the peer).
+  `isException`): never ask a list for `includes('*')` where `isEverything` is meant; of `'*'` nothing is, by whatever
+  name it was granted. A writer over a shared log appends the node's marks, `{ v, node, revoked }`, and every hub folds
+  them (`adoptRevocation`: never appended again, `via: 'shared'`). The dialer keeps what is left as `granted` — its
+  `scopes` stay what it was registered with: a node that asked for a scope no more could not be given it back — reports
+  `ALX_ERR_REVOKED` of what it had, runs `onRevoke` or forgets those records (`storage.forget`: the file, the row and
+  the deferred slot gone — a flush after would lay the record back — and the log's entries scrubbed and skipped in the
+  same turn of the queue; never an op, the host would refuse it) and subscribes again (a feed's end never takes a newer
+  handle off the peer).
+- **What is given back is what the giver had heard of** (`sync.unrevoke`). A mark is of a scope AND a hub
+  (`[scope, hub, taken, given]`, src/sync/revocations.js), merged to the greater of each number: with one pair a scope
+  and the clock to judge by, a revoke another hub had made was lost to a restore that never heard of it, in silence, and
+  the access stayed. A hub's numbers are compared with its own alone, and `#renumber` puts one made under a clock set
+  back past them. A revoke goes by at the call and is saved after; what is given back is saved FIRST and gone by after:
+  a medium that fails leaves the scope held. `giveBack` takes what is known AT THE CALL: a revoke called behind it, in
+  the same turn, was given back with the rest. Never tell a session "news": what it lacks (`withheld`) against what is
+  held now, or a hub over the medium another one wrote never told its peers.
 - **Who the caller is, is the transport's; what the user may have, the unit's `scopes`** (src/sync/rights.js). syncom
   keeps no token, no session and no expiry: it reads `context.principal`. The answer is a right as of when it was given:
   past `revalidate`, or once wrpc looked at the user anew or the application said so (`touch`; `reauthorize`, which a
@@ -192,11 +203,12 @@ src/sync/outbound.js      outbound(log, { exclude, vector, scopes, own }) — th
   `askAfter` (`touch` lifts it): a peer that went on calling had the store that was down asked at every call. The asks
   take turns (`Asks`: 64 at once, 30 s each — one that never answers would hold its turn for good) and begin a turn
   after `renew`, or a function that says `reauthorize()` itself never finds the one under way. An answer narrows a
-  session, never widens it: a feed that took a scope up halfway would begin its streams in the middle — the next hello
-  grants more, and the dialer bootstraps (`#granted`). `principal` is a live object (under wrpc the session's own
-  state): its `id` is what is kept of it, it never crosses the wire, and the hub that lands a forwarded push is told the
-  id and what `unit({ forward })` picks (`forwardedOf`): the principal whole put session tokens into a broker's log. Of
-  a hello the session keeps what `meet` picks out of it, never `args`.
+  session, never widens it: a feed that took a scope up halfway would begin its streams in the middle. A peer that may
+  have more — by the answer, by an `unrevoke` — is told `syncom/greet` once a hello (`Session.widen`): the next hello
+  grants it, and the dialer bootstraps (`#granted`). Unsaid, a node connected for days never heard. `principal` is a
+  live object (under wrpc the session's own state): its `id` is what is kept of it, it never crosses the wire, and the
+  hub that lands a forwarded push is told the id and what `unit({ forward })` picks (`forwardedOf`): the principal whole
+  put session tokens into a broker's log. Of a hello the session keeps what `meet` picks out of it, never `args`.
 - **A node id is what its caller says, until it is somebody's** (src/sync/nodes.js). Under `nodes: 'bind'` the first
   user greeting as it has it, read from the MEDIUM at every hello and made under the node's own lock where several
   instances write: a copy in memory gave one node to a user an instance. Under `prove` it is bound at the PROOF: bound

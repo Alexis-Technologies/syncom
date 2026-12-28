@@ -7,7 +7,7 @@ Several hosts over one log of a broker (`sync.sharedLog`): the relay, the consum
 ```
 src/sync/hubs/shared.js   SharedHub — the hubs' shared log (`sync.sharedLog`): the relay (what this hub accepts → the topic, a batch an entry), the consumer (the topic and the inbox → applyRemote; a
                           read-only hub shadows the vector), the marker a snapshot is positioned at, a read-only hub's forwarded push, what its pages named (expect/expects) and the bytes a follower
-                          kept (landed → the inbox); normalizeShared, parseEntry — requires wire.js, protocol.js, shared-log.js, words.js, vector.js, shape.js, scope.js, errors.js, hooks.js,
+                          kept (landed → the inbox); normalizeShared, parseEntry — requires wire.js, protocol.js, revocations.js, shared-log.js, words.js, vector.js, shape.js, errors.js, hooks.js,
                           random.js, symbols.js, sleep.js only
 src/sync/hubs/shared-log.js isSharedLog — the shared-log contract (wrpc BrokerLog shape: append/read/parseId); the root barrel exports it — no requires
 src/sync/hubs/words.js    WordQueue — what a hub says to the others beside its ops, a key each on disk until the topic took it — no requires
@@ -68,9 +68,10 @@ src/sync/hubs/words.js    WordQueue — what a hub says to the others beside its
   ops name (a null position reads from the oldest entry; one the log no longer has is `gone`), `ts` its newest op's
   stamp, and `cursor` what the consumer passed last. The cursors and the watermark are saved once a second at most
   (`SAVE_EVERY`) and at a stop: once an entry, every instance wrote at every write of any.
-- **What a hub says beside its ops is said until it is heard, and taken until it lands.** A revocation, whose a node is,
-  what a host refused go through `#say` (src/sync/hubs/words.js): on disk, then appended on the ops' chain, behind every
-  op offered before — a hub that heard an op refused before it had the op would take the op after. One the topic refuses
-  holds up no op and no other word (one too large for the broker would stop the relay for good), so no word may need
-  another before it, and each means the same said twice. The reader takes them by the loop an op's entry goes by
-  (`#land`): never catch one and pass on. A hub with no cursor asks for the tables (`#ask`), since the topic is trimmed.
+- **What a hub says beside its ops is said until it is heard, and taken until it lands.** What was taken back from a
+  node, whose a node is, what a host refused go through `#say` (src/sync/hubs/words.js): on disk, then appended on the
+  ops' chain, behind every op offered before — a hub that heard an op refused before it had the op would take the op
+  after. One the topic refuses holds up no op and no other word (one too large for the broker would stop the relay for
+  good), so no word may need another before it, and each means the same said twice. The reader takes them by the loop an
+  op's entry goes by (`#land`): never catch one and pass on. A hub with no cursor asks for the tables (`#ask`), since
+  the topic is trimmed.

@@ -529,7 +529,7 @@ a folded tombstone lives whole in the `tombstones` kv namespace, see [cleanup](.
 taken on a peer's [word](#snapshot), in shards by the last two digits of the CRC-32 of the stream's key), `local/` (the
 local documents), `pipeline/` (the pipelines' checkpoints), `tags/`, `blobs/<digest>` (an attachment's bytes under
 their SHA-256, base64 text in the files engine), and the texts a block keeps in the root namespace or one of its own:
-`revoked/<hash>` `{ v: 1, node, scopes }` (the scopes a host took back from a node, a row each under the SHA-256 of
+`revoked/<hash>` `{ v: 1, node, marks }` (what a host took back from a node and gave back, a row each under the SHA-256 of
 its id as base64url: [revoke](#the-revoke-event)), `nodes/<hash>` `{ v: 1, node, principal, at, released }`
 (whose a node is on a host that knows its users, under the SHA-256 of its id as base64url: bound at `at`, `principal`
 null for nobody's, `released` the `at` of the last binding let go of), `uploads/<digest>.<node>` `{ v: 1, url, sid, name, at }` (an attachment a dialed node still
@@ -599,8 +599,8 @@ sequenceDiagram
 `challenge` is there when the host asks for a proof of the key (`unit({ prove })`,
 on by default under `signatures: 'require'`): 32 random bytes as base64url,
 to be signed under the caller's key and answered with `prove` before
-anything else is taken or handed. `revoked` names the scopes the host took
-back from this node (`sync.revoke`): asked for again, they are not granted.
+anything else is taken or handed. `revoked` names the scopes the host holds
+back from this node (`sync.revoke`): asked for, they are not granted.
 `granted` is the scopes the caller has of the host from here on, there only
 when they are less than it asked for: what the user behind it may have, as the
 host's `scopes(principal, hello)` says, of what the node asked, less what was
@@ -1150,30 +1150,55 @@ event reaches it at once — every connection of the node's live session, a
 session going with its socket — with the scopes it had and has no more, its
 grant is narrower from here on, and its next hello says `revoked`. The host
 keeps what it took back in a row of its `revoked` kv namespace
-(`{"v":1,"node":"<node>","scopes":["B"]}`), read at every hello, so a restart
-grants it no more; while the row cannot be read a hello of that node is 503
-`UNDECIDED`: nothing is granted, and nothing is taken from it either. Over a
-[shared log](#the-shared-log) it appends the revocation to the
-topic (`{ v: 1, node, revoke: { node, scopes } }`), so every hub takes it
-back.
+(`{"v":1,"node":"<node>","marks":[["B","<hub>",1767225600000,0]]}`), read at
+every hello, so a restart grants it no more; while the row cannot be read a
+hello of that node is 503 `UNDECIDED`: nothing is granted, and nothing is taken
+from it either. Over a [shared log](#the-shared-log) it appends the marks to the
+topic (`{ v: 1, node, revoked: { node, marks } }`), so every hub takes it back.
+Of `'*'` every scope is held back, by whatever name it was granted, and the
+global records are left.
+
+A mark is `[scope, hub, taken, given]`: the number of that hub's last
+revocation of the scope — its own clock in milliseconds, and past every number it
+used before — and of the last one of them that was given back. The scope is held
+back while the `taken` of any hub is past its `given`. `sync.unrevoke(node,
+scopes)` lifts `given` to `taken` in every mark of the scope the host has, so it
+gives back what it has heard of: a revocation another hub made meanwhile stands.
+Two rows of a node merge to the greater of every number, the same in any order,
+twice or late, and the numbers of two hubs are never compared.
 
 A node that was granted everything keeps the rest: `granted` is then
 `['*', '@B']`, every scope but `B` — an entry that begins with `@`, which no
 scope's name has in it, leaves a scope out of a list that has `'*'`. The host
 holds the node's pushes, feeds, snapshots, queries and blobs to it, and names
-the scope in no vector it answers; the dialer sends nothing of it, waits for
-nothing of it, and goes on asking for `'*'`. What a caller itself asks for
+the scope in no vector it answers; the dialer sends nothing of it and waits for
+nothing of it. What a caller itself asks for
 by such an entry is not read.
 
-The dialer narrows its registry entry, reports `ALX_ERR_REVOKED`, runs
-`onRevoke` — without the hook it forgets every record of those scopes
-(`forget(sid)`: no op) — and opens its feed again, under an empty grant too
-(the global records alone) when the revoke took its last scope.
+The dialer keeps what is left as the `granted` of its registry entry, reports
+`ALX_ERR_REVOKED`, runs `onRevoke` — without the hook it forgets every record of
+those scopes (`forget(sid)`: no op) — and opens its feed again, under an empty
+grant too (the global records alone) when the revoke took its last scope. It goes
+on asking for all it was registered with, at every hello: what it asked for no
+more nobody could give back to it.
 
 With `durable: false` nothing was taken from the node: the user behind it may
 have those scopes no more as far as the host knows now (its `scopes` function,
 asked again), the feed of the older grant is over and the rooms are left. The
 dialer greets the host again and lives by what that hello grants (`granted`).
+
+### The greet event
+
+```
+host → dialer   syncom/greet {}
+```
+
+The peer may have more than its last hello was granted: scopes were given back to
+its node (`sync.unrevoke`), or its user may have more (its `scopes` function,
+asked again). A session is never widened — a feed that took a scope up halfway
+would begin its streams in the middle — so the host says this, once a hello, and
+the dialer lets its feed go, greets again and [bootstraps](#snapshot) what the
+answer grants anew. A peer that does not listen hears of it at its next hello.
 
 ### The presence event
 
@@ -1395,14 +1420,14 @@ who is behind the client as that hub knows its users — `{ id }` and what its
 `authorizeWrite`, and `actor`, the only author the client's own ops may name
 (null for none; absent where the hub holds them to nobody). A `mark`
 positions a snapshot: the id its append answered is the first page's
-`eventId`. `{ v: 1, node, revoke: { node, scopes } }` is a revocation for
-every hub to fold (`sync.revoke`), `{ v: 1, node, binding: { node, principal,
+`eventId`. `{ v: 1, node, revoked: { node, marks } }` is what was taken
+back from a node and given back, for every hub to fold ([the revoke event](#the-revoke-event)), `{ v: 1, node, binding: { node, principal,
 at, released } }` whose a node is (`unit({ nodes: 'bind' })`): two such rows of
 one node merge to the last `released` of both and, of the bindings made after
 it, the earliest — the same on every hub in whatever order it hears them. A hub with no place in the topic — new to it, or away for longer than it
 keeps — asks the others what they keep of the nodes, since what said it may be
 gone from there: `{ v: 1, node, ask: true }`, answered after a pause at random
-in pages `{ v: 1, node, to, tables: { revoked: [{ node, scopes }…], nodes:
+in pages `{ v: 1, node, to, tables: { revoked: [{ node, marks }…], nodes:
 [{ node, principal, at, released }…] }, last }`, `to` the hub that asked, by one
 that holds it all (`last` with its last page) and in part by those that ask
 themselves. A hub keeps what it says beside its ops on disk until the topic took
@@ -1518,7 +1543,7 @@ interface SyncLink {
   stream?(id: string): AsyncIterable<Uint8Array>; // binary-capable transports: a stream the host announced
   createStream?(name: string, size: number): SyncLinkWritable; // binary-capable transports: a stream to the host
   send?(event: 'syncom/presence', data: unknown): void; // a fire-and-forget event to the host
-  on(event: 'open' | 'close' | 'reconnect' | 'syncom/presence' | 'syncom/revoke', listener): void;
+  on(event: 'open' | 'close' | 'reconnect' | 'syncom/presence' | 'syncom/revoke' | 'syncom/greet', listener): void;
   off(event, listener): void;
   close(): void;
 }

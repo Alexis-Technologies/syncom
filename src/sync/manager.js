@@ -585,8 +585,8 @@ class SyncManager extends Emitter {
   }
 
   /** A revocation another hub of the shared log made (src/sync/hubs/shared.js): folded here, never appended again. */
-  adoptRevocation(node, scopes) {
-    return this.#hosted.adoptRevocation(node, scopes);
+  adoptRevocation(node, marks) {
+    return this.#hosted.adoptRevocation(node, marks);
   }
 
   /**
@@ -837,6 +837,8 @@ class SyncManager extends Emitter {
             if (event?.durable === false) return void this.#greetAgain(peer);
             this.#takenBack(peer, event?.scopes).catch((error) => this.#fail(peer, error));
           },
+          // It may have more than it was granted: by another hello, which brings the records of the rest.
+          'syncom/greet': () => this.#greetAgain(peer),
           open: () => {
             peer.connected = true;
           },
@@ -1313,14 +1315,13 @@ class SyncManager extends Emitter {
       if (typeof scopes[i] === 'string' && !isException(scopes[i])) taken.add(scopes[i]);
     }
     const { kept, gone } = lessOf(scopesOf(node), taken);
-    // It asks for them no more. A node that asks for everything goes on asking: what it lives by is all but these.
-    if (!node.scopes.includes(GLOBAL_SCOPE) || taken.has(GLOBAL_SCOPE)) node.scopes = lessOf(node.scopes, taken).kept;
-    else node.granted = kept;
-    if (node.granted !== undefined) node.granted = kept;
-    // Said again, as every hello of a node that asks for everything says it: nothing more goes.
-    if (gone.length > 0) this.#cutFeed(peer);
-    await this.#saveNode(node);
+    // Said again, as every hello says it: nothing more goes.
     if (gone.length === 0) return false;
+    // What it lives by is the rest. It goes on asking for all it was registered with: what it asks for no more nobody
+    // could give back to it.
+    node.granted = kept;
+    this.#cutFeed(peer);
+    await this.#saveNode(node);
     await this.#lose(peer, new Set(gone), { durable: true });
     return true;
   }
@@ -2282,6 +2283,14 @@ class SyncManager extends Emitter {
    */
   revoke(node, scopes) {
     return this.#hosted.revoke(node, scopes);
+  }
+
+  /**
+   * Hosting side: gives `scopes` back to the node `node` that `revoke()` took from it, every one it lacks for `['*']`
+   * (src/sync/hosted.js). Resolves to the scopes it lacks no more.
+   */
+  unrevoke(node, scopes) {
+    return this.#hosted.unrevoke(node, scopes);
   }
 }
 

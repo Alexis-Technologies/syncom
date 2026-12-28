@@ -860,7 +860,8 @@ describe('Rules on the host and on the dialer', () => {
     const [revoked] = errors.filter((error) => error.code === 'ALX_ERR_REVOKED');
     assert.deepStrictEqual(revoked.scopes, ['B']);
     assert.strictEqual(revoked.node, h.nodeId);
-    assert.deepStrictEqual(c.sync.listNodes()[0].scopes, ['A'], 'the registry entry narrowed');
+    const [entry] = c.sync.listNodes();
+    assert.deepStrictEqual([entry.scopes, entry.granted], [['A', 'B'], ['A']], 'it asks for both, and lives by one');
     await waitUntil(() => !c.hasRecord(b1) && !c.hasRecord(mine));
     assert.strictEqual(await c.get(b1), null, 'forgotten here');
     assert.strictEqual(await c.get(mine), null, 'its own too');
@@ -879,7 +880,7 @@ describe('Rules on the host and on the dialer', () => {
     await c.sync.removeNode('mem://H2').catch(() => {});
     await c.sync.enableNode('mem://H', true);
     await c.sync.awaitInitialReplication();
-    assert.deepStrictEqual(c.sync.listNodes()[0].scopes, ['A']);
+    assert.deepStrictEqual(c.sync.listNodes()[0].granted, ['A']);
     const probe = new MemoryLink(mesh.units.get('H'));
     const hello = await probe.call('syncom/hello', { node: c.nodeId, version: 1, scopes: ['A', 'B'], scoped: true });
     assert.deepStrictEqual(hello.revoked, ['B']);
@@ -900,7 +901,7 @@ describe('Rules on the host and on the dialer', () => {
     assert.deepStrictEqual(keeping[0], { url: 'mem://H', node: h.nodeId, scopes: ['B'], durable: true });
     await sleep(30);
     assert.deepStrictEqual(await k.get(b1), { $type: 'B', n: 1 }, 'kept: the hook said nothing of forgetting');
-    assert.deepStrictEqual(k.sync.listNodes()[0].scopes, ['A']);
+    assert.deepStrictEqual(k.sync.listNodes()[0].granted, ['A']);
   });
 
   it('should keep the global records at the peer on a revoke of the last scope — its feed and its bootstrap ask for no scope, never a scoped record', async (t2) => {
@@ -927,7 +928,7 @@ describe('Rules on the host and on the dialer', () => {
     h.sync.revoke(c.nodeId, ['A']);
     await waitUntil(() => errors.some((error) => error.code === 'ALX_ERR_REVOKED'));
     await waitUntil(() => !c.hasRecord(a1));
-    assert.deepStrictEqual(c.sync.listNodes()[0].scopes, [], 'the registry entry is empty');
+    assert.deepStrictEqual(c.sync.listNodes()[0].granted, [], 'it is left with none');
     // The feed opens again under the grant of no scope: the global records still come, the revoked never.
     await waitUntil(() => c.sync.peers()[0].subscribed);
     const a2 = await h.insert({ $type: 'A', n: 2 });

@@ -69,7 +69,7 @@ a broker, a MongoDB that the hubs already share can hold the log (`mongoSharedLo
 
 Beyond the ops, a hub over a shared log shares two things with the others. A revocation made on one hub
 (`sync.revoke()`, see [Partial sync](./partial-sync#take-access-back)) goes into the log, and every hub
-takes the scopes back from that node. And a new client, which has no position yet, gets a snapshot that is
+takes the scopes back from that node, as it gives them back after `sync.unrevoke()`. And a new client, which has no position yet, gets a snapshot that is
 positioned in the log, so nothing written while it reads the pages falls between the snapshot and the
 feed.
 

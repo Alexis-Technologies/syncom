@@ -90,8 +90,8 @@ greeted, `refused` when a push carried ops it would not take (`reason` is `'scop
 
 `server.sync.hosted()` lists every peer with a live feed, with its scopes and cursor, and
 `server.sync.sessions()` every greeted peer and how many connections it holds. To take scopes back from
-a peer that is connected, call `server.sync.revoke(node, scopes)`: [Partial sync](./partial-sync)
-shows the whole flow.
+a peer that is connected, call `server.sync.revoke(node, scopes)`, and `unrevoke()` to give them back:
+[Partial sync](./partial-sync) shows the whole flow.
 
 ## What a refused write looks like
 

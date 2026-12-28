@@ -1328,7 +1328,8 @@ const ENTRIES = [
   // 276.05 with the hosted nodes and the undoing modules of their own (2026-12-27) (276.040 KB measured, 150 B of
   // it). 276.05, raised by measure.
   // 276.7 with what a walk at random found (2026-12-27) (276.666 KB measured, 641 B of it). 276.7, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 276.7 },
+  // 278.3 with scopes given back (2026-12-28) (278.257 KB measured, 1606 B of it). 278.3, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 278.3 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1879,7 +1880,8 @@ const ENTRIES = [
   // 65.3 with what a walk at random found (2026-12-27) (65.295 KB measured, 440 B of it). 65.3, raised by measure.
   // 65.35 with a revoke of everything that takes everything (2026-12-27) (65.310 KB measured, 15 B of it). 65.35,
   // raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 65.35 },
+  // 66.5 with scopes given back (2026-12-28) (66.497 KB measured, 1216 B of it). 66.5, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 66.5 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1927,6 +1929,7 @@ const ENTRIES = [
   {
     // 6.35 with a host that says what becomes of its sessions (2026-12-27) (6.324 KB measured, 297 B of it). 6.35,
     // raised by measure.
+    // 6.4 with scopes given back (2026-12-28) (6.371 KB measured, 48 B of it). 6.4, raised by measure.
     label: 'telemetry — browser (@alexify/syncom/telemetry)',
     entry: 'src/telemetry/telemetry.js',
     platform: 'browser',
@@ -1948,7 +1951,7 @@ const ENTRIES = [
     // B of it). 5.95, raised by measure.
     // 6.05 with who holds a lock, and what the instances count, said where it was dropped (code review №12, cluster
     // 9) (6.034 KB measured, 94 B of it). 6.05, raised by measure.
-    budget: 6.35,
+    budget: 6.4,
   },
   // Queries: the predicate, the planner and the cursor, measured ALONE with
   // the catalog's value keys it shares with the core.

@@ -57,6 +57,10 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed (breaking)
 
+- **A node goes on asking for what was taken back from it.** After a `sync.revoke()` the registry entry of a node keeps
+  the `scopes` it was registered with and has what is left as `granted` (it took the scope out of `scopes`, and nobody
+  could give it back): read `granted ?? scopes` for what a node has of a host. SYNC-41.
+
 - **`sync.revoke()` returns a promise, and what it takes back stays taken.** Access ends at the call, as before; the
   promise resolves once the revocation is on the medium and rejects with `ALX_ERR_UNPERSISTED` where it is not — a write
   that failed was a line of the log, and a restart granted the scopes again. On a hub that cannot write it is
@@ -348,6 +352,15 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   files that were never written.
 
 ### Added
+
+- **`sync.unrevoke(node, scopes)`** gives back to a node what `sync.revoke()` took from it, every scope for `['*']`: a
+  phone that was found, a tablet handed on. The node has again what its user may have, at once where it is connected,
+  and fetches the records anew. It resolves to the scopes the node lacks no more, with an `unrevoke` event, a
+  `sync.unrevoke` line and the `syncom.unrevoke` counter. Over a shared log a revocation another hub made meanwhile
+  stands: the row of a node keeps a mark a scope and a hub (`revoked/<hash>`: `{ v, node, marks }`, no list of scopes),
+  and the entry of the topic is `revoked`. SYNC-57.
+  Budgets raised by measure: `/all` 278.3 (278.257 KB, 1606 B of it), `/sync` 66.5 (66.497 KB, 1216 B of it),
+  `/telemetry` 6.4 (6.371 KB, 48 B of it).
 
 - **A host says what becomes of its sessions.** A user's rights narrowed or ended left no trace at the host: no line, no
   event, no count. The manager's `session` event tells one cut short (`reason`: `'narrowed'`, `'refused'`,
@@ -2872,6 +2885,11 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   walk at random over rights, hellos, links and a broker that fails (tests/sync.walk.test.js).
   Budgets raised by measure: the main entry 114.85 (114.809 KB, 208 B of it), `/all` 276.7 (276.666 KB, 641 B of
   it), `/sync` 65.3 (65.295 KB, 440 B of it), `/versions` 49.15 (49.105 KB, 139 B of it).
+
+- **What a user may have more of reaches a node that stays connected.** `sync.reauthorize()`, wrpc's `recheck` and
+  `revalidate` took from a session what its user lost, and what the user gained waited for the next hello: a node
+  connected for days never heard of it. The host tells it to greet again now, once a hello (`syncom/greet`, an event a
+  link of your own has to deliver). SYNC-57.
 
 - **`sync.revoke(node, ['*'])` takes everything back.** From a node granted scopes by their names it took nothing, and
   said it had; a node that had been granted `'*'` was sent no more and yet forgot none of it. Every scope goes now,

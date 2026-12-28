@@ -367,6 +367,13 @@ const INSTRUMENTS = [
     'Scopes taken back from a node, by via: local (sync.revoke here), shared (folded from the shared log)',
   ],
   [
+    'unrevokes',
+    'counter',
+    'syncom.unrevoke',
+    '{unrevoke}',
+    'Scopes given back to a node, by via: local (sync.unrevoke here), shared (folded from the shared log)',
+  ],
+  [
     'sessionChanges',
     'counter',
     'syncom.session.changes',
@@ -730,6 +737,10 @@ const createTelemetry = (telemetry, { name: dbName = null, slot = null } = {}) =
 
     recordRevoke(via) {
       add(instruments.revokes, 1, { 'syncom.via': via });
+    },
+
+    recordUnrevoke(via) {
+      add(instruments.unrevokes, 1, { 'syncom.via': via });
     },
 
     recordSession(reason) {

@@ -1,6 +1,6 @@
 ---
 title: Partial sync
-description: Give each node only the records it may see with scopes, let the host decide what a node may claim, sync one way, and take access back with revoke.
+description: Give each node only the records it may see with scopes, let the host decide what a node may claim, sync one way, and take access back with revoke and give it back with unrevoke.
 ---
 
 # Partial sync
@@ -139,8 +139,8 @@ function that picks the sessions, and from then on nothing goes to them by the o
 
 The laptop's live feed ends at once, it leaves the scope's [presence](./presence) room and the others see it go,
 and the laptop is told. It reports `ALX_ERR_REVOKED` on its `error` event and opens its feed again under the
-narrower grant. If Ada comes back to the team, the laptop's next hello is granted the scope again and it fetches
-the records anew.
+narrower grant. If Ada comes back to the team, say so the same way: the laptop is told to greet the server again, is
+granted the scope and fetches the records anew. A laptop that is away hears of it at its next hello.
 
 ## What a node forgets
 
@@ -164,14 +164,37 @@ boards and the phone must lose them, whoever holds it. Take the scopes back from
 
 <<< @/examples/partial-sync.mjs#last
 
-`revoke()` is for good. The phone's access ends at the call, and the promise resolves once the server has saved it, so
-the phone's next hello, even after a restart, is granted no board again, and over a [shared log](./replication-nats) every hub takes it back. The phone forgets the tasks and its
-registry entry is left empty. It stays connected, and its feed carries the global records alone; end the user's
-session as well, with wrpc's `revoke({ subject })`, if the phone should receive nothing at all.
+`['*']` takes every scope, and a list takes the ones it names. The phone's access ends at the call, and the promise
+resolves once the server has saved it, so the phone's next hello, even after a restart, is granted no board, and over a
+[shared log](./replication-nats) every hub takes them back. The phone forgets the tasks and is left with no grant. It
+stays connected, and its feed carries the global records alone; end the user's session as well, with wrpc's
+`revoke({ subject })`, if the phone should receive nothing at all.
+
+A revoke stands until you lift it, whoever signs in on the device and whatever `scopes()` answers. It names a device, not
+a person: a device whose local database was deleted is a new node, and nothing was taken from that one. To limit the
+person, change what `scopes()` answers.
 
 A node that was granted everything keeps the rest: after `revoke(node, ['mobile'])` it has every board but that one,
 and `sync.peers()` on it shows the grant as `['*', '@mobile']`. If the promise rejects (`ALX_ERR_UNPERSISTED`), the
 server could not write it down: the access is gone until the server restarts, so call `revoke()` again.
+
+### Let it in again
+
+When the phone turns up, or goes to somebody else, lift the revoke:
+
+<<< @/examples/partial-sync.mjs#found
+
+`unrevoke()` answers the scopes the node lacks no more. It grants nothing by itself: what the phone has from here on is
+what the user on it may have, so hand a device on with `release()` for whose it is and `unrevoke()` for what was taken
+from it. A phone that is connected hears of it at once, and fetches the records again.
+
+- **`['*']` lifts everything** that was ever taken from the node. While a revoke of `'*'` stands, a scope by its name is
+  not given back, and the answer is an empty list.
+- **An empty list means nothing was held back** as far as this server knows. With several servers over a shared log, a
+  revoke made a moment ago on another one may not have arrived: it then stands, so a scope is never handed out against
+  a revoke nobody lifted. Call `unrevoke()` again.
+- **If the promise rejects, nothing was given back.** `ALX_ERR_UNPERSISTED` says that the server could not read or write
+  what it keeps of the node.
 
 ## Trade-offs
 

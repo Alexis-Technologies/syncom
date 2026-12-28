@@ -2,8 +2,9 @@
 
 // What a host keeps of the nodes that greeted it, over every unit of its manager: their live sessions, the hellos being
 // answered, whose each node is and what was taken back from it — and what is done to them from outside a call: scopes
-// taken back, rights said to have changed, a node released, what another hub of a shared log says of one. The session
-// itself is src/sync/sessions.js. Requires nodes.js, revocations.js, scope.js, shape.js, hooks.js and errors.js only.
+// taken back and given back, rights said to have changed, a node released, what another hub of a shared log says of
+// one. The session itself is src/sync/sessions.js. Requires nodes.js, revocations.js, scope.js, shape.js, hooks.js and
+// errors.js only.
 
 const { NodeBindings } = require('./nodes.js');
 const { Revocations } = require('./revocations.js');
@@ -39,23 +40,43 @@ class HostedNodes {
     this.revocations = new Revocations(storage);
   }
 
-  // A revocation taken in — this hub's own, or another hub's read from the shared log: the scopes held back from the
-  // node from here on and every live session of it told, at once. Answers how many were news here.
-  #takeBack(node, scopes) {
-    const news = this.revocations.hold(node, scopes);
-    const taken = new Set(scopes);
+  // Every live session of the node held to what is held back of it, a Set: `isAll` that nothing else is, so that what a
+  // session lacks and the Set does not name was given back.
+  #holdTo(node, held, isAll) {
     // A copy: a session that ends leaves the set.
     const sessions = [...(this.sessions.get(node) ?? [])];
-    for (let i = 0; i < sessions.length; i++) sessions[i].revoke(taken);
-    return news;
+    for (let i = 0; i < sessions.length; i++) {
+      sessions[i].revoke(held);
+      if (isAll) sessions[i].unrevoke(held);
+    }
   }
 
-  /** A revocation another hub of the shared log made (src/sync/hubs/shared.js): folded here, never appended again. */
-  async adoptRevocation(node, scopes) {
-    if (this.#takeBack(node, scopes) > 0) {
-      this.#otel.recordRevoke('shared');
-      this.#storage.logger.info({ event: 'sync.revoke', node, scopes, via: 'shared' });
-      notify(this.#manager, this.#storage.logger, 'revoke', { node, scopes, via: 'shared' });
+  // Scopes were given back to the node: a hello of it that is being answered may have read what was held back before.
+  #askAnew(node) {
+    for (const greeting of this.greetings) if (greeting.node === node) greeting.isStale = true;
+  }
+
+  // Scopes taken back from a node, or given back to it (`name`), told on this hub: `via` who made it so.
+  #tell(name, node, scopes, via) {
+    if (name === 'revoke') this.#otel.recordRevoke(via);
+    else this.#otel.recordUnrevoke(via);
+    this.#storage.logger.info({ event: `sync.${name}`, node, scopes, via });
+    const event = { node, scopes: scopes.slice() };
+    if (via === 'shared') event.via = via;
+    notify(this.#manager, this.#storage.logger, name, event);
+  }
+
+  /**
+   * What another hub of the shared log keeps of what was taken back from a node (src/sync/hubs/shared.js), its marks
+   * (src/sync/revocations.js): folded here, never appended again.
+   */
+  async adoptRevocation(node, marks) {
+    const { held, taken, given } = await this.revocations.adopt(node, marks);
+    this.#holdTo(node, held, true);
+    if (taken.length > 0) this.#tell('revoke', node, taken, 'shared');
+    if (given.length > 0) {
+      this.#askAnew(node);
+      this.#tell('unrevoke', node, given, 'shared');
     }
     // No news here, and yet perhaps not on the medium: it failed the time before.
     if (!this.#storage.readOnly) await this.revocations.save(node);
@@ -181,32 +202,65 @@ class HostedNodes {
    * (`ALX_ERR_UNPERSISTED`): held back for as long as this process lasts, and to be said again.
    */
   async revoke(node, scopes) {
-    if (typeof node !== 'string' || node.length === 0) {
-      throw new ArgumentError('revoke(node, scopes): node must be a string');
-    }
-    if (!Array.isArray(scopes) || scopes.length === 0) {
-      throw new ArgumentError('revoke(node, scopes): scopes must be a non-empty array');
-    }
-    for (let i = 0; i < scopes.length; i++) {
-      if (scopes[i] !== GLOBAL_SCOPE && !isStreamName(scopes[i])) {
-        throw new ArgumentError("revoke(node, scopes): each a scope's name, or '*'");
-      }
-    }
-    this.#checkWrites('revoke');
+    this.#check('revoke', node, scopes);
     const taken = scopes.slice();
-    this.#takeBack(node, taken);
-    this.#otel.recordRevoke('local');
-    this.#storage.logger.info({ event: 'sync.revoke', node, scopes: taken, via: 'local' });
-    notify(this.#manager, this.#storage.logger, 'revoke', { node, scopes: taken.slice() });
-    // Over a shared log every hub takes the scopes back: said to them whatever this one's medium does, and as safe.
-    const told = this.#shared()?.revoke(node, taken);
+    this.revocations.hold(node, taken);
+    this.#holdTo(node, new Set(taken), false);
+    this.#tell('revoke', node, taken, 'local');
+    // Over a shared log every hub takes the scopes back: said to them at once, whatever this one's medium does.
+    const shared = this.#shared();
+    const told = shared?.tellRevocation(node, this.revocations.marksOf(node));
     try {
-      await Promise.all([this.revocations.save(node), told]);
+      const saved = this.revocations.save(node);
+      await Promise.all([saved, told]);
+      if (await saved) await shared?.tellRevocation(node, this.revocations.marksOf(node));
     } catch (error) {
       this.#storage.logger.warn({ event: 'sync.revoked.failed', node, err: error });
       const message = `What was taken back from ${node} is not on the medium: a restart would grant it again`;
       throw new SyncomError(message, { code: 'ALX_ERR_UNPERSISTED', node, scopes: taken, cause: error });
     }
+  }
+
+  /**
+   * gives `scopes` back to the node `node` that `revoke()` took, every one it lacks for `['*']`: what its user may have
+   * of them it is granted again, at once where it is connected — it is told to greet again, and fetches their records
+   * anew. On every hub of a shared log, but for a revocation of another hub this one has not heard of yet: that one
+   * stands. Resolves to the scopes the node lacks no more; rejects where that is not on the medium
+   * (`ALX_ERR_UNPERSISTED`), and nothing was given back.
+   */
+  async unrevoke(node, scopes) {
+    this.#check('unrevoke', node, scopes);
+    let given = null;
+    try {
+      given = await this.revocations.giveBack(node, scopes.slice());
+    } catch (error) {
+      this.#storage.logger.warn({ event: 'sync.revoked.failed', node, err: error });
+      const message = `Nothing was given back to ${node}: what was taken from it cannot be read or written now`;
+      throw new SyncomError(message, { code: 'ALX_ERR_UNPERSISTED', node, scopes: scopes.slice(), cause: error });
+    }
+    const { back, held, marks } = given;
+    this.#holdTo(node, held, true);
+    if (back.length > 0) {
+      this.#askAnew(node);
+      this.#tell('unrevoke', node, back, 'local');
+    }
+    // Where nothing was given back too: said again to the hubs that may not have heard.
+    if (marks.length > 0) await this.#shared()?.tellGivenBack(node, marks);
+    return back;
+  }
+
+  #check(name, node, scopes) {
+    const call = `${name}(node, scopes)`;
+    if (typeof node !== 'string' || node.length === 0) throw new ArgumentError(`${call}: node must be a string`);
+    if (!Array.isArray(scopes) || scopes.length === 0) {
+      throw new ArgumentError(`${call}: scopes must be a non-empty array`);
+    }
+    for (let i = 0; i < scopes.length; i++) {
+      if (scopes[i] !== GLOBAL_SCOPE && !isStreamName(scopes[i])) {
+        throw new ArgumentError(`${call}: each a scope's name, or '*'`);
+      }
+    }
+    this.#checkWrites(name);
   }
 }
 

@@ -7,10 +7,11 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { createDatabase, memoryEngine } = require('../src/all/all.js');
 const { DB, SOURCE } = require('../src/symbols.js');
+const { hashText } = require('../src/crypto/digest.js');
 const { createServer } = require('../src/testing/mesh.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { createMemorySharedLog } = require('./utils/shared-log.js');
-const { waitUntil } = require('./utils/mesh.js');
+const { waitUntil, prng } = require('./utils/mesh.js');
 const { refusalOf } = require('./utils/refusal.js');
 
 const TOPIC = 'syncom';
@@ -79,14 +80,14 @@ describe('What a hub says to the others', () => {
   it('should be said by its next run where the process ended before the topic took it', async (t) => {
     const log = createMemorySharedLog();
     const engine = memoryEngine();
-    const down = refusing(log, (text) => text.includes('"revoke":') || text.includes('"binding":'));
+    const down = refusing(log, (text) => text.includes('"revoked":') || text.includes('"binding":'));
     const one = await hubOf(t, 'one', down, { engine });
     const two = await hubOf(t, 'two', log);
     one.sync.on('error', () => {});
     await greet(one, 'ann');
     await one.sync.revoke('phone', ['a']);
     await one.close();
-    assert.strictEqual(said(log, 'revoke'), 0);
+    assert.strictEqual(said(log, 'revoked'), 0);
     const again = await hubOf(t, 'one', log, { engine });
     await settled([again, two]);
     await waitUntil(async () => (await greet(two, 'ann')).revoked?.length === 1);
@@ -95,7 +96,106 @@ describe('What a hub says to the others', () => {
     await again.close();
     const last = await hubOf(t, 'one', log, { engine });
     await settled([last]);
-    assert.deepStrictEqual([said(log, 'revoke'), said(log, 'binding')], [1, 1]);
+    assert.deepStrictEqual([said(log, 'revoked'), said(log, 'binding')], [1, 1]);
+  });
+
+  it('should give back what the giver had heard was taken, on every hub, and leave a revoke it had not heard of', async (t) => {
+    const log = createMemorySharedLog();
+    let isDown = false;
+    const shaky = refusing(log, () => isDown);
+    const [one, two] = [await hubOf(t, 'one', shaky), await hubOf(t, 'two', log)];
+    await settled([one, two]);
+    const heldAt = async (hub) => (await greet(hub, 'ann')).revoked ?? [];
+    const events = [];
+    two.sync.on('unrevoke', (event) => events.push(event));
+    isDown = true;
+    one.sync.on('error', () => {});
+    await one.sync.revoke('phone', ['a']);
+    assert.deepStrictEqual(await two.sync.unrevoke('phone', ['a']), [], 'nothing it knows of');
+    isDown = false;
+    await waitUntil(async () => (await heldAt(two)).length === 1, { timeout: 8000 });
+    assert.deepStrictEqual(await heldAt(one), ['a']);
+    assert.deepStrictEqual(await two.sync.unrevoke('phone', ['a']), ['a']);
+    await waitUntil(async () => (await heldAt(one)).length === 0);
+    assert.deepStrictEqual([await heldAt(two), events], [[], [{ node: 'phone', scopes: ['a'] }]]);
+    // The word of the revoke once more, late: it means the same as the first time.
+    const [first] = log.entries(TOPIC).filter(({ value }) => value.includes('"revoked":'));
+    await log.append(TOPIC, first.value, { headers: { by: 'another' } });
+    await two.sync.revoke('desk', ['b']);
+    await waitUntil(async () => (await greet(one, 'bob', 'desk')).revoked?.length === 1);
+    assert.deepStrictEqual([await heldAt(one), await heldAt(two)], [[], []]);
+    // A hub new to the topic is told what was given back too.
+    log.trim(TOPIC, 0);
+    const three = await hubOf(t, 'three', log);
+    await waitUntil(async () => (await greet(three, 'bob', 'desk')).revoked?.length === 1, { timeout: 8000 });
+    assert.deepStrictEqual(await heldAt(three), []);
+  });
+
+  it('should give back on every hub what one of them could not even write down', async (t) => {
+    const log = createMemorySharedLog();
+    const [one, two] = [await hubOf(t, 'one', log), await hubOf(t, 'two', log)];
+    const { kv } = one[DB];
+    const put = kv.put;
+    kv.put = (space, ...rest) =>
+      space === 'revoked' ? Promise.reject(new Error('EIO')) : put.call(kv, space, ...rest);
+    one.sync.on('error', () => {});
+    const link = new MemoryLink(one.sync.unit({ access: 'public', scopes: '*' }), { server: createServer() });
+    const told = [];
+    link.on('syncom/greet', () => told.push('greet'));
+    await link.call('syncom/hello', { node: 'phone', version: 1, scopes: ['a'], scoped: true });
+    await assert.rejects(() => one.sync.revoke('phone', ['a']), { code: 'ALX_ERR_UNPERSISTED' });
+    await waitUntil(async () => (await greet(two, 'ann')).revoked?.length === 1);
+    assert.deepStrictEqual(await two.sync.unrevoke('phone', ['a']), ['a']);
+    await waitUntil(() => told.length === 1);
+    assert.strictEqual((await greet(one, 'ann')).revoked, undefined);
+    kv.put = put;
+  });
+
+  it('should leave every hub holding back the same, whoever takes and gives at random while the broker fails, and the last word standing', async (t) => {
+    const walk = async (seed) => {
+      const random = prng(seed);
+      const below = (n) => Math.floor(random() * n);
+      const log = createMemorySharedLog();
+      let odds = 3;
+      const shaky = refusing(log, () => odds > 0 && below(odds) === 0);
+      const hubs = [];
+      for (let i = 0; i < 3; i++) {
+        hubs.push(await hubOf(t, `hub-${seed}-${i}`, shaky));
+        hubs[i].sync.on('error', () => {});
+      }
+      const scopes = ['a', 'b', '*'];
+      for (let i = 0; i < 14; i++) {
+        const act = below(5) < 3 ? 'revoke' : 'unrevoke';
+        const done = hubs[below(3)].sync[act]('phone', [scopes[below(3)]]);
+        if (below(2) === 0) await done;
+        if (below(3) === 0) await sleep(below(4));
+      }
+      const last = below(3);
+      await hubs[last].sync.revoke('phone', ['a']);
+      odds = 0;
+      const heard = async () => {
+        const rows = await Promise.all(hubs.map((hub) => hub[DB].kv.get('revoked', hashText('phone'))));
+        const [one, ...rest] = rows.map((text) => JSON.stringify(JSON.parse(text)?.marks.toSorted()));
+        return rest.every((row) => row === one);
+      };
+      await waitUntil(async () => hubs.every(({ sync }) => sync.shared().words === 0) && (await heard()), {
+        timeout: 15_000,
+      });
+      const held = await Promise.all(hubs.map(async (hub) => (await greet(hub, 'ann')).revoked ?? []));
+      assert.deepStrictEqual([held[1], held[2]], [held[0], held[0]], `seed ${seed}`);
+      assert.ok(held[0].includes('a'), `seed ${seed}: the last revoke stands`);
+      const giver = hubs[below(3)];
+      await giver.sync.unrevoke('phone', ['*']);
+      const isFree = async (hub) => (await greet(hub, 'ann')).revoked === undefined;
+      for (const hub of hubs) await waitUntil(() => isFree(hub), { timeout: 8000 });
+      for (const hub of hubs) await hub.close();
+    };
+    const count = Number(process.env.SYNC_WALK ?? 0) || 6;
+    for (let seed = 1; seed <= count; seed += 6) {
+      const seeds = [];
+      for (let i = seed; i < seed + 6 && i <= count; i++) seeds.push(i);
+      await Promise.all(seeds.map(walk));
+    }
   });
 
   it('should be told again by a release said again, for a hub that did not hear the first', async (t) => {

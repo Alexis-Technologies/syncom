@@ -43,7 +43,7 @@
 // (`by`), so a hub passes its own without parsing them. The cursor, the inbox
 // cursor and the relay's watermark are one kv text (`shared/cursor.json`),
 // written coalesced; a read-only hub writes none and reads the topic whole.
-// Requires wire.js, protocol.js, shared-log.js, words.js, vector.js, shape.js, scope.js, errors.js, hooks.js, random.js, symbols.js
+// Requires wire.js, protocol.js, revocations.js, shared-log.js, words.js, vector.js, shape.js, errors.js, hooks.js, random.js, symbols.js
 // and sleep.js only.
 
 const { packOps, unpackOps } = require('../wire.js');
@@ -54,9 +54,9 @@ const { vectorAdvance, opKey, parseEventId, vectorMerge, seqAt } = require('../.
 const { asJson, isPlainObject, isStreamName, isWellFormed } = require('../../shape.js');
 const { SyncomError, ArgumentError } = require('../../errors.js');
 const { notify } = require('../../hooks.js');
-const { GLOBAL_SCOPE } = require('../../scope.js');
 const { randomText } = require('../../random.js');
 const { WordQueue } = require('./words.js');
+const { isMark } = require('../revocations.js');
 const { SOURCE } = require('../../symbols.js');
 
 const DEFAULT_TOPIC = 'syncom';
@@ -159,9 +159,10 @@ const droppedText = (node, dropped, inbox) => JSON.stringify({ v: ENTRY_VERSION,
 // The digests of the bytes a read-only hub kept in the engine's store (a peer's upload), told to the writer through
 // the inbox: its manager sends them on to the hosts it dials.
 const landedText = (node, landed) => JSON.stringify({ v: ENTRY_VERSION, node, landed });
-// A revocation (`sync.revoke`), for every hub of the log to fold: the node and the scopes taken back from it.
-const revokeText = (node, revoked, scopes) =>
-  JSON.stringify({ v: ENTRY_VERSION, node, revoke: { node: revoked, scopes } });
+// What was taken back from a node, and given back (`sync.revoke`, `sync.unrevoke`), for every hub of the log to fold: the
+// node and its marks (src/sync/revocations.js).
+const revokedText = (node, revoked, marks) =>
+  JSON.stringify({ v: ENTRY_VERSION, node, revoked: { node: revoked, marks } });
 
 // The scopes an inbox entry carries, as the forwarding hub granted them: strings, or null (a page for every scope).
 const scopesOf = (value) => {
@@ -185,14 +186,12 @@ const droppedOf = (value) => {
   return pairs;
 };
 
-// A revocation as an entry carries it: `{ node, scopes }`, the scopes strings; null for a shape that is none.
-const revokeOf = (value) => {
-  if (!isPlainObject(value) || typeof value.node !== 'string' || !Array.isArray(value.scopes)) return null;
-  const scopes = [];
-  for (let i = 0; i < value.scopes.length; i++) {
-    if (value.scopes[i] === GLOBAL_SCOPE || isStreamName(value.scopes[i])) scopes.push(value.scopes[i]);
-  }
-  return scopes.length === 0 ? null : { node: value.node, scopes };
+// The revocations of a node as an entry carries them, `{ node, marks }`; null for a shape that is none.
+const revokedOf = (value) => {
+  if (!isPlainObject(value) || !isStreamName(value.node) || !Array.isArray(value.marks)) return null;
+  const marks = [];
+  for (let i = 0; i < value.marks.length; i++) if (isMark(value.marks[i])) marks.push(value.marks[i]);
+  return marks.length === 0 ? null : { node: value.node, marks };
 };
 
 // The plain objects of a list, whatever else it holds.
@@ -216,8 +215,8 @@ const bindingOf = (said) => {
  * What an entry of the shared log carries: `{ node, ops, scopes }` (the
  * appender's node id, the ops unpacked, the scopes an inbox entry was
  * forwarded under or null) — with `dropped` (`[[key, seq]…]`, `ops` empty)
- * for what a writer did not take of an inbox entry, with `revoke`
- * (`{ node, scopes }`, `ops` empty) for scopes a hub took back from a node,
+ * for what a writer did not take of an inbox entry, with `revoked`
+ * (`{ node, marks }`, `ops` empty) for what the hubs took back from a node,
  * with `landed` (digests, `ops` empty) for bytes a read-only hub kept, with
  * `binding` (`ops` empty) for whose a node is, with `refused` and `records`
  * (`ops` empty) for what a host refused, with `ask` for a hub that asks for
@@ -239,9 +238,9 @@ const parseEntry = (text) => {
   if (Array.isArray(value.dropped)) {
     return { node: value.node, ops: [], scopes: null, dropped: droppedOf(value.dropped) };
   }
-  if (value.revoke !== undefined) {
-    const revoke = revokeOf(value.revoke);
-    return revoke === null ? undefined : { node: value.node, ops: [], scopes: null, revoke };
+  if (value.revoked !== undefined) {
+    const revoked = revokedOf(value.revoked);
+    return revoked === null ? undefined : { node: value.node, ops: [], scopes: null, revoked };
   }
   if (Array.isArray(value.landed)) return { node: value.node, ops: [], scopes: null, landed: value.landed };
   if (value.ask === true) return { node: value.node, ops: [], scopes: null, ask: true };
@@ -249,9 +248,9 @@ const parseEntry = (text) => {
     const { to, tables } = value;
     const revoked = [];
     const nodes = [];
-    for (const row of objectsOf(tables.revoked)) {
-      const revoke = revokeOf(row);
-      if (revoke !== null) revoked.push(revoke);
+    for (const said of objectsOf(tables.revoked)) {
+      const row = revokedOf(said);
+      if (row !== null) revoked.push(row);
     }
     for (const row of objectsOf(tables.nodes)) {
       const binding = bindingOf(row);
@@ -282,8 +281,10 @@ const parseEntry = (text) => {
 
 // What an entry says beside ops that a hub takes as it takes one: `parsed` itself, null for any other.
 const wordOf = (parsed) => {
-  const { revoke, binding, refused, tables } = parsed;
-  return revoke !== undefined || binding !== undefined || refused !== undefined || tables !== undefined ? parsed : null;
+  const { revoked, binding, refused, tables } = parsed;
+  return revoked !== undefined || binding !== undefined || refused !== undefined || tables !== undefined
+    ? parsed
+    : null;
 };
 
 // A failure of the shared log as the manager reports it: `reason` names the half.
@@ -952,10 +953,10 @@ class SharedHub {
   // What another hub said, taken as an op of its is: again until it lands, never passed over — its cursor past it, this
   // hub would grant what that one took back, or hold a write everybody else was told is refused.
   #adopt(name, topic, entry, parsed) {
-    const { revoke, binding, tables } = parsed;
+    const { revoked, binding, tables } = parsed;
     const manager = this.#manager;
     return this.#land(name, topic, entry, async () => {
-      if (revoke !== undefined) await manager.adoptRevocation(revoke.node, revoke.scopes);
+      if (revoked !== undefined) await manager.adoptRevocation(revoked.node, revoked.marks);
       else if (binding !== undefined) await manager.adoptBinding(binding);
       else if (tables === undefined) await manager.adoptRefused(parsed);
       else await this.#adoptTables(parsed);
@@ -968,7 +969,7 @@ class SharedHub {
     if (isLast) this.#answering.get(to)?.abort();
     if (to !== this.#storage.nodeId || this.#asking === null) return;
     const { revoked, nodes } = tables;
-    for (let i = 0; i < revoked.length; i++) await this.#manager.adoptRevocation(revoked[i].node, revoked[i].scopes);
+    for (let i = 0; i < revoked.length; i++) await this.#manager.adoptRevocation(revoked[i].node, revoked[i].marks);
     for (let i = 0; i < nodes.length; i++) await this.#manager.adoptBinding(nodes[i]);
     if (isLast) this.#answered();
   }
@@ -1361,9 +1362,14 @@ class SharedHub {
     return marked;
   }
 
-  /** Scopes taken back from a node on this hub, said to every other: resolves once the word is on disk. */
-  revoke(node, scopes) {
-    return this.#say(revokeText(this.#storage.nodeId, node, scopes.slice()));
+  /** What was taken back from a node, its marks here, said to every other hub: resolves once the word is on disk. */
+  tellRevocation(node, marks) {
+    return this.#say(revokedText(this.#storage.nodeId, node, marks));
+  }
+
+  /** The same once some of it was given back: the row has it, and a word that is lost leaves the others holding on. */
+  async tellGivenBack(node, marks) {
+    await this.#kept(revokedText(this.#storage.nodeId, node, marks));
   }
 
   /**

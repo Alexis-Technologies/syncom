@@ -187,6 +187,12 @@ expectType<Array<{ node: string; connections: number; principals?: string[]; und
   storage.sync.sessions(),
 );
 expectType<Promise<void>>(storage.sync.revoke('node-id', ['a']));
+expectType<Promise<string[]>>(storage.sync.unrevoke('node-id', ['a']));
+storage.sync.on('unrevoke', ({ node, scopes, via }) => {
+  expectType<string>(node);
+  expectType<string[]>(scopes);
+  expectType<'shared' | undefined>(via);
+});
 expectType<number | undefined>(storage.sync.shared()?.words);
 expectType<boolean | undefined>(storage.sync.shared()?.asking);
 storage.sync.on('session', ({ node, reason, scopes }) => {

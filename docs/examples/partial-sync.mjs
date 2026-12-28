@@ -138,17 +138,26 @@ assert.equal(await laptop.Task.get(lateLogo.sid), null);
 assert.deepEqual(await laptop.Task.get(retro.sid), { title: 'Book the retro', done: false, $type: 'Task' });
 
 // #region last
-// Bob's phone is stolen: whoever holds it, and whatever Bob may have, this node gets no board again.
-await server.sync.revoke(phone.nodeId, ['mobile', 'web']);
+// Bob's phone is stolen: whoever holds it, and whatever Bob may have, this node gets no board.
+await server.sync.revoke(phone.nodeId, ['*']);
 // #endregion last
 await waitUntil(async () => (await phone.Task.get(login.sid)) === null);
-assert.deepEqual(phone.sync.listNodes()[0].scopes, []);
+assert.deepEqual(phone.sync.listNodes()[0].granted, []);
 // Its feed stays open on the global records: a new global task arrives, a new mobile one does not.
 const lateLogin = await server.Task.insert({ title: 'Test the login again', board: 'mobile', done: false });
 const standup = await server.Task.insert({ title: 'Move the standup', done: false });
 await waitUntil(async () => (await phone.Task.get(standup.sid)) !== null);
 assert.equal(await phone.Task.get(lateLogin.sid), null);
 assert.equal(phone.sync.peers()[0].terminal, false);
+
+// #region found
+// The phone is found: it has again what Bob may have, and fetches it anew.
+const back = await server.sync.unrevoke(phone.nodeId, ['*']);
+console.log(back); // [ '*' ]
+// #endregion found
+assert.deepEqual(back, ['*']);
+await waitUntil(async () => (await phone.Task.get(lateLogin.sid)) !== null);
+assert.equal(phone.sync.listNodes()[0].granted, undefined);
 
 await tablet.close();
 await reports.close();

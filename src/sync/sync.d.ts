@@ -388,8 +388,10 @@ export interface SyncEvents {
     scopes: string[];
     principal?: Principal;
   }) => void;
-  /** Hosting side: `revoke(node, scopes)` took scopes back from a peer. */
-  revoke: (event: { node: string; scopes: string[] }) => void;
+  /** Hosting side: `revoke(node, scopes)` took scopes back from a peer; `via` where another hub of a shared log did. */
+  revoke: (event: { node: string; scopes: string[]; via?: 'shared' }) => void;
+  /** Hosting side: `unrevoke(node, scopes)` gave scopes back to a peer; `via` where another hub of a shared log did. */
+  unrevoke: (event: { node: string; scopes: string[]; via?: 'shared' }) => void;
 }
 
 export interface NodeData {
@@ -458,6 +460,16 @@ export interface SyncManager {
    * back for as long as this process lasts: say it again), and with `ALX_ERR_READ_ONLY` on a hub that cannot write.
    */
   revoke(node: string, scopes: string[]): Promise<void>;
+  /**
+   * Hosting side: gives `scopes` back to the node `node` that `revoke()` took, every one it lacks for `['*']`: what its
+   * user may have of them it is granted again. A node that is connected hears of it at once (`syncom/greet`) and fetches
+   * their records anew; one that is away is granted them at its next hello. While `'*'` is held back a scope by its name
+   * is not given back. Over a shared log every hub gives them back, but for a revocation of another hub this one has
+   * not heard of yet: that one stands. Resolves to the scopes the node lacks no more, once that is on the medium;
+   * rejects with `ALX_ERR_UNPERSISTED` where it is not or what was taken does not read — nothing was given back — and
+   * with `ALX_ERR_READ_ONLY` on a hub that cannot write.
+   */
+  unrevoke(node: string, scopes: string[]): Promise<string[]>;
   /**
    * Hosting side: what users may have changed: the unit's `scopes` is asked again now for the sessions `where` picks
    * (every one without it), and nothing more goes by the answer before. Answers how many were asked. On this hub: the

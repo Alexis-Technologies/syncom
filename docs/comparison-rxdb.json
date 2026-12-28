@@ -2701,7 +2701,7 @@
         },
         "revoke": {
           "mark": "✅",
-          "text": "`sync.revoke(node, scopes)`: the peer's live feeds end, `syncom/revoke` reaches it, its next hello grants less; the peer forgets the records of those scopes (`forget(sid)`, no op) unless `onRevoke` decides otherwise. Revocations are durable (on the medium once the promise resolves) and shared (said to every hub of a shared log until it is heard); a session goes with its socket, so every live one is one a revoke reaches (`sync.sessions()`)",
+          "text": "`sync.revoke(node, scopes)`: the peer's live feeds end, `syncom/revoke` reaches it, its next hello grants less; the peer forgets the records of those scopes (`forget(sid)`, no op) unless `onRevoke` decides otherwise. Revocations are durable (on the medium once the promise resolves) and shared (said to every hub of a shared log until it is heard), and stand until `sync.unrevoke(node, scopes)`; a session goes with its socket, so every live one is one a revoke reaches (`sync.sessions()`)",
           "source": "src/sync/manager.js (revoke, adoptRevocation, sessions); src/sync/revocations.js; src/sync/sessions.js; src/sync/hubs/shared.js (revoke); tests/sync.rules.test.js",
           "detail": "A grant of everything ('*') keeps the rest: ['*', '@a'] is every scope but a."
         },

@@ -284,18 +284,19 @@ const meet = async (host, context, args, keep) => {
       scopes = grantedOf(asked, await allowedTo(host, principal, said));
       // And whose node it says it is. Under `prove` a node is bound once its key is shown, not at its name.
       await claimNode(host, args.node, principal, keep && !host.prove);
-      // And what was taken back from it for good.
+      // And what was taken back from it.
       taken = await takenFrom(host, args.node);
     }
   } finally {
     host.greetings.delete(greeting);
   }
-  // Never granted again, and named in the answer.
+  // Not granted, and named in the answer.
   const { kept, gone: revoked } = lessOf(scopes, taken);
   scopes = kept;
   const challenge = keep && host.prove ? challengeOf() : null;
   const dueAt = standsUntil(host);
-  const state = stateOf(args, { principal, scopes, schema, kinds, challenge, said: keep ? said : null, dueAt });
+  const granting = { principal, scopes, revoked, schema, kinds, challenge, said: keep ? said : null, dueAt };
+  const state = stateOf(args, granting);
   return { state, asked, revoked };
 };
 

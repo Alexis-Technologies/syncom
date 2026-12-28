@@ -4,9 +4,10 @@
 // node, its scopes, what `peerOf` reads) and, on a connection that stays, a SESSION: the rooms of its scopes, the
 // watch of whoever said it, its presence in the memory of those rooms. A session goes with its socket, with the
 // identity it was given to — a logout, a token run out, another user's sign-in on the connection: what wrpc's
-// `context.watch()` tells — and with the next hello; and it narrows where scopes are taken back (`sync.revoke`). With
-// a scope goes its room, and the peer's state in it, of which the others are told. Requires rules.js, rights.js,
-// protocol.js, grants.js, scope.js, hooks.js, symbols.js and argument-errors.js only.
+// `context.watch()` tells — and with the next hello; and it narrows where scopes are taken back (`sync.revoke`), never
+// widens: a peer that may have more is told to greet again. With a scope goes its room, and the peer's state in it, of
+// which the others are told. Requires rules.js, rights.js, protocol.js, grants.js, scope.js, hooks.js, symbols.js and
+// argument-errors.js only.
 
 const { coded, grant, refuse, refuseCall } = require('./rules.js');
 const { principalOf, idOf, isDue, renew, touch } = require('./rights.js');
@@ -169,7 +170,7 @@ const peerOf = async (host, context, procedure = null) => {
  * What a hello leaves with the host. `said` is what the rights are asked again with, null for a hello a read carries:
  * its state is the read's alone, on no client, and lasts as long as the read.
  */
-const stateOf = (args, { principal, scopes, schema, kinds, challenge, said, dueAt }) => {
+const stateOf = (args, { principal, scopes, revoked, schema, kinds, challenge, said, dueAt }) => {
   const ref = { url: null, node: args.node };
   const state = {
     // Who said it: the principal as the transport hands it — a live object, a session's own state under wrpc — and
@@ -197,6 +198,10 @@ const stateOf = (args, { principal, scopes, schema, kinds, challenge, said, dueA
     scopes,
     // What the hello granted, though its user may have less of it since: what the peer goes by (`scopesFor`).
     greeted: scopes,
+    // What it lacks of what its user may have, taken back from the node (`sync.revoke`).
+    withheld: new Set(revoked),
+    // Whether its peer was told that it may have more, once a hello (`widen`).
+    isToldMore: false,
     schema,
     kinds,
     // The rates of its pushes and of its presence, filled at the first (a hello said again keeps them: `enter`).
@@ -337,13 +342,33 @@ class Session {
     return this.#host.scopes !== null;
   }
 
-  /** Scopes taken back from the node for good (`sync.revoke`), as a Set: the peer told at once. */
+  /** Scopes taken back from the node (`sync.revoke`), as a Set: the peer told at once. */
   revoke(taken) {
     const { state } = this;
-    // Never had again: nothing is missed by a read that is served the rest (`scopesFor`).
+    // Had again by another hello alone, which the peer is told to say (`unrevoke`): nothing is missed by a read that is
+    // served the rest (`scopesFor`).
     state.greeted = lessOf(state.greeted, taken).kept;
     const { kept, gone } = lessOf(state.scopes, taken);
-    if (gone.length > 0) this.#shrink(kept, gone, { scopes: gone });
+    if (gone.length === 0) return;
+    for (let i = 0; i < gone.length; i++) state.withheld.add(gone[i]);
+    this.#shrink(kept, gone, { scopes: gone });
+  }
+
+  /** What the node lacks is `held` alone from here on (`sync.unrevoke`): its peer told where that is less than it was. */
+  unrevoke(held) {
+    if (held.has(GLOBAL_SCOPE)) return;
+    for (const scope of this.state.withheld) if (!held.has(scope)) return void this.widen();
+  }
+
+  /**
+   * The peer may have more than its hello was granted: told to greet again, once a hello. The session takes nothing up
+   * itself — a feed that took a scope up halfway would begin its streams in the middle.
+   */
+  widen() {
+    const { client, server, state } = this;
+    if (state.isToldMore || state.isOver) return;
+    state.isToldMore = true;
+    if (typeof server?.sendTo === 'function' && client.id !== undefined) server.sendTo(client.id, 'syncom/greet', {});
   }
 
   /** The user behind it may have `gone` no more, as far as anybody knows now: the peer greets again to hear what it has. */

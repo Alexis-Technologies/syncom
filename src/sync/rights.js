@@ -77,6 +77,19 @@ const grantedOf = (asked, allowed) => {
   return granted;
 };
 
+// Whether a hello said now would be granted more than the session has: of what the node asked for, but what was taken
+// back from it.
+const hasMore = ({ hello, scopes, withheld }, allowed) => {
+  if (withheld.has(GLOBAL_SCOPE)) return false;
+  const granted = grantedOf(hello.scopes ?? [GLOBAL_SCOPE], allowed);
+  for (let i = 0; i < granted.length; i++) {
+    const scope = granted[i];
+    const isHad = scope === GLOBAL_SCOPE ? scopes.includes(scope) : isInScope(scope, scopes);
+    if (!isHad && !withheld.has(scope)) return true;
+  }
+  return false;
+};
+
 const isStatus = (error) => Number.isInteger(error?.code) && error.code >= 400 && error.code <= 599;
 const isUndecided = (error) => error?.code === 503 && error.details?.check === 'UNDECIDED';
 
@@ -143,15 +156,15 @@ const ask = async (host, state) => {
     state.pause = 0;
     // The next hello stands meanwhile, asked for itself: its rooms are no more this one's to leave.
     if (state.isOver) return;
-    // Narrower alone: what the user may have more of is the next hello's. A feed that took up a scope halfway would
-    // begin its streams in the middle.
     const granted = grantedOf(state.scopes, allowed);
     const kept = new Set(granted);
     const gone = [];
     for (let i = 0; i < state.scopes.length; i++) {
       if (!kept.has(state.scopes[i]) && !isException(state.scopes[i])) gone.push(state.scopes[i]);
     }
+    // Either has the peer greet again: what its user may have more of is the next hello's to grant.
     if (gone.length > 0) state.session.narrow(granted, gone);
+    else if (hasMore(state, allowed)) state.session.widen();
   } catch (error) {
     state.isStale = true;
     // Its answer, and no: nothing of the hello stands. (A feed says the same: `endOf`.)

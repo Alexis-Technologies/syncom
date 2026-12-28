@@ -309,6 +309,28 @@ describe('A user behind a node, over wrpc', { skip: wrpc ? false : '@alexify/wrp
     );
   });
 
+  it('should give a node over a real connection what was taken from it, and what its user may have again, without another', async (t) => {
+    const app = await application(t, ['ann-1']);
+    const hub = await open(t, 'hub');
+    let member = ['design', 'ops'];
+    const { url, rpc } = await app.serve(hub, { unit: { scopes: () => member } });
+    const ann = await dialer(t, 'ann', url, { token: 'ann-1' }, { scopes: ['design', 'ops'] });
+    const logo = await hub.insert({ team: 'design', n: 1 });
+    await waitUntil(() => ann.db.hasRecord(logo));
+    await hub.sync.revoke(ann.db.nodeId, ['design']);
+    await waitUntil(() => !ann.db.hasRecord(logo));
+    assert.deepStrictEqual(await hub.sync.unrevoke(ann.db.nodeId, ['design']), ['design']);
+    await waitUntil(() => ann.db.hasRecord(logo));
+    member = ['ops'];
+    await rpc.recheck({ subject: 'ann' });
+    await waitUntil(() => !ann.db.hasRecord(logo));
+    await ann.db.sync.awaitInSync();
+    member = ['design', 'ops'];
+    await rpc.recheck({ subject: 'ann' });
+    await waitUntil(() => ann.db.hasRecord(logo));
+    assert.strictEqual(ann.clients.length, 1, 'one connection all along');
+  });
+
   it('should hold a hub in one thread to what is said of a user in another: scopes taken, then signed out', async (t) => {
     const store = new wrpc.MemorySessionStore();
     await store.set('ann-1', { id: 'ann', scopes: ['design', 'ops'] }, { subject: 'ann' });

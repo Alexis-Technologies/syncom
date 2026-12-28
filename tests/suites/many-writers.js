@@ -21,6 +21,7 @@ const { branch } = require('../../src/branch/branch.js');
 const { openShared } = require('../../src/shared/shared.js');
 const { exportJSON, importJSON } = require('../../src/dump/dump.js');
 const { attachments } = require('../../src/attachments/attachments.js');
+const { createServer } = require('../../src/testing/mesh.js');
 const { waitUntil } = require('../utils/mesh.js');
 const { turn } = require('../utils/clock.js');
 const { MemoryLink } = require('../utils/memory-link.js');
@@ -264,13 +265,47 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     // B leads the maintenance now: it takes api-1's slot for the while, appends its tail, lets the slot go.
     await waitUntil(async () => (await client.get(sid))?.n === 1);
     assert.deepStrictEqual(await client.get(sid), { by: 'a', n: 1 });
-    await waitUntil(() => log.entries('syncom').some((entry) => entry.value.includes('"revoke"')));
+    await waitUntil(() => log.entries('syncom').some((entry) => entry.value.includes('"revoked"')));
     // The slot's watermark moved: a hub opened under api-1 later appends nothing of it again.
     const relayed = log.entries('syncom').length;
-    const again = await open(writers('api-1'));
+    // The leader lets go of the slot a moment after the last entry it appends.
+    const again = await open({ ...writers('api-1'), lock: { mode: 'wait', poll: 20, timeout: 10_000 } });
     again.on('error', () => {});
     await turn(100);
     assert.strictEqual(log.entries('syncom').length, relayed, 'nothing of the tail twice');
+  });
+
+  it('should keep one row of what was taken from a node and given back, whichever instance says it, and tell the peers of each', async (t) => {
+    const log = createMemorySharedLog();
+    const { open } = cluster(t, { defer: 0, lock: { poll: 20 }, sync: { sharedLog: log, scope: () => 'x' } });
+    const hubs = [];
+    for (const instance of ['api-1', 'api-2']) {
+      hubs.push(await open({ writers: { mode: 'many', instance } }));
+      hubs.at(-1).on('error', () => {});
+    }
+    const greet = async (hub) => {
+      const link = new MemoryLink(hub.sync.unit({ access: 'public', scopes: '*' }), { server: createServer() });
+      const told = [];
+      for (const name of ['revoke', 'greet']) link.on(`syncom/${name}`, () => told.push(name));
+      const hello = { node: 'phone', version: 1, scopes: ['x', 'y'], scoped: true };
+      const { revoked } = await link.call('syncom/hello', hello);
+      return { revoked, told };
+    };
+    const peers = await Promise.all(hubs.map(greet));
+    await hubs[0].sync.revoke('phone', ['x']);
+    assert.deepStrictEqual((await greet(hubs[1])).revoked, ['x'], 'by the medium, whatever it heard');
+    await waitUntil(() => peers.every(({ told }) => told.join() === 'revoke'));
+    assert.deepStrictEqual(await hubs[1].sync.unrevoke('phone', ['x']), ['x']);
+    assert.strictEqual((await greet(hubs[0])).revoked, undefined);
+    await waitUntil(() => peers.every(({ told }) => told.join() === 'revoke,greet'));
+    // At once on both: a revoke is there before its instance says so, and what it did not hear of nobody gives back.
+    for (let i = 0; i < 5; i++) {
+      await Promise.all([hubs[i % 2].sync.unrevoke('phone', ['*']), hubs[(i + 1) % 2].sync.revoke('phone', ['y'])]);
+      const [one, two] = await Promise.all(hubs.map(greet));
+      assert.deepStrictEqual(one.revoked, two.revoked);
+    }
+    await hubs[0].sync.revoke('phone', ['y']);
+    assert.deepStrictEqual((await greet(hubs[1])).revoked, ['y']);
   });
 
   it('should hear another instance’s records without reading their chain blocks: a record read cold is checked', async (t) => {

@@ -62,7 +62,10 @@ Three parties, three levels of trust:
   it was opened. A revocation outlives a restart once its promise resolved, and
   reaches the other hubs of a shared log as soon as the log takes it: until
   then, and at a hub that has just joined (`sync.shared().asking`), another hub
-  may still grant what one took back. What a node was sent before is on that
+  may still grant what one took back. `sync.unrevoke()` gives back only what its
+  hub has heard was taken: a revocation made meanwhile on another hub stands. A
+  revocation is of a node, which is a local database: whoever deletes it has a
+  new node, so what a person may have is for `scopes()` to say. What a node was sent before is on that
   node: a client is asked to forget it, and cannot be made to.
 - **A host this node reads** — one you dial, or name in `unit({ relays })` — is
   trusted with what its state covers, and so is every node behind it: whoever
