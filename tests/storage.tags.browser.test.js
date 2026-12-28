@@ -18,12 +18,17 @@ describe('Tags (browser halves)', () => {
   });
   after(() => env.uninstall());
 
+  // One backend for the suite, its functions its own: a test makes a write of a copy fail.
+  let fsi = null;
+  before(() => {
+    fsi = { ...browser.defaultFsi };
+  });
   let n = 0;
   const paths = new Map();
   runTagTests(assert, async (t2, name, options = {}) => {
     const key = `${t2.name}:${name}`;
     if (!paths.has(key)) paths.set(key, `tags-${n++}-${name}`);
-    const storage = await browser.createDatabase({ defer: 0, path: paths.get(key), logger: false, ...options });
+    const storage = await browser.createDatabase({ defer: 0, path: paths.get(key), fsi, logger: false, ...options });
     t2.after(() => storage.close().catch(() => {}));
     return storage;
   });

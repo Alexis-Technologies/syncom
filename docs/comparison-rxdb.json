@@ -1661,7 +1661,7 @@
         "storageContract": {
           "mark": "✅",
           "text": "an engine: a factory of databases, each a set of stores — `kv` by namespace and key, `records` by sid with their `pieces`, a tag's `copies`, the op log's medium, `write(batch)` one write set — with `capabilities`; the five-function `fsi` is the files engine's backend (`filesEngine(fsi)`)",
-          "source": "src/engine.js; src/files/files.js; index.d.ts (Engine, EngineDb, EngineCapabilities)"
+          "source": "src/engine.js; src/fs/files.js; index.d.ts (Engine, EngineDb, EngineCapabilities)"
         },
         "customBackend": {
           "mark": "✅",
@@ -1790,12 +1790,12 @@
         "onDiskFormat": {
           "mark": "✅",
           "text": "the files engine: plain JSON files (`data/<sid>.json`, log journals and segments, chain blocks, keys); a native engine: its own stores keyed by the database's path — object stores, tables, collections — the record as JSON, the log a row per entry",
-          "source": "src/files/files.js; src/idb/engine.js; src/sqlite/sqlite.js; src/mongodb/mongodb.js; docs/reference/wire.md#in-an-engine"
+          "source": "src/fs/files.js; src/idb/engine.js; src/sqlite/sqlite.js; src/mongodb/mongodb.js; docs/reference/wire.md#in-an-engine"
         },
         "writeFootprint": {
           "mark": "",
           "text": "the files engine: one log line per group of appends and one record file per changed record (a chain block and its tail as kv puts of the same write set); a native engine: two transactions per write — the log group and the landing — however many records the batch holds",
-          "source": "src/files/files.js; src/entries.js (writeMany); tests/engine.idb.test.js; tests/engine.sqlite.test.js"
+          "source": "src/fs/files.js; src/entries.js (writeMany); tests/engine.idb.test.js; tests/engine.sqlite.test.js"
         },
         "compression": {
           "mark": "✅",

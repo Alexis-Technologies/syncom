@@ -15,8 +15,9 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { bench } = require('./support/harness.js');
-const { OpLog, fileOf, segmentOf, readSegment } = require('../src/log.js');
-const { createJournalStore } = require('../src/files/journal.js');
+const { OpLog } = require('../src/log.js');
+const { fileOf, segmentOf, readSegment } = require('../src/fs/journal.js');
+const { createJournalStore } = require('../src/fs/journal.js');
 const fsi = require('../src/fsi.js');
 
 // The log over the files engine's journal store at `dir/log`, as the database opens it.

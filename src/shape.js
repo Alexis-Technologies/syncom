@@ -19,7 +19,7 @@ const own = (object, key) =>
 const asJson = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
 
 // A record sid is a file name on three platforms (the files engine marks its
-// capitals, src/files/files.js `fileName`: macOS and Windows fold case), a
+// capitals, src/fs/files.js `fileName`: macOS and Windows fold case), a
 // key in every peer's catalog and a line in every peer's log: letters,
 // digits, `.`, `_`, `-`, `@`, not starting with a dot, 128 characters at most. Checked where a sid
 // enters — the local write path, a peer's op, a snapshot record — so

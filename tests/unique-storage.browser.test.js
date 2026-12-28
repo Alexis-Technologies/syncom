@@ -11,7 +11,7 @@ const { installBrowserGlobals, requireBrowserAll, prime } = require('./utils/bro
 prime();
 const { IDBFactory, IDBKeyRange } = require('fake-indexeddb');
 const { idbEngine } = require('../src/idb/idb.js');
-const { filesEngine } = require('../src/files/files.js');
+const { filesEngine } = require('../src/fs/files.js');
 const { runUniqueStorageTests } = require('./suites/unique-storage.js');
 
 let n = 0;

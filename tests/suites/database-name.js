@@ -10,6 +10,7 @@ const assert = require('node:assert/strict');
 const syncom = require('../../src/all/all.js');
 const lean = require('../../src/database.js');
 const { memory } = require('../../src/memory/memory.js');
+const { filesEngine } = require('../../src/fs/fs.js');
 const { memoryEngine } = require('../../src/memory/engine.js');
 const { createTelemetry } = require('../../src/telemetry/telemetry.js');
 const { branch } = require('../../src/branch/branch.js');
@@ -31,7 +32,12 @@ const runDatabaseNameTests = ({ browser = false } = {}) => {
       const both = await open({ path: 'data/2026', name: 'archive', fsi });
       assert.deepStrictEqual([both.path, both.name], ['data/2026', 'archive']);
       await both.close();
-      const bare = await lean.createDatabase({ path: 'lean', name: 'the lean core', fsi, logger: false });
+      const bare = await lean.createDatabase({
+        path: 'lean',
+        name: 'the lean core',
+        engine: filesEngine(fsi),
+        logger: false,
+      });
       assert.strictEqual(bare.name, 'the lean core');
       await bare.close();
     });

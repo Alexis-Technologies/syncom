@@ -142,7 +142,7 @@ and `docs/guide/hooks.md` with the hook and event surface of `src/commit.js`, `s
 `src/replication/join.js`, `src/database.js` and `src/sync/manager.js`, `docs/guide/schema.md` with `src/schema/`
 (metaschema is the first-class example there; zod/ajv/JSON Schema are the alternatives), `docs/guide/query.md`
 with `src/query/cursor.js` and `src/catalog.js`, `docs/reference/engines.md` and `docs/guide/storage.md` with
-`src/engine.js`, `src/files/files.js`, `src/backend.js`, `src/lock.js`, the two `fsi` halves and the engines
+`src/engine.js`, `src/fs/files.js`, `src/backend.js`, `src/lock.js`, the two `fsi` halves and the engines
 (`src/memory/engine.js`, `src/idb/engine.js`, `src/sqlite/sqlite.js`, `src/mongodb/mongodb.js`), `docs/reference/text.md` with `src/text/` and `src/tree/`,
 `docs/reference/versions.md` with `src/versions/`, `src/patch.js`, `src/undo/` and `src/branch/`. The
 browser-only WebRTC recipes in `docs/guide/replication-webrtc.md` follow wrpc's documented API and the

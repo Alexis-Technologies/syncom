@@ -1,11 +1,14 @@
-# src/files/CLAUDE.md — The files engine
+# src/fs/CLAUDE.md — The files engine
 
 The engine every fsi becomes: today's layout, byte for byte. The engine contract and the rules of the core are in [src/CLAUDE.md](../CLAUDE.md); what holds for the whole repository is in [CLAUDE.md](../../CLAUDE.md).
 
 ## Layout
 
 ```
-src/files/files.js        filesEngine(fsi), a root export of @alexify/syncom — open(path, { durable }) wraps the fsi with withSync (or says
+src/fs/fs.js              @alexify/syncom/fs — filesEngine() over the platform's backend or the one given, defaultFsi, read, write, exists, remove, list, isFsi; the Node.js root exports them too — requires
+                          backend.js, files.js, fsi.js only
+src/fs/over.js            engineOver — the engine of a database opened with a backend or with nothing: the core's default in Node.js, /all's everywhere — requires backend.js, fs.js only
+src/fs/files.js           filesEngine(fsi) — open(path, { durable }) wraps the fsi with withSync (or says
                           durable.noop): a kv namespace is a directory under the path and a key a file in it,
                           a record data/<sid>.json (its `_id` the last member), its pieces data/<sid>~<n>.json, a folded tombstone
                           tombstones/<sid> (a kv key: no suffix), a tag's copies tags/<tag>/data/<sid>.json, the `_id`s' counter ^ids.json
@@ -16,13 +19,20 @@ src/files/files.js        filesEngine(fsi), a root export of @alexify/syncom —
                           an attachment's bytes blobs/<digest> as base64 text (an fsi carries text; the digest checked at the door,
                           src/blobs/door.js) — requires backend.js, engine.js, local-id.js, blobs/door.js, layout.js, write-set.js, shape.js,
                           errors.js, journal.js, crypto/pem.js, crypto/digest.js only
-src/files/journal.js      createJournalStore(fsi, path): the op log's medium — open groups as journal lines (or a file each), sealed
+src/fs/journal.js         createJournalStore(fsi, path): the op log's medium — open groups as journal lines (or a file each), sealed
                           segments with a trailer, corrupt/, index.json; load/append/seal/sealed/segments/drop/saveIndex/scrub; the
                           file format (fileOf/readFile/segmentOf/readSegment) lives here — requires crc32.js, header.js, errors.js only
 ```
 
 ## Rules
 
+- **A browser database names its engine.** src/default-engine.js opens the files engine where none is given, and its
+  browser twin refuses, naming `idbEngine()` and `filesEngine()`: the engine and OPFS are 10 KB a page over IndexedDB
+  never runs, and nothing tells a bundler which of the two is meant. So no module the browser entry reaches requires this
+  folder or src/fsi.js (tests/package/blocks.test.js) — what a file's text is, src/log.js does not know either. /all has
+  both and opens over OPFS by default: it hands `engineOver` in the options (`[ENGINE_OVER]`, src/engine-over.js), never a
+  global. Two files engines over one backend are one medium (`engine.fsi`, `#engineOf` in src/database.js): a second open
+  of a path in one process meets the first whichever way each was opened.
 - **Nothing on disk changes but a name's case — and a record's `_id`.** A database opened through `createDatabase({ fsi })` is
   `filesEngine(fsi)`, and every file is where it was before the engines: the fixture tests that alter files by hand
   (`tests/log.test.js`, `tests/storage.pieces.test.js`, `tests/suites/tags.js`) are the proof. A new store or key of the
@@ -99,8 +109,8 @@ src/files/journal.js      createJournalStore(fsi, path): the op log's medium —
   nor `tags/.pending/data`, written in place (`WRITTEN_IN_PLACE`): a listing of a million records for nothing — and
   `Database#tidy` calls that once, in the background, when it holds the lock (`storage.temp.swept`, the close
   waiting for it). Never under `lock: false`, never by a reader: only the lock says no other process writes there.
-- **A log file is whole or it is nothing.** `fileOf`/`readFile` in src/files/journal.js
-  (src/log.js re-exports them) are the ONLY writer and reader of a log file's text: `{"e":[…],"c":"…"}`,
+- **A log file is whole or it is nothing.** `fileOf`/`readFile` in src/fs/journal.js
+  are the ONLY writer and reader of a log file's text: `{"e":[…],"c":"…"}`,
   the entries positional (`[seq, fp, header, payload, rest?, flags?]` — the header the
   text `link` fingerprinted, handed to `log.enqueue` as `headers`; `opOf` in src/header.js
   reads an op back) and `c` the CRC-32 (src/crc32.js) of their text, last, checked BEFORE
@@ -123,5 +133,5 @@ src/files/journal.js      createJournalStore(fsi, path): the op log's medium —
   landed (its seqs went to a newer journal); a torn LAST line is left out
   (`log.open.torn`), a line inside that does not read is `#isLost`; a later
   open never appends to an older journal. `scrub` rewrites a segment or a journal whole — from the file's
-  own entries with the scrubbed ones swapped where the log answers less (a proxy; src/files/CLAUDE.md) — never short. A wrapper that cannot append a file in place
+  own entries with the scrubbed ones swapped where the log answers less (a proxy; src/fs/CLAUDE.md) — never short. A wrapper that cannot append a file in place
   (`atRest`: one ciphertext per file) must not pass `append` through.

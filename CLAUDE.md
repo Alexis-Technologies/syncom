@@ -11,7 +11,7 @@ rule lives in ONE file: the folder of the module it is about, or the nearest fol
 | File | What it holds |
 | --- | --- |
 | [src/CLAUDE.md](./src/CLAUDE.md) | The core: every top-level module of `src/` and the rules that span the core: plugins and the seam of the api plugins, sids, a peer's op, own keys, the op model and its kinds, paths, the three write paths, the log, stamps, the hash chain, purge, the catalog, locks, fsi, hooks and events |
-| [src/files/CLAUDE.md](./src/files/CLAUDE.md) | The files engine: today's layout byte for byte, the order of a write set |
+| [src/fs/CLAUDE.md](./src/fs/CLAUDE.md) | The files engine, `/fs`: today's layout byte for byte, the order of a write set, why a browser database names its engine |
 | [src/memory/CLAUDE.md](./src/memory/CLAUDE.md) | The backend and the engine in memory: objects, not texts; a path outlives its instance |
 | [src/idb/CLAUDE.md](./src/idb/CLAUDE.md) | IndexedDB: the file store and the engine over object stores — a key range, a transaction per write set |
 | [src/sqlite/CLAUDE.md](./src/sqlite/CLAUDE.md) | SQLite: the engine over one file, node:sqlite or a driver — one lane, a transaction per write set |
@@ -69,7 +69,7 @@ integration test and is otherwise an object the caller hands in.
 ```
 index.js / browser.js     two-line shims over src/index.js / src/index.browser.js — the ROOT holds these two and their .d.ts, nothing else
 index.d.ts                the Node type surface (hand-written)
-browser.d.ts              re-exports index.d.ts (the files layer differs; the crypto halves' types are the subpaths' *.browser.d.ts)
+browser.d.ts              re-exports index.d.ts (no engine by default; the types of the other halves are the subpaths' *.browser.d.ts)
 THIRD_PARTY_NOTICES.md    the MIT notices of the algorithms adapted (Fugue, Yjs, list-positions…) and the files that carry them
 scripts/size.js           bundle-size report with browser budgets
 ```

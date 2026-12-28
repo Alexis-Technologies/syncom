@@ -236,7 +236,7 @@ const atRest = (target, options = {}) => {
  * or a path with either) sealed under `to`; the same node (its identity, epoch, vector and heads go with it), so a peer
  * resumes where it was. Over an engine (memory, IndexedDB, SQLite, MongoDB) `rotateAtRest(engine, …)`; over a backend —
  * the files engine, wrapped at its backend — `rotateAtRest({ fsi, filesEngine }, …)` with the files engine's factory
- * (`filesEngine` of the main entry: nothing of it is bundled here). Never in place: a copy cut short leaves the source
+ * (`filesEngine` of @alexify/syncom/fs: nothing of it is bundled here). Never in place: a copy cut short leaves the source
  * as it was and the target marked (`copy.json`), which the next copy takes away first (`ALX_ERR_TARGET_NOT_EMPTY` for a
  * target that holds a database). Once copied, the source is FENCED: `moved.json` in its root namespace names where it
  * went, and `createDatabase` there refuses `ALX_ERR_MOVED` until `dropDatabase` takes it — the same node id never
@@ -268,7 +268,7 @@ const rotateAtRest = async (target, { path, from, to, into, batch, wrap } = {}) 
     checkFsi(fsi, 'rotateAtRest({ fsi })');
     if (typeof filesEngine !== 'function') {
       throw new ArgumentError(
-        "rotateAtRest({ fsi, filesEngine }): the files engine's factory — filesEngine of '@alexify/syncom'",
+        "rotateAtRest({ fsi, filesEngine }): the files engine's factory — filesEngine of '@alexify/syncom/fs'",
       );
     }
     if (into.engine !== undefined) {

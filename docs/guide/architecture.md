@@ -198,7 +198,7 @@ subpaths over the public API. See [Versions and history](./versions).
 ## Where the bytes go
 
 A database stores every byte through its engine (`src/engine.js` is the contract). The files engine
-(`src/files/files.js`), the default, writes over an `fsi`, five file functions in `src/backend.js`
+(`src/fs/files.js`), the default, writes over an `fsi`, five file functions in `src/backend.js`
 implemented by `node:fs` (`src/fsi.js`) and OPFS (`src/fsi.browser.js`). Under it a database is one
 directory:
 
@@ -247,11 +247,11 @@ for a hook and works without it: no signing plugin, no signatures; no chain plug
 | The facade, its queue, the core it lends | `src/database.js`, `src/collection.js`, `src/document.js` |
 | The three write paths | `src/commit.js`, `src/replication/apply.js`, `src/replication/join.js` |
 | The op model, clocks and vectors | `src/ops.js`, `src/vector.js`, `src/header.js`, `src/shape.js` |
-| The log and the records | `src/log.js`, `src/files/journal.js`, `src/entries.js`, `src/catalog.js` |
+| The log and the records | `src/log.js`, `src/fs/journal.js`, `src/entries.js`, `src/catalog.js` |
 | Replication | `src/sync/manager.js`, `src/host/unit.js`, `src/replication/outbound.js`, `src/scope.js`, `src/wrpc/wrpc.js` |
 | Lists, texts and trees | `src/text/sequence.js`, `src/text/rope.js`, `src/tree/moves.js` |
 | Versions, patches, undo | `src/versions/api.js`, `src/patch.js`, `src/patches.js`, `src/undo/undo.js` |
-| Engines | `src/engine.js`, `src/files/files.js`, `src/memory/engine.js`, `src/idb/engine.js`, `src/sqlite/sqlite.js`, `src/mongodb/mongodb.js` |
+| Engines | `src/engine.js`, `src/fs/files.js`, `src/memory/engine.js`, `src/idb/engine.js`, `src/sqlite/sqlite.js`, `src/mongodb/mongodb.js` |
 | Hooks, events, errors | `src/hooks.js`, `src/emitter.js`, `src/errors.js` |
 
 Every subpath is a folder under `src/` with its entry and its types beside it, and a folder is a zone:

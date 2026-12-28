@@ -1,4 +1,4 @@
-import { expectAssignable, expectType } from 'tsd';
+import { expectAssignable, expectError, expectType } from 'tsd';
 import * as browser from '../browser.js';
 import type {
   CrdtDelta,
@@ -8,35 +8,37 @@ import type {
   WriteConflictInfo,
   WritersOptions,
 } from '../browser.js';
-import { memory } from '../src/memory/memory.js';
+import { memory, memoryEngine } from '../src/memory/memory.js';
 
-// The split is the files layer; the crypto halves are the subpaths' (signing.browser.d.ts).
+// The split is the engine: a browser database names its own. The crypto halves are the subpaths' (signing.browser.d.ts).
+const engine = memoryEngine();
 expectType<CrdtDelta>(browser.diff({ a: 1 }, { a: 2 }));
 expectType<unknown>(browser.merge({ a: 1 }, { a: 2 }));
-expectType<Promise<Database>>(browser.createDatabase({ path: 'data' }));
-expectType<Promise<Database>>(browser.createDatabase({ path: 'data', getSid: () => 'id' }));
-expectType<Promise<Database>>(browser.createDatabase({ path: 'data', telemetry: { api: {} } }));
+expectType<Promise<Database>>(browser.createDatabase({ engine, path: 'data' }));
+expectType<Promise<Database>>(browser.createDatabase({ engine, path: 'data', getSid: () => 'id' }));
+expectType<Promise<Database>>(browser.createDatabase({ engine, path: 'data', telemetry: { api: {} } }));
 // The sid generator is not part of the async asymmetry: sync in both halves.
 expectType<string>(browser.Database.generateSid());
-expectType<Promise<Database>>(browser.createDatabase({ fsi: memory(), durable: true }));
+expectType<Promise<Database>>(browser.createDatabase({ engine, durable: true }));
+expectError(browser.createDatabase({ path: 'data' }));
+expectError(browser.createDatabase({ fsi: memory() }));
+expectError(browser.createDatabase());
+expectType<Promise<void>>(browser.dropDatabase('data', { engine }));
+expectError(browser.dropDatabase('data'));
 expectType<boolean>(browser.isFsi(memory()));
 expectType<'ALX_ERR_VALIDATION_FAILED'>(
   new browser.ValidationError('Post failed validation', { entity: 'Post', issues: [] }).code,
 );
 declare const browserStorage: Database;
 expectType<Promise<unknown>>(browserStorage.check('Post', {}));
-expectType<Promise<string>>(browser.read('dir', 'file.json'));
 
 declare const storage: Database;
-expectType<Promise<string[]>>(browser.list('dir'));
-// OPFS whole: the five functions, none of the three optional ones promised.
-expectType<Promise<string>>(browser.defaultFsi.read('dir', 'file.json'));
-expectType<((dir: string, filename: string) => Promise<void>) | undefined>(browser.defaultFsi.sync);
 expectType<Promise<void>>(storage.inc('id', 'hits'));
 expectType<boolean>(browser.isAlive(null));
 
 // hooks and events reach the browser half unchanged
 expectAssignable<StorageOptions>({
+  engine,
   hooks: { beforeWrite: () => undefined },
   sync: { hooks: { beforeConnect: () => false } },
 });

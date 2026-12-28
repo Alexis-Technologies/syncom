@@ -39,13 +39,11 @@ const { keepRev } = require('./local-id.js');
 const { Clock } = require('./vector.js');
 const { notify, runHook, normalizeHooks } = require('./hooks.js');
 const { project, namedSid, sidReason } = require('./schema/entity.js');
-const defaultFsi = require('./fsi.js');
-const { checkFsi } = require('./backend.js');
+const { defaultEngine } = require('./default-engine.js');
 const { checkEngine, checkEngineDb, kvNamespace } = require('./engine.js');
 const { readOnlyDb, leasedDb } = require('./readonly.js');
 const { withFields } = require('./logger.js');
 const registry = require('./registry.js');
-const { filesEngine } = require('./files/files.js');
 const { acquireLock, peekLock } = require('./lock.js');
 const { manyWriters, manyWritersSaying } = require('./many-writers.js');
 const {
@@ -505,9 +503,9 @@ class Database extends Emitter {
     return this.#init();
   }
 
-  // The engine: the one given, or the files engine over the backend —
-  // node:fs or OPFS by default, anything with the five functions when
-  // injected. `durable` is the engine's to honour at `open()` (the files
+  // The engine: the one given, or — in Node.js — the files engine over the backend,
+  // node:fs by default, anything with the five functions when
+  // injected; a browser has none by default (src/default-engine.js). `durable` is the engine's to honour at `open()` (the files
   // engine wraps every write with the adapter's fsync, where it has one —
   // the same for a files engine built by hand). An engine and a backend
   // together make no sense: refused.
@@ -516,12 +514,14 @@ class Database extends Emitter {
       if (options.fsi !== undefined) {
         throw new ArgumentError('createDatabase({ engine, fsi }): an engine or a backend, not both');
       }
-      this.#medium = options.engine;
-      return checkEngine(options.engine, 'createDatabase({ engine })');
+      const given = checkEngine(options.engine, 'createDatabase({ engine })');
+      // A files engine is made anew by whoever names one: its backend is the medium two of them share.
+      this.#medium = given.fsi ?? given;
+      return given;
     }
-    const fsi = checkFsi(options.fsi === undefined ? defaultFsi : options.fsi, 'createDatabase({ fsi })');
-    this.#medium = fsi;
-    return filesEngine(fsi);
+    const engine = defaultEngine(options, 'createDatabase()');
+    this.#medium = engine.fsi;
+    return engine;
   }
 
   // Where this database is, for a message: its path, and its name where that is another.

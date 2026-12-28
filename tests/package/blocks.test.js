@@ -48,6 +48,10 @@ const straysOf = (entry, zones) => {
 };
 
 describe('what a block carries', () => {
+  it('should bring no files engine and no backend with the core in a browser', () => {
+    assert.deepStrictEqual(straysOf('index.js', ['src/fs/', 'src/fsi']), []);
+  });
+
   it('should bring nothing that takes another node’s state with the core', () => {
     const strays = straysOf('index.js', ['src/replication/', 'src/sync/', 'src/host/', 'src/hubs/']);
     // The contracts the barrel checks, and the symbol the core finds a hub by: a few lines each.

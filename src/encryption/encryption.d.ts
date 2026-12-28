@@ -49,7 +49,7 @@ export declare function atRest(store: BlobStore, options: AtRestOptions): BlobSt
  * The at-rest key rotated by a copy: the database at `path`, sealed under `from`, copied whole into `into` (`{ path }`
  * on the same engine or backend, `{ engine }`, `{ fsi }`, or a path with either) sealed under `to` — the same node;
  * never in place. Over a backend (the files engine, wrapped at its backend) give `{ fsi, filesEngine }`: the files
- * engine's factory, `filesEngine` of the main entry. The source is then fenced (`moved.json`): `createDatabase` there
+ * engine's factory, `filesEngine` of `@alexify/syncom/fs`. The source is then fenced (`moved.json`): `createDatabase` there
  * is `ALX_ERR_MOVED` until `dropDatabase` takes it. Answers what `copyEngine` answers. `wrap(engine, side)` answers
  * the engine the copy reads (`'from'`) or writes (`'to'`) through, laid over the sealed one: a database that keeps
  * its blobs in a store of their own names it there, and the copy carries them to the new path.

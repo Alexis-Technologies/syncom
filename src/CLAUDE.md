@@ -79,8 +79,7 @@ src/registry.js           openAt, openingAt, hold, forget — the writers of thi
                           backend) and path: a duplicate met before its engine opens — judged once the open it meets is done (`openingAt`) —, `closeDuplicates` — no requires
 src/lock.js               exclusive open: Web Locks or the root namespace's lock.json, a lease beaten under lock.<id>.beat, stale by process
                           (pid, host, start) or by its beat; acquireKey, the lease over any key, its waiters in a line of tickets (`Line`, the `waits` namespace); peekLock/peekKey, a lock read and never taken; isLockKey — requires errors.js, engine.js, random.js, runtime.js, sleep.js only
-src/slot.js               slotView, acquireSlot — several writers: a slot (`@slot.<name>`, a named lock) an instance's node,
-                          its kv namespaces of a node under `~<slot>` (the chain's index too, its blocks shared); heldSlots, refuseHeldSlots — the slots held now, read, and the refusal of a database several write taken as one writer's while one is (asked BEFORE any lock: an open, a drop); slotFile, readOrigins, slotNames — a slot's node said in the root (`slot.<name>.json`) — requires named-lock.js, lock.js, concurrent.js, errors.js, sleep.js only
+src/slot.js               slotView, acquireSlot — several writers: a slot (`@slot.<name>`, a named lock) an instance's node, its kv namespaces of a node under `~<slot>` (the chain's index too, its blocks shared); heldSlots, refuseHeldSlots — the slots held now, read, and the refusal of a database several write taken as one writer's while one is (asked BEFORE any lock: an open, a drop); slotFile, readOrigins, slotNames — a slot's node said in the root (`slot.<name>.json`) — requires named-lock.js, lock.js, concurrent.js, errors.js, sleep.js only
 src/maintenance.js        Maintenance — `db.maintenance`: where what writes for the whole database runs (the `@maintenance` lock with several writers, the writer with one), a leader's shape (`db`, `isLeader`, `live`) — no requires
 src/named-lock.js         acquireNamed, isLockName — one named lock of a database: Web Locks, the engine's `mutex`, or acquireKey over the
                           `locks` kv namespace, a fencing token at every grant; heldNames, the names held now, read; sweepCounts, the counts of names long unused taken out — requires lock.js, engine.js, errors.js, sleep.js and sid.js only
@@ -89,7 +88,8 @@ src/catalog.js            the record catalog: live sids, collections, indexed va
 src/sorted.js             SortedIndex — a sorted (keys, sid) index over chunked sorted arrays: seek, insert, remove, build, iterate (forward, or backward by group of equal keys), ordinal; compare/rankOf, the one order of values — requires argument-errors.js only
 src/database.js           Database — the facade: open sequence, the mutation queue, the public API, the `core` it lends; `createDatabase()`
 src/writes.js             the facade's write helpers: checkOrm (an entity's methods/statics against what a Document and a Collection answer to), withCollectionMethods (a plugin's `collection` hook checked into the table), tombstone (a delete's payload), operate (an operator delta as the calls over a transaction's api), modifyIn (`modify(sid, fn)` as the difference) — requires document.js, collection.js, operators.js, plugin.js, shape.js, errors.js only
-src/drop.js               dropDatabase(path, { engine | fsi }) — a closed database taken away under its lock (several instances': while no slot is held); a directory holding no database refused — requires engine.js, files/files.js, backend.js, fsi.js, lock.js, slot.js, concurrent.js and argument-errors.js only
+src/default-engine.js     defaultEngine — the engine of a call that names none: the files engine (src/fs/over.js); src/default-engine.browser.js refuses; ENGINE_OVER (src/engine-over.js), /all's own — requires fs/over.js, engine-over.js only
+src/drop.js               dropDatabase(path, { engine | fsi }) — a closed database taken away under its lock (several instances': while no slot is held); a directory holding no database refused — requires engine.js, default-engine.js, lock.js, slot.js, concurrent.js and argument-errors.js only
 src/defer.js              DeferredWindow — `createDatabase({ defer })`'s slots, timer and landing step — no requires
 src/identity.js           loadIdentity — which node a directory is (the signing key, node.json, getSid); a rotated source's moved.json refused (ALX_ERR_MOVED) — requires errors.js, shape.js only
 src/observe.js            Observers — `observe()`'s registry over the `transaction` event — requires paths.js only
@@ -152,7 +152,7 @@ options, settings, logger }`, run after the replay — hands back `sync` (the Sy
   refused in `#open` with `missing()` — `signatures: 'require'`, `chain: true`, `encrypted` —
   never silently downgraded. A new api plugin adds a hook name here and a line in
   `docs/reference/api.md` Plugins; it never reaches the storage's state except through `ctx` and the hooks.
-- **Browser halves are `*.browser.js`** (dot, not dash): `fsi`, `utils`, `runtime`, `crc32`, `crypto/digest` and `crypto/hasher`
+- **Browser halves are `*.browser.js`** (dot, not dash): `fsi`, `default-engine`, `utils`, `runtime`, `crc32`, `crypto/digest` and `crypto/hasher`
   in the core, `signing/ed25519`, `encryption/rsa` and `sync/blobs/direct-body` in their subpaths. Everything else
   (storage, log, ops, the rest of sync, chain, wrpc adapter, and the require-free `emitter`, `logger`, `scope`,
   `crypto/keys`, `crypto/pem`) is shared; the two `utils` halves only re-export `Emitter`/`createLogger`
@@ -430,7 +430,7 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   stream stays, `ALX_ERR_REWOUND` says `adopted: {}` and `peer.rewound` keeps it from
   that host until the next hello. Never adopt a host's word on own keys.
 - **A log file is whole or it is nothing**: its text has one writer and one reader, both the files engine's
-  ([src/files/CLAUDE.md](./files/CLAUDE.md), the rule of the same name). Here: `retention: 'all'` is `{ ops: Infinity }`
+  ([src/fs/CLAUDE.md](./files/CLAUDE.md), the rule of the same name). Here: `retention: 'all'` is `{ ops: Infinity }`
   (`retainedOps` Infinity), normalized in the OpLog constructor and nowhere else.
 - **Data crosses the boundary as JSON copies.** `src/commit.js` copies `payload.data` and `src/replication/join.js` a record's
   `data`/`meta` (`asJson`) before anything keeps a reference; `#read` and `Cursor.fetch()` hand out copies.
@@ -569,7 +569,7 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   after `sid`, the catalog answers `{ _id }`/`$in` by `sidOf`. It is no FIELD, by one rule (`isField`, src/paths.js: a path that is not `_id` nor under it): locally `localIdRule` (src/commit.js) drops it from a whole record and a tombstone and refuses every other op that names it — a set's fields, an unset's names, the `key` of any kind's op — as `fieldName` (src/args.js) does at the method's door; from a peer src/ops.js admits a field by `isField` alone (a write lands without it, a kind's op on it is malformed, `normalizeMeta` drops it from every map, so a joined record's data never carries it);
   `get()` leaves it out (connectors and attachments read it).
 - **The engine is injected.** `createDatabase({ engine })` is the medium of every byte (src/engine.js: stores `kv`, `records`,
-  `pieces`, `copies`, `log`, `write(batch)`, `uniques` where `capabilities.uniques`); `createDatabase({ fsi })` is `filesEngine(fsi)`. `#init` opens the engine BEFORE
+  `pieces`, `copies`, `log`, `write(batch)`, `uniques` where `capabilities.uniques`); `createDatabase({ fsi })` is `filesEngine(fsi)` (never in a browser, where the core has no engine of its own: src/fs/CLAUDE.md). `#init` opens the engine BEFORE
   the lock — a key of the root namespace, or the engine's own lease where `capabilities.lock` is `'native'` (lost, the
   database is read-only: `ALX_ERR_LEASE_LOST` once, `ALX_ERR_READ_ONLY` after); `#open` hands plugins `ctx.db` beside `ctx.fsi` (`null` under
   a native engine), the log its `store`, `EntryStore` the database, a catalog a `kvNamespace`; the registry and a branch

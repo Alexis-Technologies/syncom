@@ -10,6 +10,8 @@ const { runTagTests } = require('./suites/tags.js');
 const { memory } = require('../src/memory/memory.js');
 
 describe('Tags (node)', () => {
+  // One backend for the suite, its functions its own: a test makes a write of a copy fail.
+  const fsi = { ...syncom.defaultFsi };
   // The same name within one subtest reopens the same directory.
   const dirs = new Map();
   runTagTests(assert, async (t2, name, options = {}) => {
@@ -20,7 +22,7 @@ describe('Tags (node)', () => {
       dirs.set(key, dir);
       t2.after(() => cleanupTemp(dir));
     }
-    const storage = await syncom.createDatabase({ defer: 0, path: dir, logger: false, ...options });
+    const storage = await syncom.createDatabase({ defer: 0, path: dir, fsi, logger: false, ...options });
     t2.after(() => storage.close().catch(() => {}));
     return storage;
   });

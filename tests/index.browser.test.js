@@ -42,22 +42,22 @@ describe('browser barrel', () => {
     else delete globalThis.crypto;
   });
 
-  it('should export the same names as the node barrel', () => {
-    assert.deepStrictEqual(Object.keys(browser).sort(), Object.keys(node).sort());
+  // The files engine and the platform's backend, which @alexify/syncom/fs exports on both.
+  const FILES = ['read', 'write', 'exists', 'remove', 'list', 'defaultFsi', 'filesEngine'];
+
+  it('should export the names of the node barrel but the files engine and its backend, which /fs has', () => {
+    const shared = Object.keys(node).filter((name) => !FILES.includes(name));
+    assert.deepStrictEqual(Object.keys(browser).sort(), shared.sort());
+    for (const name of FILES) assert.notStrictEqual(node[name], undefined, name);
   });
 
-  it('should pick the browser half of every split module', () => {
-    // The fsi half is the one split the root still has (the crypto halves
-    // are the signing and encryption subpaths'): OPFS here, node:fs there.
-    assert.notStrictEqual(browser.read, node.read);
-    assert.strictEqual(browser.read, require('../src/fsi.browser.js').read);
-    assert.strictEqual(node.read, require('../src/fsi.js').read);
-    // The backend whole: node:fs with its three optional functions, OPFS with none of them.
-    assert.deepStrictEqual(Object.keys(node.defaultFsi), Object.keys(require('../src/fsi.js')));
-    assert.deepStrictEqual(Object.keys(browser.defaultFsi), Object.keys(require('../src/fsi.browser.js')));
-    assert.strictEqual(browser.defaultFsi.read, browser.read);
-    assert.strictEqual(browser.defaultFsi.sync, undefined);
-    assert.strictEqual(typeof node.defaultFsi.sync, 'function');
+  it('should have the files engine over the platform’s backend in /fs: node:fs with its optional functions here', () => {
+    const fs = require('../src/fs/fs.js');
+    for (const name of FILES) assert.strictEqual(node[name], fs[name], name);
+    assert.deepStrictEqual(Object.keys(fs.defaultFsi), Object.keys(require('../src/fsi.js')));
+    assert.strictEqual(fs.defaultFsi.read, fs.read);
+    assert.strictEqual(typeof fs.defaultFsi.sync, 'function');
+    assert.strictEqual(fs.filesEngine().fsi, fs.defaultFsi);
   });
 
   it('should share the crdt half, not duplicate it; contracts are a subpath, not here', () => {

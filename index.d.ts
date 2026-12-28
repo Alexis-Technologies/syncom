@@ -513,7 +513,7 @@ export interface EngineDb {
   };
   /** Attachments' bytes by their SHA-256 (hex), where `capabilities.blobs`: a copy in, a copy out. */
   readonly blobs?: Blobs;
-  /** The op log's medium — what `OpLog` writes its groups, segments and index through; its shape is the store's (src/files/journal.js). */
+  /** The op log's medium — what `OpLog` writes its groups, segments and index through; its shape is the store's (src/fs/journal.js). */
   readonly log: object;
   /** Lands the set; answers the `_id`s of the records it made (`assigned`: by sid; empty where it made none). */
   write(batch: EngineWriteSet): Promise<EngineWriteResult>;
@@ -551,8 +551,11 @@ export interface Engine {
 /** Whether `value` is an engine: `open()`, `remove()`, a `name` and `capabilities`. */
 export function isEngine(value: unknown): value is Engine;
 
-/** The engine every fsi becomes: today's layout byte for byte; `createDatabase({ fsi })` opens through it. */
-export function filesEngine(fsi: Fsi): Engine;
+/**
+ * The engine every fsi becomes: today's layout byte for byte; `createDatabase({ fsi })` opens through it. The platform's
+ * backend where none is given. `@alexify/syncom/fs` exports it too, and in a browser alone.
+ */
+export function filesEngine(fsi?: Fsi): Engine;
 
 /** A backend in memory — shared by every storage opened over it, gone with the process. */
 
@@ -2353,7 +2356,7 @@ export interface StorageOptions<S extends Schema = Schema> {
    * dev server reloads): without it a second open under `lock: 'fail'` rejects with `ALX_ERR_LOCKED` at once.
    */
   closeDuplicates?: boolean;
-  /** The backend; the platform's (`node:fs`, OPFS) when absent. */
+  /** The backend; the platform's (`node:fs`) when absent. In a browser the core takes an engine alone (`/all` takes both, OPFS by default). */
   fsi?: Fsi;
   /**
    * The storage engine the database stores its bytes through — the files engine over `fsi` (or the

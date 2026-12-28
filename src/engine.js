@@ -97,7 +97,7 @@
 // `_id` of the row it overwrites need not, and gives the record a new one. What
 // a local id is, is src/local-id.js (`isLocalId`).
 //
-// The files engine (src/files/files.js) is the one every fsi becomes; a
+// The files engine (src/fs/files.js) is the one every fsi becomes; a
 // native engine (memory, IndexedDB, SQLite, MongoDB) keeps rows, indexes and
 // the log in its own structures. `capabilities` says what a medium can do, so
 // the core asks nothing a medium lacks.

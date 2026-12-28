@@ -6,7 +6,7 @@
 // the path and a key a file in it, a record is `data/<sid>.json`, its pieces
 // `data/<sid>~<n>.json`, a tag's copies `tags/<tag>/data/<sid>.json` — every
 // name laid down as a file of its own (`fileName` below: a capital marked); the op log keeps its journals and segments
-// under `log/` (src/files/journal.js). `createDatabase({ fsi })` opens through
+// under `log/` (src/fs/journal.js). `createDatabase({ fsi })` opens through
 // this engine, so node:fs, OPFS, the IndexedDB file store, memory, `layered`
 // and `atRest` keep working as they are. A record's `_id` is a counter of the
 // database, laid in its file as the last member (`,"_id":7}`) and taken out

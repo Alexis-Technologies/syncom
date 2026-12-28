@@ -319,7 +319,7 @@ the files engine, the volume (`statfs` of the path in Node, `usage` null; the St
 ### The log medium
 
 `log` is what `OpLog` writes its groups, segments and index through; the core owns the log itself. The files
-engine's is the journal store of `src/files/journal.js`; the memory engine's `logStore` in
+engine's is the journal store of `src/fs/journal.js`; the memory engine's `logStore` in
 `src/memory/engine.js` is the smallest model of the same contract.
 
 | Member | Meaning |
