@@ -162,6 +162,69 @@ describe('A peer and its presence', () => {
     assert.deepStrictEqual(host.sync.sessions(), []);
   });
 
+  it('should hear nothing of a room while nobody can tell what its user may have, and who is there once somebody can', async (t) => {
+    const down = () => {
+      throw new Error('the database of the rights is down');
+    };
+    // The function fails, or takes its time: a second of it is as good as no answer.
+    const answers = { failing: down, hanging: () => new Promise((resolve) => (letGo = resolve)) };
+    let letGo = null;
+    for (const [how, answer] of Object.entries(answers)) {
+      let isWell = true;
+      const scopes = ({ id }) => (isWell || id !== 'ann' ? ['design'] : answer());
+      const { host, greet } = await hosting(t, { scopes });
+      const ada = await greet('ada', ['design'], { principal: { id: 'ann' } });
+      const bob = await greet('bob', ['design'], { principal: { id: 'bob' } });
+      ada.says({ at: 'ada' });
+      bob.says({ at: 1 });
+      await waitUntil(() => toldOf(ada.heard, 'bob', 'design').states.length === 1);
+      isWell = false;
+      host.sync.reauthorize(({ principal }) => principal.id === 'ann');
+      const { rooms } = ada.link.client;
+      await waitUntil(() => rooms.size === 0, { timeout: 3000 });
+      bob.says({ at: 2 });
+      await quiet();
+      assert.strictEqual(toldOf(ada.heard, 'bob', 'design').states.length, 1, how);
+      assert.strictEqual(toldOf(bob.heard, 'ada', 'design').isGone, false, `${how}: nobody is told that it is gone`);
+      isWell = true;
+      letGo?.(['design']);
+      host.sync.reauthorize();
+      await waitUntil(() => toldOf(ada.heard, 'bob', 'design').states.length === 2);
+      assert.deepStrictEqual(
+        toldOf(ada.heard, 'bob', 'design').states.at(-1),
+        { at: 2 },
+        `${how}: handed who is there`,
+      );
+      bob.says({ at: 3 });
+      await waitUntil(() => toldOf(ada.heard, 'bob', 'design').states.length === 3);
+    }
+  });
+
+  it('should come back to the rooms it may have still, and to none before its key is shown', async (t) => {
+    let may = ['design', 'ops'];
+    const { host, greet } = await hosting(t, { scopes: () => may ?? Promise.reject(new Error('down')) });
+    const { link } = await greet('ada', ['design', 'ops'], { principal: { id: 'ann' } });
+    const { rooms } = link.client;
+    may = null;
+    host.sync.reauthorize();
+    await waitUntil(() => rooms.size === 0);
+    may = ['ops'];
+    host.sync.reauthorize();
+    await waitUntil(() => rooms.size === 1);
+    assert.deepStrictEqual([...rooms], ['syncom:ops']);
+    may = ['design', 'ops'];
+    const proving = host.sync.unit({ access: 'public', prove: true, scopes: () => may ?? Promise.reject(new Error()) });
+    const unproven = new MemoryLink(proving, { server: createServer(), principal: { id: 'eve' } });
+    await unproven.call('syncom/hello', { node: 'eve', version: 1, scopes: ['ops'], scoped: true });
+    may = null;
+    host.sync.reauthorize();
+    await waitUntil(() => host.sync.sessions().every(({ undecided }) => undecided === 1));
+    may = ['ops'];
+    host.sync.reauthorize();
+    await waitUntil(() => host.sync.sessions().every(({ undecided }) => undecided === undefined));
+    assert.strictEqual(unproven.client.rooms.size, 0);
+  });
+
   it('should follow a repeated hello: a room it asks for no more is left, and one watch is held, not one a hello', async (t) => {
     const { greet } = await hosting(t);
     const ada = await greet('ada', ['design', 'ops'], { principal: { id: 'ann' } });

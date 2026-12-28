@@ -218,8 +218,8 @@ describe('What a hub says to the others', () => {
   it('should be taken again by a hub whose medium failed, its place in the topic not past it meanwhile', async (t) => {
     const log = createMemorySharedLog();
     const [one, two] = [await hubOf(t, 'one', log), await hubOf(t, 'two', log)];
-    // What the two asked each other is passed.
-    await waitUntil(() => two.sync.shared().entries === 2);
+    // What the two asked each other, and answered, is passed.
+    await waitUntil(() => two.sync.shared().entries === 4);
     const { kv } = two[DB];
     const put = kv.put;
     let failures = 0;
@@ -245,7 +245,7 @@ describe('What a hub says to the others', () => {
     await bound(two);
     log.trim(TOPIC, 0);
     const three = await hubOf(t, 'three', log, { sync: { sharedLog: { log, inbox: false }, pageSize: 2 } });
-    await waitUntil(() => three.sync.shared().asking);
+    await waitUntil(async () => (await three[DB].kv.list('revoked')).length === 3);
     await waitUntil(() => !three.sync.shared().asking);
     for (let i = 0; i < 3; i++) assert.deepStrictEqual((await greet(three, 'ann', `phone-${i}`)).revoked, ['a']);
     await assert.rejects(() => greet(three, 'eve', 'phone-0'), refusalOf(403, 'NODE_CLAIMED'));

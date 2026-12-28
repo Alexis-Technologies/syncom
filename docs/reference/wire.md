@@ -1225,6 +1225,11 @@ key is shown) — counted, announced, never relayed. What passes goes to the roo
 into the host's memory of the room (`max` 1 024 states per scope, for
 `timeout` ms, 30 000), which a newcomer is sent at hello.
 
+While nobody can tell what its user may have (503 `UNDECIDED`, or an answer more
+than a second on its way) a peer is out of its rooms, with nobody told; once
+there is an answer it is back in those it may have, and is sent their states as
+at hello.
+
 A peer is in a room for as long as it may be: a scope the host took back, a
 hello that asks for it no more, and the end of the identity that said hello — a
 logout, a token run out, another user on the connection — take it out, and its

@@ -46,7 +46,13 @@ have everything, say so with `scopes: '*'`.
 
 If the function throws, because the database it asks is down, the host cannot tell what the user may have. It
 then sends the node nothing and takes nothing from it, asks again until it has an answer, and goes on from where it
-stopped. Nothing is lost, and nothing goes to someone who may have lost access meanwhile.
+stopped. Nothing is lost, and nothing goes to someone who may have lost access meanwhile. The node also hears nothing of
+who is in its [presence](./presence) rooms until the host has an answer, and nobody there is told that it left. An
+answer that takes longer than a second counts as none until it comes.
+
+The host asks again before it takes or sends anything once an answer is a minute old (`revalidate`), and at once when wrpc
+looks at the user again. A transport without wrpc's `auth` never looks: there, a node that sends nothing is not asked
+about, and goes on hearing its presence rooms. Call `db.sync.reauthorize()` when rights change on such a server.
 
 Once a node is greeted, the scopes it was granted are a boundary, not a hint. The host serves it
 [ops](./glossary#op) and [snapshots](./glossary#snapshot) of those scopes alone, and refuses any op it

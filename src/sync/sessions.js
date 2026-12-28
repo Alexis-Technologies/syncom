@@ -207,6 +207,8 @@ const stateOf = (args, { principal, scopes, revoked, schema, kinds, challenge, s
     askAfter: 0,
     isStale: false,
     isUndecided: false,
+    // Out of its rooms until somebody can.
+    isMuted: false,
     asking: null,
     waiting: new Set(),
     refusal: null,
@@ -352,9 +354,12 @@ const handPresence = (host, context, scopes) => {
 // The session of a hello, by node: what `sync.revoke(node, scopes)` reaches.
 class Session {
   #host;
+  #context;
 
   constructor(host, context, state, watch) {
     this.#host = host;
+    // The hello's: a room is joined through it for as long as its identity lasts (wrpc's `context.join`), a later one too.
+    this.#context = context;
     this.client = context.client;
     this.server = context.server ?? null;
     this.followsRooms = typeof context.join === 'function';
@@ -395,6 +400,33 @@ class Session {
     if (state.isToldMore || state.isOver) return;
     state.isToldMore = true;
     if (typeof server?.sendTo === 'function' && client.id !== undefined) server.sendTo(client.id, 'syncom/greet', {});
+  }
+
+  /**
+   * Nobody can tell now what its user may have: it hears no more of who is in its rooms, as nothing else is sent to it.
+   * Nobody is told: its own state stays in them until it times out.
+   */
+  mute() {
+    const { client, state } = this;
+    if (state.isMuted || state.isOver) return;
+    state.isMuted = true;
+    leaveRooms(client, state.scopes);
+  }
+
+  /** Somebody can again: back in the rooms it may have, and handed who is there. */
+  unmute() {
+    const { state } = this;
+    if (!state.isMuted || state.isOver) return;
+    state.isMuted = false;
+    if (this.#host.prove && !state.proven) return;
+    try {
+      joinRooms(this.#context, state.scopes);
+    } catch (error) {
+      // Past what the transport holds for a connection (wrpc: 429): the next hello is told so.
+      this.#host.logger.warn({ event: 'sync.presence.rooms', node: state.node, err: error });
+      return void this.widen();
+    }
+    handPresence(this.#host, this.#context, state.scopes);
   }
 
   /** The user behind it may have `gone` no more, as far as anybody knows now: the peer greets again to hear what it has. */

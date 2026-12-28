@@ -241,7 +241,9 @@ src/sync/outbound.js      outbound(log, { exclude, vector, scopes, own }) — th
 - **What a hello is given lasts as long as the scope, the identity and the hello it was given for**
   (src/sync/sessions.js). The rooms are joined through wrpc's `context.join` and the state watched through
   `context.watch`: `client.join` is for good, and a user signed out went on hearing the room. The transport's holds are
-  taken FIRST — it may refuse them (429) — and the hello before stands until they are. ONE hello stands on a connection:
+  taken FIRST — it may refuse them (429) — and the hello before stands until they are. While nobody can tell what the
+  user may have (`ask` failed, or `MUTE_AFTER` on its way) the session is out of its rooms (`mute`), nobody told, and
+  back in them through the SAME context with the answer (`unmute`): a room relays with no look at who is in it. ONE hello stands on a connection:
   the next ends the feeds of the one before, of the same node too (`replace`) — its session is off the manager's Map,
   and a feed left to it was sent the scopes a `revoke` took back. A feed lasts by its subscription's signal and its
   grant's (`standing`, `lastingBy`): a new way for a grant to end aborts `standing`, and wakes no other feed. `close` is

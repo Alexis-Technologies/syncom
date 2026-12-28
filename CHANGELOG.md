@@ -2866,6 +2866,12 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A node went on hearing who is in its presence rooms while nobody could tell what its user may have.** With the
+  unit's `scopes` failing nothing is taken from such a node and nothing is sent to it, but a room relayed every update
+  to it all the same. It is out of its rooms until there is an answer, or once one is a second on its way, with nobody
+  told that it left; then it is back in those it may have, and is sent who is there. PRES-3. Budgets raised by
+  measure: `/all` 280.8 (280.777 KB, 114 B of it), `/sync` 68.9 (68.881 KB, 163 B of it).
+
 - **`limits.nodesPerUser` held one hello after another alone.** As many as came at once each found the same place
   free: with a limit of 2, 500 hellos bound 500 nodes. The place is taken as it is looked for, and given back where
   the medium did not take the row. The rows are counted as the unit is made, 32 read at a time, and no more one by one

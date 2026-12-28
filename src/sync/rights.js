@@ -5,7 +5,8 @@
 // what it asked for of them. The answer is a right as of when it was given: past `revalidate` ms, or once somebody says
 // that it may have changed (`touch`), it is asked again BEFORE anything more is taken from the peer or sent to it, and
 // what the user may have no more goes (`Session.narrow`, src/sync/sessions.js). A function that cannot say — it threw —
-// takes nothing away and lets nothing through: a call is 503, a feed waits and asks again. Whether the user is who it
+// takes nothing away and lets nothing through: a call is 503, a feed waits and asks again, the rooms are left without a
+// word to anybody (`Session.mute`). Whether the user is who it
 // says, and may call at all, is the transport's to know (wrpc's `auth`). Requires rules.js, scope.js, grants.js,
 // shape.js, sleep.js and telemetry/writer.js only.
 
@@ -19,6 +20,8 @@ const { now } = require('../telemetry/writer.js');
 // A session whose user's rights nobody could tell is asked about again after this long, doubling up to the second.
 const PAUSE = 1000;
 const MAX_PAUSE = 30_000;
+// How long an answer is on its way before its session hears no more of who is in its rooms, as while nobody can tell.
+const MUTE_AFTER = 1000;
 // How many answers of the function a host waits for at once — every session there is was asked about together as
 // somebody said that rights had changed — and how long whoever asked waits for one, its turn included: past it nobody
 // can tell. Counted from the turn, a function that hung had a hello behind 20 000 wait for hours.
@@ -146,6 +149,8 @@ const isDue = (host, state) => {
 // Asked, and asked again where a word came meanwhile that the answer may be of before — MAX_ASKS times, past which
 // nobody can tell for now.
 const ask = async (host, state) => {
+  const slow = setTimeout(() => state.session.mute(), MUTE_AFTER);
+  slow.unref?.();
   try {
     let allowed = null;
     let asks = 0;
@@ -169,6 +174,7 @@ const ask = async (host, state) => {
     // Either has the peer greet again: what its user may have more of is the next hello's to grant.
     if (gone.length > 0) state.session.narrow(granted, gone);
     else if (hasMore(state, allowed)) state.session.widen();
+    state.session.unmute();
   } catch (error) {
     state.isStale = true;
     // Its answer, and no: nothing of the hello stands. (A feed says the same: `endOf`.)
@@ -178,9 +184,12 @@ const ask = async (host, state) => {
       throw error;
     }
     // Jittered (±25 %): sessions that wait for one store do not ask it in step.
+    state.session.mute();
     state.pause = state.pause === 0 ? PAUSE : Math.min(state.pause * 2, MAX_PAUSE);
     state.askAfter = Date.now() + state.pause * (0.75 + Math.random() / 2);
     throw error;
+  } finally {
+    clearTimeout(slow);
   }
   // The feeds that waited for a word look at once.
   for (const waiting of state.waiting) waiting.abort();

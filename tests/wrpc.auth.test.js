@@ -309,6 +309,36 @@ describe('A user behind a node, over wrpc', { skip: wrpc ? false : '@alexify/wrp
     );
   });
 
+  it('should tell a user nothing of a room while nobody can say what it may have, and follow its session in it again after', async (t) => {
+    const app = await application(t, ['ann-1', 'bob-1']);
+    const hub = await open(t, 'hub');
+    let isDown = false;
+    const scopes = ({ id }) => (isDown && id === 'ann' ? Promise.reject(new Error('down')) : ['design']);
+    const { url, rpc } = await app.serve(hub, { unit: { scopes } });
+    const ann = await dialer(t, 'ann', url, { token: 'ann-1' }, { scopes: ['design'] });
+    const bob = await dialer(t, 'bob', url, { token: 'bob-1' }, { scopes: ['design'] });
+    const [hers, his] = [inRoom(t, ann.db, 'design'), inRoom(t, bob.db, 'design')];
+    const { nodeId } = bob.db;
+    const undecided = () => hub.sync.sessions().filter((session) => session.undecided === 1).length;
+    await his.set({ at: 1 });
+    await hers.set({ at: 'ann' });
+    await waitUntil(() => hers.get(nodeId)?.at === 1 && his.get(ann.db.nodeId) !== undefined);
+    isDown = true;
+    await rpc.recheck({ subject: 'ann' });
+    await waitUntil(() => undecided() === 1);
+    await his.set({ at: 2 });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.deepStrictEqual([hers.get(nodeId).at, his.get(ann.db.nodeId)], [1, { at: 'ann' }]);
+    isDown = false;
+    await rpc.recheck({ subject: 'ann' });
+    await waitUntil(() => hers.get(nodeId)?.at === 2);
+    assert.strictEqual(undecided(), 0);
+    // The room is the session's still: it goes with it.
+    await rpc.revoke({ subject: 'ann' });
+    await waitUntil(() => his.get(ann.db.nodeId) === undefined);
+    await waitUntil(() => hers.get(nodeId) === undefined);
+  });
+
   it('should give a node over a real connection what was taken from it, and what its user may have again, without another', async (t) => {
     const app = await application(t, ['ann-1']);
     const hub = await open(t, 'hub');
