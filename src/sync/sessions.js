@@ -138,6 +138,19 @@ const scopesFor = (host, state, asked) => {
 /** What a feed whose hello is over ends with: its user's rights refused for good, or a word to greet again. */
 const endOf = (host, state) => state.refusal ?? helloFirst(host, state.node);
 
+/**
+ * The last look before what a call read goes to its peer: `standing` is the grant's the read began under, `scopes` what
+ * it read (null: every one). Taken back, or refused its user, while it was read, a page was handed over none the less,
+ * behind the word that it was. What the peer may still have of it goes; else it is 428, and greets again.
+ */
+const checkStanding = (host, state, standing, scopes) => {
+  if (!standing.signal.aborted) return;
+  if (state.isOver) throw endOf(host, state);
+  const count = scopes === null || scopes.includes(GLOBAL_SCOPE) ? -1 : scopes.length;
+  for (let i = 0; i < count; i++) if (!isInScope(scopes[i], state.scopes)) throw helloFirst(host, state.node);
+  if (count === -1) throw helloFirst(host, state.node);
+};
+
 /** Under `prove`, whether the peer has shown its key before anything is taken or handed (`procedure`: the call's name). */
 const checkProven = (host, state, procedure) => {
   if (!host.prove || state.proven === true) return;
@@ -456,4 +469,15 @@ class Session {
   }
 }
 
-module.exports = { claimNode, scopesFor, endOf, checkProven, peerOf, stateOf, enter, prove, handPresence };
+module.exports = {
+  claimNode,
+  scopesFor,
+  endOf,
+  checkStanding,
+  checkProven,
+  peerOf,
+  stateOf,
+  enter,
+  prove,
+  handPresence,
+};

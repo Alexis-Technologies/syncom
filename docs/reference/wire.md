@@ -744,7 +744,7 @@ until the hub hears the record.
 
 | Code | `check` | When |
 | --- | --- | --- |
-| 428 | `HELLO_FIRST` | No hello on this connection, or the host forgot it; a `snapshot` or a `changes` that names a scope its hello granted and its user may have no more |
+| 428 | `HELLO_FIRST` | No hello on this connection, or the host forgot it; a `snapshot` or a `changes` that names a scope its hello granted and its user may have no more; a `snapshot`, a `query` or a `count` whose scopes were taken back while it was read |
 | 413 | `OPS_PER_PUSH` / `BYTES_PER_PUSH` | Over `unit({ limits })` |
 | 429 | `OPS_PER_SECOND` | The peer's token bucket is empty |
 | 403 | `READ_ONLY` | The unit takes no pushes (`allow.push` false), or the caller said at hello that it only pulls |
@@ -981,6 +981,8 @@ said, are `sync.blob.mismatch`, and the next peer is asked too. A blob larger th
 (`ALX_ERR_BLOB_TOO_LARGE`) and a failure of that store end the fetch: no other peer mends either. 404
 `BLOB_NOT_FOUND` where the host holds none (or has no blobs store), 403 `NOT_SERVED` where `allow.blob` is off, 400
 `BAD_DIGEST` for what is no digest, 428 `HELLO_FIRST` before a hello, 403 `UNPROVEN` under `prove`.
+A record's scope taken back from the peer while its blob goes out ends the stream (499 at its reader), and one taken
+back while the blob was read is the same 404 as any other miss.
 
 ### `query` and `count`
 

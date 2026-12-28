@@ -19,7 +19,7 @@ src/sync/hosted.js        HostedNodes — the nodes greeted here, over every uni
 src/sync/rights.js        what a user may have here, `unit({ scopes })` asked at hello and again: allowedTo (the function's answer as a list, 403, or 503 UNDECIDED), grantedOf (of what the node
                           asked), isDue/renew/touch, settleRights (what a feed does before a page goes) — requires rules.js, scope.js, grants.js, shape.js, sleep.js and telemetry/writer.js only
 src/sync/sessions.js      what a host keeps for a greeted peer and for how long: stateOf (what a hello leaves), Session (revoke, unrevoke, widen, replace, end, close), enter (a hello taken: the watch
-                          of who said it, the rooms), peerOf (the peer of a call: greeted by whoever calls, its rights due asked again, proven under `prove`: checkProven), claimNode, scopesFor, endOf,
+                          of who said it, the rooms), peerOf (the peer of a call: greeted by whoever calls, its rights due asked again, proven under `prove`: checkProven), checkStanding (the last look before what was read goes), claimNode, scopesFor, endOf,
                           prove, handPresence — requires rules.js, rights.js, protocol.js, grants.js, scope.js, hooks.js, symbols.js and argument-errors.js only
 src/sync/nodes.js         NodeBindings — whose a node is (`nodes/<hash>`): ownerOf, claim, release, adopt (another hub's row, merged) — requires rows.js, shape.js only
 src/sync/revocations.js   Revocations — what was taken back from a node and given back (`revoked/<hash>`), a mark a scope and a hub: of, hold (at once, here), save, giveBack, adopt (another hub's,
@@ -190,6 +190,12 @@ src/sync/outbound.js      outbound(log, { exclude, vector, scopes, own }) — th
   nothing between its last look at the two and `enter`: `land` is synchronous for a hello. An `await` put in between lost
   a revoke whose promise had resolved, 150 of 2 000 with fifty hellos at once, and the session read on. A read that
   carries its hello has no session at all: it stays in `greetings` until its answer is made, and is made again.
+- **The last look at a grant is the last thing before an answer goes.** `peerOf` at the door is a look at the start: a
+  page of a snapshot, a query's rows, a count (`checkStanding`: 428 where what was read is the peer's no more, the
+  answer where it is still), the records beside a push's refusals (`readableOf` again) and a blob (`whileHeld`: the door
+  asked again at every change of the grant, before the stream is announced and for as long as it goes out — 404, or the
+  stream let go of) went to a node behind the word that the scope was taken. A URL signed before is the store's to end.
+  A new procedure that awaits between `peerOf` and its answer looks again by `state.standing` as it was at the start.
 - **What is given back is what the giver had heard of** (`sync.unrevoke`). A mark is of a scope AND a hub
   (`[scope, hub, taken, given]`, src/sync/revocations.js), merged to the greater of each number: with one pair a scope
   and the clock to judge by, a revoke another hub had made was lost to a restore that never heard of it, in silence, and

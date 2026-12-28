@@ -11,7 +11,7 @@
 // public.js, register.js, stream.js and pipe.js only.
 
 const { coded, refuseCall, pushesBarred } = require('../rules.js');
-const { peerOf } = require('../sessions.js');
+const { peerOf, endOf } = require('../sessions.js');
 const { streams, pumpLater, collect, drain } = require('../chunks.js');
 const { isInScope } = require('../../scope.js');
 const { isPlainObject, own } = require('../../shape.js');
@@ -280,9 +280,70 @@ const linkedBlob = async (host, state, args, held, notFound) => {
 // binary stream alone (413 `NEEDS_STREAM`): the peer dials a transport that has one.
 const MAX_INLINE_BLOB = 4 * 1024 * 1024;
 
-const serveBlob = (host) => async (context, args) => {
+// Whether what is served is the peer's still, for as long as it is read and goes out: `isHeld()` asked again whenever its
+// grant is another one (src/sync/sessions.js: `standing`), `stop()` called where it says no, or its hello is over.
+// `settled()` answers once nothing is being asked: the last thing awaited before an answer goes. `release()` ends it.
+const whileHeld = (state, isHeld, stop) => {
+  let signal = null;
+  let looking = null;
+  let isGone = false;
+  const look = async (before) => {
+    await before;
+    if (isGone || (!state.isOver && (await isHeld()))) return;
+    isGone = true;
+    stop();
+  };
+  const heard = () => {
+    listen();
+    const asked = look(looking).finally(() => {
+      if (looking === asked) looking = null;
+    });
+    looking = asked;
+  };
+  const listen = () => {
+    ({ signal } = state.standing);
+    if (!signal.aborted) signal.addEventListener('abort', heard, { once: true });
+  };
+  listen();
+  return {
+    release: () => signal.removeEventListener('abort', heard),
+    settled: async () => {
+      for (let asked = looking; asked !== null; asked = looking) await asked;
+      return !isGone;
+    },
+  };
+};
+
+// The bytes of a blob sent as a stream of the transport's: the stream, announced, and the promise of its end.
+const sendBlob = (host, state, { client, digest, sid, reading, release, started }) => {
+  const { size } = reading;
+  const stream = client.createStream('syncom/blob', size);
+  // The opening packet is out; a piece written in this tick would race the caller's chance to attach a
+  // consumer. A part is read only when the transport took the one before: a slow reader holds the reads back.
+  const failed = (error) => {
+    // Ended with the node: said by nobody, the close is its own word.
+    if (host.ending.aborted) return;
+    host.logger.warn({ event: 'sync.blob.stream.failed', digest, sid, node: state.node, err: error });
+  };
+  // The node closes under it: the stream is let go of, which ends the pump and hands the reading back.
+  const stop = () => stream.terminate?.();
+  host.ending.addEventListener('abort', stop, { once: true });
+  // Counted when the pump is over, as what it was: `ok` once the last piece went — counted as the stream was
+  // announced, a blob was served whose reader let go of it at the first piece, or whose read failed under it.
+  const pumping = pumpLater(stream, reading.chunks, failed).then((isWhole) => {
+    host.ending.removeEventListener('abort', stop);
+    host.serving.delete(pumping);
+    if (isWhole === true) host.otel.recordBlob('served', 'ok', size, Date.now() - started);
+    else host.otel.recordBlob('served', 'failed', 0);
+    return void release();
+  });
+  host.serving.add(pumping);
+  return { stream, pumping };
+};
+
+// What a `blob` is answered with: `answer`, the bytes or a URL, or `sending`, what a stream of them is made of.
+const answerBlob = async (host, context, args, state) => {
   const started = Date.now();
-  const state = await peerOf(host, context, 'blob');
   const said = saidOf(args);
   const no = (message, code, reason, fields = said) =>
     refuseCall(host, 'blob', message, code, reason, state.node, fields);
@@ -293,14 +354,14 @@ const serveBlob = (host) => async (context, args) => {
   const held = await blobHeld(host, state, digest, args.sid, args.name);
   if (host.allow.blob === 'named' && held === null) throw notFound();
   // A link for a reader — a URL to hand to a browser, good for as long as was asked within what this host allows.
-  if (args.link === true) return linkedBlob(host, state, args, held, notFound);
+  if (args.link === true) return { answer: await linkedBlob(host, state, args, held, notFound), sending: null };
   const store = host.storage[DB]?.blobs;
   // A URL in place of the bytes, where the peer asked for one and this host answers them (`unit({ direct })`): what
   // the store says lies under the digest, then its signature on a read of it — the bytes never pass through here.
   // Through the same door as the bytes, and no further: a store that cannot say or sign serves them the usual way.
   if (args.direct === true && host.direct !== null && host.direct.get) {
     const signed = await signedBlob(host, state, digest, said.sid);
-    if (signed !== null) return signed;
+    if (signed !== null) return { answer: signed, sending: null };
   }
   const view = store === undefined ? null : streamed(store);
   const client = context?.client;
@@ -328,39 +389,52 @@ const serveBlob = (host) => async (context, args) => {
     if (reading === null) throw notFound();
     const { size } = reading;
     if (canStream) {
-      const stream = client.createStream('syncom/blob', size);
-      // The opening packet is out; a piece written in this tick would race the caller's chance to attach a
-      // consumer. A part is read only when the transport took the one before: a slow reader holds the reads back.
-      const failed = (error) => {
-        // Ended with the node: said by nobody, the close is its own word.
-        if (host.ending.aborted) return;
-        host.logger.warn({ event: 'sync.blob.stream.failed', digest, sid: args.sid, node: state.node, err: error });
-      };
-      // The node closes under it: the stream is let go of, which ends the pump and hands the reading back.
-      const stop = () => stream.terminate?.();
-      host.ending.addEventListener('abort', stop, { once: true });
-      // Counted when the pump is over, as what it was: `ok` once the last piece went — counted as the stream was
-      // announced, a blob was served whose reader let go of it at the first piece, or whose read failed under it.
-      const pumping = pumpLater(stream, reading.chunks, failed).then((isWhole) => {
-        host.ending.removeEventListener('abort', stop);
-        host.serving.delete(pumping);
-        if (isWhole === true) host.otel.recordBlob('served', 'ok', size, Date.now() - started);
-        else host.otel.recordBlob('served', 'failed', 0);
-        return void release();
-      });
-      host.serving.add(pumping);
       isHandedOn = true;
-      return { id: stream.id, size, digest };
+      return { answer: null, sending: { client, digest, sid: args.sid, reading, release, started } };
     }
     if (size > MAX_INLINE_BLOB) throw tooLong(size);
     const bytes = await ask('read', () => collect(reading.chunks, size));
     host.otel.recordBlob('served', 'ok', size, Date.now() - started);
-    return { digest, size, base64: toBase64(bytes) };
+    return { answer: { digest, size, base64: toBase64(bytes) }, sending: null };
   } finally {
     if (!isHandedOn) {
       if (reading !== null) await letGo(reading.chunks);
       release();
     }
+  }
+};
+
+const serveBlob = (host) => async (context, args) => {
+  const state = await peerOf(host, context, 'blob');
+  let stream = null;
+  let pumping = null;
+  // Opened to be sent, and not on its way yet.
+  let unsent = null;
+  // By its digest alone (`allow.blob: 'any'`) a blob is whoever's greeted; by the record that names it, whoever's may
+  // read that.
+  const isHeld = async () =>
+    host.allow.blob === 'any' || (await blobNamed(host, state, args.digest, args.sid, args.name));
+  const watch = whileHeld(state, isHeld, () => stream?.terminate?.());
+  try {
+    const { answer, sending } = await answerBlob(host, context, args, state);
+    unsent = sending;
+    if (!(await watch.settled())) {
+      if (state.isOver) throw endOf(host, state);
+      const { digest } = args;
+      throw refuseCall(host, 'blob', `No blob ${digest} here`, 404, 'BLOB_NOT_FOUND', state.node, saidOf(args));
+    }
+    if (sending === null) return answer;
+    ({ stream, pumping } = sendBlob(host, state, sending));
+    unsent = null;
+    return { id: stream.id, size: sending.reading.size, digest: sending.digest };
+  } finally {
+    if (unsent !== null) {
+      await letGo(unsent.reading.chunks);
+      unsent.release();
+    }
+    // For as long as the bytes go out.
+    if (pumping === null) watch.release();
+    else pumping.then(watch.release);
   }
 };
 

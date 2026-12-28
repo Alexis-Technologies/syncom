@@ -59,7 +59,9 @@ Three parties, three levels of trust:
 - **Access taken back** is over at the call: `sync.revoke()`, a narrower answer
   of `scopes()` at `sync.reauthorize()` or wrpc's `recheck`, a user signed out.
   Every feed and room of the node on that host ends with it, on whatever hello
-  it was opened. A revocation outlives a restart once its promise resolved, and
+  it was opened, a hello still being answered among them; a page being read, a
+  query and a blob on its way go no further (a URL signed before is good until
+  it ends). A revocation outlives a restart once its promise resolved, and
   reaches the other hubs of a shared log as soon as the log takes it: until
   then, and at a hub that has just joined (`sync.shared().asking`), another hub
   may still grant what one took back. `sync.unrevoke()` gives back only what its

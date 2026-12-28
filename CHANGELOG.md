@@ -2866,6 +2866,14 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **What was on its way as access was taken back still arrived.** A page of a snapshot, the rows of a query and a
+  count that were being read, the records beside a push's refusals, and a blob already going out were handed over
+  whole after `sync.revoke()` had said that they were not the node's: of an 8 MB attachment 8 060 928 bytes went after
+  it. The host looks at the grant again as the last thing before an answer goes, and refuses with 428 `HELLO_FIRST`
+  what is the peer's no more (a read of scopes that are left is answered as before); a blob's stream is let go of as
+  its record leaves the peer's scopes, and its answer is 404 where that was before the first byte. SYNC-58. Budgets
+  raised by measure: `/all` 279 (278.979 KB, 606 B of it), `/sync` 67.25 (67.206 KB, 545 B of it).
+
 - **A revoke that came as a hello was answered could be lost, its promise resolved.** `sync.revoke()` reached the
   sessions there were, and a hello had read what was taken back before and made its session after: fifty hellos at
   once left 150 of 2 000 nodes reading on. So could `sync.reauthorize()` and a node another hub had bound to somebody

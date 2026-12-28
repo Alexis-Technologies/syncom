@@ -6,7 +6,7 @@
 // sessions.js, safe-regex.js, scope.js, shape.js, symbols.js and argument-errors.js only.
 
 const { refuseCall, grant } = require('./rules.js');
-const { peerOf, checkProven } = require('./sessions.js');
+const { peerOf, checkStanding, checkProven } = require('./sessions.js');
 const { safeRegex, boundRegex } = require('../query/safe-regex.js');
 const { isInScope } = require('../scope.js');
 const { isPlainObject } = require('../shape.js');
@@ -188,23 +188,24 @@ const queryFor = async (host, args, state) => {
   const cap = host.limits.rowsPerQuery;
   const limit = Number.isInteger(args.limit) && args.limit > 0 ? Math.min(args.limit, cap) : cap;
   const offset = Number.isInteger(args.offset) && args.offset > 0 ? args.offset : 0;
+  const { standing } = state;
   const scopes = grant(args.scopes, state.scopes);
+  let answer = null;
   try {
     // A grant of everything: the window is the cursor's, the cap the rows answered. A scoped peer: the cap bounds
     // what is read, the window what goes out.
-    if (scopes !== null) {
-      const answer = await walkScoped(host, cursor, scopes, { limit, offset, budget: cap });
-      host.otel.recordRead('query', answer.capped ? 'capped' : 'ok', answer.rows.length);
-      return answer;
+    if (scopes !== null) answer = await walkScoped(host, cursor, scopes, { limit, offset, budget: cap });
+    else {
+      if (limit !== Infinity) cursor = cursor.limit(limit);
+      if (offset > 0) cursor = cursor.offset(offset);
+      answer = { rows: await cursor.fetch(), capped: false };
     }
-    if (limit !== Infinity) cursor = cursor.limit(limit);
-    if (offset > 0) cursor = cursor.offset(offset);
-    const rows = await cursor.fetch();
-    host.otel.recordRead('query', 'ok', rows.length);
-    return { rows, capped: false };
   } catch (error) {
     throw refusalOf(host, 'query', state, error);
   }
+  checkStanding(host, state, standing, scopes);
+  host.otel.recordRead('query', answer.capped ? 'capped' : 'ok', answer.rows.length);
+  return answer;
 };
 
 const query = (host) => (context, args) =>
@@ -212,22 +213,24 @@ const query = (host) => (context, args) =>
 
 const countFor = async (host, args, state) => {
   const cursor = cursorOf(host, args, 'count', state);
+  const { standing } = state;
   const scopes = grant(args.scopes, state.scopes);
+  let answer = null;
   try {
-    if (scopes === null) {
-      const total = await cursor.count();
-      host.otel.recordRead('count', 'ok', total);
-      return { count: total, capped: false };
+    if (scopes === null) answer = { count: await cursor.count(), capped: false };
+    else {
+      // A scoped count reads the rows (the catalog knows no scopes), as many as the budget allows: `capped` says
+      // when it ended the count.
+      const budget = host.limits.rowsPerQuery;
+      const { rows, capped } = await walkScoped(host, cursor, scopes, { limit: Infinity, offset: 0, budget });
+      answer = { count: rows.length, capped };
     }
-    // A scoped count reads the rows (the catalog knows no scopes), as many as the budget allows: `capped` says
-    // when it ended the count.
-    const budget = host.limits.rowsPerQuery;
-    const { rows, capped } = await walkScoped(host, cursor, scopes, { limit: Infinity, offset: 0, budget });
-    host.otel.recordRead('count', capped ? 'capped' : 'ok', rows.length);
-    return { count: rows.length, capped };
   } catch (error) {
     throw refusalOf(host, 'count', state, error);
   }
+  checkStanding(host, state, standing, scopes);
+  host.otel.recordRead('count', answer.capped ? 'capped' : 'ok', answer.count);
+  return answer;
 };
 
 const count = (host) => (context, args) =>

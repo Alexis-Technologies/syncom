@@ -52,7 +52,17 @@ const {
   standsUntil,
   settleRights,
 } = require('./rights.js');
-const { claimNode, scopesFor, endOf, peerOf, stateOf, enter, prove, handPresence } = require('./sessions.js');
+const {
+  claimNode,
+  scopesFor,
+  endOf,
+  checkStanding,
+  peerOf,
+  stateOf,
+  enter,
+  prove,
+  handPresence,
+} = require('./sessions.js');
 const { normalizeQuery, query, count } = require('./reads.js');
 const { namedBlobs, blob, blobPut } = require('./blobs/host.js');
 const { isUpdate: isPresenceUpdate, isEntry: isPresenceEntry, sized } = require('../presence/presence.js');
@@ -438,6 +448,22 @@ const tellLater = async (host, result, left, isServing) => {
   }
 };
 
+// Everything of a page this host would not take, told by what it was refused for.
+const tellRefusals = (host, state, result) => {
+  for (const reason of ['rule', 'ahead', 'actor']) {
+    const refusals = refusedFor(result.refused, reason);
+    if (refusals > 0) refuseOps(host, state, reason, refusals);
+  }
+  if (result.outOfScope > 0) refuseOps(host, state, 'scope', result.outOfScope);
+  if (result.forged > 0) announceRefused(host, state, 'forged', result.forged);
+  if (result.unsigned > 0) announceRefused(host, state, 'unsigned', result.unsigned);
+  if (result.equivocations > 0) announceRefused(host, state, 'equivocation', result.equivocations);
+};
+
+// Of the records beside a push's refusals, those its peer may have still: scopes were taken back while the page landed.
+const stillReadable = (host, state, { records }) =>
+  state.isOver ? [] : host.storage[SOURCE].readableOf(records, state.scopes);
+
 const push = (host) => async (context, args) => {
   const { storage, limits } = host;
   const state = await peerOf(host, context, 'push');
@@ -516,16 +542,11 @@ const push = (host) => async (context, args) => {
   // A unit that serves no reads hands none over beside a refusal either: a sink's records are not its pushers'.
   const isServing = host.allow.snapshot || host.allow.changes;
   options.recordBytes = isServing ? host.pageBytes : 0;
+  const { standing } = state;
   const { adopted = null, left = null, ...result } = await storage.applyRemote(granted, options);
+  if (standing.signal.aborted && result.records !== undefined) result.records = stillReadable(host, state, result);
   if (left !== null) await tellLater(host, result, left, isServing);
-  for (const reason of ['rule', 'ahead', 'actor']) {
-    const refusals = refusedFor(result.refused, reason);
-    if (refusals > 0) refuseOps(host, state, reason, refusals);
-  }
-  if (result.outOfScope > 0) refuseOps(host, state, 'scope', result.outOfScope);
-  if (result.forged > 0) announceRefused(host, state, 'forged', result.forged);
-  if (result.unsigned > 0) announceRefused(host, state, 'unsigned', result.unsigned);
-  if (result.equivocations > 0) announceRefused(host, state, 'equivocation', result.equivocations);
+  tellRefusals(host, state, result);
   // The vector the dialer merges in: the keys this page touched, not the
   // whole thing — a hub's has a key per client and scope.
   const vector = {};
@@ -576,6 +597,7 @@ const snapshot = (host) => async (context, args) => {
   }
   const cursor = args?.cursor ?? null;
   const position = host.shared !== null && cursor === null ? await positioned(host, state.node) : null;
+  const { standing } = state;
   const scopes = scopesFor(host, state, args?.scopes);
   const page = await host.storage.snapshot({ cursor, limit: host.pageSize, scopes });
   if (position !== null) {
@@ -589,6 +611,7 @@ const snapshot = (host) => async (context, args) => {
     page.vector = scopedVector(page.vector, scopes);
     page.proofs = await host.storage[SOURCE].proofsOf(page.vector);
   }
+  checkStanding(host, state, standing, scopes);
   return streamed(host, context?.client, page, host.pageBytes);
 };
 
