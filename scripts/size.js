@@ -421,7 +421,9 @@ const ENTRIES = [
   // 114.65 with a host that says what becomes of its sessions (2026-12-27) (114.605 KB measured, 19 B of it). 114.65,
   // raised by measure.
   // 114.85 with what a walk at random found (2026-12-27) (114.809 KB measured, 208 B of it). 114.85, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 114.85 },
+  // 114.95 with a record read again once it is written (2026-12-28) (114.934 KB measured, 128 B of it). 114.95, raised by
+  // measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 114.95 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -1341,7 +1343,9 @@ const ENTRIES = [
   // 281.25 with a scope more fetched alone (2026-12-28) (281.200 KB measured, 433 B of it). 281.25, raised by measure.
   // 281.3 with the options of a unit a module (2026-12-28) (281.269 KB measured, 110 B of it). 281.3, raised by
   // measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 281.3 },
+  // 281.5 with a record read again once it is written and a pause of a hub's words that is one (2026-12-28) (281.452 KB
+  // measured, 187 B of it). 281.5, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 281.5 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).

@@ -25,6 +25,7 @@ const { INVALID_ARGUMENT } = require('./utils/errors.js');
 const { withSync } = require('../src/backend.js');
 const { waitUntil: waitFor } = require('./utils/mesh.js');
 
+const turn = () => new Promise((resolve) => setImmediate(resolve));
 const KEY = new Uint8Array(32).fill(7);
 let n = 0;
 const vroot = async () => `/engine-${Date.now()}-${++n}`;
@@ -39,6 +40,54 @@ describe('files engine over memory()', () => {
     assert.strictEqual(engine.capabilities.atomicBatch, false);
     assert.strictEqual(engine.capabilities.indexes, false);
     assert.strictEqual(isFsi(engine.fsi), true);
+  });
+  it('should read a record whose file is being written whole, once it is; one cut short and written by nobody is INTEGRITY', async () => {
+    // A write in place, as a file system's is: emptied, a part of the text, the rest, a step of the test each.
+    const inner = memory();
+    const steps = [];
+    const step = () => new Promise((resolve) => steps.push(resolve));
+    let isSlow = false;
+    const write = async (dir, name, text, options) => {
+      if (isSlow && name === 'r.json') {
+        await inner.write(dir, name, '');
+        await step();
+        await inner.write(dir, name, text.slice(0, 9));
+        await step();
+      }
+      return inner.write(dir, name, text, options);
+    };
+    const db = await filesEngine({ ...inner, write }).open('app', { logger: null });
+    const set = (value) => db.write({ records: [{ sid: 'r', stored: { data: { value }, meta: {} } }] });
+    await set(1);
+    isSlow = true;
+    const landing = set(2);
+    await waitFor(() => steps.length === 1);
+    const reads = [db.records.get('r'), db.records.getMany(['r'])];
+    await turn();
+    steps[0]();
+    await waitFor(() => steps.length === 2);
+    reads.push(db.records.get('r'));
+    await turn();
+    steps[1]();
+    await landing;
+    const [first, many, third] = await Promise.all(reads);
+    assert.deepStrictEqual([first.data, many.get('r').data, third.data], [{ value: 2 }, { value: 2 }, { value: 2 }]);
+    // A read begun before the write and answered after it, with what it read in the middle.
+    const { read } = inner;
+    let isCut = true;
+    const cut = filesEngine({
+      ...inner,
+      read: async (dir, name) => {
+        const text = await read(dir, name);
+        if (name !== 'r.json' || !isCut) return text;
+        isCut = false;
+        return text.slice(0, 5);
+      },
+    });
+    const other = await cut.open('app', { logger: null });
+    assert.deepStrictEqual((await other.records.get('r')).data, { value: 2 });
+    await inner.write('app/data', 'r.json', '{"data":');
+    await assert.rejects(() => other.records.get('r'), { code: 'ALX_ERR_INTEGRITY', sid: 'r', reason: 'unreadable' });
   });
   it('should make a database the directory, the files where they always were', async () => {
     const fsi = memory();

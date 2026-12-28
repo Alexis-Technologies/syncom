@@ -2875,6 +2875,12 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   granted what was taken back until then. The pause grows only where it went by and the try after it failed. Found by
   running the suite ten times slower. SYNC-60.
 
+- **`get()` could call a record unreadable while its file was being written.** The files engine writes a record's file
+  in place, and one that came from a peer is in no cache until it is written: a read in the middle of it found the text
+  cut short and was refused with `ALX_ERR_INTEGRITY`, though nothing was lost. It is read again once it is written.
+  ENG-19. Budgets raised by measure, for this and the pause above: the main entry 114.95 (114.934 KB, 128 B of it),
+  `/all` 281.5 (281.452 KB, 187 B of it).
+
 - **A word that rights changed could be missed by a peer that calls nobody.** `sync.reauthorize()` said a step of the
   loop after an answer of the unit's `scopes` joined the ask that was already over: the peer was asked about at its
   next call or page, so nothing went by the old answer, but a quiet one that might have more was never told, and one
