@@ -759,9 +759,10 @@ const sharedChanges = async function* (host, context, args, subscription) {
 // it handed over and this node undid, and what this one refused of the peer's own pushes (their answer may have been
 // lost with the link) — `{ refused, records }` for the peer to undo them by, as the answer to a push has them
 // (src/sync/manager.js `#refused`), but for the records, whose sids it names (`withRecords`), or null: at once, since a
-// feed that awaited between its read and its wait slept through the op that came meanwhile. `heed`: from which position on, how many undoings it has looked at, which
-// it told. It goes with the page that passes the op, or alone, never behind anything past the position it was undone at:
-// a feed resumed further on would not hear.
+// feed that awaited between its read and its wait slept through the op that came meanwhile. `heed`: from which position
+// on, how many undoings it has looked at, and how far it went: the log says each once by that (`OpLog.undone`). It goes
+// with the page that passes the op, or alone, never behind anything past the position it was undone at: a feed resumed
+// further on would not hear.
 const refusedUpTo = (host, { node, scopes }, heed, sent) => {
   const { log } = host.storage;
   const { undoings } = log;
@@ -772,9 +773,7 @@ const refusedUpTo = (host, { node, scopes }, heed, sent) => {
   const refused = [];
   const sids = new Set();
   for (let i = 0; i < entries.length; i++) {
-    const { op, seq, undone } = entries[i];
-    if (heed.told.get(seq) === undone[0]) continue;
-    heed.told.set(seq, undone[0]);
+    const { op, undone } = entries[i];
     if (!isOpInScope(op, scopes)) continue;
     const { origin, sid, scope = null } = op;
     refused.push({ stream: opKey(op), origin, seq: op.seq, scope, sid, reason: undone[1] });
@@ -831,7 +830,7 @@ const changes = (host) =>
     try {
       // Whether the last page told the peer it was caught up: told once per lull.
       let isIdle = false;
-      const heed = { from: lastEventId, undoings: -1, sent: null, told: new Map() };
+      const heed = { from: lastEventId, undoings: -1, sent: null };
       for (;;) {
         // The feed ends when the socket does, and when the storage closes: woken, it ends rather than wait on a
         // database that writes no more. When its hello is over it says so. And when scopes were taken back

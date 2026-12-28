@@ -2866,6 +2866,10 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A feed remembered every refused op it had told of for as long as it was open.** A hundred feeds held 90 MB for 20
+  000 refusals of the host a hub dials. The log keeps the order it told of them in, and hands a feed each of them once
+  by that. SYNC-54.
+
 - **A scope more had a node fetch everything it may have again.** Ten nodes of 5 000 records each fetched 50 010 for
   one record of a new scope, and all of them at the moment the host said so. A node fetches the records of the scopes
   it was granted alone now, without the global ones (`snapshot({ global: false })`), and its feed goes on for the rest

@@ -135,6 +135,15 @@ const main = async () => {
       { warmup: 1, measureMs: 3000 },
     );
 
+    // What a node that greets costs its host: whose it is and what was taken back from it, read from the medium.
+    const greeted = H.sync.unit({ access: 'public', scopes: () => ['*'] });
+    let hellos = 0;
+    await bench('hello — a node of a user greets and leaves', async () => {
+      const link = new MemoryLink(greeted, { principal: { id: 'ann' } });
+      await link.call('syncom/hello', { node: `n-${++hellos % 100}`, version: PROTOCOL });
+      link.close();
+    });
+
     // The live feed under scopes: a subscriber of scope `a` while the host
     // appends ops of scope `b` only — every append wakes the feed, which
     // moves its cursor past the op and sends nothing.

@@ -612,7 +612,10 @@ describe('A record made again', () => {
         await (random() < 0.7 ? push() : undo());
         if (random() < 0.4) continue;
         sent += Math.floor(random() * (Number(log.lastEventId.split('.')[1]) - sent + 1));
-        for (const entry of log.undone(heed, at(sent), 'x')) told.set(entry.seq, entry.undone[0]);
+        for (const { seq, undone } of log.undone(heed, at(sent), 'x')) {
+          assert.notStrictEqual(told.get(seq), undone[0], `seed ${seed}, step ${step}: ${seq} told twice`);
+          told.set(seq, undone[0]);
+        }
         heed.undoings = log.undoings;
         heed.sent = at(sent);
         const whole = log.undone({ ...heed, undoings: -1 }, at(sent), 'x');
@@ -624,6 +627,31 @@ describe('A record made again', () => {
       }
       await db.close();
     }
+  });
+
+  it('should be said to a feed once, however often it was told of and whatever the log keeps of that', async (t) => {
+    const db = await open(t, 'log');
+    const { log } = db;
+    for (let i = 0; i < 4; i++) await db.set(`r${i}`, { i });
+    const tell = async (sid) => {
+      const named = new Map(log.entriesOf(sid).map(({ op }) => [`${op.origin}:${op.seq}`, 'rule']));
+      await log.withhold(sid, named);
+      log.tellUndone(sid, named);
+    };
+    for (let i = 0; i < 4; i++) await tell(`r${i}`);
+    const { nodeId } = db;
+    const sent = log.lastEventId;
+    const heed = { from: log.formatId(0), undoings: -1, sent: null };
+    const look = (feed) => {
+      const seqs = log.undone(feed, sent, nodeId).map(({ seq }) => seq);
+      Object.assign(feed, { undoings: log.undoings, sent });
+      return seqs.toSorted();
+    };
+    assert.deepStrictEqual([look(heed), look(heed)], [[1, 2, 3, 4], []]);
+    // One of them told of again and again: the list of the tellings is cut meanwhile, and the others are no news.
+    for (let i = 0; i < 100; i++) await tell('r2');
+    assert.deepStrictEqual([look(heed), look(heed)], [[3], []]);
+    assert.deepStrictEqual(look({ from: log.formatId(0), undoings: -1, sent: null }), [1, 2, 3, 4]);
   });
 
   it('should stand over a read that began before it: repair() hands no reader’s older copy to the next', async (t) => {

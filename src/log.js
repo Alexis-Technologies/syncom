@@ -140,12 +140,13 @@ class OpLog {
   // Record sid → the seqs of its entries: what a scrub rewrites, found
   // without a walk over everything retained.
   #bySid = new Map();
-  // The entries applied here and undone since, a host having refused them (`withhold`), by seq — and how many times one
-  // was told of: what a feed that sent them before looks at.
+  // The entries applied here and undone since, a host having refused them (`withhold`), by seq: each as it was told of
+  // last, `{ entry, seq, at }`, `at` which telling of this log's it was — what a feed that sent them before looks at.
   #undone = new Map();
   #undoings = 0;
-  // The same in the order they were told of, the last `#undoings` its end, and their seqs in order: a feed looks at what
-  // was told since it last did, and at what it goes past, not at every one there is at every page.
+  // The same in the order they were told of, and their seqs in order: a feed looks at what was told since it last did,
+  // and at what it goes past, not at every one there is at every page — and keeps nothing of what it was told itself: a
+  // number for each, in each of a hundred feeds, was 90 MB at 20 000.
   #tellings = [];
   #undoneSeqs = [];
   // The entries held for a newer schema version, by seq, in log order: few, and asked for by every page of a snapshot.
@@ -1184,15 +1185,15 @@ class OpLog {
       const at = seqs.length === 0 || seqs.at(-1) < seq ? seqs.length : firstPast(seqs, seq - 1);
       if (seqs[at] !== seq) seqs.splice(at, 0, seq);
     }
-    this.#undone.set(seq, entry);
-    this.#tellings.push(entry);
-    this.#undoings++;
+    const telling = { entry, seq, at: ++this.#undoings };
+    this.#undone.set(seq, telling);
+    this.#tellings.push(telling);
     if (this.#tellings.length > 2 * this.#undone.size + SPARE_TELLINGS) this.#dropTellings();
   }
 
   #dropTellings() {
-    const tellings = [];
-    for (const entry of this.#undone.values()) tellings.push(entry);
+    const tellings = [...this.#undone.values()];
+    tellings.sort((a, b) => a.at - b.at);
     this.#tellings = tellings;
     const seqs = [...this.#undone.keys()];
     seqs.sort(ascending);
@@ -1213,24 +1214,22 @@ class OpLog {
     const from = parseEventId(heed.from)?.seq ?? 0;
     const to = parseEventId(sent)?.seq ?? 0;
     const entries = [];
-    const look = (entry) => {
-      if (entry === undefined || this.#undone.get(entry.seq) !== entry) return;
+    const look = ({ entry }) => {
       const by = entry.undone[2];
       const isDue = entry.undone[0] >= from && entry.seq <= to;
       if (isDue && (by === undefined || by === node)) entries.push(entry);
     };
-    const fresh = heed.undoings === -1 ? Infinity : this.#undoings - heed.undoings;
-    // The first look, or one from before the lists were cut: at every one.
-    if (fresh > this.#tellings.length) {
-      for (const entry of this.#undone.values()) look(entry);
-      return entries;
-    }
     const past = parseEventId(heed.sent)?.seq ?? 0;
     const seqs = this.#undoneSeqs;
-    for (let i = firstPast(seqs, past); i < seqs.length && seqs[i] <= to; i++) look(this.#undone.get(seqs[i]));
-    for (let i = this.#tellings.length - fresh; i < this.#tellings.length; i++) {
-      // What the feed went past just now was looked at above.
-      if (this.#tellings[i].seq <= past) look(this.#tellings[i]);
+    for (let i = firstPast(seqs, past); i < seqs.length && seqs[i] <= to; i++) {
+      const telling = this.#undone.get(seqs[i]);
+      if (telling !== undefined) look(telling);
+    }
+    const tellings = this.#tellings;
+    for (let i = tellings.length - 1; i >= 0 && tellings[i].at > heed.undoings; i--) {
+      // What the feed went past just now was looked at above; of one told of twice, the last.
+      const telling = tellings[i];
+      if (telling.seq <= past && this.#undone.get(telling.seq) === telling) look(telling);
     }
     return entries;
   }
