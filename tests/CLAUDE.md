@@ -26,8 +26,10 @@ factory carries `createStorage.browser === true`, never runs it blind. The brows
 a turn of the event loop per digest — a record read cold is verified against its chain block that way — so a live
 query there delivers in turns of the loop where Node's delivers in microtasks: a test waits for the delivery it
 means (`waitUntil`), never for a time (`turn(ms)`), which a loaded machine outruns (it did, 2026-12-12: one full run in
-three). Cross-platform behaviour goes in `tests/suites/`
-and is run against both halves (`schema`, `catalog`, `query`, `search`, `purge`,
+three). A mocked clock outruns it too: signatures are checked on the thread pool, in time no mock holds, so a test that
+steps a clock steps it until what it waits for is there, held to the wall's clock, never for so many ms of steps
+(tests/hub.words.test.js: a minute of them was over before a hub had read its topic, CI on 2026-12-28). Cross-platform
+behaviour goes in `tests/suites/` and is run against both halves (`schema`, `catalog`, `query`, `search`, `purge`,
 `hooks`, `fsi`, `sync-engine`, `signatures`, `signing`, each with a `*.test.js`
 and a `*.browser.test.js`
 wrapper); `tests/suites/sync-engine.js` runs the

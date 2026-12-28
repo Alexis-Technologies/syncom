@@ -256,15 +256,26 @@ describe('What a hub says to the others', () => {
 });
 
 describe('A word the topic takes late, or never', () => {
-  // Time passes as the test says, a turn of the loop at every step: a hub waits three seconds for an answer.
+  // Time passes as the test says, a turn of the loop at every step: a hub waits three seconds for an answer. `pass(ms)`
+  // is so much of it, `passUntil(what, isDone)` as much as it takes, held to the wall's clock: a signature is checked on
+  // the thread pool, in time nobody mocks, and under a loaded one a minute of steps was over before the topic was read.
   const passing = (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
-    return async (ms, isDone = () => false) => {
-      for (let at = 0; at < ms && !(await isDone()); at += 50) {
-        t.mock.timers.tick(50);
-        for (let i = 0; i < 5; i++) await new Promise(setImmediate);
+    const step = async () => {
+      t.mock.timers.tick(50);
+      for (let i = 0; i < 5; i++) await new Promise(setImmediate);
+    };
+    const pass = async (ms) => {
+      for (let at = 0; at < ms; at += 50) await step();
+    };
+    const passUntil = async (what, isDone) => {
+      const deadline = Date.now() + 20_000;
+      while (!isDone()) {
+        assert.ok(Date.now() < deadline, `never came: ${what}`);
+        await step();
       }
     };
+    return { pass, passUntil };
   };
 
   it('should be taken by the hub that asked whenever it comes, which waits from its own question on', async (t) => {
@@ -288,29 +299,29 @@ describe('A word the topic takes late, or never', () => {
         return { ready: inner.ready, [Symbol.asyncIterator]: entries };
       },
     };
-    const pass = passing(t);
+    const { pass, passUntil } = passing(t);
     const two = await hubOf(t, 'two', slow);
     const { sync } = two;
-    await pass(500, () => sync.shared().asking);
+    await passUntil('its question', () => sync.shared().asking);
     await pass(5000);
     assert.strictEqual(sync.shared().asking, true, 'its question is behind what it reads still');
-    await pass(60_000, () => !sync.shared().asking);
+    await passUntil('the end of its wait', () => !sync.shared().asking);
     assert.deepStrictEqual((await greet(two, 'ann', 'phone-4')).revoked, ['a']);
     let isClosed = false;
     two.close().then(() => (isClosed = true));
-    await pass(20_000, () => isClosed);
+    await passUntil('its close', () => isClosed);
   });
 
   it('should be told where nobody answered and others wrote there, never by the first hub of a topic', async (t) => {
     const log = createMemorySharedLog();
-    const pass = passing(t);
+    const { passUntil } = passing(t);
     const told = [];
     const asked = async (hub, name) => {
       hub.sync.on('error', ({ reason, hubs }) => {
         if (reason === 'unanswered') told.push([name, hubs]);
       });
-      await pass(1000, () => hub.sync.shared().asking);
-      await pass(10_000, () => !hub.sync.shared().asking);
+      await passUntil(`the question of ${name}`, () => hub.sync.shared().asking);
+      await passUntil(`the end of the wait of ${name}`, () => !hub.sync.shared().asking);
     };
     const one = await hubOf(t, 'one', log);
     await one.set('k', { n: 1 });
