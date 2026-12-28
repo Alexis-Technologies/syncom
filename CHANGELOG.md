@@ -2869,6 +2869,12 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A revoke could reach the other hubs of a shared log a minute late.** What a hub has to say to the others is tried
+  again after a pause where the topic refuses it, and every word that came in that pause was a try of its own that made
+  it twice as long: some revokes in a row while the broker was away for a moment had it at a minute, and the other hubs
+  granted what was taken back until then. The pause grows only where it went by and the try after it failed. Found by
+  running the suite ten times slower. SYNC-60.
+
 - **A word that rights changed could be missed by a peer that calls nobody.** `sync.reauthorize()` said a step of the
   loop after an answer of the unit's `scopes` joined the ask that was already over: the peer was asked about at its
   next call or page, so nothing went by the old answer, but a quiet one that might have more was never told, and one

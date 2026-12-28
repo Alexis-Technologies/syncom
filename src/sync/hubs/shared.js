@@ -503,7 +503,7 @@ class SharedHub {
     }
     this.#controller.abort();
     this.#answered();
-    clearTimeout(this.#wordTimer);
+    this.#endPause();
     this.#wordBackoff = 0;
     this.#toldWords.clear();
     if (this.#recoverTimer !== null) {
@@ -794,7 +794,6 @@ class SharedHub {
   // one the topic refuses is tried again after a pause of its own, and holds up no op.
   async #sayWords() {
     if (!this.#isRunning || this.#isBehind || this.#storage.readOnly) return;
-    clearTimeout(this.#wordTimer);
     const isDue = (kind) => kind !== REFUSED || Date.now() - this.#refusedAt >= REFUSED_EVERY;
     const { failure, refused, said } = await this.#words.say((text, word) => {
       if (!this.#isRunning) throw failed('stopped', 'The shared log was stopped', { topic: this.#topic });
@@ -804,19 +803,31 @@ class SharedHub {
     if (said.has(REFUSED)) this.#refusedAt = Date.now();
     for (const kind of said) if (!refused.has(kind)) this.#toldWords.delete(kind);
     if (failure === null) {
+      this.#endPause();
       this.#wordBackoff = 0;
       // What was refused since the last word of it.
       if (this.#words.size > 0) this.#sayIn(REFUSED_EVERY);
       return;
     }
     this.#untaken(refused, failure);
+    // A try that a word made as it came, in the middle of a pause: the pause goes on as it was. Longer by every such try,
+    // it was a minute within a second of failures, and a revoke waited that out with the broker long well.
+    if (this.#wordTimer !== null) return;
     this.#wordBackoff = this.#wordBackoff === 0 ? BACKOFF : Math.min(this.#wordBackoff * 2, MAX_BACKOFF);
     this.#sayIn(this.#wordBackoff * (0.75 + Math.random() / 2));
   }
 
   #sayIn(ms) {
-    this.#wordTimer = setTimeout(() => this.#sayLater(), ms);
+    this.#wordTimer = setTimeout(() => {
+      this.#wordTimer = null;
+      this.#sayLater();
+    }, ms);
     this.#wordTimer.unref?.();
+  }
+
+  #endPause() {
+    clearTimeout(this.#wordTimer);
+    this.#wordTimer = null;
   }
 
   // Words the topic did not take, told once a run of failures of their kind: a refusal it never takes had a revoke that

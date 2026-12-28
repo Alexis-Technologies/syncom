@@ -75,7 +75,9 @@ src/sync/hubs/words.js    WordQueue — what a hub says to the others beside its
   good), so no word may need another before it, and each means the same said twice. A round goes by the words that
   failed least, what was refused last (`byTurn`): begun at the head every time, three the broker takes in no round —
   a client makes them, with refused ops on three large records — stood before every revoke for good. The reader takes
-  them by the loop an op's entry goes by (`#land`): never catch one and pass on.
+  them by the loop an op's entry goes by (`#land`): never catch one and pass on. The pause after a failed round grows only
+  where a round failed once it was OVER (`#wordTimer`): every word that comes is a try of its own in the middle of one,
+  and doubled by each of those it stood at a minute within a second of failures, a revoke waiting behind it.
 - **What was refused is one word until it is said, and has its records when it is.** On disk it is the refusals and the
   sids (`tellRefused` adds to the one that waits, `amend`); the records are read as it goes (`#sayRefused`), four times
   a second at most: a client whose ops of a few bytes are refused had a record of up to 512 KB put into the topic beside

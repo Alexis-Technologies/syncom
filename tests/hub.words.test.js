@@ -35,7 +35,14 @@ const refusing = (log, isRefused) => ({
     return log.append(topic, text, options);
   },
 });
-const said = (log, what) => log.entries(TOPIC).filter(({ value }) => value.includes(`"${what}":`)).length;
+// By the key of the entry: an answer to a hub that asked has a table `revoked` in it, and is no word of one.
+const said = (log, what) => log.entries(TOPIC).filter(({ value }) => JSON.parse(value)[what] !== undefined).length;
+// How many refusals the topic tells of, whatever words they came in.
+const refusals = (log) => {
+  let count = 0;
+  for (const { value } of log.entries(TOPIC)) count += JSON.parse(value).refused?.length ?? 0;
+  return count;
+};
 const settled = (hubs) => waitUntil(() => hubs.every(({ sync }) => sync.shared().words === 0));
 const bound = (hub) => waitUntil(async () => (await hub[DB].kv.list('nodes')).length === 1);
 const greet = (hub, id, node = 'phone') => {
@@ -47,12 +54,14 @@ const greet = (hub, id, node = 'phone') => {
 describe('What a hub says to the others', () => {
   it('should reach them however often the topic refuses it, and leave every hub with one state', async (t) => {
     const log = createMemorySharedLog();
+    // Refused until the test has looked at what waits: twice, and a slow machine had said it by then.
+    let isTaking = false;
     let failures = 0;
     const center = await open(t, 'center');
     await center.set('k', { title: 'T' });
     await center.inc('k', 'hits', 5);
     const unit = center.sync.unit({ access: 'public', authorizeWrite });
-    const shaky = refusing(log, (text) => text.includes('"refused":') && failures++ < 2);
+    const shaky = refusing(log, (text) => text.includes('"refused":') && !isTaking && ++failures > 0);
     const one = await hubOf(t, 'one', shaky, {
       sync: { sharedLog: { log: shaky, inbox: false }, autoStart: false, connect: async () => new MemoryLink(unit) },
     });
@@ -68,9 +77,10 @@ describe('What a hub says to the others', () => {
     await two.inc('k', 'hits', 10);
     await waitUntil(async () => (await center.get('k')).hits === 15);
     assert.ok(one.sync.shared().words > 0);
+    await waitUntil(() => failures > 1);
+    isTaking = true;
     await waitUntil(async () => (await two.get('k')).hits === 15, { timeout: 8000 });
     await settled([one]);
-    assert.ok(failures > 2, `${failures}`);
     assert.deepStrictEqual(
       errors.filter(([code]) => code === 'ALX_ERR_SHARED_LOG_FAILED'),
       [['ALX_ERR_SHARED_LOG_FAILED', 'word']],
@@ -135,6 +145,9 @@ describe('What a hub says to the others', () => {
   it('should give back on every hub what one of them could not even write down', async (t) => {
     const log = createMemorySharedLog();
     const [one, two] = [await hubOf(t, 'one', log), await hubOf(t, 'two', log)];
+    // What the two asked each other, and answered, is passed: an answer that came later, with the revoke in it, would be
+    // tried again for as long as the medium fails, and what is given back is behind it in the topic.
+    await waitUntil(() => [one, two].every(({ sync }) => sync.shared().entries === 4));
     const { kv } = one[DB];
     const put = kv.put;
     kv.put = (space, ...rest) =>
@@ -312,6 +325,31 @@ describe('A word the topic takes late, or never', () => {
     await passUntil('its close', () => isClosed);
   });
 
+  it('should wait a pause no longer for the words that came meanwhile: many refused in a row, all said a second on', async (t) => {
+    const log = createMemorySharedLog();
+    let tries = 0;
+    let isDown = true;
+    const { pass, passUntil } = passing(t);
+    const one = await hubOf(
+      t,
+      'one',
+      refusing(log, () => isDown && ++tries > 0),
+    );
+    one.sync.on('error', () => {});
+    // Each is tried as it comes, and those before it with it: a try that made the pause twice as long had it at a
+    // minute by the eighth, and the revokes waited that out with the broker long well.
+    for (let i = 0; i < 8; i++) {
+      const before = tries;
+      await one.sync.revoke(`phone-${i}`, ['a']);
+      await passUntil(`the try of word ${i}`, () => tries > before);
+    }
+    // The last of the tries over too.
+    await pass(100);
+    isDown = false;
+    await pass(1300);
+    assert.deepStrictEqual([said(log, 'revoked'), one.sync.shared().words], [8, 0]);
+  });
+
   it('should be told where nobody answered and others wrote there, never by the first hub of a topic', async (t) => {
     const log = createMemorySharedLog();
     const { passUntil } = passing(t);
@@ -356,7 +394,8 @@ describe('A word the topic takes late, or never', () => {
     await waitUntil(() => two.hasRecord('big3') && two.hasRecord('big0'));
     for (let i = 0; i < 4; i++) {
       await one.update(`big${i}`, { n: 1 }, NO);
-      await waitUntil(() => one.sync.shared().words > 0);
+      // Waiting to be said, or said since: it waits a tenth of a second, which a look every so often may miss.
+      await waitUntil(() => one.sync.shared().words > 0 || refusals(log) > i);
       await sleep(260);
     }
     await one.sync.revoke('phone', ['a']);
@@ -380,12 +419,7 @@ describe('A word the topic takes late, or never', () => {
     await phone.sync.start();
     for (let i = 1; i <= 60; i++) await phone.inc('k', 'hits', 1, NO);
     await waitUntil(() => writer.sync.shared().applied >= 0 && said(log, 'refused') > 0);
-    const named = () =>
-      log
-        .entries(TOPIC)
-        .filter(({ value }) => value.includes('"refused":'))
-        .flatMap(({ value }) => JSON.parse(value).refused).length;
-    await waitUntil(() => named() === 60, { timeout: 5000 });
+    await waitUntil(() => refusals(log) === 60, { timeout: 5000 });
     assert.ok(said(log, 'refused') <= 5, `${said(log, 'refused')} entries`);
   });
 
