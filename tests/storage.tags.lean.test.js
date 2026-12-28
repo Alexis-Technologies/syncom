@@ -15,6 +15,7 @@ const { versions } = require('../src/versions/versions.js');
 const { text } = require('../src/text/text.js');
 const { tree } = require('../src/tree/tree.js');
 const { sync } = require('../src/sync/sync.js');
+const { host } = require('../src/host/host.js');
 const { encryption } = require('../src/encryption/encryption.js');
 const { chain } = require('../src/chain/chain.js');
 const { schema } = require('../src/schema/schema.js');
@@ -28,7 +29,7 @@ describe('Tags (lean core, plugins by hand)', () => {
   runTagTests(assert, async (t2, name, options = {}) => {
     const key = `${t2.name}:${name}`;
     if (!paths.has(key)) paths.set(key, `tags-${n++}-${name}`);
-    const plugins = [versions, text, tree, sync, encryption, chain, schema, query];
+    const plugins = [versions, text, tree, sync, host, encryption, chain, schema, query];
     const storage = await core.createDatabase({
       defer: 0,
       path: paths.get(key),

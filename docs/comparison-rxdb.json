@@ -1522,7 +1522,7 @@
         "serverLicense": {
           "mark": "",
           "text": "MIT: hosting (`sync.unit()`) is in the same package",
-          "source": "src/sync/hosting.js; LICENSE"
+          "source": "src/host/unit.js; LICENSE"
         },
         "price": {
           "mark": "—",
@@ -1800,7 +1800,7 @@
         "compression": {
           "mark": "✅",
           "text": "attachments: `attachments({ compression: 'gzip' | 'deflate' })` through CompressionStream, the encoding on the register; records themselves are not compressed (the engines' own)",
-          "source": "src/attachments/attachments.js; src/sync/hosting.js (blob); src/sync/manager.js (fetchBlob); docs/guide/attachments.md; tests/attachments.test.js"
+          "source": "src/attachments/attachments.js; src/host/unit.js (blob); src/sync/manager.js (fetchBlob); docs/guide/attachments.md; tests/attachments.test.js"
         },
         "docCache": {
           "mark": "✅",
@@ -1810,7 +1810,7 @@
         "attachments": {
           "mark": "✅",
           "text": "`@alexify/syncom/attachments`: `db.attachments.put/get/has/list/remove` — the bytes in the engine's `blobs` store under their SHA-256 (every engine; sealed at rest) or in a store of their own under any engine (`blobsEngine(engine, store)`; `s3Blobs()` keeps them in an S3 bucket through the application's AWS SDK client), the name a register on the record that replicates like any field",
-          "source": "src/attachments/attachments.js; src/blobs/engine.js; src/s3/s3.js; src/sync/hosting.js (blob); src/sync/manager.js (fetchBlob); docs/guide/attachments.md; docs/guide/attachments-store.md; tests/attachments.test.js; tests/blobs.engine.test.js; tests/s3.test.js"
+          "source": "src/attachments/attachments.js; src/blobs/engine.js; src/s3/s3.js; src/host/unit.js (blob); src/sync/manager.js (fetchBlob); docs/guide/attachments.md; docs/guide/attachments-store.md; tests/attachments.test.js; tests/blobs.engine.test.js; tests/s3.test.js"
         },
         "localDocs": {
           "mark": "✅",
@@ -2431,7 +2431,7 @@
         "wire": {
           "mark": "",
           "text": "ops as positional `packOps` arrays, signed; a `set` carries only its delta",
-          "source": "src/ops.js (packOps); src/sync/hosting.js; docs/guide/replication.md",
+          "source": "src/ops.js (packOps); src/host/unit.js; docs/guide/replication.md",
           "detail": "About 190 bytes of signature fields per op (docs/guide/sync.md#signatures). A bootstrap snapshot is the exception: whole records with their merge metadata."
         },
         "replHistory": {
@@ -2443,13 +2443,13 @@
         "protocolVersion": {
           "mark": "✅",
           "text": "`PROTOCOL` 1 in `hello`; another version is refused with 400",
-          "source": "src/sync/protocol.js; src/sync/hosting.js (hello)",
+          "source": "src/sync/protocol.js; src/host/unit.js (hello)",
           "detail": "The 19 `packOps` slots are appended, never reordered; a reader of fewer slots ignores the rest (src/CLAUDE.md)."
         },
         "schemaHandshake": {
           "mark": "✅",
           "text": "`hello` swaps `{ version, hash }`; same version, other hash emits `schema` drift",
-          "source": "src/sync/manager.js; src/sync/hosting.js; docs/guide/replication.md",
+          "source": "src/sync/manager.js; src/host/unit.js; docs/guide/replication.md",
           "detail": "A different version is not refused: every op carries `v`, older records are lensed, newer ops applied or held (`ahead`)."
         },
         "foreignBackend": {
@@ -2472,7 +2472,7 @@
         "collectionsPerLink": {
           "mark": "✅",
           "text": "one link carries every collection of the storage, filtered by scope",
-          "source": "src/sync/manager.js; src/sync/hosting.js"
+          "source": "src/sync/manager.js; src/host/unit.js"
         },
         "replMeta": {
           "mark": "",
@@ -2487,7 +2487,7 @@
         "multiMaster": {
           "mark": "✅",
           "text": "any node hosts `unit()`; peers dial each other directly",
-          "source": "src/sync/hosting.js; docs/guide/replication-webrtc.md"
+          "source": "src/host/unit.js; docs/guide/replication-webrtc.md"
         },
         "relay": {
           "mark": "✅",
@@ -2503,7 +2503,7 @@
         "scaleOut": {
           "mark": "✅",
           "text": "hubs dial each other, or share one log on a broker (`sync.sharedLog`): read-only hubs over one writer, or hubs that all write (`writers: 'many'`); a client resumes on any hub of a shared log",
-          "source": "src/sync/hubs/shared.js; docs/guide/server-scaling.md; docs/guide/several-writers.md",
+          "source": "src/hubs/shared.js; docs/guide/server-scaling.md; docs/guide/several-writers.md",
           "detail": "Without a shared log a client moved to another hub bootstraps from it."
         },
         "webrtc": {
@@ -2535,7 +2535,7 @@
         "http": {
           "mark": "✅",
           "text": "the protocol over wrpc's Server-Sent Events transport (`transport: 'sse'`: `GET …/events` down, `POST` up) — a bootstrap from the page itself, pushes, live updates; a thin client over plain HTTP reads `syncom/query`/`syncom/count` with its hello in the call",
-          "source": "docs/guide/replication-websocket.md; src/sync/hosting.js (streamed, greeted); tests/wrpc.integration.test.js",
+          "source": "docs/guide/replication-websocket.md; src/host/unit.js (streamed, greeted); tests/wrpc.integration.test.js",
           "detail": "Plain `transport: 'http'` cannot subscribe, so it is a thin client's transport, not a replica's; a replica over HTTP is SSE."
         },
         "graphql": {
@@ -2571,7 +2571,7 @@
         "nats": {
           "mark": "✅",
           "text": "a wrpc broker's log — NATS JetStream, Redis Streams, Kafka, AMQP — as the hubs' shared log (`sync.sharedLog: broker.log`): every hub appends what it accepts, serves `changes` from it, a client resumes on any hub",
-          "source": "src/sync/hubs/shared.js; src/sync/hosting.js; docs/guide/server-scaling.md; tests/hub.shared.test.js",
+          "source": "src/hubs/shared.js; src/host/unit.js; docs/guide/server-scaling.md; tests/hub.shared.test.js",
           "detail": "The log is the hubs' bus and the clients' cursor space; a subject per document (RxDB's replication-nats) is a different shape — a client that speaks NATS itself is the `/connector` recipe (S2)."
         },
         "gdrive": {
@@ -2629,7 +2629,7 @@
         "live": {
           "mark": "✅",
           "text": "built in: the host's `changes` subscription pushes ops as they land",
-          "source": "src/sync/hosting.js; src/sync/manager.js"
+          "source": "src/host/unit.js; src/sync/manager.js"
         },
         "resume": {
           "mark": "✅",
@@ -2674,12 +2674,12 @@
         "longOffline": {
           "mark": "✅",
           "text": "a snapshot of its scopes once the host's log no longer covers it",
-          "source": "src/log.js:558-575; src/sync/hosting.js; docs/guide/replication.md"
+          "source": "src/log.js:558-575; src/host/unit.js; docs/guide/replication.md"
         },
         "batch": {
           "mark": "",
           "text": "`pageSize` 500 ops per push and per page; 500 records per snapshot page",
-          "source": "src/sync/protocol.js:9; src/sync/hosting.js 304-312; docs/guide/replication.md",
+          "source": "src/sync/protocol.js:9; src/host/unit.js 304-312; docs/guide/replication.md",
           "detail": "`pageBytes` (4 MiB): a snapshot page above it is sent inline rather than streamed."
         },
         "flow": {
@@ -2691,24 +2691,24 @@
         "partial": {
           "mark": "✅",
           "text": "per-record scopes; the host bounds a peer's reads and writes by the record's scope",
-          "source": "src/commit.js (scopeData); src/apply.js (outOfBounds); src/sync/hosting.js; tests/sync.scopes.test.js",
+          "source": "src/commit.js (scopeData); src/apply.js (outOfBounds); src/host/unit.js; tests/sync.scopes.test.js",
           "detail": "src/commit.js:110-115 computes the scope from `payload.data` (the delta of a `set`). scratchpad/replication/verify/syncom-scope-of-set2.js: a peer granted only `Other` receives `{ title: \"secret v2\" }` of a `Doc` record. scratchpad/replication/verify/syncom-scope-write.js: the same peer overwrites the host's `Doc` record. tests/suites/sync-engine.js:327-350 covers inserts only."
         },
         "partialLive": {
           "mark": "✅",
           "text": "one subscription serves the granted scopes; other scopes' ops are skipped",
-          "source": "src/sync/hosting.js; tests/sync.scopes.test.js:97"
+          "source": "src/host/unit.js; tests/sync.scopes.test.js:97"
         },
         "revoke": {
           "mark": "✅",
           "text": "`sync.revoke(node, scopes)`: the peer's live feeds end, `syncom/revoke` reaches it, its next hello grants less; the peer forgets the records of those scopes (`forget(sid)`, no op) unless `onRevoke` decides otherwise. Revocations are durable (on the medium once the promise resolves) and shared (said to every hub of a shared log until it is heard), and stand until `sync.unrevoke(node, scopes)`; a session goes with its socket, so every live one is one a revoke reaches (`sync.sessions()`)",
-          "source": "src/sync/manager.js (revoke, adoptRevocation, sessions); src/sync/revocations.js; src/sync/sessions.js; src/sync/hubs/shared.js (revoke); tests/sync.rules.test.js",
+          "source": "src/sync/manager.js (revoke, adoptRevocation, sessions); src/host/revocations.js; src/host/sessions.js; src/hubs/shared.js (revoke); tests/sync.rules.test.js",
           "detail": "A grant of everything ('*') keeps the rest: ['*', '@a'] is every scope but a."
         },
         "oneWay": {
           "mark": "✅",
           "text": "`addNode({ direction: 'pull' | 'push' | 'both' })`: a pull-only link subscribes alone (nothing of the node goes out, retention does not wait for the peer), a push-only link pushes alone; the host's `unit({ allow })` serves push, snapshot and changes each on or off",
-          "source": "src/sync/manager.js; src/sync/hosting.js; tests/sync.direction.test.js; docs/guide/replication.md"
+          "source": "src/sync/manager.js; src/host/unit.js; tests/sync.direction.test.js; docs/guide/replication.md"
         },
         "deletes": {
           "mark": "✅",
@@ -2719,7 +2719,7 @@
         "replAttachments": {
           "mark": "⚠️",
           "text": "the register replicates with the record; the bytes go up with a push (`syncom/blobPut`, a hub uploading on what it receives) and come down from a peer that holds them when a node reads the attachment (`syncom/blob`) — as a binary stream in 64 KiB chunks where the transport carries one, base64 only over a text link — checked by digest both ways, never sent down ahead of a read",
-          "source": "src/attachments/attachments.js; src/sync/hosting.js (blobPut); src/sync/reads.js (blob); src/sync/chunks.js (sendAll, collect); src/sync/manager.js (#upload, #streamUp, fetchBlob); docs/guide/attachments.md; tests/attachments.test.js; tests/wrpc.integration.test.js",
+          "source": "src/attachments/attachments.js; src/host/unit.js (blobPut); src/host/reads.js (blob); src/sync/chunks.js (sendAll, collect); src/sync/manager.js (#upload, #streamUp, fetchBlob); docs/guide/attachments.md; tests/attachments.test.js; tests/wrpc.integration.test.js",
           "detail": "A phone syncing a thousand records downloads no photo it does not open; a node offline when it first reads one has `ALX_ERR_BLOB_NOT_FOUND`."
         },
         "lifecycle": {
@@ -2730,7 +2730,7 @@
         "awaitSync": {
           "mark": "✅",
           "text": "`awaitInitialReplication()`, `awaitInSync()`, `awaitDocumentPushed(sid)` — the host's feed says when it is read to its end (an idle page), `peers()[i].caughtUp`",
-          "source": "src/sync/manager.js; src/sync/hosting.js; tests/sync.direction.test.js",
+          "source": "src/sync/manager.js; src/host/unit.js; tests/sync.direction.test.js",
           "detail": "In sync means: every enabled node greeted, nothing left to push to it, its feed read to its end; a signal cuts a wait short."
         },
         "resync": {
@@ -2752,7 +2752,7 @@
         "serverProduct": {
           "mark": "✅",
           "text": "`sync.unit()`: four procedures for any wrpc router, in the same MIT package",
-          "source": "src/sync/hosting.js; docs/guide/replication-websocket.md"
+          "source": "src/host/unit.js; docs/guide/replication-websocket.md"
         },
         "serverRuntime": {
           "mark": "✅",
@@ -2768,18 +2768,18 @@
         "endpoints": {
           "mark": "",
           "text": "`hello`, `push`, `snapshot`, `changes` (a resumable subscription)",
-          "source": "src/sync/hosting.js; docs/guide/replication.md"
+          "source": "src/host/unit.js; docs/guide/replication.md"
         },
         "remoteQuery": {
           "mark": "✅",
           "text": "`unit({ query: true | { regex } })`: `syncom/query` and `syncom/count` — a Mango query over an entity, sort keys, a window — the rows in the peer's scopes, walked until the window is full or `limits.rowsPerQuery` rows were read (`capped` says so); never a sealed record; a `$regex` from the wire refused unless the unit takes them (`'safe'` rejects nested quantifiers, quantified alternations, a second unbounded quantifier, backreferences and lookarounds, and reads a value's first 1 000 characters); a thin client over plain HTTP carries its hello in the call; live results = ask again on `changes`",
-          "source": "src/sync/reads.js (query, count, walkScoped, regexRefusal); src/query/safe-regex.js; tests/sync.rules.test.js; tests/wrpc.integration.test.js; docs/guide/replication-websocket.md; docs/reference/wire.md#query-and-count",
+          "source": "src/host/reads.js (query, count, walkScoped, regexRefusal); src/query/safe-regex.js; tests/sync.rules.test.js; tests/wrpc.integration.test.js; docs/guide/replication-websocket.md; docs/reference/wire.md#query-and-count",
           "detail": "A REST face is wrpc's (its express/fastify adapters over the same procedures)."
         },
         "serverStorage": {
           "mark": "",
           "text": "a full syncom node over any engine: node:fs, SQLite (`sqliteEngine`) or MongoDB (`mongoEngine`, one writer by lease, read-only followers over change streams); several hub processes over one shared log (`mongoSharedLog`, or a wrpc broker's)",
-          "source": "src/sqlite/sqlite.js; src/mongodb/mongodb.js; docs/reference/engines.md; src/sync/hubs/shared.js"
+          "source": "src/sqlite/sqlite.js; src/mongodb/mongodb.js; docs/reference/engines.md; src/hubs/shared.js"
         },
         "atRest": {
           "mark": "✅",
@@ -2853,23 +2853,23 @@
           "mark": "✅",
           "text": "wrpc's `auth` knows the caller at every call, `unit({ scopes })` says what they may have, a node is its first user's (`unit({ nodes })`); `access: 'session'` refuses everyone by default",
           "note": "`hello` alone does not prove the peer holds its key: that is `unit({ prove })`. The credential is the transport's; syncom neither sends nor stores one.",
-          "source": "src/sync/rights.js; src/sync/nodes.js; docs/guide/replication-websocket.md"
+          "source": "src/host/rights.js; src/host/nodes.js; docs/guide/replication-websocket.md"
         },
         "peerValidation": {
           "mark": "✅",
           "text": "host `scopes(principal, hello)`, `unit({ prove })` — a challenge at hello signed under the key that is the peer's id, 403 `UNPROVEN` until then; dialer `beforeConnect`, `beforeBootstrap`",
-          "source": "src/sync/hosting.js (prove); src/sync/manager.js (#prove); tests/sync.rules.test.js"
+          "source": "src/host/unit.js (prove); src/sync/manager.js (#prove); tests/sync.rules.test.js"
         },
         "access": {
           "mark": "✅",
           "text": "per-record scopes (`sync.scope`); a peer reads only the scopes `hello` granted",
           "note": "The peer names its scopes and is granted those its user may have (`unit({ scopes })`); a database with scopes is not hosted without that rule.",
-          "source": "src/sync/hosting.js; src/apply.js (outOfBounds); docs/guide/replication.md"
+          "source": "src/host/unit.js; src/apply.js (outOfBounds); docs/guide/replication.md"
         },
         "writeRules": {
           "mark": "✅",
           "text": "`unit({ authorizeWrite({ op, peer, current, after }) })` — or `createDatabase({ sync: { authorizeWrite } })`, every unit's rule and the writer's over a shared log's inbox: a refused op is scrubbed (a no-op everywhere behind the host, no gap), named in the push's answer with the fields it touched, and the pusher brings those fields back through the kinds' patches (`ALX_ERR_WRITE_REFUSED`), so what the host accepted since stands; scopes bound what a peer writes beside it",
-          "source": "src/sync/rules.js; src/sync/manager.js (authorizeWrite, #refused); src/apply.js (refused); src/sync/hubs/shared.js (#apply, #judged); tests/sync.rules.test.js; docs/guide/replication.md"
+          "source": "src/host/rules.js; src/sync/manager.js (authorizeWrite, #refused); src/apply.js (refused); src/hubs/shared.js (#apply, #judged); tests/sync.rules.test.js; docs/guide/replication.md"
         },
         "serverValidation": {
           "mark": "✅",
@@ -2886,7 +2886,7 @@
         "limits": {
           "mark": "✅",
           "text": "`unit({ limits })`: `opsPerPush`, `bytesPerPush` (413), `opsPerSecond` (429)",
-          "source": "src/sync/hosting.js; docs/guide/replication.md"
+          "source": "src/host/unit.js; docs/guide/replication.md"
         },
         "purge": {
           "mark": "✅",
@@ -2957,7 +2957,7 @@
         "errorEvents": {
           "mark": "✅",
           "text": "`error` with a code per refused peer op; `conflict`; host `refused`, `hello`",
-          "source": "src/apply.js:98-138,159-181; src/sync/hosting.js; docs/reference/api.md#storage",
+          "source": "src/apply.js:98-138,159-181; src/host/unit.js; docs/reference/api.md#storage",
           "detail": "Listeners are never awaited; a throwing one is logged (`listener.error`) and an `error` with no listener is silent."
         },
         "plugins": {
@@ -3052,7 +3052,7 @@
           "mark": "",
           "text": "none yet: 0.0.1, never published",
           "source": "CHANGELOG.md; package.json",
-          "detail": "The wire carries `PROTOCOL = 1` and a host refuses another version with 400 `PROTOCOL` (src/sync/protocol.js; src/sync/hosting.js). `packOps` slots are append-only and a new op type is a PROTOCOL bump (src/CLAUDE.md). The catalog is derived state: a catalog.json of an older format (now 3) is rebuilt once at open (src/catalog.js:25,403; CHANGELOG.md)."
+          "detail": "The wire carries `PROTOCOL = 1` and a host refuses another version with 400 `PROTOCOL` (src/sync/protocol.js; src/host/unit.js). `packOps` slots are append-only and a new op type is a PROTOCOL bump (src/CLAUDE.md). The catalog is derived state: a catalog.json of an older format (now 3) is rebuilt once at open (src/catalog.js:25,403; CHANGELOG.md)."
         },
         "releaseCadence": {
           "mark": "",

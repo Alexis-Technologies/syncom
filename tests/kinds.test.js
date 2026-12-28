@@ -19,6 +19,7 @@ const { createPlugins, missing } = require('../src/plugin.js');
 const { branch } = require('../src/branch/branch.js');
 const { createMesh, settle, waitUntil } = require('./utils/mesh.js');
 const { sync } = require('../src/sync/sync.js');
+const { host } = require('../src/host/host.js');
 const { memory } = require('../src/memory/memory.js');
 
 const fsi = memory();
@@ -116,6 +117,8 @@ describe('kinds as plugins', () => {
       all.chain,
       all.encryption,
       all.sync,
+      all.host,
+      all.hubs,
       all.schema,
       all.telemetry,
       all.query,
@@ -131,6 +134,8 @@ describe('kinds as plugins', () => {
       'chain',
       'encryption',
       'sync',
+      'host',
+      'hubs',
       'schema',
       'telemetry',
       'query',
@@ -183,7 +188,7 @@ describe('kinds as plugins', () => {
         path: `hub-${name}-${n++}`,
         fsi,
         logger: false,
-        plugins: [sync, ...plugins],
+        plugins: [sync, host, ...plugins],
         ...options,
       });
       t2.after(() => storage.close().catch(() => {}));
@@ -259,7 +264,7 @@ describe('kinds as plugins', () => {
         path: `mismatch-${name}-${n++}`,
         fsi,
         logger: false,
-        plugins: [sync, ...plugins],
+        plugins: [sync, host, ...plugins],
         ...options,
       });
       t2.after(() => storage.close().catch(() => {}));

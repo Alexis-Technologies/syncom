@@ -3,7 +3,7 @@
 // laptop reconnects, pushes what the server lacks and follows its feed, and every node ends with both
 // writes merged — a counter that added the vote, a register that took the rename.
 // Depicts: src/commit.js (a local write is an op in the log at once), src/sync/manager.js (the dial,
-// the push of what the host lacks, the feed), src/sync/hosting.js (hello, push, changes),
+// the push of what the host lacks, the feed), src/host/unit.js (hello, push, changes),
 // src/ops.js (a register keeps the newer stamp, a counter sums per origin).
 import SyncFigure from './SyncFigure.vue';
 

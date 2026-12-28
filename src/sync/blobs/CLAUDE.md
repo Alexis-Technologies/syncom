@@ -5,10 +5,6 @@ An attachment's bytes as they cross a link: the hosting side's two procedures, t
 ## Layout
 
 ```
-src/sync/blobs/host.js    the hosting side: blob (the bytes, a signed URL or a link, served by the record that names the digest —
-                          blobHeld, the one door) and blobPut (a stream kept through `keep`, base64, or the word that the bytes went
-                          to a URL: uploaded); publishSoon — requires rules.js, sessions.js, chunks.js, named.js, scope.js, shape.js,
-                          symbols.js, pem.js, hasher.js, door.js, response.js, public.js, register.js, stream.js and pipe.js only
 src/sync/blobs/named.js   what both ends say one way: namedBlobs (the registers an op's data names), MAX_INLINE_BLOB — apart from
                           the host's half, which a node that dials alone does not carry — requires door.js, register.js and shape.js only
 src/sync/blobs/transfers.js BlobTransfers — the dialing side, over the peers the manager lends: noteUploads, uploadSoon (#upload: a
@@ -27,6 +23,8 @@ src/sync/blobs/direct-body.js the body of a direct upload as this platform's fet
                           time the whole of it has (`span`); and `isPublicHost`, which hosts a peer's word may send this
                           platform's fetch to — no requires
 ```
+
+The hosting side's two procedures are src/host/blobs.js (its layout is in [src/host/CLAUDE.md](../../host/CLAUDE.md)); the rules of both ends are here.
 
 The pieces of a stream — `pump`, `drain`, `collect`, `streams` — are src/sync/chunks.js: a snapshot page crosses a link the same way.
 
@@ -95,7 +93,7 @@ true)`: now), and a hello, which clears the backoff with the link it was (`reche
   `MAX_TOLD`): a probe is cheap to repeat, and an entry in a follower's inbox is not. The dialing side has the same
   gap from the other end — a word is lost with a link — so `recheck(peer)` at every hello has the next pass ask the
   store again for what the peer waits for and this node lacked (`waiting` is derived; it was set straight by
-  `blobLanded` and a restart alone). A follower tries its word to the writer `LANDED_TRIES` times (src/sync/hubs/shared.js)
+  `blobLanded` and a restart alone). A follower tries its word to the writer `LANDED_TRIES` times (src/hubs/shared.js)
   before it says `shared.landed.failed`; untold, the writer finds the bytes at its next hello.
 - **A store that fails under a procedure is this host's trouble, said here.** Every ask `blob` and `blobPut` make of
   the blobs store outside `keep` goes through `askStore(host, state, direction, operation, named, call)` (host.js):
@@ -192,7 +190,7 @@ landed }` entry → `manager.adoptBlob` → `blobLanded`: a writer that dials re
   and 1024 a node, the oldest let go without a word — of 1500 attachments made offline 476 never reached the host,
   `pending: 0`, no event — and the file written whole at every note and every settle, O(n²) bytes. A cap here is a
   silent loss: never bring one back without a way to say what it let go. The bound that remains is the other side's
-  and is no loss — a follower hub remembers `MAX_EXPECTED` registers a node (src/sync/hubs/shared.js) and FORGETS the rest:
+  and is no loss — a follower hub remembers `MAX_EXPECTED` registers a node (src/hubs/shared.js) and FORGETS the rest:
   a node some of whose registers it let go is answered 425 for every miss until they are past their time (`lost`),
   since the 404 it answered once is final at a dialer that now asks for all it owes. So `peer.uploads` is the node's
   Map, so a peer dialed again — a reconnect, a restart — takes up what the one before left, at its hello's push, empty

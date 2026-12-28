@@ -148,8 +148,8 @@ longer than the host's retention, or a new one on a compacted host, joins a snap
 enforces scopes and rules; every op's signature is verified against its origin, since the node id is
 the key. Reconnecting belongs to the link: syncom runs no reconnect loop or timer, and a failed push
 marks the peer as behind until the next sign of life on the link. The dialing side is
-`src/sync/manager.js`, the hosting side `src/sync/hosting.js`, the reads a thin client makes
-`src/sync/reads.js`, and the hubs' shared log `src/sync/hubs/shared.js`. See [The sync
+`src/sync/manager.js`, the hosting side `src/host/unit.js`, the reads a thin client makes
+`src/host/reads.js`, and the hubs' shared log `src/hubs/shared.js`. See [The sync
 protocol](./sync-protocol) and [Scaling](./server-scaling).
 
 ## Convergence
@@ -248,7 +248,7 @@ for a hook and works without it: no signing plugin, no signatures; no chain plug
 | The three write paths | `src/commit.js`, `src/apply.js`, `src/bootstrap.js` |
 | The op model, clocks and vectors | `src/ops.js`, `src/vector.js`, `src/header.js`, `src/shape.js` |
 | The log and the records | `src/log.js`, `src/files/journal.js`, `src/entries.js`, `src/catalog.js` |
-| Replication | `src/sync/manager.js`, `src/sync/hosting.js`, `src/sync/outbound.js`, `src/scope.js`, `src/wrpc/wrpc.js` |
+| Replication | `src/sync/manager.js`, `src/host/unit.js`, `src/sync/outbound.js`, `src/scope.js`, `src/wrpc/wrpc.js` |
 | Lists, texts and trees | `src/text/sequence.js`, `src/text/rope.js`, `src/tree/moves.js` |
 | Versions, patches, undo | `src/versions/api.js`, `src/patch.js`, `src/patches.js`, `src/undo/undo.js` |
 | Engines | `src/engine.js`, `src/files/files.js`, `src/memory/engine.js`, `src/idb/engine.js`, `src/sqlite/sqlite.js`, `src/mongodb/mongodb.js` |

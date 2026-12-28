@@ -12,6 +12,7 @@ const core = require('../index.js');
 const { memory } = require('../src/memory/memory.js');
 const { text } = require('../src/text/text.js');
 const { sync } = require('../src/sync/sync.js');
+const { host } = require('../src/host/host.js');
 const { runEditorTests } = require('./suites/editor.js');
 
 describe('Editor binding (lean core, plugins by hand)', () => {
@@ -26,7 +27,7 @@ describe('Editor binding (lean core, plugins by hand)', () => {
       path: paths.get(key),
       fsi,
       logger: false,
-      plugins: [text, sync],
+      plugins: [text, sync, host],
       ...options,
     });
     t2.after(() => storage.close().catch(() => {}));

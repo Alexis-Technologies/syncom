@@ -1,10 +1,10 @@
 'use strict';
 
 // What `sync.unit(options)` is given, checked and defaulted as the unit is made, never at a peer's call. An option it does
-// not know is refused. What the procedures then stand on is src/sync/rules.js. Requires protocol.js,
+// not know is refused. What the procedures then stand on is src/host/rules.js. Requires protocol.js,
 // reads.js, shape.js, scope.js, symbols.js, blobs/response.js and argument-errors.js only.
 
-const { DEFAULT_PAGE_SIZE } = require('./protocol.js');
+const { DEFAULT_PAGE_SIZE } = require('../sync/protocol.js');
 const { normalizeQuery } = require('./reads.js');
 const { isStreamName } = require('../shape.js');
 const { GLOBAL_SCOPE } = require('../scope.js');
@@ -71,7 +71,7 @@ const normalizeAllow = (allow) => {
 
 // `bytesPerBlob`: the bytes one `syncom/blobPut` may carry (413 `BYTES_PER_BLOB` past it). No default here: a unit
 // that says nothing takes MAX_BLOB_BYTES (src/blobs/door.js) and one that says Infinity what its store takes, and
-// `blobPut` (src/sync/blobs/host.js) tells the two apart by the key's absence — past the store's cap it is 413
+// `blobPut` (src/host/blobs.js) tells the two apart by the key's absence — past the store's cap it is 413
 // `BLOB_TOO_LARGE` whatever the unit says. `blobsAtOnce` and `blobsPerPeer`: how many transfers of a blob's bytes
 // this unit carries at once, in all and for one node (503 `BUSY` past either) — whole numbers, and no default
 // either: a unit that says nothing takes as many as are asked of it (the owner's decision; the guide says what
@@ -202,14 +202,14 @@ const directOver = (storage, given) => {
  * The options of a unit as its host reads them: `scopes` null where everybody may have everything, `actor` null where
  * nobody is held to a name, `limits`, `allow`, `presence`, `direct`, `relays` and `query` as each is read.
  */
-const normalizeUnit = (options, { manager, storage, isScoped }) => {
+const normalizeUnit = (options, { authorizeWrite: rule = null, storage, isScoped }) => {
   const {
     access = 'session',
     // What a user may have: a function of who it is and what its node said, or `'*'` for everything, said out loud.
     scopes,
     revalidate = REVALIDATE,
-    // The manager's rule (`sync.authorizeWrite`) unless the unit names its own.
-    authorizeWrite = manager.authorizeWrite ?? null,
+    // The host's rule (`sync.authorizeWrite`) unless the unit names its own.
+    authorizeWrite = rule,
     tracked = null,
     pageSize = DEFAULT_PAGE_SIZE,
     pageBytes = DEFAULT_PAGE_BYTES,

@@ -3,7 +3,7 @@
 // What a host keeps of the nodes that greeted it, over every unit of its manager: their live sessions, the hellos being
 // answered, whose each node is and what was taken back from it — and what is done to them from outside a call: scopes
 // taken back and given back, rights said to have changed, a node released, what another hub of a shared log says of
-// one. The session itself is src/sync/sessions.js. Requires nodes.js, revocations.js, rights.js, scope.js, shape.js,
+// one. The session itself is src/host/sessions.js. Requires nodes.js, revocations.js, rights.js, scope.js, shape.js,
 // hooks.js and errors.js only.
 
 const { NodeBindings } = require('./nodes.js');
@@ -24,9 +24,9 @@ class HostedNodes {
   // The hellos being answered, `{ node, principal, isStale, isMoved }`: one whose user's rights changed meanwhile
   // (`isStale`), or what is kept here of its node (`isMoved`), is met anew.
   greetings = new Set();
-  // Whose the nodes are, where a host knows its users (src/sync/nodes.js).
+  // Whose the nodes are, where a host knows its users (src/host/nodes.js).
   bindings;
-  // The scopes taken back from the nodes (src/sync/revocations.js), and over a shared log told to every hub.
+  // The scopes taken back from the nodes (src/host/revocations.js), and over a shared log told to every hub.
   revocations;
 
   /** `shared()`: the hub of a shared log this host is, or null. */
@@ -74,8 +74,8 @@ class HostedNodes {
   }
 
   /**
-   * What another hub of the shared log keeps of what was taken back from a node (src/sync/hubs/shared.js), its marks
-   * (src/sync/revocations.js): folded here, never appended again.
+   * What another hub of the shared log keeps of what was taken back from a node (src/hubs/shared.js), its marks
+   * (src/host/revocations.js): folded here, never appended again.
    */
   async adoptRevocation(node, marks) {
     const { held, taken, given } = await this.revocations.adopt(node, marks);
@@ -136,7 +136,7 @@ class HostedNodes {
 
   /**
    * What this hub keeps of the nodes — what was taken back from them, whose they are — in pages of `size` rows, for a
-   * hub that asks (src/sync/hubs/shared.js): `{ tables: { revoked, nodes }, isLast }`, one page at least.
+   * hub that asks (src/hubs/shared.js): `{ tables: { revoked, nodes }, isLast }`, one page at least.
    */
   async *tables(size) {
     let tables = { revoked: [], nodes: [] };
@@ -154,7 +154,7 @@ class HostedNodes {
     yield { tables, isLast: true };
   }
 
-  /** Whose a node is as another hub of the shared log says it (src/sync/hubs/shared.js): a hub that writes keeps it too. */
+  /** Whose a node is as another hub of the shared log says it (src/hubs/shared.js): a hub that writes keeps it too. */
   async adoptBinding(row) {
     if (!this.#storage.readOnly) this.#endOthers(row.node, await this.bindings.adopt(row));
   }

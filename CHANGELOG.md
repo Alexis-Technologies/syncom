@@ -57,7 +57,15 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed (breaking)
 
-- **A browser client carries what a client needs.** Budgets raised by measure: `/presence` 5.25 (5.217 KB, 91 B of it).
+- **A browser client carries what a client needs.** `@alexify/syncom/sync` is the dialing side alone: what a node that is
+  dialed runs is a plugin of its own, `@alexify/syncom/host`, and the hubs of a shared log another, `@alexify/syncom/hubs`.
+  A server that opens the lean core registers them beside `sync` — `plugins: [sync, host]`, `[sync, host, hubs]` with
+  `sync.sharedLog` — and calls what it called: `db.sync.unit()`, `revoke()`, `unrevoke()`, `reauthorize()`, `release()`,
+  `sessions()`, `hosted()` and `shared()` are `ALX_ERR_PLUGIN_MISSING` without the plugin, and so are `sync.authorizeWrite`
+  and `sync.sharedLog` at the open. `@alexify/syncom/all` registers all three, unchanged. Their types moved with them:
+  `SyncUnit`, `SyncUnitOptions`, `SyncLimits`, `HostedPeer` to `/host`, `SharedStats` to `/hubs`. Budgets by measure:
+  `/sync` 35.5 (35.474 KB, 33.9 KB less), `/host` 38.4 (38.379 KB), `/hubs` 25.85 (25.809 KB), `/presence` 5.25
+  (5.217 KB, 91 B more).
 
 - **A node goes on asking for what was taken back from it.** After a `sync.revoke()` the registry entry of a node keeps
   the `scopes` it was registered with and has what is left as `granted` (it took the scope out of `scopes`, and nobody

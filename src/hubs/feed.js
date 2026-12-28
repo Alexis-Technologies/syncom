@@ -6,13 +6,13 @@
 // rules.js, rights.js, sessions.js, scope.js, sleep.js and symbols.js only.
 
 const { parseEntry } = require('./entry.js');
-const { packOps } = require('../wire.js');
-const { refuseCall } = require('../rules.js');
-const { settleRights } = require('../rights.js');
-const { scopesFor, endOf, peerOf, lastingBy } = require('../sessions.js');
-const { GLOBAL_SCOPE, isInScope, isOpInScope } = require('../../scope.js');
-const { idle } = require('../../sleep.js');
-const { SOURCE } = require('../../symbols.js');
+const { packOps } = require('../sync/wire.js');
+const { refuseCall } = require('../host/rules.js');
+const { settleRights } = require('../host/rights.js');
+const { scopesFor, endOf, peerOf, lastingBy } = require('../host/sessions.js');
+const { GLOBAL_SCOPE, isInScope, isOpInScope } = require('../scope.js');
+const { idle } = require('../sleep.js');
+const { SOURCE } = require('../symbols.js');
 
 // A feed over a shared log labels a page at least every so many entries it passed without one for its peer.
 const PASS_EVERY = 64;
@@ -132,7 +132,7 @@ const sharedFeed = async function* (host, state, feed, signal) {
         pending = iterator.next();
         backoff = 0;
         const parsed = parseEntry(entry.value);
-        // An op a hub took and a host refused it, or its writer did a client's (src/sync/hubs/shared.js `tellRefused`).
+        // An op a hub took and a host refused it, or its writer did a client's (src/hubs/shared.js `tellRefused`).
         const undone = parsed?.refused === undefined ? null : undoneFor(host, parsed, scopes);
         const ops = [];
         // The peer's own op, landed by a writer: no page for it, but the lull after it is told (an idle
@@ -148,7 +148,7 @@ const sharedFeed = async function* (host, state, feed, signal) {
         // `beforeSend` rules a hosted page as it rules a push: an op it says no to goes as its header.
         const sent = ops.length === 0 ? ops : await host.manager.sendable(ops, state.ref);
         // Whose word of what a state covers these ops may carry: the hub that appended them — as good as this one's,
-        // which takes it itself (src/sync/hubs/shared.js #apply).
+        // which takes it itself (src/hubs/shared.js #apply).
         const page = { ops: packOps(sent), eventId: cursor, ...undone };
         if (parsed !== null && parsed !== undefined && parsed.node !== host.storage.nodeId) page.by = parsed.node;
         // The last thing before a page goes: whether its reader may still have it. (A hook was awaited since.)

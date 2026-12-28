@@ -13,6 +13,7 @@ const { versions } = require('../src/versions/versions.js');
 const { text } = require('../src/text/text.js');
 const { tree } = require('../src/tree/tree.js');
 const { sync } = require('../src/sync/sync.js');
+const { host } = require('../src/host/host.js');
 const { encryption } = require('../src/encryption/encryption.js');
 const { chain } = require('../src/chain/chain.js');
 const { schema } = require('../src/schema/schema.js');
@@ -27,7 +28,7 @@ describe('Patches (lean core, plugins by hand)', () => {
   runPatchTests(assert, async (t2, name, options = {}) => {
     const key = `${t2.name}:${name}`;
     if (!paths.has(key)) paths.set(key, `patches-${n++}-${name}`);
-    const plugins = [versions, text, tree, sync, encryption, chain, schema, query];
+    const plugins = [versions, text, tree, sync, host, encryption, chain, schema, query];
     const storage = await core.createDatabase({ path: paths.get(key), fsi, logger: false, plugins, ...options });
     t2.after(() => storage.close().catch(() => {}));
     return storage;

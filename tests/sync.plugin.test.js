@@ -54,6 +54,7 @@ describe('sync as a plugin', () => {
     assert.strictEqual(storage.sync.started, false);
     assert.strictEqual(storage.sync.pendingOps(), 0);
     assert.deepStrictEqual(storage.sync.listNodes(), []);
-    assert.strictEqual(typeof storage.sync.unit().hello.handler, 'function');
+    assert.strictEqual(typeof storage.sync.addNode, 'function');
+    assert.deepStrictEqual(storage.sync.peers(), []);
   });
 });

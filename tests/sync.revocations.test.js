@@ -7,6 +7,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { createDatabase, memoryEngine } = require('../src/all/all.js');
 const { DB, CURSOR } = require('../src/symbols.js');
+const { HOST } = require('../src/sync/halves.js');
 const { hashText } = require('../src/crypto/digest.js');
 const { packOps, unpackOps } = require('../src/sync/wire.js');
 const { isInScope } = require('../src/scope.js');
@@ -477,7 +478,7 @@ describe('What a host took back', () => {
       rights.may = ['b'];
       host.sync.reauthorize();
     };
-    const claim = (host) => host.sync.adoptBinding({ node: 'phone', principal: 'eve', at: 1, released: 0 });
+    const claim = (host) => host.sync[HOST].adoptBinding({ node: 'phone', principal: 'eve', at: 1, released: 0 });
     for (let step = 0; step < 12; step++) {
       assert.deepStrictEqual((await saidAt(step, revoke)).scopes, ['b'], `taken back ${step} steps on`);
       assert.deepStrictEqual((await saidAt(step, narrow)).scopes, ['b'], `less to have ${step} steps on`);

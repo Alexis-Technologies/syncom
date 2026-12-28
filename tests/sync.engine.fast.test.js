@@ -14,6 +14,7 @@ const { text } = require('../src/text/text.js');
 const { tree } = require('../src/tree/tree.js');
 const { signing } = require('../src/signing/signing.js');
 const { sync } = require('../src/sync/sync.js');
+const { host } = require('../src/host/host.js');
 const { versions } = require('../src/versions/versions.js');
 const { runSyncEngineTests } = require('./suites/sync-engine.js');
 const { memory } = require('../src/memory/memory.js');
@@ -37,7 +38,7 @@ describe('Sync engine (the fast path on: deferred files, nothing signed)', () =>
       path: paths.get(key),
       fsi,
       logger: false,
-      plugins: [text, tree, signing, sync, versions],
+      plugins: [text, tree, signing, sync, host, versions],
       ...options,
     });
     t2.after(() => storage.close().catch(() => {}));

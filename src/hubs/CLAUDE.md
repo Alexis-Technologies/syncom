@@ -1,28 +1,29 @@
-# src/sync/hubs/CLAUDE.md — The hubs of a shared log
+# src/hubs/CLAUDE.md — The hubs of a shared log
 
-Several hosts over one log of a broker (`sync.sharedLog`): the relay, the consumer, a hub that cannot write, and what the hubs say to each other. What a host is, its sessions, scopes and feeds, is in [src/sync/CLAUDE.md](../CLAUDE.md); what holds for the whole repository is in [CLAUDE.md](../../../CLAUDE.md).
+Several hosts over one log of a broker (`sync.sharedLog`): the relay, the consumer, a hub that cannot write, and what the hubs say to each other. What a host is, its sessions, scopes and feeds, is in [src/host/CLAUDE.md](../host/CLAUDE.md); what holds for the whole repository is in [CLAUDE.md](../../CLAUDE.md).
 
 ## Layout
 
 ```
-src/sync/hubs/shared.js   SharedHub — the hubs' shared log (`sync.sharedLog`): the relay (what this hub accepts → the topic, a batch an entry), the consumer (the topic and the inbox → applyRemote; a
+src/hubs/hubs.js          @alexify/syncom/hubs — the hubs plugin: the hosting side (src/host/hosting.js) is made with its `[HUBS]`, the options of `sync.sharedLog` and the hub — requires shared.js, shared-log.js, halves.js only
+src/hubs/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`): the relay (what this hub accepts → the topic, a batch an entry), the consumer (the topic and the inbox → applyRemote; a
                           read-only hub shadows the vector), the marker a snapshot is positioned at, a read-only hub's forwarded push, what its pages named (expect/expects) and the bytes a follower
                           kept (landed → the inbox); normalizeShared — requires protocol.js, shared-log.js, entry.js, feed.js, words.js, vector.js, shape.js, errors.js, hooks.js,
                           random.js, symbols.js, sleep.js only
-src/sync/hubs/entry.js    what an entry of the topic says: the one writer of its text (entryText, inboxText, refusedText…) and its one reader (parseEntry) — requires wire.js, revocations.js, shape.js only
-src/sync/hubs/feed.js     what a unit serves over the log in place of its own: sharedChanges, positioned — handed to the host by the hub (`SharedHub.changes`), so a host without one carries neither —
+src/hubs/entry.js         what an entry of the topic says: the one writer of its text (entryText, inboxText, refusedText…) and its one reader (parseEntry) — requires wire.js, revocations.js, shape.js only
+src/hubs/feed.js          what a unit serves over the log in place of its own: sharedChanges, positioned — handed to the host by the hub (`SharedHub.changes`), so a host without one carries neither —
                           requires entry.js, wire.js, rules.js, rights.js, sessions.js, scope.js, sleep.js, symbols.js only
-src/sync/hubs/shared-log.js isSharedLog — the shared-log contract (wrpc BrokerLog shape: append/read/parseId); the root barrel exports it — no requires
-src/sync/hubs/words.js    WordQueue — what a hub says to the others beside its ops, a key each on disk until the topic took it — no requires
+src/hubs/shared-log.js    isSharedLog — the shared-log contract (wrpc BrokerLog shape: append/read/parseId); the root barrel exports it — no requires
+src/hubs/words.js         WordQueue — what a hub says to the others beside its ops, a key each on disk until the topic took it — no requires
 ```
 
 ## Rules
 
 - **The shared log is a bus, never a second log.** Several writers host over it alone (`unit()` without one is
   ALX_ERR_MANY_WRITERS `hosting`: a slot's log is one instance's writes). What a hub appends to the topic
-  (src/sync/hubs/shared.js) is what its own log already holds — every op it accepted, per `#fanOut`, except what came
+  (src/hubs/shared.js) is what its own log already holds — every op it accepted, per `#fanOut`, except what came
   FROM the topic (`via.shared`) — and what it applies from the topic goes through `applyRemote` like a push
-  (`via`/`peer` the appending hub, `bound` the inbox entry's scopes; `adoptFrom` as the rule of a word above says). The
+  (`via`/`peer` the appending hub, `bound` the inbox entry's scopes; `adoptFrom` as the rule of a word in src/sync/CLAUDE.md says). The
   topic's ids are the positions a client resumes by, so a hub over a shared log answers `epoch: shared:<topic>` at
   hello, serves `changes` from the topic alone (one page per entry, labelled with the entry's id — never split: a resume
   would skip the rest; through `SharedHub.read()`: the consumer's one read of the log serves every feed from the ring of
@@ -76,7 +77,7 @@ src/sync/hubs/words.js    WordQueue — what a hub says to the others beside its
   the topic stands on what is gone). The cursors and the watermark are saved once a second at most
   (`SAVE_EVERY`) and at a stop: once an entry, every instance wrote at every write of any.
 - **What a hub says beside its ops is said until it is heard, and taken until it lands.** What was taken back from a
-  node, whose a node is, what a host refused go through `#say` (src/sync/hubs/words.js): on disk, then appended on the
+  node, whose a node is, what a host refused go through `#say` (src/hubs/words.js): on disk, then appended on the
   ops' chain, behind every op offered before — a hub that heard an op refused before it had the op would take the op
   after. One the topic refuses holds up no op and no other word (one too large for the broker would stop the relay for
   good), so no word may need another before it, and each means the same said twice. A round goes by the words that

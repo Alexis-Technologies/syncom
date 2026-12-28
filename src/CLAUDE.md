@@ -320,7 +320,7 @@ fi }` — what is the op's own origin's named short (a run by its stamp, an elem
   newer one decides) — and marks the field `covered`; `changesOf` completes the rest from `delta` as a `reset` with a
   copy of the value, or an `unset`; `delete` and `purge` are one change each. Never diff two readings on the op path.
   Every announce hands them on: `change(op, via, { changes, seq })` (`seq` the op's log position — a relay's watermark
-  is kept by it, src/sync/hubs/shared.js), `commit.changes` and `commit.txn`, and ONE `transaction` event per turn (a commit,
+  is kept by it, src/hubs/shared.js), `commit.changes` and `commit.txn`, and ONE `transaction` event per turn (a commit,
   a transaction, a peer's page, a joined snapshot) with the changes tagged by sid — built only while something listens.
 - **`observe` is a registry over the `transaction` event, not listeners.** `Observers` (src/observe.js; per sid, `{
 path, listener }`) is fed by ONE `transaction` listener attached at the first `observe()` (the event is built only
@@ -532,7 +532,7 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   (a cursor's writes), `guard` (a local write), `undo` (the sync manager's: a record without the ops of it a host
   refused, src/remake.js) — every member a `#run` of the queue or a refusal of it; a new member goes through the queue the
   same way. `refresh(sids)` reads records again behind what was heard (`#heard`), `topic()` hands the sync plugin's hub (several writers' pipeline). `closing(fn)` is what `close()` awaits AHEAD of the links, the seal and the engine (a connector's cancel: its checkpoint written while there is an engine) — never the `close` event, told last and never waited for. One member is outside it, as a blob is outside every write set: `blobStore()`, the engine's own blobs
-  store a sync host keeps a peer's upload in (src/sync/blobs/host.js `blobPut`) — a follower's too, past the read-only
+  store a sync host keeps a peer's upload in (src/host/blobs.js `blobPut`) — a follower's too, past the read-only
   wrapper, since its engine is `shared` and the store is its writer's; undefined where the engine keeps none, NULL
   once this instance lost its lease, which writes nothing more. `[CURSOR](entity, query, { source, sealed })` leaves sealed records out unless `sealed`: the facade's
   collections ask, a host's query, an agent's tools and a connector read the seam as it is (SEC-7). The seam is held to a list (`tests/package/core-surface.test.js`), as the core is. A transaction's `tx` carries four seams of symbols (src/symbols.js) — `tx[WARM](sids)` (a page's records in one read), `tx[MINT](count)` (sids minted ahead), an update's `{ [VIEW]: reading }` (the record as its caller just read it), `tx[CHANGED](sid)` (what the transaction changed of it) — /mql's, never on the facade's api; a cursor's row view is `ROW_VIEW`, another symbol.
@@ -576,7 +576,7 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   reach it through `storage[DB]`. A new `fsi.`/`engine.` call on a module-level default is a bug. A batch of records is
   ONE write set (`EntryStore.writeMany`), atomic where the engine has transactions — the chain's block and tail ride in
   it as kv puts, the pieces a record drops with its row, the tags' copies ahead of the records; a lost lease swaps the stores and the log's medium for the read-only ones
-  (`OpLog.readOnly`) and every landing after it is held; a follower opens only over a `shared` engine, never dials and hosts over a shared log alone (`sync.sharedLog`, src/sync/hubs/shared.js: its feed from the log, its pushes forwarded to the inbox, a peer's upload kept in the engine's blobs store) (`chain.block(data)` → `{ hash, puts }`, then `chain.committed(hash)`); `addBlock` is for a chain of its own.
+  (`OpLog.readOnly`) and every landing after it is held; a follower opens only over a `shared` engine, never dials and hosts over a shared log alone (`sync.sharedLog`, src/hubs/shared.js: its feed from the log, its pushes forwarded to the inbox, a peer's upload kept in the engine's blobs store) (`chain.block(data)` → `{ hash, puts }`, then `chain.committed(hash)`); `addBlock` is for a chain of its own.
 - **Hooks run inside the operation; events never do.** `src/hooks.js` (it
   requires errors.js only — it ships to the browser) is the whole mechanism. Database hooks
   go through `#hook()` inside the mutation queue, and `#run` refuses a write

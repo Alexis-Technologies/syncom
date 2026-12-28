@@ -6,13 +6,14 @@ import { createDatabase as open } from '@alexify/syncom';
 import { schema as schemaPlugin } from '@alexify/syncom/schema';
 import { query as queryPlugin } from '@alexify/syncom/query';
 import { sync as syncPlugin } from '@alexify/syncom/sync';
+import { host } from '@alexify/syncom/host';
 import { waitUntil } from '@alexify/syncom/testing';
 
-// The node the laptop dials, lean as well: the sync plugin gives it `db.sync.unit()`.
+// The node the laptop dials, lean as well: the host plugin gives its `db.sync` the `unit()` a server mounts.
 const board = await open({
   path: 'board',
   logger: false,
-  plugins: [schemaPlugin, queryPlugin, syncPlugin],
+  plugins: [schemaPlugin, queryPlugin, syncPlugin, host],
   schema: { entities: { Task: { index: ['done'] } } },
 });
 const router = defineRouter({ syncom: board.sync.unit({ access: 'public' }) });

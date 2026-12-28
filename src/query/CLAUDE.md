@@ -16,7 +16,7 @@ src/query/cache.js        QueryCache, keyOf — a result by its key with the cat
                           key shares, an LRU of unobserved results — no requires
 src/query/safe-regex.js   safeRegex — whether a pattern's source has no nested quantifier, no quantified alternation, one unbounded
                           quantifier and eight in all at most, no backreference or lookaround: what a host serving queries under
-                          `regex: 'safe'` asks of a `$regex` from the wire (src/sync/reads.js); boundRegex/PREFIX — such a pattern run
+                          `regex: 'safe'` asks of a `$regex` from the wire (src/host/reads.js); boundRegex/PREFIX — such a pattern run
                           over a value's first MATCHED_PREFIX characters (the cursor and the cache read the symbol) — no requires
 ```
 

@@ -527,7 +527,7 @@ const saysItsScope = (batch, op, current, { held, left }) => {
 
 // A peer pushing to a host writes only records it may read, and says the scope
 // they are in. The scope the op declares is the peer's claim — held to the
-// grant in src/sync/hosting.js — and what every relay sends it by: the record's
+// grant in src/host/unit.js — and what every relay sends it by: the record's
 // own, before the op and after it, is what this node's `sync.scope` makes of
 // the data. OUTSIDE the grant, or MISPLACED — an op on a record of one scope
 // said to be of another, or of none, from whomever: a client without a scope

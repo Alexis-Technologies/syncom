@@ -4,7 +4,7 @@
 // what it says — a digest (the key of the store), a type that is a text, a length that is a count, an encoding that
 // is one the attachments plugin makes, an `access` that is the one word the vocabulary has. A register is a peer's
 // word: the plugin reads one only so far (`get`, `has`, `list`, `url`), and a sync host serves, takes and publishes
-// bytes through the same check (src/sync/blobs/host.js `blobHeld`) — it believed a register by its digest alone
+// bytes through the same check (src/host/blobs.js `blobHeld`) — it believed a register by its digest alone
 // once, and an `encoding` of a peer's making went into a link's `response-content-encoding` and onto a published
 // copy. The length is no cap: a register may name more than a node reads whole. `registersOf` finds them in a
 // record's data, in either shape it comes in. Requires door.js only.

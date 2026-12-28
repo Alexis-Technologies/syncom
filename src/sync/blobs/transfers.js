@@ -55,7 +55,7 @@ const FETCHES_AT_ONCE = 6;
 // closing, or whose store failed (503): no word on the blob. How often one peer is asked again for one blob.
 const WAIT = new Set([429, HOST_BUSY]);
 // A host that carries as many blobs at once as it may, told from one whose store failed or that is closing: all 503,
-// and what crosses the wire of a refusal beside its code is its `details` (`coded`, src/sync/rules.js).
+// and what crosses the wire of a refusal beside its code is its `details` (`coded`, src/host/rules.js).
 const isFullHost = (error) => error?.code === HOST_BUSY && error.details?.check === 'BUSY';
 const MAX_ASKS = 4;
 // The longest an upload's call may last (12 days): half of what a timer takes, 2^31 − 1 ms. Not the whole of it: a

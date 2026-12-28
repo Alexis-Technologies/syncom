@@ -1481,7 +1481,7 @@ true }` and relays it to the topic, where every hub applies it with `via`
 `{ url: null, node: <the appending hub>, shared: true }` and appends it no
 further.
 
-What a hub does with the log (`src/sync/hubs/shared.js`):
+What a hub does with the log (`src/hubs/shared.js`):
 
 - **The relay.** Every op the hub accepts — its own writes, a client's push,
   a joined snapshot — is appended to the topic, a batch an entry, except what

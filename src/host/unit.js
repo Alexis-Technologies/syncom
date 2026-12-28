@@ -8,24 +8,24 @@
 // shape (Symbol.for('wrpc.tracked'), part of wrpc's frozen wire protocol),
 // so a resuming subscriber replays exactly what it missed.
 //
-// The dialing side is src/sync/manager.js; `SyncManager.unit()` builds the unit here
-// with what the two halves share: the storage, the telemetry writer, the
+// The dialing side is src/sync/manager.js; the hosting one (hosting.js) builds the unit here
+// with what its units share: the storage, the telemetry writer, the
 // wakers every live feed waits on and the set `hosted()` lists. The rules the
 // procedures stand on — refusals, the push limits, the grant — are
-// src/sync/rules.js, the unit's options src/sync/options.js, what a host keeps for a greeted peer
-// (its session, its proof, its presence) src/sync/sessions.js; the reads a thin
-// client makes (`query`, `count`) are src/sync/reads.js, and an attachment's
-// bytes both ways (`blob`, `blobPut`) src/sync/blobs/host.js; here are the
+// src/host/rules.js, the unit's options src/host/options.js, what a host keeps for a greeted peer
+// (its session, its proof, its presence) src/host/sessions.js; the reads a thin
+// client makes (`query`, `count`) are src/host/reads.js, and an attachment's
+// bytes both ways (`blob`, `blobPut`) src/host/blobs.js; here are the
 // hello, the push, the snapshot, the two feeds, the presence and the unit.
 
-const { packOps, unpackOps } = require('./wire.js');
+const { packOps, unpackOps } = require('../sync/wire.js');
 const { opKey, seqAt } = require('../vector.js');
 const { notify } = require('../hooks.js');
 const { GLOBAL_SCOPE, isOpInScope } = require('../scope.js');
 const { isEverything, isException, lessOf } = require('../grants.js');
 const { isKeyId, isPlainObject, isStreamName, isWellFormed, VERDICT } = require('../shape.js');
 const { SOURCE } = require('../symbols.js');
-const { streams, sendLater } = require('./chunks.js');
+const { streams, sendLater } = require('../sync/chunks.js');
 const {
   coded,
   refuse,
@@ -63,10 +63,10 @@ const {
 } = require('./sessions.js');
 const { normalizeUnit } = require('./options.js');
 const { query, count } = require('./reads.js');
-const { blob, blobPut } = require('./blobs/host.js');
-const { namedBlobs } = require('./blobs/named.js');
+const { blob, blobPut } = require('./blobs.js');
+const { namedBlobs } = require('../sync/blobs/named.js');
 const { isUpdate: isPresenceUpdate, isEntry: isPresenceEntry, sized } = require('../presence/update.js');
-const { PROTOCOL, scopedVector, withoutGlobal, schemaOf, kindsOf, refusedFor } = require('./protocol.js');
+const { PROTOCOL, scopedVector, withoutGlobal, schemaOf, kindsOf, refusedFor } = require('../sync/protocol.js');
 
 // The scopes a hello may ask for: every op of a feed is matched against them.
 const MAX_SCOPES = 256;
@@ -171,7 +171,7 @@ const takenFrom = async (host, node) => {
 
 // The peer of a hello, checked and granted its scopes: `land` is handed its state (`stateOf`), what it asked for, and the
 // scopes of it taken back from the node, and answers for it. `keep` false for a hello a read carries over a stateless
-// transport (one request, one client — src/sync/reads.js `greeted`): nothing is bound, the state is asked about never
+// transport (one request, one client — src/host/reads.js `greeted`): nothing is bound, the state is asked about never
 // again, and `land` is the read. Until a hello has its session, or a read its answer, no word of what the node may have
 // finds it but by `host.greetings`: said meanwhile, the hello is met anew. Nothing is awaited between the last look and
 // the session — a revoke in between was lost, its promise resolved and the node reading on.
@@ -767,9 +767,10 @@ const createUnit = (
     landed = null,
     bindings = null,
     greetings = new Set(),
+    authorizeWrite = null,
   },
 ) => {
-  const given = normalizeUnit(options, { manager, storage, isScoped });
+  const given = normalizeUnit(options, { authorizeWrite, storage, isScoped });
   const { access, meta, tracked, presence: presenceLimits } = given;
   // What every procedure reaches of the host.
   const host = {
@@ -780,7 +781,7 @@ const createUnit = (
     feeds,
     closing,
     // What ends the transfers of blobs this unit serves (the manager's, aborted at close) and those in flight, each
-    // as its promise (blobs/host.js `served`).
+    // as its promise (blobs.js `served`).
     ending,
     serving,
     // The write sessions open for a blob crossing a link, counted for the gauge (the manager's: its fetches too).
@@ -795,14 +796,14 @@ const createUnit = (
     direct: given.direct,
     // Bytes a peer uploaded, kept: the manager's to send on (src/sync/blobs/transfers.js #blobLanded).
     landed: landed ?? (() => {}),
-    // The uploads being checked against the store, by digest: one check a digest at a time (blobs/host.js).
+    // The uploads being checked against the store, by digest: one check a digest at a time (blobs.js).
     verifying: new Map(),
-    // The digests this unit told `landed` for by a probe it answered `have` (blobs/host.js `heldHere`): once each.
+    // The digests this unit told `landed` for by a probe it answered `have` (blobs.js `heldHere`): once each.
     told: new Set(),
     // Whether the last published copy this unit asked its store for was there: a failure is said once a run of them.
     isPublishing: true,
     // The transfers of a blob's bytes this unit carries now, in all and by node (`limits.blobsAtOnce`,
-    // `limits.blobsPerPeer`: blobs/host.js `admitted`).
+    // `limits.blobsPerPeer`: blobs.js `admitted`).
     transfers: { open: 0, byNode: new Map() },
     scopes: given.scopes,
     revalidate: given.revalidate,
@@ -822,7 +823,7 @@ const createUnit = (
     pageBytes: given.pageBytes,
     logger: storage.logger,
     track: tracked ?? ((id, data) => ({ [TRACKED]: true, id: `${id}`, data })),
-    // What a read that carries its hello greets through (src/sync/reads.js `greeted`): `read(state)`, the state the
+    // What a read that carries its hello greets through (src/host/reads.js `greeted`): `read(state)`, the state the
     // read's alone — made again where what the node may have changed as it was made.
     greet: (context, args, read) => {
       let isTold = false;

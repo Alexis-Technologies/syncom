@@ -45,14 +45,14 @@
 // Requires protocol.js, shared-log.js, entry.js, feed.js, words.js, vector.js, shape.js, errors.js, hooks.js, random.js,
 // symbols.js and sleep.js only.
 
-const { DEFAULT_PAGE_SIZE, untoldOf, refusedFor } = require('../protocol.js');
+const { DEFAULT_PAGE_SIZE, untoldOf, refusedFor } = require('../sync/protocol.js');
 const { isSharedLog } = require('./shared-log.js');
-const { idle } = require('../../sleep.js');
-const { vectorAdvance, opKey, parseEventId, vectorMerge, seqAt } = require('../../vector.js');
-const { isPlainObject, isWellFormed } = require('../../shape.js');
-const { SyncomError, ArgumentError } = require('../../errors.js');
-const { notify } = require('../../hooks.js');
-const { randomText } = require('../../random.js');
+const { idle } = require('../sleep.js');
+const { vectorAdvance, opKey, parseEventId, vectorMerge, seqAt } = require('../vector.js');
+const { isPlainObject, isWellFormed } = require('../shape.js');
+const { SyncomError, ArgumentError } = require('../errors.js');
+const { notify } = require('../hooks.js');
+const { randomText } = require('../random.js');
 const {
   entryText,
   inboxText,
@@ -71,7 +71,7 @@ const {
 } = require('./entry.js');
 const { positioned, sharedChanges } = require('./feed.js');
 const { REFUSED, WordQueue } = require('./words.js');
-const { SOURCE } = require('../../symbols.js');
+const { SOURCE } = require('../symbols.js');
 
 const DEFAULT_TOPIC = 'syncom';
 // The kv namespace and key of the cursor.
@@ -159,6 +159,7 @@ const failed = (reason, message, fields) =>
 
 class SharedHub {
   #manager;
+  #hosting;
   #otel;
   #storage;
   #logger;
@@ -182,7 +183,7 @@ class SharedHub {
   #backoff = 0;
   #recoverTimer = null;
   #hasTold = false;
-  // What this hub has to say beside its ops, on disk until the topic took it (src/sync/hubs/words.js), and the pause before
+  // What this hub has to say beside its ops, on disk until the topic took it (src/hubs/words.js), and the pause before
   // what it refused is said again.
   #words;
   #wordTimer = null;
@@ -243,13 +244,10 @@ class SharedHub {
   #isMany = false;
   #stats = { relayed: 0, appendFailures: 0, entries: 0, applied: 0, forwarded: 0, malformed: 0, holes: 0, dropped: 0 };
 
-  constructor(
-    manager,
-    storage,
-    { log, topic, inbox, stopWait = DEFAULT_STOP_WAIT },
-    { kv, pageSize = DEFAULT_PAGE_SIZE, otel },
-  ) {
+  /** `manager`: the sync manager, whose events a hub's failures are; `hosting`: the side of it that hosts (src/host/hosting.js). */
+  constructor({ manager, hosting, storage, kv, pageSize = DEFAULT_PAGE_SIZE, otel }, { log, topic, inbox, stopWait }) {
     this.#manager = manager;
+    this.#hosting = hosting;
     this.#otel = otel;
     this.#storage = storage;
     this.#logger = storage.logger;
@@ -887,11 +885,11 @@ class SharedHub {
   // hub would grant what that one took back, or hold a write everybody else was told is refused.
   #adopt(name, topic, entry, parsed) {
     const { revoked, binding, tables } = parsed;
-    const manager = this.#manager;
+    const hosting = this.#hosting;
     return this.#land(name, topic, entry, async () => {
-      if (revoked !== undefined) await manager.adoptRevocation(revoked.node, revoked.marks);
-      else if (binding !== undefined) await manager.adoptBinding(binding);
-      else if (tables === undefined) await manager.adoptRefused(parsed);
+      if (revoked !== undefined) await hosting.adoptRevocation(revoked.node, revoked.marks);
+      else if (binding !== undefined) await hosting.adoptBinding(binding);
+      else if (tables === undefined) await this.#manager.adoptRefused(parsed);
       else await this.#adoptTables(parsed);
     });
   }
@@ -903,8 +901,8 @@ class SharedHub {
     if (isLast) this.#answering.get(to)?.abort();
     if (to !== this.#storage.nodeId) return;
     const { revoked, nodes } = tables;
-    for (let i = 0; i < revoked.length; i++) await this.#manager.adoptRevocation(revoked[i].node, revoked[i].marks);
-    for (let i = 0; i < nodes.length; i++) await this.#manager.adoptBinding(nodes[i]);
+    for (let i = 0; i < revoked.length; i++) await this.#hosting.adoptRevocation(revoked[i].node, revoked[i].marks);
+    for (let i = 0; i < nodes.length; i++) await this.#hosting.adoptBinding(nodes[i]);
     if (isLast) this.#answered();
     // The next page has as long.
     else if (this.#asking !== null) this.#waitForAnswer();
@@ -976,7 +974,7 @@ class SharedHub {
     const { nodeId } = this.#storage;
     // One that asks itself tells what it has, if nothing, and that it is not all.
     const isWhole = this.#asking === null;
-    for await (const { tables, isLast } of this.#manager.tables(this.#pageSize)) {
+    for await (const { tables, isLast } of this.#hosting.tables(this.#pageSize)) {
       const isEmpty = tables.revoked.length + tables.nodes.length === 0;
       if (isWhole || isLast || !isEmpty) await this.#say('tables', tablesText(nodeId, to, tables, isLast && isWhole));
     }
@@ -1005,7 +1003,7 @@ class SharedHub {
       options.scopes = bound;
     }
     // The inbox is a client's push a follower could not land: the writer's rule rules it as it rules a push.
-    if (isInbox && typeof this.#manager.authorizeWrite === 'function') options.authorize = this.#manager.authorizeWrite;
+    if (isInbox && this.#hosting.authorizeWrite !== null) options.authorize = this.#hosting.authorizeWrite;
     // Who is behind the client, and whose name its ops may carry, are the word of the hub that knows its users.
     if (isInbox && parsed.principal !== undefined) via.principal = parsed.principal;
     if (isInbox && parsed.actor !== undefined) options.author = { origin: parsed.node, actor: parsed.actor };

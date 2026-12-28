@@ -82,7 +82,7 @@ describe('telemetry names', () => {
     assert.deepStrictEqual(wrong, []);
   });
 
-  // A refusal on the wire is a code and a reason (`coded`, `refuse`, `refuseCall` of src/sync/rules.js). Every reason
+  // A refusal on the wire is a code and a reason (`coded`, `refuse`, `refuseCall` of src/host/rules.js). Every reason
   // has its place in docs/reference/wire.md; one that is counted and logged — a refusal, not a plain `coded` — is
   // named in docs/reference/telemetry.md too, and by the word the code emits: the page once listed four of them
   // under an error code's `ALX_ERR_` name, which no dashboard's filter ever matched.
@@ -91,7 +91,8 @@ describe('telemetry names', () => {
     const text = page();
     // reason → whether a refusal that is counted raises it somewhere.
     const reasons = new Map();
-    for (const file of files(path.join(SRC, 'sync'))) {
+    const zones = ['sync', 'host', 'hubs'];
+    for (const file of zones.flatMap((zone) => files(path.join(SRC, zone)))) {
       const source = readFileSync(file, 'utf8');
       for (const match of source.matchAll(/\b\d{3},\s*'([A-Z][A-Z_]+)'/g)) {
         // The statement the literal stands in, from the `;` before it (a brace would stop at a template's `${…}`):

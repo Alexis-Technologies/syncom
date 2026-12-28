@@ -776,10 +776,11 @@ describe('Rules on the host and on the dialer', () => {
     const greeted = await asking.call('syncom/hello', { node: peer.id, version: 1 });
     assert.match(greeted.challenge, /^[A-Za-z0-9_-]{43}$/);
     assert.throws(() => verifying.sync.unit({ prove: 'yes' }), { name: 'ArgumentError' });
-    // The lean core with the sync plugin alone: no key to prove.
+    // The lean core with the sync and host plugins alone: no key to prove.
     const { createDatabase: lean } = require('../src/index.js');
     const { sync: syncPlugin } = require('../src/sync/sync.js');
-    const unsigned = await lean({ engine, path: `${t2.name}/U`, logger: false, plugins: [syncPlugin] });
+    const { host: hostPlugin } = require('../src/host/host.js');
+    const unsigned = await lean({ engine, path: `${t2.name}/U`, logger: false, plugins: [syncPlugin, hostPlugin] });
     t2.after(() => unsigned.close().catch(() => {}));
     assert.throws(() => unsigned.sync.unit({ prove: true }), { name: 'ArgumentError', message: /signing plugin/ });
     assert.strictEqual(typeof unsigned.sync.unit({}).hello, 'object', 'off by default without require');

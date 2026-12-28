@@ -1,6 +1,6 @@
 'use strict';
 
-// The hosting side of a blob's bytes: the two procedures a unit mounts (src/sync/hosting.js) and what they stand on.
+// The hosting side of a blob's bytes: the two procedures a unit mounts (src/host/unit.js) and what they stand on.
 // `blob` serves an attachment's bytes — or a URL its store signed, or a link for a reader — to a peer that names a
 // record in its scopes holding the digest (`blobHeld`: the one door, `blobPut`'s too). `blobPut` takes the bytes of
 // an attachment whose register the peer pushed: a stream written into a session of the store (`keep`), base64 in
@@ -9,21 +9,21 @@
 // Requires rules.js, sessions.js, chunks.js, named.js, scope.js, shape.js, symbols.js, pem.js, hasher.js, door.js, response.js,
 // public.js, register.js, stream.js and pipe.js only.
 
-const { coded, refuseCall, pushesBarred } = require('../rules.js');
-const { peerOf, endOf } = require('../sessions.js');
-const { streams, pumpLater, collect, drain } = require('../chunks.js');
-const { MAX_INLINE_BLOB } = require('./named.js');
-const { isInScope } = require('../../scope.js');
-const { isPlainObject, own } = require('../../shape.js');
-const { DB, SOURCE } = require('../../symbols.js');
-const { toBase64, fromBase64 } = require('../../crypto/pem.js');
-const { createHasher } = require('../../crypto/hasher.js');
-const { isDigest, MAX_BLOB_BYTES } = require('../../blobs/door.js');
-const { responseOf, isSeconds } = require('../../blobs/response.js');
-const { isPublic, copyUrl } = require('../../blobs/public.js');
-const { FIELD, isRegister } = require('../../blobs/register.js');
-const { hasStreams, letGo, streamed } = require('../../blobs/stream.js');
-const { keep } = require('../../blobs/pipe.js');
+const { coded, refuseCall, pushesBarred } = require('./rules.js');
+const { peerOf, endOf } = require('./sessions.js');
+const { streams, pumpLater, collect, drain } = require('../sync/chunks.js');
+const { MAX_INLINE_BLOB } = require('../sync/blobs/named.js');
+const { isInScope } = require('../scope.js');
+const { isPlainObject, own } = require('../shape.js');
+const { DB, SOURCE } = require('../symbols.js');
+const { toBase64, fromBase64 } = require('../crypto/pem.js');
+const { createHasher } = require('../crypto/hasher.js');
+const { isDigest, MAX_BLOB_BYTES } = require('../blobs/door.js');
+const { responseOf, isSeconds } = require('../blobs/response.js');
+const { isPublic, copyUrl } = require('../blobs/public.js');
+const { FIELD, isRegister } = require('../blobs/register.js');
+const { hasStreams, letGo, streamed } = require('../blobs/stream.js');
+const { keep } = require('../blobs/pipe.js');
 
 // An attachment's bytes (`syncom/blob { digest, sid, name }`): a wrpc stream of the bytes where the transport carries
 // one — written in pieces (`sendLater`, src/sync/chunks.js), each as the transport takes it: one message of the whole
@@ -264,7 +264,7 @@ const linkedBlob = async (host, state, args, held, notFound) => {
 };
 
 // Whether what is served is the peer's still, for as long as it is read and goes out: `isHeld()` asked again whenever its
-// grant is another one (src/sync/sessions.js: `standing`), `stop()` called where it says no, or its hello is over.
+// grant is another one (src/host/sessions.js: `standing`), `stop()` called where it says no, or its hello is over.
 // `settled()` answers once nothing is being asked: the last thing awaited before an answer goes. `release()` ends it.
 const whileHeld = (state, isHeld, stop) => {
   let signal = null;

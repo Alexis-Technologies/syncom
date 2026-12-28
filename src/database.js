@@ -94,9 +94,9 @@ const {
   CHANGED,
   LISTEN,
   COLLECTION_METHODS,
-  TOPIC,
 } = require('./symbols.js');
 const { missing, HOME } = require('./plugin.js');
+const { HOST } = require('./sync/halves.js');
 const { SyncomError, isQuotaError, ArgumentError, DataError } = require('./errors.js');
 const { loadIdentity } = require('./identity.js');
 
@@ -1014,7 +1014,7 @@ class Database extends Emitter {
   // back under the SAME slot's name, and a pool that shrank, or a name gone for good, kept the tail out for good.
   #relayStranded() {
     if (!this.#isMany || this.#isReadOnly) return;
-    const hub = this.#sync?.[TOPIC]?.() ?? null;
+    const hub = this.#sync?.[HOST]?.hub ?? null;
     if (hub === null) return;
     this.#maintenance.live(() => {
       if (!this.#maintenance.isLeader()) return null;
@@ -2671,9 +2671,9 @@ class Database extends Emitter {
       // Folded tombstones taken away with their rows (`cleanup({ drop: true })`): the catalog forgets the sids.
       forgetMany: (sids) => this.#run(() => this.#landing(() => this.#entries.dropMany(sids))),
       nodes: () => (this.#sync === null ? [] : this.#sync.listNodes()),
-      // The hubs' shared log (the sync plugin's SharedHub: `topic`, `cursor`, `turns()`), or null without one — what
+      // The hubs' shared log (the hubs plugin's SharedHub: `topic`, `position()`, `turns()`), or null without one — what
       // a pipeline of several writers follows, since no one instance's log holds every instance's ops.
-      topic: () => (this.#sync === null ? null : this.#sync[TOPIC]()),
+      topic: () => this.#sync?.[HOST]?.hub ?? null,
       // Records another instance may have moved, read again from the engine behind what was heard before — every
       // record for `null` (several writers: what the topic names is in the records before this instance hears of it).
       // A page of sids (a pipeline's turn) is read STRICTLY: a record not read rejects, and the turn is read again —

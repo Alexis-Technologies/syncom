@@ -5,7 +5,7 @@
 // the floor resumes, one below it is told to bootstrap; and a host registered after the node's first
 // ops were compacted lacks the start of its stream: UNDELIVERABLE, nothing of it pushed there.
 // Depicts: src/sync/manager.js (#ack, #undelivered, #lost), src/log.js (retain, #compact, floor, read),
-// src/sync/outbound.js (unreachable), src/sync/hosting.js (changes: `bootstrap`).
+// src/sync/outbound.js (unreachable), src/host/unit.js (changes: `bootstrap`).
 import SyncFigure from './SyncFigure.vue';
 
 const steps = [

@@ -1,6 +1,6 @@
 'use strict';
 
-// A blob's bytes between a node and its host, as a stream neither end holds whole (src/sync/blobs/host.js `blobPut`,
+// A blob's bytes between a node and its host, as a stream neither end holds whole (src/host/blobs.js `blobPut`,
 // src/sync/blobs/transfers.js #upload): the pieces written into a session of the host's store as they come, the dialer's
 // store read a part at a time — and a stream that broke on its way told apart from bytes that are wrong: the first
 // is tried again, the second refused for good.

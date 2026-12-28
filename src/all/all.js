@@ -20,6 +20,8 @@ const { encryption } = require('../encryption/encryption.js');
 const { memory, memoryEngine } = require('../memory/memory.js');
 const { layered } = require('../layered/layered.js');
 const { sync } = require('../sync/sync.js');
+const { host } = require('../host/host.js');
+const { hubs } = require('../hubs/hubs.js');
 const { schema } = require('../schema/schema.js');
 const { telemetry, createTelemetry } = require('../telemetry/telemetry.js');
 const { query } = require('../query/query.js');
@@ -36,6 +38,8 @@ const PLUGINS = Object.freeze([
   chain,
   encryption,
   sync,
+  host,
+  hubs,
   schema,
   telemetry,
   query,
@@ -92,6 +96,8 @@ module.exports = {
   chain,
   encryption,
   sync,
+  host,
+  hubs,
   schema,
   telemetry,
   createTelemetry,

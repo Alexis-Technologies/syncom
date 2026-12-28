@@ -5,7 +5,7 @@
 // When every slot is taken the server stops reading, and the transport holds the device back. The upload is
 // completed only if the count and the hash are the digest's; until then the bucket shows nothing of it.
 // Depicts: src/sync/manager.js (#upload: the probe, then #streamUp: the store's chunks pumped into the link's
-// stream), src/sync/chunks.js (pump, drain), src/sync/hosting.js (blobPut: the door, the cap by the probe's size,
+// stream), src/sync/chunks.js (pump, drain), src/host/blobs.js (blobPut: the door, the cap by the probe's size,
 // keep, answerOf), src/blobs/pipe.js (keep: counted, hashed, written into a session, committed or aborted),
 // src/s3/session.js (the part's buffer, `concurrency` parts on their way, the multipart upload at the blob's own
 // key, the commit), src/s3/s3.js (partSize 8 MiB and concurrency 4 by default).

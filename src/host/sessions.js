@@ -11,7 +11,7 @@
 
 const { coded, grant, refuse, refuseCall } = require('./rules.js');
 const { Asker, principalOf, idOf, isDue, renew, touch } = require('./rights.js');
-const { proveMessage } = require('./protocol.js');
+const { proveMessage } = require('../sync/protocol.js');
 const { isEverything, isException, lessOf } = require('../grants.js');
 const { GLOBAL_SCOPE, isInScope } = require('../scope.js');
 const { SIGNER } = require('../symbols.js');
@@ -204,7 +204,7 @@ const stateOf = (args, { principal, scopes, revoked, schema, kinds, challenge, s
       ref.principal = caller;
     },
     // What the rights are asked again with, when the answer was given and until when it stands, and whether it may be of
-    // before a change (src/sync/rights.js).
+    // before a change (src/host/rights.js).
     hello: said,
     askedAt: Date.now(),
     dueAt,
@@ -239,7 +239,7 @@ const stateOf = (args, { principal, scopes, revoked, schema, kinds, challenge, s
     // What the feeds opened under this grant last by: aborted as the grant is narrowed, the identity it was said under
     // is over, or the next hello stands; one opened after a narrowing goes by the next (`Session`).
     standing: new AbortController(),
-    // The uploads this session was signed a URL for and has not reported yet (src/sync/blobs/host.js).
+    // The uploads this session was signed a URL for and has not reported yet (src/host/blobs.js).
     signed: null,
     // Over: with its identity, or with the next hello on the connection.
     isOver: false,

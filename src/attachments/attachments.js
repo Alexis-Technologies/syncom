@@ -191,7 +191,7 @@ class Attachments {
   }
 
   // The plugin's own seam, as a database has one: what it lends whoever else publishes on this node — a sync host
-  // (src/sync/blobs/host.js `publicUrl`) — the node's rule, and the word that a copy of `digest` was laid, which the
+  // (src/host/blobs.js `publicUrl`) — the node's rule, and the word that a copy of `digest` was laid, which the
   // sweeps under way keep. And the bytes by digest, for a dump (src/dump/dump.js), which names blobs and no record
   // of this database: `read` a stored blob as a reading, `take` one in. A symbol keeps it off `db.attachments`' surface.
   get [SOURCE]() {

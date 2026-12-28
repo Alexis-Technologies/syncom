@@ -21,7 +21,9 @@ import type {
   ApplyResult,
   FoldLimits,
 } from '../../index.js';
-import type { SyncApi } from '../sync/sync.js';
+import type { SyncApi, SyncManager } from '../sync/sync.js';
+import type { HostApi, Hosting } from '../host/host.js';
+import type { HubsApi, Hubs } from '../hubs/hubs.js';
 // The driver's methods on every collection (`/mql`'s augmentation of the collection's type), and their types.
 export type {
   MqlMethods,
@@ -51,13 +53,18 @@ export * from '../encryption/encryption.js';
 export * from '../memory/memory.js';
 export * from '../layered/layered.js';
 export * from '../sync/sync.js';
+export * from '../host/host.js';
+export * from '../hubs/hubs.js';
 export * from '../schema/schema.js';
 export * from '../telemetry/telemetry.js';
 export * from '../query/query.js';
 export * from '../versions/versions.js';
 
 /** The database with every shipped plugin registered: the core's API and the text and tree methods. */
-export interface Database extends CoreDatabase, TextMethods, TextHandleMethods, TreeMethods, SyncApi {}
+export interface Database extends CoreDatabase, TextMethods, TextHandleMethods, TreeMethods {
+  /** The dialing side, the hosting one and the hubs': `/sync`, `/host` and `/hubs` together. */
+  readonly sync: SyncManager & Hosting & Hubs;
+}
 
 export interface DatabaseConstructor extends Omit<CoreDatabaseConstructor, 'prototype' | 'new'> {
   readonly prototype: Database;
@@ -80,6 +87,8 @@ export declare function mergeEntry(a: Entry | null, b: Entry | null, limits?: Fo
 export declare const text: Plugin<TextMethods & TextHandleMethods>;
 export declare const tree: Plugin<TreeMethods>;
 export declare const sync: Plugin<SyncApi>;
+export declare const host: Plugin<HostApi>;
+export declare const hubs: Plugin<HubsApi>;
 export declare const schema: Plugin;
 export declare const telemetry: Plugin;
 export declare const query: Plugin;
@@ -97,6 +106,8 @@ export declare const PLUGINS: readonly [
   Plugin,
   Plugin,
   Plugin<SyncApi>,
+  Plugin<HostApi>,
+  Plugin<HubsApi>,
   Plugin,
   Plugin,
   Plugin,

@@ -40,9 +40,6 @@ const LISTEN = Symbol.for('syncom.listen');
 // `withCollectionMethods`): `database[COLLECTION_METHODS]` is the table, `{ methods, writers }`. The registry's symbol,
 // so /shared — which requires nothing of the core — lays the same table on its SharedCollection.
 const COLLECTION_METHODS = Symbol.for('syncom.collectionMethods');
-// The hubs' shared log as the sync manager holds it (`manager[TOPIC]()`: its SharedHub, or null without
-// `sync.sharedLog`) — what the storage's seam hands a pipeline of several writers, whose turns are the topic's.
-const TOPIC = Symbol('syncom.topic');
 // A transaction's `tx[WARM](sids)`: the records of a page of rows read ahead in ONE read of the engine
 // (`records.getMany`), so the writes after it ask it for none — a bulk of the collection's, /mql's inserts and its
 // writes by filter. A follower's recorded transaction (/shared) has none: its leader's has.
@@ -72,7 +69,6 @@ module.exports = {
   CREATE,
   LISTEN,
   COLLECTION_METHODS,
-  TOPIC,
   WARM,
   MINT,
   VIEW,

@@ -1909,7 +1909,14 @@ const ENTRIES = [
   // by measure.
   // 69.3 with a scope more fetched alone (2026-12-28) (69.264 KB measured, 392 B of it). 69.3, raised by measure.
   // 69.4 with the options of a unit a module (2026-12-28) (69.384 KB measured, 157 B of it). 69.4, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 69.4 },
+  // 35.5 with the hosting side and the hubs of a shared log blocks of their own (2026-12-28): what a node that dials
+  // alone never ran (35.474 KB measured, 33.9 KB less).
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 35.5 },
+  // The hosting side: the unit, the sessions, whose a node is and what was taken back from it. A browser that hosts for
+  // its peers over WebRTC carries it (38.379 KB measured, 2026-12-28); most of it is beside `/sync` in one bundle.
+  { label: 'host — browser (@alexify/syncom/host)', entry: 'src/host/host.js', platform: 'browser', budget: 38.4 },
+  // The hubs of a shared log: servers', and self-contained all the same (25.809 KB measured, 2026-12-28).
+  { label: 'hubs — browser (@alexify/syncom/hubs)', entry: 'src/hubs/hubs.js', platform: 'browser', budget: 25.85 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -2760,6 +2767,8 @@ const COMPOSITE = [
   'src/chain/chain.js',
   'src/encryption/encryption.js',
   'src/sync/sync.js',
+  'src/host/host.js',
+  'src/hubs/hubs.js',
   'src/schema/schema.js',
   'src/telemetry/telemetry.js',
   'src/query/query.js',

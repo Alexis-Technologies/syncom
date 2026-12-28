@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { createDatabase as createLeanDatabase } from '@alexify/syncom';
 import { sync } from '@alexify/syncom/sync';
+import { host } from '@alexify/syncom/host';
 import { createMesh, memoryEngine, settle, waitUntil } from '@alexify/syncom/testing';
 // #region by-code
 import { createDatabase, SyncomError } from '@alexify/syncom/all';
@@ -143,7 +144,7 @@ await board.close();
 const peers = await createMesh(['laptop', 'phone'], [['phone', 'laptop']], {
   createStorage: (name, options) => {
     const own = { ...options, path: name, engine: memoryEngine(), logger: false };
-    return name === 'laptop' ? createDatabase(own) : createLeanDatabase({ ...own, plugins: [sync] });
+    return name === 'laptop' ? createDatabase(own) : createLeanDatabase({ ...own, plugins: [sync, host] });
   },
 });
 const phone = peers.get('phone');

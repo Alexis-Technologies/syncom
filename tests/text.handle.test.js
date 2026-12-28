@@ -10,13 +10,14 @@ const assert = require('node:assert/strict');
 const { createDatabase } = require('../src/index.js');
 const { text } = require('../src/text/text.js');
 const { sync } = require('../src/sync/sync.js');
+const { host } = require('../src/host/host.js');
 const { memory } = require('../src/memory/memory.js');
 const { createMesh, settle, prng } = require('./utils/mesh.js');
 const { PREPEND_MAX } = require('../src/text/kind.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const openMemory = (path, fsi = memory(), options = {}) =>
-  createDatabase({ path, fsi, logger: false, lock: false, plugins: [text, sync], ...options });
+  createDatabase({ path, fsi, logger: false, lock: false, plugins: [text, sync, host], ...options });
 
 describe('text handle', () => {
   it('should apply a handle’s edit to its reading at once, or throw and change nothing, and log it as one op when flushed', async () => {
@@ -287,7 +288,7 @@ describe('text handle', () => {
       return false;
     };
     const storage = await openMemory('/validated', memory(), {
-      plugins: [text, sync, schema],
+      plugins: [text, sync, host, schema],
       schema: { entities: { Note: { schema: Note } } },
     });
     const note = await storage.Note.insert({ title: 'n' });
@@ -416,7 +417,7 @@ describe('text handle', () => {
     const fsi = memory();
     const warnings = [];
     const logger = { warn: (entry) => warnings.push(entry), error: () => {}, info: () => {}, debug: () => {} };
-    const storage = await openMemory('/every', fsi, { hooks, logger, plugins: [text, sync, versions] });
+    const storage = await openMemory('/every', fsi, { hooks, logger, plugins: [text, sync, host, versions] });
     await storage.set('a', { title: 'a' });
     await storage.set('b', { title: 'b' });
     const ha = await storage.openText('a', 'body', { window: 60_000 });
@@ -441,7 +442,7 @@ describe('text handle', () => {
     await storage.close();
     const closed = warnings.find((entry) => entry.event === 'edits.unlogged');
     assert.deepStrictEqual([closed.handles, closed.edits], [1, 1]);
-    const reopened = await openMemory('/every', fsi, { plugins: [text, sync, versions] });
+    const reopened = await openMemory('/every', fsi, { plugins: [text, sync, host, versions] });
     assert.strictEqual((await reopened.get('b')).body, 'BC');
     assert.strictEqual((await reopened.get('a')).body, undefined);
     await reopened.close();

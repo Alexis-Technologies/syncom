@@ -133,7 +133,7 @@ src/mongodb/shared-log.js mongoSharedLog({ client, db, name, collection, changes
   the server's `$add` on `$$NOW`, and an object there would be an expression of the caller's.
 - **The shared log numbers in the head, tells a hole, and is not the engine's log.** `mongoSharedLog` keeps a
   topic's entries apart from the engine's `log` collection (a follower never reads the writer's op log — it hosts
-  from the shared log, src/sync/hubs/shared.js) — an entry unique by `{ topic, n }`, a head by `topic`, `_id` MongoDB's
+  from the shared log, src/hubs/shared.js) — an entry unique by `{ topic, n }`, a head by `topic`, `_id` MongoDB's
   in both: `append` takes a number from the topic's head document
   (`findOneAndUpdate` with a pipeline, upsert — the one round trip two appenders agree through, so two never share
   a number) and inserts the entry after it, so a reader that finds `n + 1` before `n` waits `gapTimeout` for `n`

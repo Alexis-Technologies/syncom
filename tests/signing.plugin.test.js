@@ -10,6 +10,7 @@ const assert = require('node:assert/strict');
 const core = require('../index.js');
 const { signing } = require('../src/signing/signing.js');
 const { sync } = require('../src/sync/sync.js');
+const { host } = require('../src/host/host.js');
 const { createSigner, tamper } = require('./utils/signed.js');
 const { createMesh, settle } = require('./utils/mesh.js');
 const { MemoryLink } = require('./utils/memory-link.js');
@@ -126,7 +127,7 @@ describe('signing as a plugin', () => {
   it('should let a verify host take the ops of an unsigned node; a require host refuses its hello', async (t2) => {
     const fsi = memory();
     const createStorage = async (t3, name, options = {}) => {
-      const plugins = [sync, ...(options.plugins ?? [])];
+      const plugins = [sync, host, ...(options.plugins ?? [])];
       const storage = await core.createDatabase({ path: `mesh-${name}`, fsi, logger: false, ...options, plugins });
       t3.after(() => storage.close().catch(() => {}));
       return storage;

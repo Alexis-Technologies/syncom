@@ -5,15 +5,15 @@
 // answered. The one writer of the text (`…Text`) and its one reader (`parseEntry`), which takes nothing of an entry's
 // shape on trust. Requires wire.js, revocations.js and shape.js only.
 
-const { packOps, unpackOps } = require('../wire.js');
-const { isMark } = require('../revocations.js');
-const { asJson, isPlainObject, isStreamName } = require('../../shape.js');
+const { packOps, unpackOps } = require('../sync/wire.js');
+const { isMark } = require('../host/revocations.js');
+const { asJson, isPlainObject, isStreamName } = require('../shape.js');
 
 const ENTRY_VERSION = 1;
 
 const entryText = (node, ops) => JSON.stringify({ v: ENTRY_VERSION, node, ops: packOps(ops) });
 // Of the inbox, a push as the hub that took it knows its pusher: the scopes it was granted, whether the hub's unit names
-// it in `relays`, its key proved there, who is behind it (`forwardedOf`, src/sync/hosting.js: never the principal whole)
+// it in `relays`, its key proved there, who is behind it (`forwardedOf`, src/host/unit.js: never the principal whole)
 // and the author its ops may name.
 const inboxText = (ops, { node, scopes, isRelay, principal, author }) => {
   const entry = { v: ENTRY_VERSION, node, ops: packOps(ops), scopes };
@@ -25,7 +25,7 @@ const inboxText = (ops, { node, scopes, isRelay, principal, author }) => {
 // Ops a host refused and this hub undid, or refused of a client's, with the records as they are without them.
 // `records` null: as they are by each hub's own log, where the topic takes no entry of their size.
 const refusedText = (node, refused, records) => JSON.stringify({ v: ENTRY_VERSION, node, refused, records });
-// Whose a node is, told by the hub that bound or released it (src/sync/nodes.js): its row.
+// Whose a node is, told by the hub that bound or released it (src/host/nodes.js): its row.
 const bindingText = (node, binding) => JSON.stringify({ v: ENTRY_VERSION, node, binding });
 // What a hub new to the topic asks, and an answer to it: `tables` as a hub's manager reads them out, `isLast` its end.
 const askText = (node) => JSON.stringify({ v: ENTRY_VERSION, node, ask: true });
@@ -38,7 +38,7 @@ const droppedText = (node, dropped, inbox) => JSON.stringify({ v: ENTRY_VERSION,
 // the inbox: its manager sends them on to the hosts it dials.
 const landedText = (node, landed) => JSON.stringify({ v: ENTRY_VERSION, node, landed });
 // What was taken back from a node, and given back (`sync.revoke`, `sync.unrevoke`), for every hub of the log to fold: the
-// node and its marks (src/sync/revocations.js).
+// node and its marks (src/host/revocations.js).
 const revokedText = (node, revoked, marks) =>
   JSON.stringify({ v: ENTRY_VERSION, node, revoked: { node: revoked, marks } });
 
@@ -80,7 +80,7 @@ const objectsOf = (list) => {
   return objects;
 };
 
-// What an entry says of whose a node is, a row of src/sync/nodes.js: `{ node, principal, at, released }`, or null.
+// What an entry says of whose a node is, a row of src/host/nodes.js: `{ node, principal, at, released }`, or null.
 const bindingOf = (said) => {
   if (!isPlainObject(said) || !isStreamName(said.node)) return null;
   const { node, principal, at, released } = said;

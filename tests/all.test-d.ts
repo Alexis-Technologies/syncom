@@ -55,6 +55,8 @@ expectType<
     syncom.Plugin,
     syncom.Plugin,
     syncom.Plugin<syncom.SyncApi>,
+    syncom.Plugin<syncom.HostApi>,
+    syncom.Plugin<syncom.HubsApi>,
     syncom.Plugin,
     syncom.Plugin,
     syncom.Plugin,
@@ -74,8 +76,10 @@ expectType<syncom.Plugin>(syncom.query);
 expectType<syncom.Plugin>(syncom.telemetry);
 expectType<syncom.SyncomTelemetryWriter>(syncom.createTelemetry({ api: {} }));
 expectType<syncom.Plugin>(syncom.schema);
-expectType<syncom.SyncManager>(storage.sync);
+expectType<syncom.SyncManager & syncom.Hosting & syncom.Hubs>(storage.sync);
 expectType<syncom.Plugin<syncom.SyncApi>>(syncom.sync);
+expectType<syncom.Plugin<syncom.HostApi>>(syncom.host);
+expectType<syncom.Plugin<syncom.HubsApi>>(syncom.hubs);
 expectType<syncom.Plugin>(syncom.signing);
 expectType<syncom.Plugin>(syncom.chain);
 expectType<syncom.Plugin>(syncom.encryption);

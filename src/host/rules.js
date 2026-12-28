@@ -1,9 +1,9 @@
 'use strict';
 
-// The host's rules, what the procedures of src/sync/hosting.js and src/sync/reads.js stand on: a refusal as it goes on
+// The host's rules, what the procedures of src/host/unit.js and src/host/reads.js stand on: a refusal as it goes on
 // the wire (`coded`, `refuse`, `refuseCall`), the refusals told (`announceRefused`, `refuseOps`), the push limits
 // (`limit`), the scopes a read may cover (`grant`), what a peer's key is asked to sign (`challengeOf`). The unit's
-// options are src/sync/options.js, what a host keeps for a greeted peer src/sync/sessions.js. Requires hooks.js,
+// options are src/host/options.js, what a host keeps for a greeted peer src/host/sessions.js. Requires hooks.js,
 // scope.js and grants.js only.
 
 const { notify } = require('../hooks.js');

@@ -10,7 +10,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const syncom = require('../src/all/all.js');
 const { packOps } = require('../src/sync/wire.js');
-const { TOPIC: HUB } = require('../src/symbols.js');
+const { HOST } = require('../src/sync/halves.js');
 const { createMesh, settle, waitUntil } = require('./utils/mesh.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { createMemorySharedLog } = require('./utils/shared-log.js');
@@ -513,7 +513,7 @@ describe('Hubs over a shared log', () => {
     t2.after(() => cut.abort());
     const seen = [];
     const following = (async () => {
-      for await (const turn of hub.sync[HUB]().turns(at, cut.signal)) seen.push(turn.id);
+      for await (const turn of hub.sync[HOST].hub.turns(at, cut.signal)) seen.push(turn.id);
     })();
     for (let i = 1; i <= 20; i++) await appendAs(i);
     held.resolve();

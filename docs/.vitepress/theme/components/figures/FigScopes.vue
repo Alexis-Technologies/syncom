@@ -4,8 +4,8 @@
 // op the phone pushes for a record the host scopes elsewhere is refused (outOfScope, not logged, not
 // relayed); a revoke ends the old grant's feed, tells the phone, and the phone forgets the records of
 // that scope locally, with no op.
-// Depicts: src/scope.js (isInScope), src/commit.js (scopeData, assignScope), src/sync/hosting.js
-// (greet, push, changes), src/sync/rules.js (grant), src/apply.js (outOfBounds),
+// Depicts: src/scope.js (isInScope), src/commit.js (scopeData, assignScope), src/host/unit.js
+// (greet, push, changes), src/host/rules.js (grant), src/apply.js (outOfBounds),
 // src/sync/manager.js (revoke, #revoked, #forgetScopes).
 import SyncFigure from './SyncFigure.vue';
 

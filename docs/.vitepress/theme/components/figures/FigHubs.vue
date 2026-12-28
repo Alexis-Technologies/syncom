@@ -4,8 +4,8 @@
 // dropped by the vector as a duplicate. Then the alternative: hubs with no link between them, each
 // appending what it accepts to one broker topic and applying from it what it lacks, so a client's
 // cursor is a topic position and the client resumes on any hub.
-// Depicts: src/sync/manager.js (#fanOut, #scheduleFlush, #receive), src/sync/hosting.js (changes,
-// sharedChanges), src/apply.js (admit: duplicates), src/sync/hubs/shared.js (SharedHub: relay, consumer).
+// Depicts: src/sync/manager.js (#fanOut, #scheduleFlush, #receive), src/host/unit.js (changes,
+// sharedChanges), src/apply.js (admit: duplicates), src/hubs/shared.js (SharedHub: relay, consumer).
 import SyncFigure from './SyncFigure.vue';
 
 const steps = [

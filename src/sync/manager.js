@@ -12,10 +12,10 @@
 //   from the cursor it saved: the feed of the lost connection is let go of as
 //   it closes, so there is one, opened behind the hello.
 //
-//   unit() — the HOSTING side, built in src/sync/hosting.js: a plain object of
-//   `{ access, handler }` procedures shaped for wrpc's defineRouter, with no
-//   import of wrpc. The manager lends it the storage, the wakers every live
-//   `changes` feed waits on, and the set `hosted()` lists.
+//   The HOSTING side (`unit()`, `revoke()` and the rest) — the host plugin's
+//   (src/host/hosting.js), handed to the manager as it is made: told here of
+//   every op that lands, of the start, the stop and the close. Nothing of it
+//   is required here, so a node that dials alone carries none of it.
 //
 // Every node is both: a mesh is nodes dialing whichever nodes they can
 // reach, with ops relayed transitively and de-duplicated by version vector.
@@ -25,6 +25,7 @@ const { packOps, unpackOps } = require('./wire.js');
 const { vectorAdvance, vectorMerge, opKey, seqAt, covers } = require('../vector.js');
 const { outbound, unreachable } = require('./outbound.js');
 const { isSyncLink } = require('./link.js');
+const { HOST } = require('./halves.js');
 const { writerOf, traced } = require('../telemetry/writer.js');
 const { notify, runHook, normalizeHooks } = require('../hooks.js');
 const { GLOBAL_SCOPE, isInScope, isOpInScope } = require('../scope.js');
@@ -39,17 +40,14 @@ const {
   proveMessage,
   untoldOf,
 } = require('./protocol.js');
-const { createUnit } = require('./hosting.js');
 const { NodeRegistry } = require('./registry.js');
-const { HostedNodes } = require('./hosted.js');
 const { writeRefused, Undoing } = require('./undoing.js');
 const { BlobTransfers } = require('./blobs/transfers.js');
-const { SharedHub, normalizeShared } = require('./hubs/shared.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
-const { manyWritersSaying } = require('../many-writers.js');
+const { missing: withoutPlugin } = require('../plugin.js');
 const { isWellFormed, VERDICT, isPlainObject, isStreamName } = require('../shape.js');
 const { withholdOp } = require('../header.js');
-const { SIGNER, REWIND, DB, SOURCE, LISTEN, TOPIC } = require('../symbols.js');
+const { SIGNER, REWIND, DB, SOURCE, LISTEN } = require('../symbols.js');
 const { isDigest } = require('../blobs/door.js');
 const { isUpdate: isPresenceUpdate, isEntry: isPresenceEntry, MAX_STATES } = require('../presence/update.js');
 
@@ -148,22 +146,11 @@ class SyncManager extends Emitter {
   #peers = new Map();
   // By url, what a host takes and gives under way (`#inTurn`).
   #turns = new Map();
-  #wakers = new Set();
-  // The storage is closing (`close()`): what this node hosts ends with it.
-  #isClosing = false;
-  // What ends a blob's transfer with the manager. `#dialing`: the transfers this node MAKES — aborted, and made anew,
-  // at every stop. `#hosting`: the ones it SERVES — at close, a unit serving for as long as the database is open.
-  // `#serving` is those in flight, each as its promise. Nothing else ended them: a request to a URL goes over no
-  // link, and a peer's upload went on into the engine once `close()` had answered (over SQLite the engine opened
-  // its file again for it).
+  // What ends the transfers of blobs this node MAKES (the ones it serves are the hosting side's) — aborted, and made
+  // anew, at every stop. Nothing else ended them: a request to a URL goes over no link.
   #dialing = new AbortController();
-  #hosting = new AbortController();
-  #serving = new Set();
   // The write sessions open for a blob crossing a link, this node's units' and its own fetches': `{ open }`.
   #keeping = { open: 0 };
-  // What this node's units asked of their `scopes` functions and have no answer to: `{ open }`.
-  #asking = { open: 0 };
-  #feeds = new Set();
   #onChange = null;
   #isStarted = false;
   // The presence instances this manager carries (`presence()`): their
@@ -178,30 +165,23 @@ class SyncManager extends Emitter {
   #hooks;
   #maxOutbox = DEFAULT_MAX_OUTBOX;
   #maxPageBytes = DEFAULT_MAX_PAGE_BYTES;
-  // The log shared with the other hubs (src/sync/hubs/shared.js), or null.
-  #sharedOptions = null;
-  #shared = null;
+  // The hosting side of this node (src/host/hosting.js), or null without the host plugin.
+  #host = null;
   // Who waits for a state of the peers (`awaitInSync`, `awaitInitialReplication`, `awaitDocumentPushed`): each a
   // check run whenever a peer moves, resolved once it holds.
   #waiters = new Set();
-  // Hosting side: the nodes greeted here, their sessions, whose they are and what was taken back (src/sync/hosted.js).
-  #hosted;
   // What the hosts dialed refused, undone (src/sync/undoing.js).
   #undoing;
-  // The host's rule on what a peer may write (`sync.authorizeWrite`): every unit's unless it names its own, and the
-  // writer's over what a follower forwarded to the inbox (src/sync/hubs/shared.js).
-  #authorizeWrite = null;
 
-  constructor(storage, options = {}) {
+  /** `halves`: what the plugins registered beside this one bring — `host`, which makes the hosting side, and `hubs`. */
+  constructor(storage, options = {}, { host = null, hubs = null } = {}) {
     super({ maxListeners: options?.maxListeners });
     this.#storage = storage;
     this.#options = options ?? {};
     this.#hooks = normalizeHooks(this.#options.hooks, SYNC_HOOKS, 'SyncManager');
-    const { authorizeWrite = null } = this.#options;
-    if (authorizeWrite !== null && typeof authorizeWrite !== 'function') {
-      throw new ArgumentError('sync.authorizeWrite must be a function');
-    }
-    this.#authorizeWrite = authorizeWrite;
+    // Asked for and brought by no plugin: refused, never left out in silence.
+    if (host === null && this.#isGiven('authorizeWrite')) throw withoutPlugin('sync.authorizeWrite', 'host');
+    if (hubs === null && this.#isGiven('sharedLog')) throw withoutPlugin('sync.sharedLog', 'hubs');
     const { maxOutbox } = this.#options;
     if (maxOutbox !== undefined && !(Number.isInteger(maxOutbox) && maxOutbox > 0)) {
       throw new ArgumentError('sync.maxOutbox must be a positive integer');
@@ -215,10 +195,8 @@ class SyncManager extends Emitter {
       this.#maxPageBytes = maxPageBytes;
     }
     this.#otel = writerOf(storage.telemetry);
-    this.#sharedOptions = normalizeShared(this.#options.sharedLog);
     // The registry lives where the storage does: over its backend.
     this.#registry = new NodeRegistry(storage[DB].kv, storage.logger);
-    this.#hosted = new HostedNodes({ storage, otel: this.#otel, manager: this, shared: () => this.#shared });
     this.#undoing = new Undoing(storage, (refused, sids, via) => this.#passOn(refused, sids, via));
     this.#transfers = new BlobTransfers({
       storage,
@@ -231,21 +209,26 @@ class SyncManager extends Emitter {
       ending: () => this.#dialing.signal,
       keeping: this.#keeping,
     });
+    if (host !== null) {
+      this.#host = host(this, {
+        storage,
+        options: this.#options,
+        hubs,
+        keeping: this.#keeping,
+        drift: (schema, peer) => this.#drift(schema, peer),
+        landed: (digest) => this.#transfers.blobLanded(digest),
+      });
+    }
     // What this node still owes the hosts it dials, and the write sessions it holds open for a blob on its way — an
     // upload a unit is keeping, a blob being fetched into the store — for the gauges (the writer reads the keys it
     // knows and no other).
-    this.#otel.gauges(() => {
-      const { words = 0, asking = false } = this.#shared?.stats() ?? {};
-      return {
-        uploads: this.#transfers.pending,
-        sessions: this.#keeping.open,
-        undecided: this.#hosted.undecided(),
-        waiting: this.#asking.open,
-        words,
-        asking: asking ? 1 : 0,
-      };
-    });
+    this.#otel.gauges(() => ({ uploads: this.#transfers.pending, sessions: this.#keeping.open }));
     return this.#init();
+  }
+
+  #isGiven(option) {
+    const value = this.#options[option];
+    return value !== undefined && value !== null;
   }
 
   async #init() {
@@ -260,14 +243,7 @@ class SyncManager extends Emitter {
     // them: nobody else can hand a host what this node wrote offline, so
     // retention compacts only what was delivered (and what others made).
     if (typeof connect === 'function') this.#storage.log.retain((entry) => this.#undelivered(entry));
-    // The shared log, read and appended to from the open on: what the hubs
-    // of a mesh hold in common, whether or not this one dials.
-    if (this.#sharedOptions !== null) {
-      const kv = this.#storage[DB].kv;
-      const pageSize = this.#options.pageSize ?? DEFAULT_PAGE_SIZE;
-      this.#shared = new SharedHub(this, this.#storage, this.#sharedOptions, { kv, pageSize, otel: this.#otel });
-      await this.#shared.start();
-    }
+    if (this.#host !== null) await this.#host.open();
     if (autoStart && typeof connect === 'function') await this.start();
     return this;
   }
@@ -516,11 +492,11 @@ class SyncManager extends Emitter {
   // The dialing side
 
   async start() {
-    // Stopped with the dialing, started with it: a shared log's consumer left `stuck` is read again from here.
-    if (this.#shared !== null) await this.#shared.start();
+    // Whether this node is a hub of a shared log: started with the dialing, or for it alone.
+    const isHub = this.#host !== null && (await this.#host.start());
     if (this.#isStarted) return;
     if (typeof this.#options.connect !== 'function') {
-      if (this.#shared !== null) return;
+      if (isHub) return;
       throw new ArgumentError('sync.start() needs a connect(node) factory in the storage sync options');
     }
     this.#isStarted = true;
@@ -530,19 +506,14 @@ class SyncManager extends Emitter {
     notify(this, this.#storage.logger, 'start');
   }
 
-  // The storage closing: every feed this node hosts is woken and ends — a dialer sees its subscription end and dials
-  // again elsewhere, never parked for good on a closed database it keeps alive — then the dialing stops as stop()
+  // The storage closing: what this node hosts ends, its feeds and the blobs it serves, then the dialing stops as stop()
   // stops it. What the storage's close calls; stop() alone leaves the hosting as it is.
   async close() {
-    this.#isClosing = true;
-    // What this node serves of blobs ends here: an upload being kept, a download being read out.
-    this.#hosting.abort(new SyncomError('The database is closing', { code: 'ALX_ERR_CLOSED' }));
-    const wakers = [...this.#wakers];
-    for (const wake of wakers) wake();
+    if (this.#host !== null) this.#host.close();
     try {
       await this.stop();
     } finally {
-      await this.#within([...this.#serving]);
+      if (this.#host !== null) await this.#within([...this.#host.serving]);
     }
   }
 
@@ -581,7 +552,7 @@ class SyncManager extends Emitter {
         failure ??= error;
       }
     };
-    if (this.#shared !== null) await step(() => this.#shared.stop());
+    if (this.#host !== null) await step(() => this.#host.stop());
     await step(() => this.#within(ended));
     await step(() => this.#registry.drain());
     await step(() => this.#transfers.drain());
@@ -589,53 +560,12 @@ class SyncManager extends Emitter {
     if (failure !== null) throw failure;
   }
 
-  /** A revocation another hub of the shared log made (src/sync/hubs/shared.js): folded here, never appended again. */
-  adoptRevocation(node, marks) {
-    return this.#hosted.adoptRevocation(node, marks);
-  }
-
-  /**
-   * Hosting side: what users may have changed — a role taken, a team left: the unit's `scopes` is asked again now for
-   * the sessions `where({ node, principal })` picks (every one without it), and from here on nothing goes by the
-   * answer before. What a user may have no more is over at once: its feeds, its rooms, its peer told. On this hub: the
-   * servers of an application are told by the transport (wrpc's `recheck`). Answers how many sessions were asked.
-   */
-  reauthorize(where = null) {
-    return this.#hosted.reauthorize(where);
-  }
-
-  /**
-   * Hosting side: a node nobody's again (`unit({ nodes: 'bind' })`): the next user that greets as it has it — a device
-   * handed on, a database moved to another account. Resolves to whether it was somebody's.
-   */
-  release(node) {
-    return this.#hosted.release(node);
-  }
-
-  /**
-   * What this hub keeps of the nodes — what was taken back from them, whose they are — in pages of `size` rows, for a
-   * hub that asks (src/sync/hubs/shared.js): `{ tables: { revoked, nodes }, isLast }`, one page at least.
-   */
-  tables(size) {
-    return this.#hosted.tables(size);
-  }
-
-  /** Whose a node is as another hub of the shared log says it (src/sync/hubs/shared.js): a hub that writes keeps it too. */
-  adoptBinding(row) {
-    return this.#hosted.adoptBinding(row);
-  }
-
   /**
    * Bytes a follower of this database kept in the engine's store — a peer's upload, told through the shared log's
-   * inbox (src/sync/hubs/shared.js): sent on to the hosts this hub dials, which waited for them.
+   * inbox (src/hubs/shared.js): sent on to the hosts this hub dials, which waited for them.
    */
   adoptBlob(digest) {
     if (isDigest(digest)) this.#transfers.blobLanded(digest);
-  }
-
-  /** Hosting side: the peers greeted here with a live session, and how many connections each holds. */
-  sessions() {
-    return this.#hosted.list();
   }
 
   /**
@@ -707,13 +637,6 @@ class SyncManager extends Emitter {
         bootstrapping: peer.joining !== null,
       });
     }
-    return out;
-  }
-
-  /** Hosting side: every peer with a live `changes` feed on this node. */
-  hosted() {
-    const out = [];
-    for (const feed of this.#feeds) out.push({ ...feed, scopes: feed.scopes === null ? null : [...feed.scopes] });
     return out;
   }
 
@@ -1632,7 +1555,7 @@ class SyncManager extends Emitter {
   }
 
   /**
-   * The ops as they may go to the peer `ref` names — the dialer's push, and a hosted feed's page (src/sync/hosting.js):
+   * The ops as they may go to the peer `ref` names — the dialer's push, and a hosted feed's page (src/host/unit.js):
    * every op `beforeSend` says no to as a scrub leaves it, a copy; the log's op untouched. The page itself without the hook.
    */
   async sendable(ops, ref) {
@@ -1677,7 +1600,7 @@ class SyncManager extends Emitter {
     if (isTold && failure !== null) throw failure;
   }
 
-  /** What another hub of the shared log undid, or refused of a client's (src/sync/hubs/shared.js): undone here too. */
+  /** What another hub of the shared log undid, or refused of a client's (src/hubs/shared.js): undone here too. */
   async adoptRefused({ node, refused, records }) {
     if (this.#storage.readOnly) return;
     const via = { url: null, node, shared: true };
@@ -1686,15 +1609,13 @@ class SyncManager extends Emitter {
     for (let i = 0; i < news.length; i++) {
       if (news[i].isOwn) notify(this, this.#storage.logger, 'error', writeRefused(`The hub ${node}`, news[i]));
     }
-    // The entry is taken again (src/sync/hubs/shared.js).
+    // The entry is taken again (src/hubs/shared.js).
     if (failure !== null) throw failure;
   }
 
-  // Ops undone here, said to who took them from this node: by its feeds, or by the shared log's where it hosts over one.
+  // Ops undone here, said to who took them from this node.
   async #passOn(refused, sids, via) {
-    const wakers = [...this.#wakers];
-    for (let i = 0; i < wakers.length; i++) wakers[i]();
-    if (this.#shared !== null && via.shared !== true) await this.#shared.tellRefused(refused, sids);
+    if (this.#host !== null) await this.#host.undone(refused, sids, via);
   }
 
   // The kinds this node runs that the host does not.
@@ -2096,17 +2017,10 @@ class SyncManager extends Emitter {
     return records;
   }
 
-  // One op landed here (locally or from a peer): wake the hosting feeds, and
-  // queue it for every dialed peer except the one it came from.
+  // One op landed here (locally or from a peer): told to the hosting side, and
+  // queued for every dialed peer except the one it came from.
   #fanOut(op, via, detail) {
-    // To the shared log first: what the other hubs, and every feed read from it, learn of this op — offered with
-    // its log position, which the relay's watermark is kept by.
-    if (this.#shared !== null) this.#shared.offer(op, via, detail?.seq ?? null);
-    if (this.#wakers.size > 0) {
-      // A copy: a waker called leaves the set.
-      const wakers = [...this.#wakers];
-      for (const wake of wakers) wake();
-    }
+    if (this.#host !== null) this.#host.heard(op, via, detail?.seq ?? null);
     if (this.#peers.size === 0) return;
     const key = opKey(op);
     const scope = op.scope ?? GLOBAL_SCOPE;
@@ -2170,7 +2084,7 @@ class SyncManager extends Emitter {
     });
   }
 
-  // The hosting side
+  // Presence
 
   /**
    * Carries a presence instance (`@alexify/syncom/presence`): its updates
@@ -2245,93 +2159,84 @@ class SyncManager extends Emitter {
     }
   }
 
+  // The hosting side
+
+  // What the host plugin made of it, for the seams (a hub's shared log, a pipeline's topic): never a public door.
+  get [HOST]() {
+    return this.#host;
+  }
+
+  #hosting(method) {
+    if (this.#host === null) throw withoutPlugin(`sync.${method}()`, 'host');
+    return this.#host;
+  }
+
   /** The host's rule on what a peer may write (`createDatabase({ sync: { authorizeWrite } })`), or null. */
   get authorizeWrite() {
-    return this.#authorizeWrite;
+    return this.#host === null ? null : this.#host.authorizeWrite;
   }
 
   /**
    * The router unit a wrpc server (or anything shaped like one) hosts:
    * `defineRouter({ syncom: storage.sync.unit({ access: 'public' }) })`.
    * `access` defaults to wrpc's own default, 'session'; `scopes(principal,
-   * hello)` says what whoever calls may have. Built in src/sync/hosting.js
-   * from what both halves share.
+   * hello)` says what whoever calls may have. Built in src/host/unit.js.
    */
   unit(options = {}) {
-    // A follower's log and vector are as of its open: a feed served from them
-    // would never move, so without a shared log it hosts no more than it dials
-    // (a writer whose lease was lost is the same from then on). Over a shared
-    // log it hosts from the log: the feed, the vector a hello answers, the
-    // pushes forwarded to the inbox.
-    if (this.#storage.readOnly && this.#shared === null) {
-      const { path } = this.#storage;
-      throw new SyncomError(`Database at ${path} is read-only: it does not host without a shared log`, {
-        code: 'ALX_ERR_READ_ONLY',
-        path,
-        lease: this.#storage.stats().lock !== null,
-        reason: 'hosting',
-      });
-    }
-    // Several writers: an instance's log holds its own slot's ops alone, and a feed served from it would hand a
-    // client one instance's writes as the database — a record another instance made never comes, an update of it
-    // comes without its `write`. Over a shared log every instance appends, and the feed is the log's.
-    if (this.#shared === null && this.#storage.stats().writers?.mode === 'many') {
-      throw manyWritersSaying("sync.unit(): writers: 'many' hosts over a shared log alone — sync.sharedLog", 'hosting');
-    }
-    return createUnit(this, options, {
-      storage: this.#storage,
-      otel: this.#otel,
-      wakers: this.#wakers,
-      feeds: this.#feeds,
-      closing: () => this.#isClosing,
-      ending: this.#hosting.signal,
-      serving: this.#serving,
-      keeping: this.#keeping,
-      asking: this.#asking,
-      drift: (schema, peer) => this.#drift(schema, peer),
-      shared: this.#shared,
-      sessions: this.#hosted.sessions,
-      bindings: this.#hosted.bindings,
-      greetings: this.#hosted.greetings,
-      revocations: this.#hosted.revocations,
-      scopeOf: (sid, data) =>
-        typeof this.#options.scope === 'function' ? this.#options.scope(sid, data) : GLOBAL_SCOPE,
-      isScoped: typeof this.#options.scope === 'function',
-      // Bytes a peer uploaded here go on to the hosts this node dials; a follower, which dials none, tells its writer.
-      landed: (digest) => {
-        this.#transfers.blobLanded(digest);
-        if (this.#shared !== null) this.#shared.landed(digest);
-      },
-    });
+    return this.#hosting('unit').unit(options);
   }
 
-  /** The shared log as this hub stands to it — its cursors, the relay's watermark, the counts — or null without one. */
-  shared() {
-    return this.#shared === null ? null : this.#shared.stats();
+  /** Every peer with a live `changes` feed on this node. */
+  hosted() {
+    return this.#hosting('hosted').hosted();
   }
 
-  // The hub itself, for the storage's seam (a pipeline of several writers follows the topic): never a public door.
-  [TOPIC]() {
-    return this.#shared;
+  /** The peers greeted here with a live session, and how many connections each holds. */
+  sessions() {
+    return this.#hosting('sessions').sessions();
   }
 
   /**
-   * Hosting side: takes `scopes` back from the peer `node` on every unit of this manager — its live feeds end,
+   * What users may have changed — a role taken, a team left: the unit's `scopes` is asked again now for
+   * the sessions `where({ node, principal })` picks (every one without it), and from here on nothing goes by the
+   * answer before. What a user may have no more is over at once: its feeds, its rooms, its peer told. On this hub: the
+   * servers of an application are told by the transport (wrpc's `recheck`). Answers how many sessions were asked.
+   */
+  reauthorize(where = null) {
+    return this.#hosting('reauthorize').reauthorize(where);
+  }
+
+  /**
+   * A node nobody's again (`unit({ nodes: 'bind' })`): the next user that greets as it has it — a device
+   * handed on, a database moved to another account. Resolves to whether it was somebody's.
+   */
+  async release(node) {
+    return this.#hosting('release').release(node);
+  }
+
+  /**
+   * Takes `scopes` back from the peer `node` on every unit of this manager — its live feeds end,
    * it is told at once (`syncom/revoke`), its grant is narrower from here on and its next hello says so
    * (`revoked`). Of a grant of everything (`'*'`) the rest is left. All of that at the call; it resolves once the
    * scopes are on the medium too, so that a restart grants them no more, and rejects where they are not
    * (`ALX_ERR_UNPERSISTED`): held back for as long as this process lasts, and to be said again.
    */
-  revoke(node, scopes) {
-    return this.#hosted.revoke(node, scopes);
+  async revoke(node, scopes) {
+    return this.#hosting('revoke').revoke(node, scopes);
   }
 
   /**
-   * Hosting side: gives `scopes` back to the node `node` that `revoke()` took from it, every one it lacks for `['*']`
-   * (src/sync/hosted.js). Resolves to the scopes it lacks no more.
+   * Gives `scopes` back to the node `node` that `revoke()` took from it, every one it lacks for `['*']`
+   * (src/host/hosted.js). Resolves to the scopes it lacks no more.
    */
-  unrevoke(node, scopes) {
-    return this.#hosted.unrevoke(node, scopes);
+  async unrevoke(node, scopes) {
+    return this.#hosting('unrevoke').unrevoke(node, scopes);
+  }
+
+  /** The shared log as this hub stands to it — its cursors, the relay's watermark, the counts — or null without one. */
+  shared() {
+    if (this.#host === null) throw withoutPlugin('sync.shared()', 'hubs');
+    return this.#host.shared();
   }
 }
 
