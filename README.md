@@ -148,7 +148,7 @@ with every plugin registered (see
 | shared — browser (@alexify/syncom/shared) | 76.3 KB | 30.2 KB | 10.4 KB | 7.9 KB | 10.4 KB |
 | testing — browser | 78.4 KB | 31.5 KB | 11.9 KB | 8.4 KB | 11.9 KB |
 | mcp — browser | 15.2 KB | 7.3 KB | 3.2 KB | 2.4 KB | 3.2 KB |
-| pipeline — browser (@alexify/syncom/pipeline) | 35.8 KB | 14.6 KB | 5.9 KB | 2.8 KB | 5.9 KB |
+| pipeline — browser (@alexify/syncom/pipeline) | 35.8 KB | 14.7 KB | 5.9 KB | 2.8 KB | 5.9 KB |
 | cleanup — browser (@alexify/syncom/cleanup) | 20.9 KB | 9.1 KB | 3.9 KB | 1.3 KB | 4.0 KB |
 | core + every block, in one bundle (= /all) | — | — | 282.0 KB | — | 282.1 KB ± 0.35 |
 | a browser client: core + idb + sync, in one bundle | — | 402.3 KB | 138.9 KB | — | 138.9 KB |

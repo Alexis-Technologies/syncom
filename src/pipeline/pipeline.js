@@ -125,7 +125,10 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
   // And reads its turns from the log the instances share: one instance's own log holds its slot's ops alone, so a
   // pipeline over it handled a part of the writes, and began anew at every change of leader.
   if (isMany && db[SOURCE].topic() === null) {
-    throw manyWritersSaying("createPipeline(): writers: 'many' follows the shared log — sync.sharedLog", 'pipeline');
+    throw manyWritersSaying(
+      "createPipeline(): writers: 'many' follows the shared log — the hubs plugin and sync.sharedLog",
+      'pipeline',
+    );
   }
   // Without `leader` the database given, bound once; with it the leading instance, bound at every change of it.
   const own = leader === null ? bind(db) : null;
