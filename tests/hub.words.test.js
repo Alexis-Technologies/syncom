@@ -101,6 +101,8 @@ describe('What a hub says to the others', () => {
     assert.strictEqual(said(log, 'revoked'), 0);
     const again = await hubOf(t, 'one', log, { engine });
     await settled([again, two]);
+    // Heard before it is greeted there: a hub that heard of nobody binds the node itself, and says so too.
+    await bound(two);
     await waitUntil(async () => (await greet(two, 'ann')).revoked?.length === 1);
     await assert.rejects(() => greet(two, 'eve'), refusalOf(403, 'NODE_CLAIMED'));
     // Once: the next run has nothing of it left.
@@ -257,6 +259,9 @@ describe('What a hub says to the others', () => {
     await waitUntil(() => [one, two].every(({ sync }) => !sync.shared().asking));
     await bound(two);
     log.trim(TOPIC, 0);
+    // The two wait at random, one for the other's answer: as far apart as they may be, or both are heard now and then.
+    let draws = 0;
+    t.mock.method(Math, 'random', () => (draws++ % 2 === 0 ? 0 : 0.99));
     const three = await hubOf(t, 'three', log, { sync: { sharedLog: { log, inbox: false }, pageSize: 2 } });
     await waitUntil(async () => (await three[DB].kv.list('revoked')).length === 3);
     await waitUntil(() => !three.sync.shared().asking);

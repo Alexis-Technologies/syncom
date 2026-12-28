@@ -943,8 +943,9 @@ describe('Rules on the host and on the dialer', () => {
       'no refusal after the revoke',
     );
     // A node granted no scope from the start bootstraps the global records and nothing scoped.
+    // What was written since comes by its feed: the replication it began with was over long before.
     await e.sync.awaitInitialReplication();
-    assert.ok(e.hasRecord(g1) && e.hasRecord(g2), 'the global records reach a node granted no scope');
+    await waitUntil(() => e.hasRecord(g1) && e.hasRecord(g2));
     assert.strictEqual(e.hasRecord(a1) || e.hasRecord(a2), false);
     // On the wire: no scope asked is the grant; a named scope none of which is granted is still 403.
     const probe = new MemoryLink(mesh.units.get('H'));

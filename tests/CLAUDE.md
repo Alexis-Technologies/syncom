@@ -33,7 +33,10 @@ test stand on the machine's speed in any other way (a dozen did, found by runnin
 first is asserted, never how many ms it took; a window or a bucket is passed by moving `Date`, not by waiting; a cost is
 a ratio to the same work without what is measured, the least of a few tries; a lease over a real server is seconds, a
 third of it being all a take is given; and a cursor's row has its `_id` once the record landed (16 ms), so it is left out
-of a comparison. Cross-platform behaviour goes in `tests/suites/`
+of a comparison. A record and what is written after it are two ops, on a slow link two pages: a test waits for the one it
+reads (`untilAttached` for an attachment), never for the record before it. A loop of promises alone lets no timer run,
+`--test-timeout` among them: a test of what might loop ends it itself, or the file hangs for good (one did for an hour).
+Cross-platform behaviour goes in `tests/suites/`
 and is run against both halves (`schema`, `catalog`, `query`, `search`, `purge`,
 `hooks`, `fsi`, `sync-engine`, `signatures`, `signing`, each with a `*.test.js`
 and a `*.browser.test.js`

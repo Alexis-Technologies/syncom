@@ -15,7 +15,7 @@ const { attachments, FIELD } = require('../src/attachments/attachments.js');
 const { DB } = require('../src/symbols.js');
 const { createFakeMongo } = require('./utils/fake-mongo.js');
 const { MemoryLink } = require('./utils/memory-link.js');
-const { waitUntil } = require('./utils/mesh.js');
+const { untilAttached, waitUntil } = require('./utils/mesh.js');
 const { createSigner, forge } = require('./utils/signed.js');
 const { refusalOf, isRefusal } = require('./utils/refusal.js');
 
@@ -540,7 +540,7 @@ describe('A writer and a follower hub over one MongoDB database', () => {
     await waitUntil(() => writer.attachments.has(id, 'scan.bin'), { timeout: 10_000 });
     assert.deepStrictEqual((await writer.get(id))[FIELD], { 'scan.bin': entry });
     assert.deepStrictEqual(errors, [], 'the wait for the writer is no failure');
-    await waitUntil(() => b.hasRecord(id));
+    await untilAttached(b, id, 'scan.bin');
     assert.deepStrictEqual([...(await b.attachments.get(id, 'scan.bin')).bytes], [...bytes]);
     assert.strictEqual((await writer.attachments.sweep()).removed, 0, 'written where the writer holds the record');
   });

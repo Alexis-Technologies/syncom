@@ -17,7 +17,7 @@ const { DB } = require('../src/symbols.js');
 const { hashBytes } = require('../src/crypto/digest.js');
 const { MAX_BLOB_BYTES } = require('../src/blobs/door.js');
 const { memory } = require('../src/memory/memory.js');
-const { createMesh, settle, waitUntil } = require('./utils/mesh.js');
+const { createMesh, settle, untilAttached, waitUntil } = require('./utils/mesh.js');
 const { refusalOf } = require('./utils/refusal.js');
 
 const bytesOf = (text) => new TextEncoder().encode(text);
@@ -925,7 +925,7 @@ describe('Attachments', () => {
     assert.deepStrictEqual(errors, [], 'not yet is no failure: nothing was reported');
     assert.ok(f.sync.shared().forwarded >= 2, 'the pages went through the inbox');
     // B, who dials the writer, reads them.
-    await waitUntil(() => b.hasRecord(id));
+    await untilAttached(b, id, 'photo.bin');
     assert.strictEqual(await b.attachments.has(id, 'photo.bin'), false);
     same((await b.attachments.get(id, 'photo.bin')).bytes, bytes);
     // The writer relayed the register to the host it dials before the bytes were in its store: told by the

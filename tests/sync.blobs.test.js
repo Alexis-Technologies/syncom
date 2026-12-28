@@ -555,7 +555,12 @@ describe('bytes that failed to go up are owed: tried again in their time, and th
       [true, 1, 503, 'STORE_FAILED'],
     );
     // The user goes on typing: thirty small writes, each a push — and each ended in a pass that sent the blob whole
-    // again once (thirty sessions and thirty mebibytes on the host, thirty errors).
+    // again once (thirty sessions and thirty mebibytes on the host, thirty errors). The clock stands meanwhile: over a
+    // slow link they take longer than the blob waits, a second, and its time came before the last of them.
+    const now = Date.now;
+    t.after(() => void (Date.now = now));
+    const at = now();
+    Date.now = () => at;
     for (let i = 0; i < 30; i++) {
       await dialer.update(id, { title: `a film ${i}` });
       await dialer.sync.awaitDocumentPushed(id);
@@ -564,10 +569,8 @@ describe('bytes that failed to go up are owed: tried again in their time, and th
     assert.deepStrictEqual(owed(), [1]);
     // Its time comes — by the clock, with no timer of this node's — and a sign of life on the link takes it up: a
     // page of the host's feed. The wait doubles at every failure.
-    const now = Date.now;
     let ahead = 0;
     Date.now = () => now() + ahead;
-    t.after(() => void (Date.now = now));
     for (let attempt = 2; attempt <= 4; attempt++) {
       // What the last failure waits at most: its base, doubled, a quarter more.
       ahead += 1250 * 2 ** (attempt - 2) + 50;

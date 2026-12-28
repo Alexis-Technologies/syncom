@@ -54,8 +54,9 @@ describe("A dialer's own ops, kept until the nodes it syncs with have them", () 
     await dialer.sync.start();
     await waitUntil(async () => (await host.list()).length === 100);
     assert.strictEqual(dialer.sync.listNodes()[0].acked[dialer.nodeId], 100);
-    // Delivered: the next roll compacts as retention says.
-    await dialer.insert({ i: 100 });
+    // Delivered: the next rolls compact as retention says. More ops than it keeps: a segment goes whole, and what landed
+    // together is one — on some machines the hundred are.
+    for (let i = 100; i < 125; i++) await dialer.insert({ i });
     await dialer.flush();
     await dialer.log.flush();
     assert.ok(dialer.log.floor > 1, 'compacted once acknowledged');

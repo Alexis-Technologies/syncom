@@ -11,7 +11,7 @@ const assert = require('node:assert/strict');
 const syncom = require('../src/all/all.js');
 const { createWrpcLink } = require('../src/wrpc/wrpc.js');
 const { createTemp, cleanupTemp } = require('./utils/temp.js');
-const { settle, waitUntil } = require('./utils/mesh.js');
+const { settle, untilAttached, waitUntil } = require('./utils/mesh.js');
 const { createPresence } = require('../src/presence/presence.js');
 const { attachments } = require('../src/attachments/attachments.js');
 const { hashBytes } = require('../src/crypto/digest.js');
@@ -356,7 +356,7 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
     await waitUntil(() => h.attachments.has(id, 'film.bin'), { timeout: 10_000 });
     await waitUntil(() => h.attachments.has(id, 'empty.bin'), { timeout: 10_000 });
     assert.strictEqual(await hashBytes((await h.attachments.get(id, 'film.bin')).bytes), entry.digest);
-    await waitUntil(async () => (await b.get(id)) !== null, { timeout: 10_000 });
+    await untilAttached(b, id, 'film.bin', { timeout: 10_000 });
     chunks.length = 0;
     const got = await b.attachments.get(id, 'film.bin');
     assert.strictEqual(got.bytes.length, bytes.length);
@@ -365,6 +365,7 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
     for (const size of chunks) if (size > largest) largest = size;
     assert.ok(chunks.length >= 96, `the bytes come down in pieces (${chunks.length})`);
     assert.ok(largest <= 64 * 1024, `no piece past 64 KiB (${largest})`);
+    await untilAttached(b, id, 'empty.bin', { timeout: 10_000 });
     assert.strictEqual((await b.attachments.get(id, 'empty.bin')).bytes.length, 0);
     assert.deepStrictEqual(errors, [], 'no upload failed, no link dropped');
     assert.ok(a.sync.peers()[0].connected && b.sync.peers()[0].connected);
