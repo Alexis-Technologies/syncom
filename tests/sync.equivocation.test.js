@@ -11,6 +11,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const syncom = require('../src/all/all.js');
 const core = require('../index.js');
+const { replication } = require('../src/replication/replication.js');
 const { memory } = require('../src/memory/memory.js');
 const { packOps, unpackOps } = require('../src/sync/wire.js');
 const { signOp } = require('../src/signing/sign.js');
@@ -136,7 +137,7 @@ describe('Equivocation: two ops of one stream at one seq', () => {
     const y = opOf(m2, origin, 1);
     assert.deepStrictEqual([x.sig, x.digest], [undefined, undefined], 'unsigned, no digest');
     assert.notStrictEqual(x.ts, y.ts);
-    const host = await createDatabase(t2, { path: '/h' }, core);
+    const host = await createDatabase(t2, { path: '/h', plugins: [replication] }, core);
     const errors = errorsOf(host);
     assert.strictEqual((await host.applyRemote([x])).applied, 1);
     const result = await host.applyRemote([y]);

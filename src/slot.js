@@ -24,7 +24,7 @@ const { WRITERS_FILE, isMarkedMany } = require('./concurrent.js');
 const SLOT_LOCKS = '@slot.';
 // A slot's node, said in the database's root namespace: `slot.<name>.json`, `{ origin }` — written by the slot's
 // holder once its identity is read. Every instance reads them: an op that names a sibling slot's origin is the
-// database's own, however it came back (src/apply.js `admit`).
+// database's own, however it came back (src/replication/apply.js `admit`).
 const SLOT_FILE = 'slot.';
 const SLOT_SUFFIX = '.json';
 // How many slot files an open reads at once.

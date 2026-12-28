@@ -325,11 +325,9 @@ expectType<Promise<string[]>>(storage.list());
 expectType<Promise<void>>(storage.close());
 expectType<Promise<void>>(storage.flush());
 expectType<number>(storage.stats().inflight);
-expectType<Promise<syncom.ApplyRemoteResult>>(storage.applyRemote([], { via: { url: 'ws://x', node: 'n' } }));
 expectType<Promise<syncom.SnapshotPage>>(storage.snapshot({ cursor: null, limit: 10 }));
 expectType<Promise<syncom.SnapshotPage>>(storage.snapshot({ scopes: ['a'], global: false }));
 expectType<string | undefined>({} as syncom.SnapshotPage['records'][number]['scope']);
-expectType<Promise<void>>(storage.mergeSnapshot({} as syncom.SnapshotRecord[], { from: 'n' }));
 storage.on('change', (op, via) => {
   expectType<syncom.SyncOp>(op);
   expectType<syncom.PeerRef | null>(via);
@@ -504,13 +502,6 @@ expectAssignable<StorageOptions>({
 expectError(syncom.createDatabase({ hooks: { nope: () => {} } }));
 expectError(syncom.createDatabase({ hooks: { beforeWrite: 'x' } }));
 expectError(syncom.createDatabase({ hooks: { beforeWrite: () => 'not an object' } }));
-expectType<Promise<syncom.ApplyRemoteResult>>(storage.applyRemote([], { peer: { url: null, node: 'n' } }));
-expectType<Promise<syncom.ApplyRemoteResult>>(storage.applyRemote([], { author: { origin: 'n', actor: 'ann' } }));
-expectError(storage.applyRemote([], { author: 'ann' }));
-storage.applyRemote([]).then((result) => expectType<number>(result.skipped));
-storage
-  .applyRemote([])
-  .then((result) => expectType<Record<string, { held: number; offered: number }> | undefined>(result.gapped));
 // A link's `send` (presence) is optional; the host's events ride on `on`/`off` beside the link's own.
 declare const someLink: syncom.SyncLink;
 expectType<void | undefined>(someLink.send?.('syncom/presence', { node: 'a' }));
@@ -585,10 +576,6 @@ storage.on('error', (error) => {
   expectType<number | undefined>(error.count);
   if (error.code === 'ALX_ERR_BAD_SIGNATURE' || error.code === 'ALX_ERR_UNSIGNED') expectType<syncom.SyncOp>(error.op);
 });
-storage.applyRemote([]).then((result) => {
-  expectType<number>(result.unsigned);
-  expectType<number>(result.forged);
-});
 syncom.createDatabase({ schema: { entities: { Post: {} } } }).then((typed) => {
   expectType<Promise<void>>(typed.Post.set('id', { title: 'a' }));
   expectType<Promise<void>>(typed.Post.set('id', { title: 'a' }, { encrypted: false }));
@@ -661,26 +648,9 @@ expectAssignable<StorageOptions>({ sync: { maxSkew: Infinity } });
 expectError(syncom.createDatabase({ sync: { maxSkew: '1h' } }));
 expectAssignable<StorageOptions>({ sync: { pendingMax: 8192 } });
 expectError(syncom.createDatabase({ sync: { pendingMax: 'many' } }));
-expectType<Promise<{ ops: syncom.SyncOp[]; vector: syncom.VersionVector } | null>>(storage.adoptVector({ a: 1 }));
-storage
-  .applyRemote([])
-  .then(({ refused }) => expectType<'rule' | 'actor' | 'scope' | 'ahead' | undefined>(refused?.[0]?.reason));
 expectType<number | undefined>(storage.schemaInfo?.waiting?.ops);
 expectAssignable<syncom.Schema>({ version: 2, ahead: 'hold', aheadMax: 3 });
 expectError<syncom.Schema>({ version: 2, ahead: 'hold', aheadMax: '3' });
-const proof: syncom.StreamProof = [[1, 'a', 1], 'sig'];
-storage.adoptVector({ a: 1 }, { from: 'b', proofs: [proof] });
-expectError(storage.adoptVector({ a: 1 }, { proofs: ['sig'] }));
-storage.applyRemote([], { adoptFrom: 'host' }).then((result) => {
-  expectType<syncom.VersionVector | undefined>(result.adopted);
-  expectType<number>(result.malformed);
-  expectType<number>(result.gaps);
-});
-storage.applyRemote([], { bound: ['Doc'] }).then((result) => {
-  expectType<number>(result.outOfScope);
-  expectType<number>(result.equivocations);
-});
-expectError(storage.applyRemote([], { bound: 'Doc' }));
 storage.on('error', (error) => {
   expectAssignable<SyncomError>(error);
   if (error.code === 'ALX_ERR_UNPERSISTED' || error.code === 'ALX_ERR_EQUIVOCATION') return;

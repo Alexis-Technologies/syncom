@@ -23,7 +23,7 @@
 const { Emitter } = require('../utils.js');
 const { packOps, unpackOps } = require('./wire.js');
 const { vectorAdvance, vectorMerge, opKey, seqAt, covers } = require('../vector.js');
-const { outbound, unreachable } = require('./outbound.js');
+const { outbound, unreachable } = require('../replication/outbound.js');
 const { isSyncLink } = require('./link.js');
 const { HOST } = require('./halves.js');
 const { writerOf, traced } = require('../telemetry/writer.js');
@@ -723,7 +723,7 @@ class SyncManager extends Emitter {
       hasMissed: false,
       // Whether the ops of other nodes this host takes none of were told of since the last hello (`#unrelayed`).
       toldUnrelayed: false,
-      // The streams of joined states left out of the last push by the vector: the host has them (src/sync/outbound.js).
+      // The streams of joined states left out of the last push by the vector: the host has them (src/replication/outbound.js).
       covered: null,
       // The host's feed read to its end since the last page with ops (its idle page), and whether this link
       // was ever in sync — what `awaitInSync` and `awaitInitialReplication` wait for.
@@ -1405,7 +1405,7 @@ class SyncManager extends Emitter {
   }
 
   // Everything in our log the host has not seen, by its vector — ops of its
-  // own origin excluded (it has those by definition); src/sync/outbound.js picks
+  // own origin excluded (it has those by definition); src/replication/outbound.js picks
   // them, as a branch merge does. A host that is behind what we still
   // retain cannot be caught up from here; it will bootstrap from a node
   // that dials it, or we from it.

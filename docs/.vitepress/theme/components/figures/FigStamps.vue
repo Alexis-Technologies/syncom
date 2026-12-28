@@ -4,7 +4,7 @@
 // above what it read even on a slow clock; two writes are ordered by the pair [ts, origin], the node id
 // breaking a tie; and a stamp beyond maxSkew ahead of the receiver is refused (SKEW), never observed.
 // Depicts: src/vector.js (Clock, compareClock), src/commit.js (prepareOp: observe, then now),
-// src/apply.js (admit: skewed; applyOne: clock.observe), src/options.js (maxSkew, 24 h by default).
+// src/replication/apply.js (admit: skewed; applyOne: clock.observe), src/options.js (maxSkew, 24 h by default).
 import SyncFigure from './SyncFigure.vue';
 
 const steps = [

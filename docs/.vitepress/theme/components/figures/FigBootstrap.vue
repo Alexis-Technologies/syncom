@@ -5,7 +5,7 @@
 // adopts the vector of the first page as an advance op, and subscribes from that page's event id;
 // what landed while it paged replays and folds in.
 // Depicts: src/log.js (read: null below the floor or for another epoch), src/host/unit.js
-// (changes: `bootstrap`, snapshot), src/sync/manager.js (#bootstrap, #join), src/bootstrap.js
+// (changes: `bootstrap`, snapshot), src/sync/manager.js (#bootstrap, #join), src/replication/join.js
 // (snapshotPage, mergeBatch, adopt), src/vector.js (opKey: the `@~` stream).
 import SyncFigure from './SyncFigure.vue';
 

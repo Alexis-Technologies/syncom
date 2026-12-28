@@ -26,7 +26,6 @@ const { HookError } = require('./hooks.js');
 const { isSharedLog } = require('./hubs/shared-log.js');
 const { isSyncLink } = require('./sync/link.js');
 const { OpLog } = require('./log.js');
-const { outbound } = require('./sync/outbound.js');
 const { compareVectors } = require('./vector.js');
 const { SyncomError, ArgumentError, ArgumentRangeError, DataError, ValidationError } = require('./errors.js');
 const { createPlugins } = require('./plugin.js');
@@ -54,7 +53,6 @@ module.exports = {
   ValidationError,
   isSharedLog,
   isSyncLink,
-  outbound,
   compareVectors,
   SyncomError,
   ArgumentError,

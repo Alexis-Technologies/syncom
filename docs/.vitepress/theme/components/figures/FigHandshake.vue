@@ -5,7 +5,7 @@
 // to the host's changes feed from its saved cursor, the feed replays what landed since (less the
 // dialer's own ops), sends one idle page when read to its end, and live ops flow both ways.
 // Depicts: src/sync/manager.js (#hello, #pushFromLog, #sendPages, #subscribe, #receive),
-// src/host/unit.js (greet, push, changes), src/sync/outbound.js (outbound), src/sync/protocol.js
+// src/host/unit.js (greet, push, changes), src/replication/outbound.js (outbound), src/sync/protocol.js
 // (PROTOCOL, DEFAULT_PAGE_SIZE).
 import SyncFigure from './SyncFigure.vue';
 

@@ -14,6 +14,7 @@
 // API a transport of the application's own carries. The hook the core
 // takes: `sync` — the manager, built once the log is open.
 
+const { replication } = require('../replication/replication.js');
 const { SyncManager } = require('./manager.js');
 const { isSyncLink } = require('./link.js');
 const { HOST, HUBS } = require('./halves.js');
@@ -28,6 +29,8 @@ const halfOf = (storage, key) => {
 
 const sync = Object.freeze({
   name: 'sync',
+  // The paths a peer's state comes by are its own to bring: nobody who syncs registers the replication plugin too.
+  setup: replication.setup,
   async open({ storage, options }) {
     const given = { ...options.sync, maxListeners: options.maxListeners };
     const halves = { host: halfOf(storage, HOST), hubs: halfOf(storage, HUBS) };

@@ -8,48 +8,13 @@
 // what this node's log has past the host's vector, the refused ops left out; where the host's cannot stand for this
 // node's — it holds fewer kinds, or a newer schema version — the log alone, from its first whole-record op. An op the
 // host's record has already is a no-op over it (as after a snapshot), so a vector known to be behind costs a second
-// look and nothing else. Requires ops.js, log.js,
-// vector.js and shape.js only.
+// look and nothing else. Requires ops.js, log.js, refold.js, vector.js and shape.js only.
 
-const { applyOp, isAlive, keepScope, changesOver } = require('./ops.js');
-const { isAppliedHere } = require('./log.js');
-const { opKey, seqAt } = require('./vector.js');
-const { deepEqual } = require('./shape.js');
-
-// The ops a record is made of whole: what a fold of the log may begin at.
-const WHOLE = new Set(['write', 'merge', 'delete']);
-
-/** An op by its stream and seq: how a refused one is named. */
-const refOf = (stream, seq) => `${stream}:${seq}`;
-const NONE = new Set();
-
-const folded = (core, entry, op) => {
-  core.clock.observe(op.ts);
-  return keepScope(core, applyOp(entry, op, core.limits).entry, entry, op);
-};
-
-/**
- * What a peer replaying this node's log would hold of `sid` — `{ entry, from, to, ops }`, the positions folded and how
- * many — from the first whole-record op (or purge) retained; null where there is none. `out` is left out of it.
- */
-const foldedFromLog = (core, sid, out = NONE) => {
-  const retained = core.log.entriesOf(sid);
-  let entry = null;
-  let from = -1;
-  let to = -1;
-  let ops = 0;
-  for (let i = 0; i < retained.length; i++) {
-    const held = retained[i];
-    const { op } = held;
-    if (!isAppliedHere(held, core) || out.has(refOf(opKey(op), op.seq))) continue;
-    if (from === -1 && op.type !== 'purge' && (held.scrubbed || !WHOLE.has(op.type))) continue;
-    if (from === -1) from = held.seq;
-    entry = folded(core, entry, op);
-    to = held.seq;
-    ops++;
-  }
-  return from === -1 ? null : { entry, from, to, ops };
-};
+const { applyOp, isAlive, changesOver } = require('../ops.js');
+const { isAppliedHere } = require('../log.js');
+const { refOf, folded, foldedFromLog } = require('../refold.js');
+const { opKey, seqAt } = require('../vector.js');
+const { deepEqual } = require('../shape.js');
 
 // Whether a stream's key, or a stamp's origin, is this node's own.
 const isBy = (nodeId, key) => key === nodeId || key.startsWith(`${nodeId}@`);
@@ -136,4 +101,4 @@ const toldOver = (core, sid, mine, entry) => {
   return { delta, changes: tagged };
 };
 
-module.exports = { refOf, foldedFromLog, remade, isSameEntry, toldOver };
+module.exports = { remade, isSameEntry, toldOver };

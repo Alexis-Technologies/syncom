@@ -1,8 +1,7 @@
 'use strict';
 
 // The sync of ops as a block: without `@alexify/syncom/sync` the storage has
-// no manager, and a transport of the application's own carries ops with the
-// core's updates API — outbound() on one side, applyRemote() on the other.
+// no manager.
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
@@ -11,32 +10,15 @@ const { memory } = require('../src/memory/memory.js');
 const { sync } = require('../src/sync/sync.js');
 
 describe('sync as a plugin', () => {
-  it('should make storage.sync PLUGIN_MISSING without the plugin; two nodes converge by hand through outbound and applyRemote', async (t2) => {
-    const fsi = memory();
-    const a = await core.createDatabase({ path: 'a', fsi, logger: false });
-    const b = await core.createDatabase({ path: 'b', fsi, logger: false });
-    t2.after(() => Promise.all([a.close(), b.close()]).catch(() => {}));
-    assert.throws(() => a.sync, {
+  it('should make storage.sync PLUGIN_MISSING without the plugin', async (t2) => {
+    const storage = await core.createDatabase({ path: 'a', fsi: memory(), logger: false });
+    t2.after(() => storage.close());
+    assert.throws(() => storage.sync, {
       name: 'DataError',
       code: 'ALX_ERR_PLUGIN_MISSING',
       message: "storage.sync needs the sync plugin: createDatabase({ plugins: [sync] }) from '@alexify/syncom/sync'",
     });
-    assert.deepStrictEqual(a.plugins, []);
-    const id = await a.insert({ title: 'x' });
-    await a.inc(id, 'hits', 2);
-    const other = await b.insert({ from: 'b' });
-    // The selection a push makes, by hand: what a has that b lacks.
-    const toB = core.outbound(a.log, { exclude: b.nodeId, vector: b.vector, own: a.nodeId });
-    assert.strictEqual(toB.ops.length, 2);
-    assert.deepStrictEqual(Object.values(toB.first), [1], 'the first seq retained of the own stream');
-    assert.strictEqual((await b.applyRemote(toB.ops)).applied, 2);
-    const toA = core.outbound(b.log, { exclude: a.nodeId, vector: a.vector, own: b.nodeId });
-    assert.strictEqual((await a.applyRemote(toA.ops)).applied, 1);
-    assert.deepStrictEqual([await b.get(id), await a.get(other)], [{ title: 'x', hits: 2 }, { from: 'b' }]);
-    // Nothing more to send either way.
-    assert.deepStrictEqual(core.outbound(a.log, { exclude: b.nodeId, vector: b.vector, own: a.nodeId }).ops, []);
-    assert.deepStrictEqual(core.outbound(b.log, { exclude: a.nodeId, vector: a.vector, own: b.nodeId }).ops, []);
-    assert.deepStrictEqual(a.vector, b.vector);
+    assert.deepStrictEqual(storage.plugins, []);
   });
 
   it('should give the storage its manager with the plugin, built once the log is open', async (t2) => {

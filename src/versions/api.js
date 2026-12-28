@@ -11,7 +11,7 @@
 // or not at all. The storage keeps one stub per method (`Storage#api`), so
 // the public surface stays on the facade and the bodies live here.
 
-const { snapshotPage } = require('../bootstrap.js');
+const { snapshotPage } = require('../snapshot.js');
 const { isAlive, deepEqual, kindsOf } = require('../ops.js');
 const { decompose } = require('../compose.js');
 const { parseVersion, within, exactStart, fold, gone } = require('./history.js');

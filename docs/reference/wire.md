@@ -1327,7 +1327,7 @@ its acknowledgement; `'push'` only pushes — no feed, no bootstrap.
 
 **The push.** A push carries the dialer's own ops and what it received from
 its other peers, picked from its log by the host's vector (`outbound()` in
-`src/sync/outbound.js`), `sync.pageSize` ops a page (500). The vector stops
+`src/replication/outbound.js`), `sync.pageSize` ops a page (500). The vector stops
 ops looping: an op a node already has is dropped, not re-sent, so each op
 reaches a node at most as many times as that node has links. The answer's
 vector keys are merged into what hello gave. Pushes to one peer never

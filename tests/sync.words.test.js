@@ -1,6 +1,6 @@
 'use strict';
 
-// What backs a node's word on a joined state (src/word.js): the newest op of each stream it covers, its header and its
+// What backs a node's word on a joined state (src/replication/word.js): the newest op of each stream it covers, its header and its
 // signature. A word travels: whoever takes one says it again, so a false one, taken once, silenced a writer at every
 // node behind — even where that node read the writer's ops from an honest host.
 

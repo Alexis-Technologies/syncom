@@ -22,6 +22,7 @@ import type {
   FoldLimits,
 } from '../../index.js';
 import type { SyncApi, SyncManager } from '../sync/sync.js';
+import type { ReplicationMethods } from '../replication/replication.js';
 import type { HostApi, Hosting } from '../host/host.js';
 import type { HubsApi, Hubs } from '../hubs/hubs.js';
 // The driver's methods on every collection (`/mql`'s augmentation of the collection's type), and their types.
@@ -53,6 +54,7 @@ export * from '../encryption/encryption.js';
 export * from '../memory/memory.js';
 export * from '../layered/layered.js';
 export * from '../sync/sync.js';
+export * from '../replication/replication.js';
 export * from '../host/host.js';
 export * from '../hubs/hubs.js';
 export * from '../schema/schema.js';
@@ -61,7 +63,7 @@ export * from '../query/query.js';
 export * from '../versions/versions.js';
 
 /** The database with every shipped plugin registered: the core's API and the text and tree methods. */
-export interface Database extends CoreDatabase, TextMethods, TextHandleMethods, TreeMethods {
+export interface Database extends CoreDatabase, TextMethods, TextHandleMethods, TreeMethods, ReplicationMethods {
   /** The dialing side, the hosting one and the hubs': `/sync`, `/host` and `/hubs` together. */
   readonly sync: SyncManager & Hosting & Hubs;
 }

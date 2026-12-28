@@ -52,7 +52,7 @@ src/host/reads.js         the thin client's reads: query/count (normalizeQuery, 
   a record leaves that record out of the page (`snapshot.skipped`, `reason: 'scope'`), never the page. The scope an op
   declares is the peer's word: `push` also passes the grant as `bound`, and `applyRemote` refuses an op whose RECORD —
   before the op and after it, as this node's `sync.scope` reads it — is outside it (`outOfScope`): logged and relayed as
-  a withheld scrub (`refuse` in src/apply.js, as a rule's refusal is — the header alone, applied nowhere, a purge
+  a withheld scrub (`refuse` in src/replication/apply.js, as a rule's refusal is — the header alone, applied nowhere, a purge
   included), so its stream goes on, and named in the answer's `refused` with `reason: 'scope'` and NO record — it is one
   the pusher may not read; the dialer reports it (`ALX_ERR_WRITE_REFUSED`) and undoes nothing. Relaying it with its
   payload would hand the write to every peer of the declared scope. So the declared scope must be one the record is in,
@@ -151,7 +151,7 @@ src/host/reads.js         the thin client's reads: query/count (normalizeQuery, 
   scrub — its header would stand at a seq of a stream it does not own, and the real op of that seq be an equivocation
   for good. A host says so at hello (`relays: false`) and the dialer keeps them (`#unrelayed` tells it, or a hub that
   dials another as a user would lose its clients' work in silence). `unit({ relays })` is the way for a hub.
-- **An op's author is held to its user last** (`isMisattributed`, src/apply.js): after the scope and the rule, over the
+- **An op's author is held to its user last** (`isMisattributed`, src/replication/apply.js): after the scope and the rule, over the
   shared log's inbox by the name the hub that knows the user sent along.
 - **What a hello is given lasts as long as the scope, the identity and the hello it was given for**
   (src/host/sessions.js). The rooms are joined through wrpc's `context.join` and the state watched through

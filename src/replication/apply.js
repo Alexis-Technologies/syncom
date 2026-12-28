@@ -9,21 +9,21 @@
 // boundary: nothing below `admit` reads a field it did not check. `core` is
 // what Storage lends its write paths — see Storage#open.
 
-const { assignData } = require('./lazy.js');
-const { applyOp, isAlive, keepScope, latestClock, settleMeta } = require('./ops.js');
-const { keepRev } = require('./local-id.js');
-const { versionOf, isNewer, isHeld, isTooNew, heldOver } = require('./hold.js');
-const { opKey } = require('./vector.js');
+const { assignData } = require('../lazy.js');
+const { applyOp, isAlive, keepScope, latestClock, settleMeta } = require('../ops.js');
+const { keepRev } = require('../local-id.js');
+const { versionOf, isNewer, isHeld, isTooNew, heldOver } = require('../hold.js');
+const { opKey } = require('../vector.js');
 const { sayingOf, takenOf, tellWords } = require('./word.js');
-const { headerText, scrubOp, withholdOp } = require('./header.js');
-const { hashText } = require('./crypto/digest.js');
-const { link, scopeData } = require('./commit.js');
-const { recordsOf } = require('./bootstrap.js');
-const { ENTRIES } = require('./symbols.js');
-const { GLOBAL_SCOPE, isInScope } = require('./scope.js');
-const { traced, now } = require('./telemetry/writer.js');
-const { isPlainObject, VALIDATED, isWellFormed, VERDICT } = require('./shape.js');
-const { SyncomError } = require('./errors.js');
+const { headerText, scrubOp, withholdOp } = require('../header.js');
+const { hashText } = require('../crypto/digest.js');
+const { link, scopeData } = require('../commit.js');
+const { recordsOf } = require('./handed.js');
+const { ENTRIES } = require('../symbols.js');
+const { GLOBAL_SCOPE, isInScope } = require('../scope.js');
+const { traced, now } = require('../telemetry/writer.js');
+const { isPlainObject, VALIDATED, isWellFormed, VERDICT } = require('../shape.js');
+const { SyncomError } = require('../errors.js');
 
 const { OK, FORGED } = VERDICT;
 
@@ -56,7 +56,7 @@ const VERIFY_CHUNK = 64;
 // withheld, relayed as a no-op, named in `refused` for the pusher). `author`,
 // on a host that knows its users: `{ origin, actor }`, the pusher's node and
 // the only name its ops may carry. `recordBytes`: how many bytes of the
-// records of refused ops the answer has (`recordsOf`, src/bootstrap.js).
+// records of refused ops the answer has (`recordsOf`, ./handed.js).
 const openBatch = (core, options = {}) => {
   const via = options.via ?? null;
   const scopes = options.scopes ?? null;
@@ -283,7 +283,7 @@ const report = (batch, event, reason, error) => {
   core.emit('error', error);
 };
 
-// A peer's word on a state it joined (src/word.js), on its way in: what of it is taken decided here — a proof is checked
+// A peer's word on a state it joined (src/replication/word.js), on its way in: what of it is taken decided here — a proof is checked
 // off the loop — and given its effect by `adopt`, once the op is admitted. Only the one this node reads is listened to,
 // `adoptFrom`: the word of a node the host does not name, or one handed on, is logged and passed on and grants nothing —
 // the vector is the one thing a peer must not be able to move on another node's behalf. Its proofs go no further than
@@ -909,7 +909,7 @@ const applyRemote = async (core, ops, options) => {
   // The streams moved by the word of the one this node reads: there only where any was.
   if (batch.adopted !== null) result.adopted = batch.adopted;
   await persist(batch);
-  // And the records as the page left them, for the pusher to stand on without what was refused (src/remake.js).
+  // And the records as the page left them, for the pusher to stand on without what was refused (src/replication/remake.js).
   if (batch.shown !== null) {
     const { records, left } = await recordsOf(core, batch.shown, batch.bound, batch.recordBytes);
     result.records = records;

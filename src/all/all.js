@@ -83,6 +83,7 @@ module.exports = {
   ...require('../chain/chain.js'),
   ...require('../encryption/encryption.js'),
   ...require('../sync/sync.js'),
+  ...require('../replication/replication.js'),
   memory,
   memoryEngine,
   layered,

@@ -5,7 +5,7 @@
 // fingerprint, each prev link and each stream stay whole; the purge replicates, the host scrubs its
 // own log, and an op that lands on the purged record later is logged as a header alone.
 // Depicts: src/ops.js (applyOp: purge, erase), src/database.js (purge), src/log.js (scrub),
-// src/header.js (scrubOp, fingerprintOf), src/apply.js (applyOne: a purged record, persist).
+// src/header.js (scrubOp, fingerprintOf), src/replication/apply.js (applyOne: a purged record, persist).
 import SyncFigure from './SyncFigure.vue';
 
 const steps = [

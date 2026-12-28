@@ -423,7 +423,9 @@ const ENTRIES = [
   // 114.85 with what a walk at random found (2026-12-27) (114.809 KB measured, 208 B of it). 114.85, raised by measure.
   // 114.95 with a record read again once it is written (2026-12-28) (114.934 KB measured, 128 B of it). 114.95, raised by
   // measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 114.95 },
+  // 104.5 with what takes another node's state a block of its own (@alexify/syncom/replication; 2026-12-28): a database
+  // that never syncs carries none of it (104.478 KB measured, 10.4 KB less).
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 104.5 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -1347,7 +1349,7 @@ const ENTRIES = [
   // measure.
   // 281.5 with a record read again once it is written and a pause of a hub's words that is one (2026-12-28) (281.452 KB
   // measured, 187 B of it). 281.5, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 281.5 },
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 281.55 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1911,7 +1913,18 @@ const ENTRIES = [
   // 69.4 with the options of a unit a module (2026-12-28) (69.384 KB measured, 157 B of it). 69.4, raised by measure.
   // 35.5 with the hosting side and the hubs of a shared log blocks of their own (2026-12-28): what a node that dials
   // alone never ran (35.474 KB measured, 33.9 KB less).
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 35.5 },
+  // 74.65 with the paths of a peer's state, which it brings (src/replication/), and what of the core they stand on: none
+  // of it new to a database that syncs — a client in one bundle weighs what it weighed (74.619 KB measured).
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 74.65 },
+  // What takes another node's state, the core's until 2026-12-28: a peer's page, a joined snapshot, a refused op undone.
+  // Alone it bundles what it folds and writes with — the op model, the log, the commit path — which every database has:
+  // beside the core it is some 10 KB, the main entry's until then (47.202 KB measured).
+  {
+    label: 'replication — browser (@alexify/syncom/replication)',
+    entry: 'src/replication/replication.js',
+    platform: 'browser',
+    budget: 47.25,
+  },
   // The hosting side: the unit, the sessions, whose a node is and what was taken back from it. A browser that hosts for
   // its peers over WebRTC carries it (38.379 KB measured, 2026-12-28); most of it is beside `/sync` in one bundle.
   { label: 'host — browser (@alexify/syncom/host)', entry: 'src/host/host.js', platform: 'browser', budget: 38.4 },

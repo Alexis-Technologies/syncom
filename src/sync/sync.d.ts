@@ -18,11 +18,12 @@ import type {
   VersionVector,
   Principal,
 } from '../../index.js';
+import type { ReplicationMethods } from '../replication/replication.js';
 
 export type { Plugin, Database, SyncOptions, SyncLink, Node, Principal, SchemaInfo, VersionVector };
 
-/** What the plugin adds to a storage: the manager at `storage.sync`. */
-export interface SyncApi {
+/** What the plugin adds to a storage: the manager at `storage.sync`, and the paths a peer's state comes by (`@alexify/syncom/replication`). */
+export interface SyncApi extends ReplicationMethods {
   readonly sync: SyncManager;
 }
 

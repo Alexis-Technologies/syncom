@@ -63,9 +63,15 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   `sync.sharedLog` — and calls what it called: `db.sync.unit()`, `revoke()`, `unrevoke()`, `reauthorize()`, `release()`,
   `sessions()`, `hosted()` and `shared()` are `ALX_ERR_PLUGIN_MISSING` without the plugin, and so are `sync.authorizeWrite`
   and `sync.sharedLog` at the open. `@alexify/syncom/all` registers all three, unchanged. Their types moved with them:
-  `SyncUnit`, `SyncUnitOptions`, `SyncLimits`, `HostedPeer` to `/host`, `SharedStats` to `/hubs`. Budgets by measure:
-  `/sync` 35.5 (35.474 KB, 33.9 KB less), `/host` 38.4 (38.379 KB), `/hubs` 25.85 (25.809 KB), `/presence` 5.25
-  (5.217 KB, 91 B more).
+  `SyncUnit`, `SyncUnitOptions`, `SyncLimits`, `HostedPeer` to `/host`, `SharedStats` to `/hubs`. What takes another node's state left the core for `@alexify/syncom/replication`: `db.applyRemote()`,
+  `mergeSnapshot()` and `adoptVector()` are its methods and `outbound()` its export, no longer the root's. The `sync` plugin
+  brings them, so who syncs names nothing more; a database that merges a branch (`/branch`) or a dump
+  (`importJSON({ mode: 'merge' })`, `migrateStorage({ mode: 'merge' })`), or carries ops over a transport of its own,
+  registers it — `ALX_ERR_PLUGIN_MISSING` otherwise. `snapshot()`, a dump written and one read as inserts stay the core's.
+  A browser client — the core, `/idb` and `/sync` in one bundle — is 148.0 KB, 181.5 before. Budgets by measure: the
+  main entry 104.5 (104.478 KB, 10.4 KB less); `/sync` 74.65 (74.619 KB) and
+  `/replication` 47.25 (47.202 KB), bundled alone with the op model, the log and the commit path of the core; `/host` 38.4 (38.399 KB), `/hubs` 25.85 (25.819 KB), `/presence` 5.25
+  (5.217 KB, 91 B more), `/all` 281.55 (281.540 KB, 875 B more).
 
 - **A node goes on asking for what was taken back from it.** After a `sync.revoke()` the registry entry of a node keeps
   the `scopes` it was registered with and has what is left as `granted` (it took the scope out of `scopes`, and nobody

@@ -1,193 +1,27 @@
 'use strict';
 
-// Bootstrap: how a node that cannot be resumed from a peer's log gets the
-// peer's state. The host serves `snapshot()` pages — live records AND
+// Bootstrap, the taking half: how a node that cannot be resumed from a peer's log gets the
+// peer's state. The host serves `snapshot()` pages (src/snapshot.js) — live records AND
 // tombstones, with their metadata, in sid order — and the dialer joins each
 // page through `mergeSnapshot()` as `merge` ops of its own (so the joined
 // state also reaches the peers that resume from ITS log: bootstrap is
 // transitive), then records through `adoptVector()` which ops the joined
-// state covers. `core` is what Storage lends its write paths — see
-// Storage#open.
+// state covers. `core` is what Database lends its write paths — see
+// Database#lend.
 
-const { assignData } = require('./lazy.js');
-const {
-  applyOp,
-  isAlive,
-  keepScope,
-  latestClock,
-  latestHeld,
-  mergeEntry,
-  normalizeMeta,
-  settleMeta,
-} = require('./ops.js');
-const { keepRev } = require('./local-id.js');
-const { ENTRIES } = require('./symbols.js');
-const { seqAt, opKey, parseEventId } = require('./vector.js');
+const { assignData } = require('../lazy.js');
+const { applyOp, isAlive, keepScope, latestClock, latestHeld, settleMeta } = require('../ops.js');
+const { keepRev } = require('../local-id.js');
+const { ENTRIES } = require('../symbols.js');
+const { seqAt, opKey } = require('../vector.js');
 const { sayingOf, takenOf, newsOf, tellWords } = require('./word.js');
-const { fingerprintOf } = require('./header.js');
-const { link } = require('./commit.js');
-const { traced, now } = require('./telemetry/writer.js');
-const { GLOBAL_SCOPE, isInScope } = require('./scope.js');
-const { isEverything } = require('./grants.js');
-const { isPlainObject, asJson, isRecordSid, isStreamName, nestsWithin, MAX_WIRE_DEPTH } = require('./shape.js');
-const { isUnder } = require('./paths.js');
-const { isNewer, heldOver } = require('./hold.js');
-const { ArgumentError } = require('./argument-errors.js');
-
-const DEFAULT_LIMIT = 500;
-
-// The index of the first element of a sorted array above `value`.
-const upperBound = (sorted, value) => {
-  let low = 0;
-  let high = sorted.length;
-  while (low < high) {
-    const mid = (low + high) >>> 1;
-    if (sorted[mid] <= value) low = mid + 1;
-    else high = mid;
-  }
-  return low;
-};
-
-// Whether a record goes on a page for `scopes`: a live one as the scope function reads it, a tombstone — whose data is
-// empty — by the scope it was buried in (src/ops.js `keepScope`), and one nothing says a scope of (made before this
-// database had a scope function) on a page for every scope alone. A scope function that throws on a record leaves
-// that record out — never the page, which would fail every snapshot of this node while the record is there.
-// `hasGlobal` false leaves the global records out: a peer that has them asks for a scope more.
-const isOnPage = (core, sid, entry, scopes, hasGlobal = true) => {
-  if (scopes === null && hasGlobal) return true;
-  const isIn = (scope) => isInScope(scope, scopes) && (hasGlobal || scope !== GLOBAL_SCOPE);
-  if (core.scoped && !isAlive(entry)) return entry.scope === undefined ? isEverything(scopes) : isIn(entry.scope);
-  try {
-    return isIn(core.scopeOf(sid, entry.data));
-  } catch (error) {
-    core.logger.warn({ event: 'snapshot.skipped', sid, reason: 'scope', err: error });
-    return false;
-  }
-};
-
-// A record as it goes to a peer. A tombstone's scope goes with it: whoever joins it tells its own peers by it.
-const recordFrom = (sid, { data, meta, scope }) =>
-  scope === undefined ? { sid, data, meta } : { sid, data, meta, scope };
-
-// The ops this node's log retains of a record that are in it as it reads by now, by stream: the newest seq of each. One a
-// validator or a hook passed over here is not, and one still landing (`applied`, the log's position) is not said to be.
-const seenOf = (log, sid, applied) => {
-  const seen = {};
-  const entries = log.entriesOf(sid);
-  for (let i = 0; i < entries.length; i++) {
-    const { op, seq, skipped } = entries[i];
-    if (seq <= applied && (skipped !== true || op.withheld === true)) seen[opKey(op)] = op.seq;
-  }
-  return seen;
-};
-
-// Such a record, or null for one that is left out: a peer of `scopes` may not read it, it is sealed, or cannot be read.
-const recordOf = async (core, sid, scopes) => {
-  const applied = parseEventId(core.log.appliedEventId)?.seq ?? 0;
-  const seen = seenOf(core.log, sid, applied);
-  let entry = null;
-  try {
-    entry = await core.current(sid);
-  } catch (error) {
-    core.logger.warn({ event: 'snapshot.skipped', sid, err: error });
-    return null;
-  }
-  if (entry?.encrypted) return null;
-  if (core.ahead === 'hold') entry = heldOver(core, sid, entry);
-  if (entry && !isOnPage(core, sid, entry, scopes)) return null;
-  return { ...(entry ? asJson(recordFrom(sid, entry)) : { sid, data: null, meta: null }), seen };
-};
-
-/**
- * The records `sids` as a peer of `scopes` is handed them beside refused ops: as a snapshot has them, copies, `data` and
- * `meta` null for one this node holds nothing of, and with `seen`, which ops are in each — what the peer has past them
- * it lays over it. One it may not read, a sealed one and one that cannot be read are left out. As many as `bytes` hold,
- * one at least (none for 0): `{ records, left }`, `left` the sids that are to come, a Set — a page of ops of a few bytes
- * may name records of megabytes.
- */
-const recordsOf = async (core, sids, scopes, bytes = Infinity) => {
-  const records = [];
-  const left = new Set();
-  let size = 0;
-  let isFull = bytes === 0;
-  for (const sid of sids) {
-    const record = isFull ? null : await recordOf(core, sid, scopes);
-    if (isFull) left.add(sid);
-    if (record === null) continue;
-    if (bytes !== Infinity) size += JSON.stringify(record).length;
-    isFull = size > bytes;
-    if (isFull && records.length > 0) left.add(sid);
-    else records.push(record);
-  }
-  return { records, left };
-};
-
-/** Of such records, handed over by another hub of a shared log, the ones a peer of `scopes` may read. */
-const readableOf = (core, records, scopes) => {
-  const readable = [];
-  for (let i = 0; i < records.length; i++) {
-    const { sid, data, meta, scope } = records[i];
-    if (data === null || isOnPage(core, sid, { data, meta, scope }, scopes)) readable.push(records[i]);
-  }
-  return readable;
-};
-
-// One page, over the catalog, which knows every entry with a file — live
-// records, tombstones, sealed ones — in sid order: no directory listing per
-// page, no load of what the row already says is sealed. `cursor` is the
-// last sid of the previous page; `null` back means done. `held` is the sids
-// something is held of for a newer schema version (src/hold.js), sorted: such
-// a record goes out as it will be, whether or not anything of it reads here
-// — the vector beside the page says this node has those ops.
-const pageOf = async (core, { cursor = null, limit = DEFAULT_LIMIT, scopes = null, global } = {}, held = []) => {
-  const { catalog, log } = core;
-  // Before a record is read: what lands while the page is made is past it, and comes by the log.
-  const { eventId, vector } = log.landed();
-  const sids = catalog.all();
-  const records = [];
-  let last = cursor;
-  let index = cursor === null ? 0 : upperBound(sids, cursor);
-  let at = cursor === null ? 0 : upperBound(held, cursor);
-  while (index < sids.length || at < held.length) {
-    // The two lists as one, in sid order.
-    const isWaiting = at < held.length && (index >= sids.length || held[at] <= sids[index]);
-    const sid = isWaiting ? held[at] : sids[index];
-    if (isWaiting) at++;
-    if (sids[index] === sid) index++;
-    last = sid;
-    if (catalog.row(sid)?.encrypted) continue;
-    let entry = null;
-    try {
-      entry = await core.entries.load(sid);
-    } catch (error) {
-      // A record this node cannot read is this node's problem to report
-      // (it does, on the read); the page goes out without it.
-      core.logger.warn({ event: 'snapshot.skipped', sid, err: error });
-      continue;
-    }
-    if (entry?.encrypted) continue;
-    if (isWaiting) entry = heldOver(core, sid, entry);
-    if (!entry) continue;
-    if (!isOnPage(core, sid, entry, scopes, global !== false)) continue;
-    records.push(recordFrom(sid, entry));
-    if (records.length >= limit) return { records, cursor: last, eventId, vector };
-  }
-  return { records, cursor: null, eventId, vector };
-};
-
-/** One page of this node's state for a peer: `storage.snapshot(options)`. */
-const snapshotPage = (core, options = {}, held = undefined) => {
-  const { otel } = core;
-  if (!otel.enabled) return pageOf(core, options, held);
-  const attributes = { 'syncom.limit': options.limit ?? DEFAULT_LIMIT };
-  return traced(
-    otel,
-    'syncom.snapshot',
-    attributes,
-    () => pageOf(core, options, held),
-    (page) => ({ 'syncom.records': page.records.length, 'syncom.done': page.cursor === null }),
-  );
-};
+const { fingerprintOf } = require('../header.js');
+const { link } = require('../commit.js');
+const { now } = require('../telemetry/writer.js');
+const { GLOBAL_SCOPE } = require('../scope.js');
+const { isPlainObject, asJson, isRecordSid, isStreamName, nestsWithin, MAX_WIRE_DEPTH } = require('../shape.js');
+const { isNewer, heldOver } = require('../hold.js');
+const { ArgumentError } = require('../argument-errors.js');
 
 // The scope of a snapshot's record on this node: a live one's as the scope function reads it; a tombstone's as this
 // node filed it, else as it was where this node still holds the record alive, else as the page says — undefined where
@@ -434,7 +268,7 @@ const ownNewsOf = (core, vector, known) => {
 /**
  * Records that everything up to `vector` is reflected in this node's state
  * (a snapshot of it was just joined). It travels as `advance` ops in this
- * node's own log, one a scope (src/word.js), so a peer replaying the
+ * node's own log, one a scope (src/replication/word.js), so a peer replaying the
  * merges that carried the state also learns which ops they cover — and does
  * not report the next live op of those origins as a gap. This node's own
  * streams are not a peer's to move: their keys are left out — but with `own`,
@@ -443,7 +277,7 @@ const ownNewsOf = (core, vector, known) => {
  * checked there): each the head of its stream from now on, what the next op of
  * it chains to — a stream taken without one names no predecessor. `proofs` are
  * what backs a peer's vector, and `isChecked` that it is a peer's: taken as a
- * word is (src/word.js `takenOf`). Without it the caller answers for the vector,
+ * word is (src/replication/word.js `takenOf`). Without it the caller answers for the vector,
  * and the proofs are kept for whoever asks this node. Answers `{ ops, vector }`,
  * the ops logged and what moved, or null where nothing did.
  */
@@ -486,27 +320,4 @@ const adopt = async (core, vector, options = {}) => {
   return { ops, vector: news };
 };
 
-/**
- * What a record of a snapshot — or of a dump — reads as on this node, not joined: its paths composed, through the
- * lens from the version it is of. With its `meta` it is joined with nothing, as a merge would join it (a list's
- * elements and a tree's nodes carry their fields then), and its version is the meta's; without one — null — it is
- * data as somebody read it, of `version`. A field of a kind no plugin here knows reads as the value the record was rendered
- * with — what hangs under it names members nobody here can place, and is left out. The record is the caller's still.
- */
-const readingOf = (core, { sid, data, meta }, version) => {
-  const own = asJson(data);
-  if (meta === null) return core.view(sid, { data: own, meta: { v: version } });
-  const dropped = [];
-  const entry = mergeEntry(null, { data: own, meta: normalizeMeta(meta, core.limits, dropped) }, core.limits);
-  for (let i = 0; i < dropped.length; i++) {
-    const { field, reason } = dropped[i];
-    if (reason !== 'kind' || !Object.hasOwn(own, field)) continue;
-    for (const path of Object.keys(entry.data)) {
-      if (isUnder(path, field)) delete entry.data[path];
-    }
-    entry.data[field] = own[field];
-  }
-  return core.view(sid, entry);
-};
-
-module.exports = { recordsOf, readableOf, snapshotPage, entryOfRecord, mergeBatch, adopt, readingOf };
+module.exports = { entryOfRecord, mergeBatch, adopt };

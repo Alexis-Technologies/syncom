@@ -28,7 +28,7 @@ const { SyncomError, isQuotaError, ArgumentError } = require('./errors.js');
 // in the index beside the vector, so a stream compacted away still has one.
 // Both move with the vector, at the append, and go back with it when a group
 // fails: what a writer chains its next op to (`prev`), and what a peer's op is
-// held to (src/apply.js).
+// held to (src/replication/apply.js).
 
 const { formatEventId, parseEventId, vectorAdvance, opKey, seqAt } = require('./vector.js');
 const { GLOBAL_SCOPE, isInScope } = require('./scope.js');
@@ -1331,7 +1331,7 @@ class OpLog {
     return this.read(eventId, options)?.entries ?? null;
   }
 
-  /** Every retained entry, oldest first, without a copy — for a selection over the whole log (src/sync/outbound.js). */
+  /** Every retained entry, oldest first, without a copy — for a selection over the whole log (src/replication/outbound.js). */
   *scan() {
     yield* this.#entries;
   }

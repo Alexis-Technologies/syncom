@@ -23,6 +23,7 @@ rule lives in ONE file: the folder of the module it is about, or the nearest fol
 | [src/tree/CLAUDE.md](./src/tree/CLAUDE.md) | The tree kind: the movable tree and its kept fold |
 | [src/sync/CLAUDE.md](./src/sync/CLAUDE.md) | Replication: the dialing side and what both halves agree on: scopes, the feed's cursor, failed pages, reconnects, the registry |
 | [src/sync/blobs/CLAUDE.md](./src/sync/blobs/CLAUDE.md) | A blob's bytes between two nodes: the one door of `blob` and `blobPut`, the upload chain and its queue on disk, a stream held whole by neither end, a URL in place of the bytes |
+| [src/replication/CLAUDE.md](./src/replication/CLAUDE.md) | Another node's state taken, a plugin `sync` brings: a peer's page, a joined snapshot and its word, a refused op undone |
 | [src/host/CLAUDE.md](./src/host/CLAUDE.md) | The hosting side, a plugin of its own: the unit, the sessions, users and their nodes, what is taken back and given back |
 | [src/hubs/CLAUDE.md](./src/hubs/CLAUDE.md) | The hubs of a shared log, a plugin beside the host's: the relay and its watermark, the consumer, a hub that cannot write, what the hubs say to each other |
 | [src/versions/CLAUDE.md](./src/versions/CLAUDE.md) | Versions and tags: the past folded out of the log, tags copy-on-write, patches |

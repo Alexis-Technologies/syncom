@@ -1,6 +1,6 @@
 'use strict';
 
-// What a host refused of this node's log, taken back here (src/remake.js makes the record without it): an op said to be
+// What a host refused of this node's log, taken back here (src/replication/remake.js makes the record without it): an op said to be
 // refused in the answer to a push, on the feed of a host, or by another hub of a shared log. The manager hears it and
 // says it to the application (`writeRefused`); here the ops are undone and what is news of them is told apart. Requires
 // shape.js, symbols.js and errors.js only.
@@ -80,7 +80,7 @@ class Undoing {
 
   /**
    * The refused ops this node has applied, taken out of its records: applied nowhere behind the host that refused them,
-   * they go here too, withheld in this log as in that one's, and no op is made of it (src/remake.js says why none would
+   * they go here too, withheld in this log as in that one's, and no op is made of it (src/replication/remake.js says why none would
    * do). What the host accepted since stands, and so does what this node wrote since. A record that did not come — it
    * is not this node's to read — leaves the op standing here, and so does a purge refused: what it took is gone. Who
    * had the op from this node hears of it by its feed. Answers each op that was news: `{ refusal, op, record, isOwn,

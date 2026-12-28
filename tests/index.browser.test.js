@@ -68,9 +68,8 @@ describe('browser barrel', () => {
     assert.strictEqual('DataReader' in node, false);
   });
 
-  it('should share the log and the apply path: one engine over fsi in both halves', () => {
+  it('should share the log and the fold of an op: one engine in both halves', () => {
     assert.strictEqual(browser.OpLog, node.OpLog);
     assert.strictEqual(browser.applyOp, node.applyOp);
-    assert.strictEqual(browser.outbound, node.outbound);
   });
 });

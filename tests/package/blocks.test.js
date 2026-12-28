@@ -48,6 +48,16 @@ const straysOf = (entry, zones) => {
 };
 
 describe('what a block carries', () => {
+  it('should bring nothing that takes another node’s state with the core', () => {
+    const strays = straysOf('index.js', ['src/replication/', 'src/sync/', 'src/host/', 'src/hubs/']);
+    // The contracts the barrel checks, and the symbol the core finds a hub by: a few lines each.
+    assert.deepStrictEqual(strays.map((way) => way.split(' → ').at(-1)).sort(), [
+      'src/hubs/shared-log.js',
+      'src/sync/halves.js',
+      'src/sync/link.js',
+    ]);
+  });
+
   it('should bring nothing of a host with the dialing side', () => {
     assert.deepStrictEqual(straysOf('src/sync/sync.js', ['src/host/', 'src/hubs/']), []);
   });

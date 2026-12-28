@@ -56,6 +56,7 @@ import * as entry51 from '@alexify/syncom/locks';
 import * as entry52 from '@alexify/syncom/mql';
 import * as entry53 from '@alexify/syncom/host';
 import * as entry54 from '@alexify/syncom/hubs';
+import * as entry55 from '@alexify/syncom/replication';
 
 export const entries: object[] = [
   entry0,
@@ -113,4 +114,5 @@ export const entries: object[] = [
   entry52,
   entry53,
   entry54,
+  entry55,
 ];

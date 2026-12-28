@@ -20,6 +20,7 @@ const { branch } = require('../src/branch/branch.js');
 const { createMesh, settle, waitUntil } = require('./utils/mesh.js');
 const { sync } = require('../src/sync/sync.js');
 const { host } = require('../src/host/host.js');
+const { replication } = require('../src/replication/replication.js');
 const { memory } = require('../src/memory/memory.js');
 
 const fsi = memory();
@@ -241,7 +242,7 @@ describe('kinds as plugins', () => {
       withSpan: (_n, _a, fn) => fn(null),
       recordRejected: (reason) => counted.push(reason),
     };
-    const lean = await openLean({ telemetry });
+    const lean = await openLean({ telemetry, plugins: [replication] });
     t.after(() => lean.close().catch(() => {}));
     const errors = [];
     lean.on('error', (error) => errors.push(error));
@@ -294,7 +295,7 @@ describe('kinds as plugins', () => {
   });
 
   it('should run the parent plugins in a fork; node.json remembers the kinds a directory ran with', async (t) => {
-    const parent = await openLean({ plugins: [text], sync: { autoStart: false } });
+    const parent = await openLean({ plugins: [text, replication], sync: { autoStart: false } });
     t.after(() => parent.close().catch(() => {}));
     const id = await parent.insert({});
     await parent.splice(id, 'body', 0, 0, 'abc');

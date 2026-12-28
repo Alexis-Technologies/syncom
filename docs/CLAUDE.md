@@ -138,8 +138,8 @@ Pages that describe a contract keep in step with its code: `docs/guide/replicati
 `src/host/unit.js`; `docs/reference/wire.md` is the byte-level reference (slots, codes, payloads, the
 signed header, the log and record files, the procedures, the bounds): a change to `packOps`, `isWellFormed`,
 `signedMessage`, a file format, a procedure or a bound lands with its row there — `docs/reference/events.md`
-and `docs/guide/hooks.md` with the hook and event surface of `src/commit.js`, `src/apply.js`,
-`src/bootstrap.js`, `src/database.js` and `src/sync/manager.js`, `docs/guide/schema.md` with `src/schema/`
+and `docs/guide/hooks.md` with the hook and event surface of `src/commit.js`, `src/replication/apply.js`,
+`src/replication/join.js`, `src/database.js` and `src/sync/manager.js`, `docs/guide/schema.md` with `src/schema/`
 (metaschema is the first-class example there; zod/ajv/JSON Schema are the alternatives), `docs/guide/query.md`
 with `src/query/cursor.js` and `src/catalog.js`, `docs/reference/engines.md` and `docs/guide/storage.md` with
 `src/engine.js`, `src/files/files.js`, `src/backend.js`, `src/lock.js`, the two `fsi` halves and the engines

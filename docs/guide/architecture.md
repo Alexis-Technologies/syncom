@@ -28,7 +28,7 @@ flowchart TB
     direction LR
     commit["commit.js<br/>a local write"]
     apply["apply.js<br/>a peer's batch"]
-    boot["bootstrap.js<br/>a snapshot page"]
+    boot["replication/join.js<br/>a snapshot page"]
   end
   core["core<br/>OpLog · EntryStore · Catalog<br/>Clock · chain · hooks"]
   engine[("engine<br/>files over an fsi · memory<br/>IndexedDB · SQLite · MongoDB")]
@@ -55,7 +55,7 @@ flowchart TB
 ```
 
 Three ideas hold the design together. **Three write paths, one core**: a local write goes through
-`src/commit.js`, a peer's page through `src/apply.js`, a snapshot page through `src/bootstrap.js`; all
+`src/commit.js`, a peer's page through `src/replication/apply.js`, a snapshot page through `src/replication/join.js`; all
 three run inside the queue and end in the same record store, and there is no fourth, so a `splice()`, a
 `restore()` or an undo is a local write like `update()`. **Log first, then data**: an op is appended to
 the [operation log](./operation-log) before its record is written, so a crash between the two is
@@ -111,7 +111,7 @@ for it.
 
 ## A peer's batch
 
-`applyRemote(ops)` (`src/apply.js`) is the trust boundary: every op of a page has its shape checked,
+`applyRemote(ops)` (`src/replication/apply.js`) is the trust boundary: every op of a page has its shape checked,
 its signature verified and its fingerprint taken first, then each is admitted (inside the skew bound,
 the next of its stream, following the op this node holds before it), applied one by one with
 `applyOp`, and the batch is made durable, log first, then the records, and announced. A host's push
@@ -245,10 +245,10 @@ for a hook and works without it: no signing plugin, no signatures; no chain plug
 | Area | Files |
 | --- | --- |
 | The facade, its queue, the core it lends | `src/database.js`, `src/collection.js`, `src/document.js` |
-| The three write paths | `src/commit.js`, `src/apply.js`, `src/bootstrap.js` |
+| The three write paths | `src/commit.js`, `src/replication/apply.js`, `src/replication/join.js` |
 | The op model, clocks and vectors | `src/ops.js`, `src/vector.js`, `src/header.js`, `src/shape.js` |
 | The log and the records | `src/log.js`, `src/files/journal.js`, `src/entries.js`, `src/catalog.js` |
-| Replication | `src/sync/manager.js`, `src/host/unit.js`, `src/sync/outbound.js`, `src/scope.js`, `src/wrpc/wrpc.js` |
+| Replication | `src/sync/manager.js`, `src/host/unit.js`, `src/replication/outbound.js`, `src/scope.js`, `src/wrpc/wrpc.js` |
 | Lists, texts and trees | `src/text/sequence.js`, `src/text/rope.js`, `src/tree/moves.js` |
 | Versions, patches, undo | `src/versions/api.js`, `src/patch.js`, `src/patches.js`, `src/undo/undo.js` |
 | Engines | `src/engine.js`, `src/files/files.js`, `src/memory/engine.js`, `src/idb/engine.js`, `src/sqlite/sqlite.js`, `src/mongodb/mongodb.js` |

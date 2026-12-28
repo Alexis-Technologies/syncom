@@ -298,7 +298,7 @@
         "schema": {
           "mark": "✅",
           "text": "metaschema, Standard Schema, ajv; local writes and peers' ops",
-          "source": "src/schema/define.js; src/apply.js; docs/guide/schema.md",
+          "source": "src/schema/define.js; src/replication/apply.js; docs/guide/schema.md",
           "note": "A snapshot merge (bootstrap) and an op from a newer schema version (`ahead: 'apply'`, the default) are applied unvalidated, and a record outside any collection has no validator."
         },
         "migrations": {
@@ -361,7 +361,7 @@
         "partial": {
           "mark": "✅",
           "text": "scopes per peer, enforced by the host on the record",
-          "source": "src/scope.js; src/host/unit.js; src/apply.js"
+          "source": "src/scope.js; src/host/unit.js; src/replication/apply.js"
         },
         "resume": {
           "mark": "✅",
@@ -371,7 +371,7 @@
         "bootstrap": {
           "mark": "✅",
           "text": "streamed snapshot past the log's retention",
-          "source": "src/bootstrap.js; docs/guide/replication.md"
+          "source": "src/replication/join.js; docs/guide/replication.md"
         },
         "conflicts": {
           "mark": "",
@@ -387,7 +387,7 @@
         "serverAuth": {
           "mark": "✅",
           "text": "`unit({ authorizeWrite })`: a refused op reaches no node behind the host as a write — it goes on as a scrubbed header (a no-op, no gap), the pusher is told (`ALX_ERR_WRITE_REFUSED`) and undoes it; an op on a record outside the pusher's scopes goes on as a header that applies nowhere (no gap); `prove` gates a peer until it proves its key; unsigned and malformed ops stop at the host",
-          "source": "src/host/unit.js (authorizeWrite, prove); src/apply.js (refused, scrubbed); tests/sync.rules.test.js; docs/guide/replication.md",
+          "source": "src/host/unit.js (authorizeWrite, prove); src/replication/apply.js (refused, scrubbed); tests/sync.rules.test.js; docs/guide/replication.md",
           "note": "A refused op is not withheld — that would leave a gap in its origin's stream — but scrubbed: its header goes on, its payload does not, and every node behind the host applies a no-op; what a validator or `beforeApply` skips is still relayed whole."
         },
         "tamper": {
@@ -399,7 +399,7 @@
         "signing": {
           "mark": "✅",
           "text": "Ed25519 per op; the node id is the key; `'require'` to enforce",
-          "source": "src/signing/signing.js, src/signing/sign.js, src/apply.js (checkPage); docs/guide/replication.md",
+          "source": "src/signing/signing.js, src/signing/sign.js, src/replication/apply.js (checkPage); docs/guide/replication.md",
           "note": "The default `'verify'` takes an unsigned op; `sync.signatures: 'require'` refuses it. A bootstrap re-signs the host's state under the joiner's key, and `hello` does not yet prove possession of the key."
         },
         "atRest": {
@@ -492,7 +492,7 @@
         "branches": {
           "mark": "✅",
           "text": "`@alexify/syncom/branch`: fork a storage (at the present or a tag) under a new identity, merge either way as ops",
-          "source": "src/branch/branch.js; src/sync/outbound.js; docs/guide/versions.md#branches"
+          "source": "src/branch/branch.js; src/replication/outbound.js; docs/guide/versions.md#branches"
         },
         "namedLocks": {
           "mark": "✅",

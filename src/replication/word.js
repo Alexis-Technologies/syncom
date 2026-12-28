@@ -2,19 +2,19 @@
 
 // A WORD: what an `advance` op says, and a snapshot's vector — that the state a node joined covers the ops of other
 // streams up to a seq. Whoever takes one counts those ops as here and drops them as duplicates when they come, so what
-// is taken of it, and on what proof, is one rule for everybody: a page (src/apply.js), a snapshot (src/bootstrap.js), a
+// is taken of it, and on what proof, is one rule for everybody: a page (apply.js), a snapshot (join.js), a
 // hub that forwards a push or shadows its topic (src/hubs/shared.js, through the seam). The PROOF of a stream is the
 // header and the signature of an op of it at the seq the word names or past it (src/header.js `proofOf`): its origin
 // made that many, whoever says so. Without one a word was believed on its speaker's name, and said again by everybody
 // that took it: one host that lied, or was restored wrong, silenced a writer at every node behind it. Requires
 // vector.js, scope.js, header.js, shape.js, crypto/digest.js and errors.js only.
 
-const { keyScope, opKey } = require('./vector.js');
-const { isInScope } = require('./scope.js');
-const { headerText, opOfProof } = require('./header.js');
-const { VERDICT } = require('./shape.js');
-const { hashText } = require('./crypto/digest.js');
-const { SyncomError } = require('./errors.js');
+const { keyScope, opKey } = require('../vector.js');
+const { isInScope } = require('../scope.js');
+const { headerText, opOfProof } = require('../header.js');
+const { VERDICT } = require('../shape.js');
+const { hashText } = require('../crypto/digest.js');
+const { SyncomError } = require('../errors.js');
 
 // The streams one op speaks of at most: with their proofs, some 40 KB — a record's size, not a hub's whole vector.
 const MAX_WORD = 100;
@@ -184,4 +184,31 @@ const tellWords = (core, from, { streams, refused }) => {
   );
 };
 
-module.exports = { newsOf, sayingOf, takenOf, tellWords };
+/**
+ * The proofs of the streams of `vector`, as far as it goes, for whoever is told of it: the log's, else what was kept of
+ * them (src/proofs.js). A stream nobody signed, or that was taken without one, has none.
+ */
+const proofsOf = async (core, vector) => {
+  const { log } = core;
+  const proofs = [];
+  const unknown = [];
+  const keys = Object.keys(vector);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    let proof = log.proofOf(key, vector[key]);
+    // An op of this node's own on its way to the disk may not be signed yet, and a vector may count it: waited for
+    // then alone, or a snapshot would stand behind every write in flight.
+    if (proof === null && core.sign !== null && log.entryOf(key, vector[key])?.op.origin === core.nodeId) {
+      await core.drain();
+      proof = log.proofOf(key, vector[key]);
+    }
+    if (proof === null) unknown.push(key);
+    else proofs.push(proof);
+  }
+  if (unknown.length > 0) {
+    for (const proof of (await core.proofs.read(unknown)).values()) proofs.push(proof);
+  }
+  return proofs;
+};
+
+module.exports = { newsOf, sayingOf, takenOf, tellWords, proofsOf };

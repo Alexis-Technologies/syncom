@@ -2731,28 +2731,6 @@ export function isSharedLog(value: unknown): value is SharedLog;
 /** The structural check on an injected link: call/subscribe/on/off/close. */
 export function isSyncLink(value: unknown): value is SyncLink;
 
-export interface OutboundOptions {
-  /** The receiver's node id: its own ops, and the merges made from its snapshot, are left out. */
-  exclude: string;
-  /** What the receiver holds. */
-  vector: VersionVector;
-  /** The scopes to select in; `null` (default) is every scope. */
-  scopes?: string[] | null;
-  /** The sender's node id: `first` reports its own streams… */
-  own: string;
-  /** …or every origin's (a branch merge). */
-  allStreams?: boolean;
-}
-
-/**
- * What `log` has that a receiver lacks, by its version vector — the
- * selection a push and a branch merge make — and `first`, the first seq the
- * log retains per stream (`origin` / `origin@scope`): a receiver behind one
- * cannot be caught up from here. With `applyRemote()` on the other side,
- * the updates API of a transport of the application's own, no `sync` plugin
- * needed.
- */
-export function outbound(log: OpLog, options: OutboundOptions): { ops: SyncOp[]; first: Record<string, number> };
 /**
  * How two version vectors stand: -1 behind, 1 ahead, 0 equal, undefined
  * when concurrent (each ahead somewhere); a key one side lacks reads as 0.
@@ -3550,37 +3528,7 @@ export interface Database {
   persist(): Promise<boolean>;
   /** Lands what waits — the writes in flight, then the deferred record files — so what was written is on disk. */
   flush(): Promise<void>;
-  /**
-   * `adoptFrom`: the node id whose own `advance` ops may move this node's
-   * vector — the host a subscription is read from. Absent, an `advance` is
-   * logged and relayed but grants nothing. `bound`: the scopes of the peer
-   * that pushed the page — an op writing a record outside them is refused
-   * (`outOfScope`); a host's `push` passes the peer's grant.
-   */
-  applyRemote(
-    ops: readonly SyncOp[],
-    options?: {
-      via?: PeerRef | null;
-      scopes?: readonly string[] | null;
-      peer?: PeerRef | null;
-      adoptFrom?: string | null;
-      bound?: readonly string[] | null;
-      /** The peer's node and the only `actor` an op of its may name, on a host that knows its users. */
-      author?: { origin: string; actor: string | null };
-      /** A host's rule on what the peer may write (see `SyncUnitOptions.authorizeWrite`). */
-      authorize?: (context: {
-        op: SyncOp;
-        peer: PeerRef | null;
-        current: RecordData | null;
-        after: RecordData | null;
-      }) => boolean | Promise<boolean>;
-    },
-  ): Promise<ApplyRemoteResult>;
-  /** Records what a joined snapshot covers: the `advance` ops logged, one a scope, and the streams that moved; `null` where none did. */
-  adoptVector(
-    vector: VersionVector,
-    options?: { via?: PeerRef | null; from?: string; proofs?: StreamProof[] | null },
-  ): Promise<{ ops: SyncOp[]; vector: VersionVector } | null>;
+  /** One page of this node's state, what another database's `mergeSnapshot()` (`@alexify/syncom/replication`) joins. */
   snapshot(options?: {
     cursor?: string | null;
     limit?: number;
@@ -3588,10 +3536,6 @@ export interface Database {
     /** False: without the global records, for a peer that has them and asks for a scope more. */
     global?: boolean;
   }): Promise<SnapshotPage>;
-  mergeSnapshot(
-    records: readonly SnapshotRecord[],
-    options?: { via?: PeerRef | null; from?: string },
-  ): Promise<void>;
   close(): Promise<void>;
 }
 
