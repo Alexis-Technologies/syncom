@@ -2875,6 +2875,19 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   granted what was taken back until then. The pause grows only where it went by and the try after it failed. Found by
   running the suite ten times slower. SYNC-60.
 
+- **A pipeline of several writers could pass over records in silence.** A hub that fell behind what the topic keeps reads
+  it again from the oldest entry, and laid that entry behind the last one it had passed: a pipeline that waited there
+  went on over the hole, what fell between was never handed to its handler, and nothing said so (a client took the ops
+  after it for a gap). Such a feed hears that its position is gone now: the pipeline hands every record over again, a
+  client bootstraps. SYNC-61.
+- **A pipeline's rebuild could begin again without end.** It read on from where the hub had read to, which a hub behind
+  the topic, or one just opened on a position trimmed meanwhile, has no more: gone at once, every record was handed over
+  again, and again. It reads on from a marker of its own, appended before the records are read; with the broker away the
+  rebuild waits for it. MANY-20.
+- **`awaitInSync()` could wait for the next write.** An op that waited behind a push as the link went down stayed
+  counted as pending (`peers()[i].pending`) after the next hello had pushed it. SYNC-62. All three found by running the
+  suite over a slow link and a slow broker. Budget raised by measure: `/pipeline` 5.9 (5.891 KB, 49 B of it).
+
 - **`get()` could call a record unreadable while its file was being written.** The files engine writes a record's file
   in place, and one that came from a peer is in no cache until it is written: a read in the middle of it found the text
   cut short and was refused with `ALX_ERR_INTEGRITY`, though nothing was lost. It is read again once it is written.

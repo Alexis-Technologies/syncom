@@ -969,6 +969,7 @@ class SharedHub {
   #lostCursor(name, topic, error) {
     const cursor = this.#cursor[name];
     this.#cursor[name] = null;
+    if (name === 'topic') this.#ringLost();
     this.#saveCursor();
     this.#logger.warn({ event: 'shared.cursor.lost', topic, cursor, err: error });
     const message = `The shared log ${topic} no longer has ${cursor}: read from its oldest entry; what fell between is not here`;
@@ -1324,6 +1325,16 @@ class SharedHub {
     this.#wakeFeeds();
   }
 
+  // What the consumer passes next does not follow what it passed last: the ring begins anew. A feed waiting in it reads
+  // the log from its own cursor, which says that the position is gone; over the hole it went on, and a pipeline never
+  // handed over what fell between, a client took the ops after it for a gap.
+  #ringLost() {
+    this.#ring = [];
+    this.#ringOrdinal.clear();
+    this.#ringBase = this.#ringNext;
+    this.#wakeFeeds();
+  }
+
   // Where the entry `id` sits in the ring, -1 for none: behind it, ahead of what the consumer passed, or not of the
   // topic.
   #ringIndex(id) {
@@ -1376,9 +1387,7 @@ class SharedHub {
         continue;
       }
       let isCaught = false;
-      // No cursor: the topic from its oldest entry (a pipeline that has no position yet).
-      const from = cursor === null ? { from: 'earliest', signal } : { after: cursor, signal };
-      for await (const entry of this.#log.read(this.#topic, from)) {
+      for await (const entry of this.#log.read(this.#topic, { after: cursor, signal })) {
         if (signal?.aborted) return;
         cursor = entry.id;
         yield entry;
@@ -1429,25 +1438,30 @@ class SharedHub {
     return { ready: Promise.resolve(), [Symbol.asyncIterator]: () => this.#feed(after, signal) };
   }
 
-  /** The last entry of the topic this hub's consumer passed, or null: a position nothing landed later sits before. */
-  get cursor() {
-    return this.#cursor.topic;
+  /**
+   * A position of the topic as of now, for a pipeline to rebuild from: a marker appended, its id. Whatever an instance
+   * appended before it had landed. Never where the consumer stands: one behind what the topic keeps, or on a cursor
+   * saved before the topic was trimmed, stands where nothing can be read from. No snapshot's `mark()`: what this hub
+   * has still to append is handed over once more, so nothing of its own is waited for.
+   */
+  position() {
+    return this.#log.append(this.#topic, markText(this.#storage.nodeId), { headers: { by: this.#token } });
   }
 
   /**
-   * The topic as a pipeline follows it under several writers: from the position `after` (as `turns` yielded it; null
-   * for the oldest entry) on, live, an entry a time as `{ id, node, sids }` — the appender's node id and the records
+   * The topic as a pipeline follows it under several writers: from the position `after` (as `turns` yielded it, or
+   * `position()` made it) on, live, an entry a time as `{ id, node, sids }` — the appender's node id and the records
    * its ops name, each once; none for a marker, a hole, an entry of no ops or a text that is no entry. A position
    * that is not the log's rejects ALX_ERR_SHARED_LOG_FAILED `gone`; a read that ends ends the turns, read again from
    * the last id.
    */
   async *turns(after, signal) {
-    const cursor = after === null ? null : this.#log.parseId(after);
+    const cursor = this.#log.parseId(after);
     const gone = (cause) => {
       const message = `The shared log ${this.#topic} no longer has ${after}`;
       return failed('gone', message, { topic: this.#topic, cursor: after, cause });
     };
-    if (after !== null && (cursor === null || cursor === undefined)) throw gone(undefined);
+    if (cursor === null || cursor === undefined) throw gone(undefined);
     try {
       for await (const entry of this.#feed(cursor, signal)) {
         const parsed = entry.value === null ? null : parseEntry(entry.value);

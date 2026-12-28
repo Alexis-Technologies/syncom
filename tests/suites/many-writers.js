@@ -1079,13 +1079,84 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     await pipe.start();
     await waitUntil(() => rebuilds.length === 1);
     const live = [];
-    for (let i = 0; i < 1500; i++) live.push(await writer.insert({ $type: 'Task', i: 100 + i }));
+    const { topic } = lead.sync.shared();
+    for (let i = 0; i < 1500; i++) {
+      live.push(await writer.insert({ $type: 'Task', i: 100 + i }));
+      // No faster than the hub reads: one that falls behind the fifty the topic keeps has lost its place, and so has
+      // the pipeline — another rebuild, and rightly.
+      if (i % 20 === 19) await waitUntil(() => lead.sync.shared().cursor.topic === log.entries(topic).at(-1).id);
+    }
     held.resolve();
     await waitUntil(() => live.every((sid) => handled.has(sid)), { timeout: 60_000 });
     await pipe.awaitIdle();
     // One rebuild: its position fell out of the topic while it drained, and it began again, and again.
     assert.strictEqual(rebuilds.length, 1);
     assert.strictEqual(handled.size, 1520);
+  });
+
+  it('should rebuild a pipeline once from a position of its own, however far the hub is behind the topic', async (t) => {
+    const schema = { entities: { Task: {} } };
+    const { open } = cluster(t, { schema, lock: { poll: 20 } });
+    const log = createMemorySharedLog();
+    const first = await open({ sync: { sharedLog: log } });
+    const other = await open({ sync: { sharedLog: log } });
+    const sids = [await first.insert({ $type: 'Task', i: 0 })];
+    const { topic } = first.sync.shared();
+    const last = () => log.entries(topic).at(-1).id;
+    const isRead = (db) => db.sync.shared().cursor.topic === last();
+    const relayed = async (db, sid) => {
+      await waitUntil(() => log.entries(topic).some(({ value }) => value.includes(sid)) && isRead(db));
+    };
+    await relayed(first, sids[0]);
+    await first.close();
+    // The hub opens on the position it saved, which the topic has no more, and its broker does not answer it yet.
+    for (let i = 1; i < 4; i++) sids.push(await other.insert({ $type: 'Task', i }));
+    await relayed(other, sids.at(-1));
+    await other.close();
+    log.trim(topic, 1);
+    const held = Promise.withResolvers();
+    t.after(() => held.resolve());
+    let reads = 0;
+    const slow = {
+      ...log,
+      read(name, options) {
+        const inner = log.read(name, options);
+        const isHub = reads++ === 0;
+        const entries = async function* () {
+          if (isHub) await held.promise;
+          yield* inner;
+        };
+        return { ready: inner.ready, [Symbol.asyncIterator]: entries };
+      },
+    };
+    const lead = await open({ sync: { sharedLog: slow } });
+    lead.on('error', () => {});
+    lead.sync.on('error', () => {});
+    await waitUntil(() => reads === 1 && lead.maintenance.isLeader());
+    const { cursor } = lead.sync.shared();
+    assert.ok(cursor.topic !== null && cursor.topic !== last(), 'on a position the topic does not have');
+    const handled = [];
+    let rebuilds = 0;
+    const pipe = createPipeline(lead, {
+      name: 'audit',
+      source: 'Task',
+      handler: (batch) => {
+        if (batch.rebuilt) rebuilds++;
+        // On a hot loop nothing else has a turn: stopped here, or the test would never end.
+        if (rebuilds > 5) throw new Error('rebuilt again and again');
+        handled.push(...batch.sids);
+      },
+      leader: lead.maintenance,
+    });
+    t.after(() => pipe.stop());
+    await pipe.start();
+    await waitUntil(() => handled.length >= sids.length);
+    const live = await lead.insert({ $type: 'Task', i: 4 });
+    await waitUntil(() => handled.includes(live));
+    await pipe.awaitIdle();
+    assert.strictEqual(rebuilds, 1);
+    assert.deepStrictEqual([...new Set(handled)].toSorted(), [...sids, live].toSorted());
+    assert.strictEqual(typeof pipe.checkpoint, 'string', 'a position of the topic');
   });
 
   it('should hand a pipeline every record once where the shared log no longer has its position', async (t) => {

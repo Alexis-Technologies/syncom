@@ -2682,7 +2682,9 @@ const ENTRIES = [
     // B of it). 5.65, raised by measure.
     // 5.85 with one rule in one place (code review №12, cluster 14) (5.835 KB measured, 229 B of it). 5.85, raised
     // by measure.
-    budget: 5.85,
+    // 5.9 with a rebuild from a position of its own (2026-12-28) (5.891 KB measured, 49 B of it). 5.9, raised by
+    // measure.
+    budget: 5.9,
   },
   // Tombstone cleanup: a tombstone's file folded into its catalog row (collections plan, C4.5–C4.6).
   // 3.0 with a sweep spanned and counted through the writer (review №6, E7; 2026-11-02). 3.25, raised by name.

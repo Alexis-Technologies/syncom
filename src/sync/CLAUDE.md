@@ -285,8 +285,9 @@ src/sync/outbound.js      outbound(log, { exclude, vector, scopes, own }) — th
   (`#isForgotten`). A 401 is `terminal` whichever call heard it. A feed closed by a refusal is opened by `sync(url)`
   alone (`#isUnheard`), an explicit call. Do not add a reconnect loop or a timer to syncom: a failed push marks the peer
   `behind` and `#recover` pushes from the vector at the next sign of life on the link (a page in `#receive`, an op in
-  `#fanOut`) or on `sync()`, backed off by a timestamp. Every push goes through `#serializePush` — never call
-  `#sendPages` from a new place.
+  `#fanOut`) or on `sync()`, backed off by a timestamp. What the outbox holds as the link goes down is let go of
+  (`#scheduleFlush`): the next hello pushes it by the vector, and kept it was pending for good. Every push goes
+  through `#serializePush` — never call `#sendPages` from a new place.
 - **The `error` event lays `url` on the error it hands on — the one field set after an error is made.** A refusal comes
   as the link delivered it, its numeric `code` the host's (docs/reference/events.md), so the manager cannot make it anew
   with the field; a value that takes no field (a string, `undefined`, a frozen error) is wrapped instead

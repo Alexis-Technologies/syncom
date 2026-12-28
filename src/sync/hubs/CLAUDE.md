@@ -24,13 +24,16 @@ src/sync/hubs/words.js    WordQueue — what a hub says to the others beside its
   hello, serves `changes` from the topic alone (one page per entry, labelled with the entry's id — never split: a resume
   would skip the rest; through `SharedHub.read()`: the consumer's one read of the log serves every feed from the ring of
   the entries it passed last, `RING`, woken as it passes — a feed whose cursor is behind the ring, ahead of the consumer
-  or on a stopped hub reads the log its own way until an entry the ring holds comes by), tells a subscription with no
-  cursor to bootstrap, and positions a snapshot's first page at a marker it appended (`mark()`: the tick's batch flushed
-  first and the marker chained behind every append, refused `behind` while the relay is) and its consumer PASSED — the
-  consumer applies every entry before the marker first, so nothing lands between the pages and the cursor — with the
-  vector its reads reflect (`#relayed`: moved by every op offered, never `log.vector`, whose reserved positions are not
-  on any page; `vector()` answers it at hello too). A read-only hub (`storage.readOnly`: a follower, a lost lease)
-  applies nothing and relays nothing: it shadows the vector from the topic read whole (`vector()`), answers it at hello,
+  or on a stopped hub reads the log its own way until an entry the ring holds comes by; the ring is one run of the
+  topic, begun anew where the consumer lost its place (`#ringLost`): the oldest entry laid behind the last one passed
+  had every feed go on over the hole, a pipeline's 1 450 records never handed over and nothing said), tells a
+  subscription with no cursor to bootstrap, and positions a snapshot's first page at a marker it appended (`mark()`: the
+  tick's batch flushed first and the marker chained behind every append, refused `behind` while the relay is) and its
+  consumer PASSED — the consumer applies every entry before the marker first, so nothing lands between the pages and the
+  cursor — with the vector its reads reflect (`#relayed`: moved by every op offered, never `log.vector`, whose reserved
+  positions are not on any page; `vector()` answers it at hello too). A read-only hub (`storage.readOnly`: a follower, a
+  lost lease) applies nothing and relays nothing: it shadows the vector from the topic read whole (`vector()`), answers
+  it at hello,
   verifies a push as a writer would (the seam's `checkOps`: forged and unsigned ops stop there, counted and announced),
   holds it to the shadow AND to what it forwarded before (`#forwarded`, by stream key, `FORWARD_TTL`) and forwards the
   page to the inbox — the shadow moves on topic entries alone (`#shadowAdvance`, which lets a hold go as it passes it),
@@ -65,8 +68,9 @@ src/sync/hubs/words.js    WordQueue — what a hub says to the others beside its
   share: the topic is SHADOWED as a read-only hub's is, never applied, no inbox is read, and `vector()` answers this
   hub's relayed vector joined with the shadow. A pipeline there follows the topic through the hub (`manager[TOPIC]()` →
   the storage's seam `topic()`): `turns(after, signal)` is `#feed`, an entry as its id, its appender and the sids its
-  ops name (a null position reads from the oldest entry; one the log no longer has is `gone`), `ts` its newest op's
-  stamp, and `cursor` what the consumer passed last. The cursors and the watermark are saved once a second at most
+  ops name (a position the log no longer has is `gone`), `ts` its newest op's
+  stamp; `position()` is a marker appended for a rebuild to read on from, never where the consumer stands (a hub behind
+  the topic stands on what is gone). The cursors and the watermark are saved once a second at most
   (`SAVE_EVERY`) and at a stop: once an entry, every instance wrote at every write of any.
 - **What a hub says beside its ops is said until it is heard, and taken until it lands.** What was taken back from a
   node, whose a node is, what a host refused go through `#say` (src/sync/hubs/words.js): on disk, then appended on the

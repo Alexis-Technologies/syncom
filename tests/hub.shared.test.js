@@ -10,6 +10,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const syncom = require('../src/all/all.js');
 const { packOps } = require('../src/ops.js');
+const { TOPIC: HUB } = require('../src/symbols.js');
 const { createMesh, settle, waitUntil } = require('./utils/mesh.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { createMemorySharedLog } = require('./utils/shared-log.js');
@@ -50,10 +51,13 @@ describe('Hubs over a shared log', () => {
     };
     const shared = createMemorySharedLog();
     const hub = await createStorage(t2, 'H', { engine: counted, sync: { sharedLog: shared } });
+    const startedAt = performance.now();
     for (let i = 0; i < 50; i++) await hub.insert({ i });
-    // Its own, and what a hub new to the topic asks.
+    // Its own, and what a hub new to the topic asks — read too: one that stops with no place there asks again.
     await waitUntil(() => shared.entries(TOPIC).length >= 51);
-    assert.ok(saves <= 2, `${saves} saves of 50 entries`);
+    await waitUntil(() => hub.sync.shared().cursor.topic === shared.entries(TOPIC).at(-1).id);
+    const most = 2 + Math.floor((performance.now() - startedAt) / 1000);
+    assert.ok(saves <= most, `${saves} saves of 50 entries, ${most} at most in that time`);
     await hub.close();
     const atClose = saves;
     assert.ok(atClose >= 1, 'a stop saves what waited');
@@ -473,6 +477,57 @@ describe('Hubs over a shared log', () => {
       'the op is before the marker',
     );
     assert.deepStrictEqual(page.vector[h.nodeId], h.vector[h.nodeId]);
+  });
+
+  it('should tell a feed that its position is gone where the hub fell behind what the topic keeps, never go on past the hole', async (t2) => {
+    const shared = createMemorySharedLog({ maxEntries: 5 });
+    // The hub's read of the topic stands while `held` does; a feed's own read is never held.
+    let held = null;
+    let reads = 0;
+    const slow = {
+      ...shared,
+      read(topic, options) {
+        const inner = shared.read(topic, options);
+        const isHub = reads++ === 0 || options.from === 'earliest';
+        const entries = async function* () {
+          for await (const entry of inner) {
+            yield entry;
+            if (isHub) await held?.promise;
+          }
+        };
+        return { ready: inner.ready, [Symbol.asyncIterator]: entries };
+      },
+    };
+    const hub = await createStorage(t2, 'H', { sync: { sharedLog: slow } });
+    const lost = [];
+    hub.sync.on('error', (error) => lost.push(error.reason));
+    const appendAs = (n) => shared.append(TOPIC, JSON.stringify({ v: 1, node: 'other', ops: [], n }));
+    const last = () => shared.entries(TOPIC).at(-1).id;
+    await waitUntil(() => hub.sync.shared().cursor.topic !== null);
+    held = Promise.withResolvers();
+    await appendAs(0);
+    const at = last();
+    await waitUntil(() => hub.sync.shared().cursor.topic === at);
+    // A feed at the hub's own position waits for what the hub passes next.
+    const cut = new AbortController();
+    t2.after(() => cut.abort());
+    const seen = [];
+    const following = (async () => {
+      for await (const turn of hub.sync[HUB]().turns(at, cut.signal)) seen.push(turn.id);
+    })();
+    for (let i = 1; i <= 20; i++) await appendAs(i);
+    held.resolve();
+    held = null;
+    const ended = following.then(
+      () => 'ended',
+      (error) => error.reason,
+    );
+    const wentOn = waitUntil(() => seen.length > 0).then(() => 'went on past the hole');
+    wentOn.catch(() => {});
+    assert.strictEqual(await Promise.race([ended, wentOn]), 'gone');
+    assert.deepStrictEqual(seen, [], 'nothing from behind the hole');
+    await waitUntil(() => hub.sync.shared().cursor.topic === last());
+    assert.deepStrictEqual(lost, ['gone'], 'and the hub said that it lost its place');
   });
 
   it('should share one read of the topic among the feeds of a hub: many subscribers, one reader; a cursor behind the ring reads its own way until it catches up', async (t2) => {

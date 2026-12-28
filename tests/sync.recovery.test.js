@@ -60,6 +60,32 @@ const flaky = (unit, control) => {
 };
 
 describe('a failed push and the recovery at the next sign of life', () => {
+  it('should leave nothing queued for a host the link was lost to: the next hello carries it, and the node is in sync', async (t) => {
+    const host = await openTemp(t);
+    const control = {};
+    let link = null;
+    const connect = () => (link = flaky(host.sync.unit({ access: 'public' }), control));
+    const dialer = await openTemp(t, { defer: 0, sync: { connect, autoStart: false } });
+    await dialer.sync.addNode({ url: 'mem://host' });
+    await dialer.sync.start();
+    await dialer.sync.awaitInSync();
+    // One push is answered, the link goes behind its answer, and an op waits for its turn behind that push.
+    const gate = Promise.withResolvers();
+    control.gate = gate.promise;
+    await dialer.set('a', { n: 1 });
+    await waitUntil(async () => (await host.get('a')) !== null);
+    await dialer.set('b', { n: 2 });
+    control.gate = null;
+    link.disconnect();
+    gate.resolve();
+    await waitUntil(() => control.inflight === 0);
+    await link.reconnect();
+    await waitUntil(async () => (await host.get('b')) !== null);
+    // Nobody writes any more: it was in sync with the next write alone.
+    await dialer.sync.awaitInSync({ signal: AbortSignal.timeout(5000) });
+    assert.strictEqual(dialer.sync.peers()[0].pending, 0);
+  });
+
   it('should trigger the recovery on a page from the host', async (t2) => {
     const host = await openTemp(t2);
     const unit = host.sync.unit({ access: 'public' });

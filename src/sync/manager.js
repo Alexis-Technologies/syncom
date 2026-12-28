@@ -2160,6 +2160,10 @@ class SyncManager extends Emitter {
         peer.outbox = [];
         await this.#send(peer, ops, 'relay');
       }
+      // Left over: the link went down, or the peer fell behind, before its turn. The next hello's push or the recovery's
+      // takes it from the log, by the vector; kept here, it counted as pending until the next write, and `awaitInSync`
+      // waited for that.
+      peer.outbox = [];
     }).catch((error) => {
       peer.outbox = [];
       this.#fallBehind(peer, error);
