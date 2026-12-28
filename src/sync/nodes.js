@@ -2,10 +2,11 @@
 
 // Whose node is whose, on a host that knows its users (`unit({ nodes: 'bind' })`): the first user a node greets as has
 // it, and nobody else may greet as it — its id is only what a caller says, and by it go the revocations, the echoes a
-// feed leaves out and the rules an application writes. One row a node in the `nodes` namespace of the kv
-// (`{ v, node, principal, at, released }`: rows.js), read from the medium at every hello. Hubs of one shared log tell each other whole rows (`sync.sharedLog`), and two rows of one node merge to one
-// whatever order they come in, twice or late: a binding made before the last release is over, and of the others the
-// earliest stands. Requires rows.js and shape.js only.
+// feed leaves out and the rules an application writes. One row a node in the `nodes` namespace of the kv (`{ v, node,
+// principal, at, released }`: rows.js), read from the medium at every hello. Hubs of one shared log tell each other
+// whole rows (`sync.sharedLog`), and two rows of one node merge to one whatever order they come in, twice or late: a
+// binding made before the last release is over, and of the others the earliest stands. Requires rows.js and shape.js
+// only.
 
 const { NodeRows } = require('./rows.js');
 const { isPlainObject } = require('../shape.js');

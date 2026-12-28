@@ -1,10 +1,10 @@
 'use strict';
 
 // What a hub has to say to the others of a shared log beside its ops — scopes taken back, whose a node is, what a host
-// refused — kept on disk until the topic took it (src/sync/hubs/shared.js): appended once and let go of where the broker did
-// not answer, one such word lost left a counter parted between two hubs for good. A word is a key of the `shared`
-// namespace, `word.<number>.<kind>`, its text what the hub makes its entry of: every one may be said twice (a hub that
-// ended between the append and the removal), and means the same the second time. No requires.
+// refused — kept on disk until the topic took it (src/sync/hubs/shared.js): appended once and let go of where the
+// broker did not answer, one such word lost left a counter parted between two hubs for good. A word is a key of the
+// `shared` namespace, `word.<number>.<kind>`, its text what the hub makes its entry of: every one may be said twice (a
+// hub that ended between the append and the removal), and means the same the second time. No requires.
 
 const SPACE = 'shared';
 const PREFIX = 'word.';

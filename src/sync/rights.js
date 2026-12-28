@@ -6,9 +6,8 @@
 // that it may have changed (`touch`), it is asked again BEFORE anything more is taken from the peer or sent to it, and
 // what the user may have no more goes (`Session.narrow`, src/sync/sessions.js). A function that cannot say — it threw —
 // takes nothing away and lets nothing through: a call is 503, a feed waits and asks again, the rooms are left without a
-// word to anybody (`Session.mute`). Whether the user is who it
-// says, and may call at all, is the transport's to know (wrpc's `auth`). Requires rules.js, scope.js, grants.js,
-// shape.js, sleep.js and telemetry/writer.js only.
+// word to anybody (`Session.mute`). Whether the user is who it says, and may call at all, is the transport's to know
+// (wrpc's `auth`). Requires rules.js, scope.js, grants.js, shape.js, sleep.js and telemetry/writer.js only.
 
 const { coded, refuse } = require('./rules.js');
 const { GLOBAL_SCOPE, isInScope } = require('../scope.js');

@@ -88,7 +88,7 @@ class HostedNodes {
   }
 
   /**
-   * what users may have changed — a role taken, a team left: the unit's `scopes` is asked again now for
+   * What users may have changed — a role taken, a team left: the unit's `scopes` is asked again now for
    * the sessions `where({ node, principal })` picks (every one without it), and from here on nothing goes by the
    * answer before. What a user may have no more is over at once: its feeds, its rooms, its peer told. On this hub: the
    * servers of an application are told by the transport (wrpc's `recheck`). Answers how many sessions were asked.
@@ -117,7 +117,7 @@ class HostedNodes {
   }
 
   /**
-   * a node nobody's again (`unit({ nodes: 'bind' })`): the next user that greets as it has it — a device
+   * A node nobody's again (`unit({ nodes: 'bind' })`): the next user that greets as it has it — a device
    * handed on, a database moved to another account. Resolves to whether it was somebody's.
    */
   async release(node) {
@@ -201,7 +201,7 @@ class HostedNodes {
   }
 
   /**
-   * takes `scopes` back from the peer `node` on every unit of this manager — its live feeds end,
+   * Takes `scopes` back from the peer `node` on every unit of this manager — its live feeds end,
    * it is told at once (`syncom/revoke`), its grant is narrower from here on and its next hello says so
    * (`revoked`). Of a grant of everything (`'*'`) the rest is left. All of that at the call; it resolves once the
    * scopes are on the medium too, so that a restart grants them no more, and rejects where they are not
@@ -229,7 +229,7 @@ class HostedNodes {
   }
 
   /**
-   * gives `scopes` back to the node `node` that `revoke()` took, every one it lacks for `['*']`: what its user may have
+   * Gives `scopes` back to the node `node` that `revoke()` took, every one it lacks for `['*']`: what its user may have
    * of them it is granted again, at once where it is connected — it is told to greet again, and fetches their records
    * anew. On every hub of a shared log, but for a revocation of another hub this one has not heard of yet: that one
    * stands. Resolves to the scopes the node lacks no more; rejects where that is not on the medium

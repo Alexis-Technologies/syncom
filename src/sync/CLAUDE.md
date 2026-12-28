@@ -11,9 +11,10 @@ src/sync/undoing.js       Undoing — what a host refused of this node's log tak
 src/sync/registry.js      NodeRegistry — the dialed nodes on disk (remote/<url>.json), saves coalesced per node — no requires
 src/sync/hosting.js       createUnit — the hosting side: hello/greet, push, snapshot, the two feeds (changes, sharedChanges), the presence event and the unit itself; the rules and the reads below,
                           `blob` and `blobPut` in blobs/host.js
-src/sync/rules.js         what the procedures stand on: a refusal on the wire (coded, refuse, refuseCall), the refusals told (announceRefused, refuseOps), the unit's options (normalizeAllow,
-                          normalizeLimits, unitDirect), the push limits (limit), the scopes a read covers (grant), what a peer's key is to sign (challengeOf) — requires hooks.js, scope.js, grants.js,
-                          blobs/response.js and argument-errors.js only
+src/sync/options.js       normalizeUnit — what `unit()` is given, checked and defaulted: the names it knows, allow, limits (normalizeLimits), direct, presence, relays — requires protocol.js, reads.js,
+                          shape.js, scope.js, symbols.js, blobs/response.js and argument-errors.js only
+src/sync/rules.js         what the procedures stand on: a refusal on the wire (coded, refuse, refuseCall), the refusals told (announceRefused, refuseOps), the push limits (limit), the scopes a read
+                          covers (grant), what a peer's key is to sign (challengeOf) — requires hooks.js, scope.js and grants.js only
 src/sync/hosted.js        HostedNodes — the nodes greeted here, over every unit: sessions, hellos under way, bindings, revocations; revoke, unrevoke, reauthorize, release, tables, adopt… — requires
                           nodes.js, revocations.js, rights.js, scope.js, shape.js, hooks.js and errors.js only
 src/sync/rights.js        what a user may have here, `unit({ scopes })` asked at hello and again: allowedTo (the function's answer as a list, 403, or 503 UNDECIDED), grantedOf (of what the node
@@ -169,7 +170,7 @@ src/sync/outbound.js      outbound(log, { exclude, vector, scopes, own }) — th
   bound in — which the dialer answers before it pushes (`#prove`; no signing plugin: `ALX_ERR_UNPROVEN` reported,
   nothing pushed), begun before the peer counts as greeted and with the push and the upload chains held behind it
   (`#proveFirst`): an op that landed right after hello went to the host first and was refused; the rooms are joined and
-  the presence handed at the proof, not at hello (`joinRooms`, `state.keep`), and an unproven presence update is
+  the presence handed at the proof, not at hello (`joinRooms`, `handPresence`), and an unproven presence update is
   `PRESENCE_UNPROVEN`.
 - **A revoke is the manager's, durable and shared.** `sync.revoke(node, scopes)` lives on the manager, never on the unit
   (a function on the unit would be a procedure on the wire): the sessions a unit greeted are the manager's Map by node,

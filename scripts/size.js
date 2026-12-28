@@ -1339,7 +1339,9 @@ const ENTRIES = [
   // 280.8 with rooms that are silent while nobody can tell (2026-12-28) (280.777 KB measured, 114 B of it). 280.8,
   // raised by measure.
   // 281.25 with a scope more fetched alone (2026-12-28) (281.200 KB measured, 433 B of it). 281.25, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 281.25 },
+  // 281.3 with the options of a unit a module (2026-12-28) (281.269 KB measured, 110 B of it). 281.3, raised by
+  // measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 281.3 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1900,7 +1902,8 @@ const ENTRIES = [
   // 68.9 with rooms that are silent while nobody can tell (2026-12-28) (68.881 KB measured, 163 B of it). 68.9, raised
   // by measure.
   // 69.3 with a scope more fetched alone (2026-12-28) (69.264 KB measured, 392 B of it). 69.3, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 69.3 },
+  // 69.4 with the options of a unit a module (2026-12-28) (69.384 KB measured, 157 B of it). 69.4, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 69.4 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in

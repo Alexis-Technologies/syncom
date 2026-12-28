@@ -11,8 +11,8 @@
 // The dialing side is src/sync/manager.js; `SyncManager.unit()` builds the unit here
 // with what the two halves share: the storage, the telemetry writer, the
 // wakers every live feed waits on and the set `hosted()` lists. The rules the
-// procedures stand on — refusals, the peer of a call, the options, the limits,
-// the grant — are src/sync/rules.js, what a host keeps for a greeted peer
+// procedures stand on — refusals, the push limits, the grant — are
+// src/sync/rules.js, the unit's options src/sync/options.js, what a host keeps for a greeted peer
 // (its session, its proof, its presence) src/sync/sessions.js; the reads a thin
 // client makes (`query`, `count`) are src/sync/reads.js, and an attachment's
 // bytes both ways (`blob`, `blobPut`) src/sync/blobs/host.js; here are the
@@ -24,9 +24,8 @@ const { notify } = require('../hooks.js');
 const { GLOBAL_SCOPE, isInScope, isOpInScope } = require('../scope.js');
 const { isEverything, isException, lessOf } = require('../grants.js');
 const { isKeyId, isPlainObject, isStreamName, isWellFormed, VERDICT } = require('../shape.js');
-const { SIGNER, SOURCE } = require('../symbols.js');
+const { SOURCE } = require('../symbols.js');
 const { streams, sendLater } = require('./chunks.js');
-const { ArgumentError } = require('../argument-errors.js');
 const {
   coded,
   refuse,
@@ -35,9 +34,6 @@ const {
   tellRefused,
   announceRefused,
   refuseOps,
-  normalizeAllow,
-  normalizeLimits,
-  unitDirect,
   limit,
   challengeOf,
 } = require('./rules.js');
@@ -64,25 +60,16 @@ const {
   prove,
   handPresence,
 } = require('./sessions.js');
-const { normalizeQuery, query, count } = require('./reads.js');
+const { normalizeUnit } = require('./options.js');
+const { query, count } = require('./reads.js');
 const { namedBlobs, blob, blobPut } = require('./blobs/host.js');
 const { isUpdate: isPresenceUpdate, isEntry: isPresenceEntry, sized } = require('../presence/presence.js');
-const {
-  PROTOCOL,
-  DEFAULT_PAGE_SIZE,
-  scopedVector,
-  withoutGlobal,
-  schemaOf,
-  kindsOf,
-  refusedFor,
-} = require('./protocol.js');
+const { PROTOCOL, scopedVector, withoutGlobal, schemaOf, kindsOf, refusedFor } = require('./protocol.js');
 const { parseEntry } = require('./hubs/shared.js');
 const { idle } = require('../sleep.js');
 
 // The scopes a hello may ask for: every op of a feed is matched against them.
 const MAX_SCOPES = 256;
-
-const DEFAULT_PAGE_BYTES = 4 << 20;
 
 const TRACKED = Symbol.for('wrpc.tracked');
 
@@ -116,33 +103,7 @@ const nextOrIdle = (pending, ms) =>
     );
   });
 
-// How long an answer of the unit's `scopes` function stands before it is asked again.
-const REVALIDATE = 60_000;
-
-const NODES = new Set(['bind', 'prove', 'app']);
 const DIRECTIONS = new Set(['both', 'pull', 'push']);
-
-// What `unit()` takes: an option it does not know is refused — a rule under another name would be no rule.
-const UNIT_OPTIONS = new Set([
-  'access',
-  'scopes',
-  'revalidate',
-  'nodes',
-  'actor',
-  'forward',
-  'authorizeWrite',
-  'tracked',
-  'pageSize',
-  'pageBytes',
-  'meta',
-  'prove',
-  'query',
-  'presence',
-  'relays',
-  'limits',
-  'allow',
-  'direct',
-]);
 
 const NOOP = () => {};
 const encoder = new TextEncoder();
@@ -378,21 +339,6 @@ const hello = (host) => async (context, args) => {
   } finally {
     socket.release();
   }
-};
-
-// The pushers whose word a unit takes of what their state covers (`unit({ relays })`), as a Set, or null for none. A
-// node id is a claim until its key is proved, so a unit that names one asks for the proof.
-const normalizeRelays = (relays, isProving) => {
-  if (relays === undefined || relays === null) return null;
-  if (!Array.isArray(relays)) throw new ArgumentError('unit({ relays }): an array of node ids');
-  const nodes = new Set();
-  for (let i = 0; i < relays.length; i++) {
-    if (!isStreamName(relays[i])) throw new ArgumentError('unit({ relays }): an array of node ids');
-    nodes.add(relays[i]);
-  }
-  if (nodes.size === 0) return null;
-  if (!isProving) throw new ArgumentError('unit({ relays }): needs prove: true — a node id is a claim until then');
-  return nodes;
 };
 
 const isRelayNode = (host, node) => host.relays !== null && host.relays.has(node);
@@ -1012,90 +958,8 @@ const createUnit = (
     greetings = new Set(),
   },
 ) => {
-  const {
-    access = 'session',
-    // What a user may have: a function of who it is and what its node said, or `'*'` for everything, said out loud.
-    scopes,
-    revalidate = REVALIDATE,
-    // The manager's rule (`sync.authorizeWrite`) unless the unit names its own.
-    authorizeWrite = manager.authorizeWrite ?? null,
-    tracked = null,
-    pageSize = DEFAULT_PAGE_SIZE,
-    pageBytes = DEFAULT_PAGE_BYTES,
-    meta,
-    // Whose a node is, where the transport knows its callers: its first user's (`'bind'`), the holder's of its key
-    // (`'prove'`), or the application's to say (`'app'`).
-    nodes = 'bind',
-    prove: proving = nodes === 'prove' || storage.signatures === 'require',
-    // Who an op of a user's node may say wrote it: the user, by the principal's `id`; false holds it to nobody.
-    actor = (principal) => principal.id,
-    // What of the user, beside its `id`, goes with a push this hub cannot land to the one that does.
-    forward = null,
-  } = options;
-  const serveQuery = normalizeQuery(options.query);
-  if (authorizeWrite !== null && typeof authorizeWrite !== 'function') {
-    throw new ArgumentError('unit({ authorizeWrite }): authorizeWrite must be a function');
-  }
-  if (typeof proving !== 'boolean') throw new ArgumentError('unit({ prove }): prove must be a boolean');
-  if (!NODES.has(nodes)) throw new ArgumentError("unit({ nodes }): 'bind', 'prove' or 'app'");
-  if (nodes === 'prove' && !proving) throw new ArgumentError("unit({ nodes: 'prove' }): not with prove: false");
-  if (actor !== false && typeof actor !== 'function') {
-    throw new ArgumentError('unit({ actor }): a function (principal) => the name its ops carry, or false');
-  }
-  if (forward !== null && typeof forward !== 'function') {
-    throw new ArgumentError('unit({ forward }): a function (principal) => the fields that go with a forwarded push');
-  }
-  if (proving && storage[SIGNER] === null) {
-    throw new ArgumentError('unit({ prove }): a proof of key needs the signing plugin (@alexify/syncom/signing)');
-  }
-  for (const name of Object.keys(options)) {
-    if (!UNIT_OPTIONS.has(name)) throw new ArgumentError(`unit(): unknown option '${name}'`);
-  }
-  if (scopes !== undefined && scopes !== GLOBAL_SCOPE && typeof scopes !== 'function') {
-    throw new ArgumentError("unit({ scopes }): a function (principal, hello) => [scope…], or '*' for everything");
-  }
-  // Records with scopes and nobody asked who may have which: every node would have what it names.
-  if (isScoped && scopes === undefined) {
-    throw new ArgumentError(
-      "unit(): this database scopes its records (sync.scope) — scopes: (principal, hello) => [scope…] says who may have which, scopes: '*' that everybody may",
-    );
-  }
-  if (!Number.isFinite(revalidate) || revalidate < 0) {
-    throw new ArgumentError(
-      'unit({ revalidate }): ms between two looks at what a user may have, 0 for one at hello alone',
-    );
-  }
-  const presenceOptions = options.presence ?? {};
-  if (typeof presenceOptions !== 'object' || presenceOptions === null) {
-    throw new ArgumentError('unit({ presence }): presence must be an object');
-  }
-  const { timeout: presenceTimeout = 30_000, rate: presenceRate = 20, max: presenceMax = 1024 } = presenceOptions;
-  for (const entry of [
-    ['timeout', presenceTimeout],
-    ['rate', presenceRate],
-    ['max', presenceMax],
-  ]) {
-    const name = entry[0];
-    const value = entry[1];
-    if (!Number.isFinite(value) || value <= 0) {
-      throw new ArgumentError(`unit({ presence: { ${name} } }): a positive number`);
-    }
-  }
-  const relays = normalizeRelays(options.relays, proving);
-  const limits = normalizeLimits(options.limits);
-  const allow = normalizeAllow(options.allow);
-  const direct = unitDirect(options.direct);
-  // A URL is the store's to sign or to publish: a host over a store that does neither says so when it is made, not
-  // at a peer's call.
-  const kept = storage[SOURCE].blobStore();
-  if (direct !== null && kept?.presign === undefined && kept?.publication === undefined) {
-    throw new ArgumentError(
-      'unit({ direct }): the blobs store of this database signs no URLs and publishes none — s3Blobs({ presigner })',
-    );
-  }
-  if (meta !== undefined && (typeof meta !== 'object' || meta === null || Array.isArray(meta))) {
-    throw new ArgumentError('unit({ meta }): meta must be an object');
-  }
+  const given = normalizeUnit(options, { manager, storage, isScoped });
+  const { access, meta, tracked, presence: presenceLimits } = given;
   // What every procedure reaches of the host.
   const host = {
     manager,
@@ -1117,7 +981,7 @@ const createUnit = (
     scopeOf: scopeOf ?? (() => GLOBAL_SCOPE),
     isScoped,
     // Whether a URL is answered in place of the bytes, and for how long one is good (null: never).
-    direct,
+    direct: given.direct,
     // Bytes a peer uploaded, kept: the manager's to send on (src/sync/blobs/transfers.js #blobLanded).
     landed: landed ?? (() => {}),
     // The uploads being checked against the store, by digest: one check a digest at a time (blobs/host.js).
@@ -1129,22 +993,22 @@ const createUnit = (
     // The transfers of a blob's bytes this unit carries now, in all and by node (`limits.blobsAtOnce`,
     // `limits.blobsPerPeer`: blobs/host.js `admitted`).
     transfers: { open: 0, byNode: new Map() },
-    scopes: typeof scopes === 'function' ? scopes : null,
-    revalidate,
-    nodes,
+    scopes: given.scopes,
+    revalidate: given.revalidate,
+    nodes: given.nodes,
     bindings,
     greetings,
     asks: new Asks(asking),
-    actor: actor === false ? null : actor,
-    forward,
-    authorizeWrite,
-    prove: proving,
-    relays,
-    query: serveQuery,
-    limits,
-    allow,
-    pageSize,
-    pageBytes,
+    actor: given.actor,
+    forward: given.forward,
+    authorizeWrite: given.authorizeWrite,
+    prove: given.prove,
+    relays: given.relays,
+    query: given.query,
+    limits: given.limits,
+    allow: given.allow,
+    pageSize: given.pageSize,
+    pageBytes: given.pageBytes,
     logger: storage.logger,
     track: tracked ?? ((id, data) => ({ [TRACKED]: true, id: `${id}`, data })),
     // What a read that carries its hello greets through (src/sync/reads.js `greeted`): `read(state)`, the state the
@@ -1158,10 +1022,10 @@ const createUnit = (
       };
       return meet(host, context, args, { keep: false, land });
     },
-    presence: { timeout: presenceTimeout, rate: presenceRate, max: presenceMax, rooms: new Map() },
+    presence: { ...presenceLimits, rooms: new Map() },
   };
   // Read ahead of the first hello that needs it: every row there is. (What fails is asked again by that hello.)
-  if ((limits.nodesPerUser ?? Infinity) !== Infinity && !storage.readOnly) bindings?.owned().catch(NOOP);
+  if ((given.limits.nodesPerUser ?? Infinity) !== Infinity && !storage.readOnly) bindings?.owned().catch(NOOP);
   // `meta` rides on every procedure: what a wrpc `onRequest` hook reads as
   // `context.procedure.meta` — a hub-wide policy (rate limits, audit) stays
   // the host's, and the unit stays a plain object.
@@ -1177,7 +1041,7 @@ const createUnit = (
     // An inbound event (wrpc's `on` block): fire-and-forget, never answered.
     on: { presence: procedure(presence(host)) },
   };
-  if (serveQuery) {
+  if (given.query) {
     unit.query = procedure(query(host));
     unit.count = procedure(count(host));
   }

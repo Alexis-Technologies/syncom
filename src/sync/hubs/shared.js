@@ -43,8 +43,8 @@
 // (`by`), so a hub passes its own without parsing them. The cursor, the inbox
 // cursor and the relay's watermark are one kv text (`shared/cursor.json`),
 // written coalesced; a read-only hub writes none and reads the topic whole.
-// Requires wire.js, protocol.js, revocations.js, shared-log.js, words.js, vector.js, shape.js, errors.js, hooks.js, random.js, symbols.js
-// and sleep.js only.
+// Requires wire.js, protocol.js, revocations.js, shared-log.js, words.js, vector.js, shape.js, errors.js, hooks.js,
+// random.js, symbols.js and sleep.js only.
 
 const { packOps, unpackOps } = require('../wire.js');
 const { DEFAULT_PAGE_SIZE, untoldOf, refusedFor } = require('../protocol.js');

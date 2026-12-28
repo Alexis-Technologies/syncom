@@ -1,9 +1,10 @@
 'use strict';
 
 // The host's reads — `query` and `count` (`unit({ query })`: a thin client's door through the query plugin, in its
-// scopes, never a sealed record) — over the rules of src/sync/rules.js and the `[CURSOR]`/`[SOURCE]` seams; what a
-// thin client's call carries as its hello is taken as a hello is, for the call alone (`greeted`). An attachment's bytes (`blob`) are src/sync/blobs/host.js. Requires rules.js,
-// sessions.js, safe-regex.js, scope.js, shape.js, symbols.js and argument-errors.js only.
+// scopes, never a sealed record) — over the rules of src/sync/rules.js and the `[CURSOR]`/`[SOURCE]` seams; what a thin
+// client's call carries as its hello is taken as a hello is, for the call alone (`greeted`). An attachment's bytes
+// (`blob`) are src/sync/blobs/host.js. Requires rules.js, sessions.js, safe-regex.js, scope.js, shape.js, symbols.js
+// and argument-errors.js only.
 
 const { refuseCall, grant } = require('./rules.js');
 const { peerOf, checkStanding, checkProven } = require('./sessions.js');

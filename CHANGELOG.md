@@ -2046,6 +2046,9 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed
 
+- **The options of `sync.unit()` are checked in a module of their own** (`src/sync/options.js`); nothing of them
+  changed. Budgets raised by measure: `/all` 281.3 (281.269 KB, 110 B of it), `/sync` 69.4 (69.384 KB, 157 B of it).
+
 - **The sync manager is the dialing side again.** What a host keeps of the nodes that greeted it, and the undoing of what
   a host refused, are modules of their own (src/sync/hosted.js, src/sync/undoing.js); nothing else changes.
   Budgets raised by measure: `/all` 276.05 (276.040 KB, 150 B of it), `/sync` 64.9 (64.865 KB, 148 B of it).

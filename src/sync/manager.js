@@ -93,9 +93,6 @@ const noop = () => {};
 const DIRECTIONS = new Set(['both', 'pull', 'push']);
 const directionOf = (node) => (DIRECTIONS.has(node.direction) ? node.direction : 'both');
 
-// Node registry entries are keyed by url; the file name is the url itself,
-// percent-encoded — unlike the old `<host>.json`, two peers on one host or a
-// url without a port cannot collide.
 // The peers a `sync(url)` pushes to: the one dialed at `url`, or every one.
 const peersAt = (peers, url) => {
   if (!url) return [...peers.values()];

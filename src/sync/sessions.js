@@ -129,8 +129,9 @@ const helloFirst = (host, node) => refuse(host, 'Say hello first', 428, 'HELLO_F
 
 /**
  * The scopes of a read a peer goes on from, a page of a snapshot or a feed: `grant` — or 428 where it names one its
- * hello granted and its user may have no more, as far as anybody knows now. Served the rest without a word it went on past what it asked for, and
- * where its user had the scope again by the next hello nobody could tell that anything was missing.
+ * hello granted and its user may have no more, as far as anybody knows now. Served the rest without a word it went on
+ * past what it asked for, and where its user had the scope again by the next hello nobody could tell that anything was
+ * missing.
  */
 const scopesFor = (host, state, asked) => {
   const { greeted, scopes } = state;
