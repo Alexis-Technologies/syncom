@@ -143,6 +143,25 @@ describe('A peer and its presence', () => {
     assert.deepStrictEqual([...ada.link.client.rooms], ['syncom:ops']);
   });
 
+  it('should hear the end of a connection once, however often its user signed out and in on it', async (t) => {
+    const { host, greet } = await hosting(t);
+    const { link } = await greet('ada', ['design'], { principal: { id: 'ann' } });
+    for (let i = 0; i < 20; i++) {
+      link.identify({ id: `user-${i}` });
+      await greet(`node-${i}`, ['design'], { link });
+      await greet(`node-${i}`, ['design', 'ops'], { link });
+    }
+    assert.strictEqual(link.client.listenerCount('close'), 1);
+    link.disconnect();
+    assert.deepStrictEqual(host.sync.sessions(), []);
+    // A connection come back is heard again.
+    await link.reconnect();
+    await greet('node-19', ['design'], { link });
+    assert.strictEqual(host.sync.sessions().length, 1);
+    link.disconnect();
+    assert.deepStrictEqual(host.sync.sessions(), []);
+  });
+
   it('should follow a repeated hello: a room it asks for no more is left, and one watch is held, not one a hello', async (t) => {
     const { greet } = await hosting(t);
     const ada = await greet('ada', ['design', 'ops'], { principal: { id: 'ann' } });

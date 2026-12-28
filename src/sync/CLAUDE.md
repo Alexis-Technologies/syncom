@@ -213,7 +213,9 @@ src/sync/outbound.js      outbound(log, { exclude, vector, scopes, own }) — th
   that THROWS takes nothing away and lets nothing through (503 `UNDECIDED`, the feed's position unmoved): never treat it
   as no, or a database down for a minute has every client forget its records. After one the session asks nobody until
   `askAfter` (`touch` lifts it): a peer that went on calling had the store that was down asked at every call. The asks
-  take turns (`Asks`: 64 at once, 30 s each — one that never answers would hold its turn for good) and begin a turn
+  take turns (`Asks`: 64 at once; 30 s from the asking, the turn waited for included, and none for a connection that is
+  gone (`Asker`) — counted from the turn, a function that hung had a live hello behind 20 000 dead ones, each asked
+  about once it was well again) and begin a turn
   after `renew`, or a function that says `reauthorize()` itself never finds the one under way. An answer narrows a
   session, never widens it: a feed that took a scope up halfway would begin its streams in the middle. A peer that may
   have more — by the answer, by an `unrevoke` — is told `syncom/greet` once a hello (`Session.widen`): the next hello

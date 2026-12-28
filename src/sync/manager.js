@@ -163,6 +163,8 @@ class SyncManager extends Emitter {
   #serving = new Set();
   // The write sessions open for a blob crossing a link, this node's units' and its own fetches': `{ open }`.
   #keeping = { open: 0 };
+  // What this node's units asked of their `scopes` functions and have no answer to: `{ open }`.
+  #asking = { open: 0 };
   #feeds = new Set();
   #onChange = null;
   #isStarted = false;
@@ -240,6 +242,7 @@ class SyncManager extends Emitter {
         uploads: this.#transfers.pending,
         sessions: this.#keeping.open,
         undecided: this.#hosted.undecided(),
+        waiting: this.#asking.open,
         words,
         asking: asking ? 1 : 0,
       };
@@ -2251,6 +2254,7 @@ class SyncManager extends Emitter {
       ending: this.#hosting.signal,
       serving: this.#serving,
       keeping: this.#keeping,
+      asking: this.#asking,
       drift: (schema, peer) => this.#drift(schema, peer),
       shared: this.#shared,
       sessions: this.#hosted.sessions,

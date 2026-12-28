@@ -136,6 +136,11 @@ const GAUGES = Object.freeze([
     'undecided',
     'Sessions of a host nobody can tell the rights of now: nothing goes by them',
   ],
+  [
+    'syncom.scopes.waiting',
+    'waiting',
+    'Hellos and sessions that wait for an answer of the unit’s scopes function, their turn among the 64 at once too',
+  ],
   ['syncom.shared.words', 'words', 'What a hub has to say to the others beside its ops and the topic did not take yet'],
   [
     'syncom.shared.asking',
@@ -149,6 +154,7 @@ const GAUGE_UNITS = Object.freeze({
   uploads: '{blob}',
   sessions: '{session}',
   undecided: '{session}',
+  waiting: '{ask}',
   words: '{word}',
   asking: '{hub}',
 });

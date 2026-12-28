@@ -87,6 +87,52 @@ describe('Whose a node is', () => {
     assert.throws(() => mount(host, { limits: { nodesPerUser: 1.5 } }), { name: 'ArgumentError' });
   });
 
+  it('should be no more than its user may have, however many greet at once, and one the medium did not take is none', async (t) => {
+    const host = await open(t);
+    const unit = mount(host, { limits: { nodesPerUser: 2 } });
+    const { kv } = host[DB];
+    const { put } = kv;
+    kv.put = (space, ...rest) =>
+      space === 'nodes' ? Promise.reject(new Error('EIO')) : Reflect.apply(put, kv, [space, ...rest]);
+    await assert.rejects(() => greet(unit, 'lost', ANN), refusalOf(503, 'UNDECIDED'));
+    kv.put = put;
+    const greeting = [];
+    for (let i = 0; i < 50; i++) greeting.push(greet(unit, `n${i}`, i % 2 === 0 ? ANN : EVE));
+    const answers = await Promise.allSettled(greeting);
+    const taken = answers.filter(({ status }) => status === 'fulfilled').length;
+    const checks = new Set(answers.flatMap(({ reason }) => reason?.details.check ?? []));
+    assert.deepStrictEqual([taken, [...checks]], [4, ['NODES_PER_USER']]);
+    assert.strictEqual((await kv.list('nodes')).length, 4);
+  });
+
+  it('should be counted ahead of the first hello, a few rows at a time', async (t) => {
+    const host = await open(t);
+    for (let i = 0; i < 100; i++) {
+      await host.sync.adoptBinding({ node: `n${i}`, principal: 'ann', at: i + 1, released: 0 });
+    }
+    const { kv } = host[DB];
+    const { get } = kv;
+    let reading = 0;
+    let most = 0;
+    let reads = 0;
+    kv.get = async (space, ...rest) => {
+      if (space !== 'nodes') return Reflect.apply(get, kv, [space, ...rest]);
+      reads++;
+      most = Math.max(most, ++reading);
+      await new Promise(setImmediate);
+      reading--;
+      return Reflect.apply(get, kv, [space, ...rest]);
+    };
+    const unit = mount(host, { limits: { nodesPerUser: 100 } });
+    await waitUntil(() => reads === 100 && reading === 0);
+    await assert.rejects(() => greet(unit, 'more', ANN), refusalOf(429, 'NODES_PER_USER'));
+    assert.deepStrictEqual(
+      [most, reads],
+      [32, 102],
+      'its own row alone, as it is asked whose it is and as it is bound',
+    );
+  });
+
   it('should be asked, never taken, by a read that carries its hello', async (t) => {
     const host = await open(t);
     const unit = mount(host, { query: true });

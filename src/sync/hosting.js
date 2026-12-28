@@ -43,6 +43,7 @@ const {
 } = require('./rules.js');
 const {
   MAX_ASKS,
+  Asker,
   principalOf,
   idOf,
   scopeListOf,
@@ -138,16 +139,15 @@ const UNIT_OPTIONS = new Set([
 const NOOP = () => {};
 const encoder = new TextEncoder();
 
-// Whether a client's socket closes between here and `release()`. One heard for good would be a listener a hello.
+// Whoever says hello, gone where its client's socket closes between here and `release()`. One heard for good would be a
+// listener a hello.
 const watchSocket = (client) => {
-  let isClosed = false;
-  const onClose = () => {
-    isClosed = true;
-  };
+  const asker = new Asker();
+  const onClose = () => asker.leave();
   const canHear = typeof client?.once === 'function' && typeof client.off === 'function';
   if (canHear) client.once('close', onClose);
   return {
-    isClosed: () => isClosed,
+    asker,
     release: () => {
       if (canHear) client.off('close', onClose);
     },
@@ -239,7 +239,7 @@ const takenFrom = async (host, node) => {
 // again, and `land` is the read. Until a hello has its session, or a read its answer, no word of what the node may have
 // finds it but by `host.greetings`: said meanwhile, the hello is met anew. Nothing is awaited between the last look and
 // the session — a revoke in between was lost, its promise resolved and the node reading on.
-const meet = async (host, context, args, { keep, land }) => {
+const meet = async (host, context, args, { keep, land, asker = null }) => {
   const { storage } = host;
   // A node id is a stream name (no `@`, no control character, 128 characters at most): it goes into the session,
   // the events, the logs and every op's `via` — a peer's text of any size and shape once went there as it came.
@@ -293,7 +293,7 @@ const meet = async (host, context, args, { keep, land }) => {
     for (let asks = 0; asks < MAX_ASKS; asks++) {
       if (greeting.isStale) {
         greeting.isStale = false;
-        allowed = grantedOf(asked, await allowedTo(host, principal, said));
+        allowed = grantedOf(asked, await allowedTo(host, principal, said, { asker }));
       }
       greeting.isMoved = false;
       // And whose node it says it is. Under `prove` a node is bound once its key is shown, not at its name.
@@ -363,9 +363,10 @@ const hello = (host) => async (context, args) => {
   const socket = watchSocket(context?.client);
   // The socket went while its user's rights were asked: its `close` was heard, and will not be again — a session made
   // now would stay for as long as the database is open. Nobody is there to read an answer either.
-  const land = (met) => (socket.isClosed() ? null : welcome(host, context, args, met));
+  const { asker } = socket;
+  const land = (met) => (asker.isGone ? null : welcome(host, context, args, met));
   try {
-    return await meet(host, context, args, { keep: true, land });
+    return await meet(host, context, args, { keep: true, land, asker });
   } finally {
     socket.release();
   }
@@ -989,6 +990,7 @@ const createUnit = (
     ending = new AbortController().signal,
     serving = new Set(),
     keeping = { open: 0 },
+    asking = { open: 0 },
     drift,
     shared = null,
     sessions = new Map(),
@@ -1122,7 +1124,7 @@ const createUnit = (
     nodes,
     bindings,
     greetings,
-    asks: new Asks(),
+    asks: new Asks(asking),
     actor: actor === false ? null : actor,
     forward,
     authorizeWrite,
@@ -1148,6 +1150,8 @@ const createUnit = (
     },
     presence: { timeout: presenceTimeout, rate: presenceRate, max: presenceMax, rooms: new Map() },
   };
+  // Read ahead of the first hello that needs it: every row there is. (What fails is asked again by that hello.)
+  if ((limits.nodesPerUser ?? Infinity) !== Infinity && !storage.readOnly) bindings?.owned().catch(NOOP);
   // `meta` rides on every procedure: what a wrpc `onRequest` hook reads as
   // `context.procedure.meta` — a hub-wide policy (rate limits, audit) stays
   // the host's, and the unit stays a plain object.

@@ -2866,6 +2866,19 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **`limits.nodesPerUser` held one hello after another alone.** As many as came at once each found the same place
+  free: with a limit of 2, 500 hellos bound 500 nodes. The place is taken as it is looked for, and given back where
+  the medium did not take the row. The rows are counted as the unit is made, 32 read at a time, and no more one by one
+  behind the first hello. SYNC-42. Budgets raised by measure: `/all` 280.7 (280.666 KB, 569 B of it), `/sync` 68.75
+  (68.723 KB, 475 B of it), `/telemetry` 6.5 (6.479 KB, 52 B of it).
+
+- **A store of rights that hung kept every hello waiting, and was then asked about whoever had gone.** At most 64
+  answers of the unit's `scopes` are waited for at once, and the 30 s of each began with its turn: behind 20 000
+  hellos of connections long closed, 135 MB of them, a live one waited for as long as they all took, and each was
+  asked about once the store was well again. The 30 s begin with the asking now, the turn included (503 `UNDECIDED`
+  past them), and a connection that is gone gives its turn up. `syncom.scopes.waiting` is a gauge of those that wait.
+  A user that signed out and in on one connection left a listener on it each time. SYNC-54, SYNC-37.
+
 - **A client whose ops are refused filled the shared log with records.** Beside every refused op of a push a follower
   had forwarded, of a few bytes, the writer put the record as it is into the topic, up to 512 KB each. What was
   refused is one entry four times a second at most now, each record in it once and as it is when it is said. The error

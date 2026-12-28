@@ -20,7 +20,8 @@ const { now } = require('../telemetry/writer.js');
 const PAUSE = 1000;
 const MAX_PAUSE = 30_000;
 // How many answers of the function a host waits for at once — every session there is was asked about together as
-// somebody said that rights had changed — and how long for one, which holds a turn: past it nobody can tell.
+// somebody said that rights had changed — and how long whoever asked waits for one, its turn included: past it nobody
+// can tell. Counted from the turn, a function that hung had a hello behind 20 000 wait for hours.
 const ASKS_AT_ONCE = 64;
 const ASK_TIMEOUT = 30_000;
 // An answer is asked again after `revalidate` or up to this much of it sooner, at random: the sessions greeted together,
@@ -102,16 +103,19 @@ const undecided = (host) => {
 
 /**
  * The scopes `principal` may have, by the unit's function. An error of the function's with a status of its own is its
- * answer, thrown as it came; no list is 403; any other error is 503 `UNDECIDED`, wrpc's own word beside it.
+ * answer, thrown as it came; no list is 403; any other error is 503 `UNDECIDED`, wrpc's own word beside it. `asker`:
+ * whose connection it is asked for (`Asker`). `state`: the session, null at hello.
  */
-const allowedTo = async (host, principal, hello, state = null) => {
+const allowedTo = async (host, principal, hello, { state = null, asker = null } = {}) => {
   if (host.scopes === null) return [GLOBAL_SCOPE];
   const startedMs = host.otel.enabled ? now() : 0;
   const took = (result) => host.otel.enabled && host.otel.recordAsk(result, now() - startedMs);
   let answer = null;
   try {
-    answer = await host.asks.run(async () => host.scopes(principal, hello));
+    answer = await host.asks.run(async () => host.scopes(principal, hello), asker);
   } catch (error) {
+    // Nobody is there to hear it, and it is no failure of the function's.
+    if (asker?.isGone) throw undecided(host);
     took(isStatus(error) ? 'refused' : 'undecided');
     if (isStatus(error)) throw error;
     host.asks.failed(host.logger, hello.node, error);
@@ -148,7 +152,7 @@ const ask = async (host, state) => {
     do {
       if (asks++ >= MAX_ASKS) throw undecided(host);
       state.isStale = false;
-      allowed = await allowedTo(host, state.principal, state.hello, state);
+      allowed = await allowedTo(host, state.principal, state.hello, { state, asker: state.asker });
     } while (state.isStale);
     state.askedAt = Date.now();
     state.dueAt = standsUntil(host);
@@ -227,13 +231,35 @@ const settleRights = async (host, state, signal) => {
   }
 };
 
-/** The turns of a host's asks: ASKS_AT_ONCE of them at once, the rest in the order they came. */
+/**
+ * Whose connection something is asked for: `leave()` as it goes, and the ask that waits for it — one at a time — gives its
+ * turn up. No AbortSignal: one a hello, where most ask nobody, made a hello half as slow again.
+ */
+class Asker {
+  isGone = false;
+  // What the ask that waits is told by, or null for none.
+  heard = null;
+
+  leave() {
+    this.isGone = true;
+    this.heard?.();
+  }
+}
+
+/** The turns of a unit's asks: ASKS_AT_ONCE of them at once, the rest in the order they came. */
 class Asks {
   #open = 0;
-  #waiting = [];
+  // Who waits for a turn: a function each, called with it. A Set: one whose connection is gone leaves from the middle.
+  #waiting = new Set();
+  // Every one asked and not answered, over the units of a manager, for the gauge.
+  #count;
   // The failures since the line that said of one, and when that was.
   #failures = 0;
   #saidAt = -Infinity;
+
+  constructor(count = { open: 0 }) {
+    this.#count = count;
+  }
 
   /** An ask failed: a line of the log for it, with how many failed since the last, one in SAID_EVERY at most. */
   failed(logger, node, error) {
@@ -245,20 +271,49 @@ class Asks {
     this.#saidAt = at;
   }
 
-  async run(work) {
-    if (this.#open < ASKS_AT_ONCE) this.#open++;
-    else await new Promise((resolve) => void this.#waiting.push(resolve));
-    const { promise, reject } = Promise.withResolvers();
+  /** What `work()` resolves to, begun in its turn; rejects past ASK_TIMEOUT from now, and as its asker leaves. */
+  async run(work, asker = null) {
+    const { promise: over, reject } = Promise.withResolvers();
     const timer = setTimeout(() => reject(new Error(`No answer within ${ASK_TIMEOUT} ms`)), ASK_TIMEOUT);
     timer.unref?.();
+    const gone = () => reject(new Error('Whoever asked is gone'));
+    if (asker !== null) asker.heard = gone;
+    if (asker?.isGone) gone();
+    this.#count.open++;
     try {
-      return await Promise.race([work(), promise]);
+      await this.#turn(over);
+      try {
+        return await Promise.race([work(), over]);
+      } finally {
+        this.#next();
+      }
     } finally {
+      this.#count.open--;
       clearTimeout(timer);
-      const next = this.#waiting.shift();
-      if (next === undefined) this.#open--;
-      else next();
+      if (asker !== null) asker.heard = null;
     }
+  }
+
+  async #turn(over) {
+    if (this.#open < ASKS_AT_ONCE) return void this.#open++;
+    const { promise: turn, resolve: take } = Promise.withResolvers();
+    this.#waiting.add(take);
+    try {
+      await Promise.race([turn, over]);
+    } catch (error) {
+      // Handed its turn as it gave up: the next one's.
+      if (!this.#waiting.delete(take)) this.#next();
+      throw error;
+    }
+  }
+
+  // A turn handed on, or given back.
+  #next() {
+    for (const take of this.#waiting) {
+      this.#waiting.delete(take);
+      return void take();
+    }
+    this.#open--;
   }
 }
 
@@ -274,5 +329,6 @@ module.exports = {
   renew,
   touch,
   settleRights,
+  Asker,
   Asks,
 };

@@ -13,6 +13,8 @@ const FORMAT = 1;
 // How long a row's turn among the instances over one database is waited for: a hello is told to ask again rather than
 // held for as long as a dead instance's lease lasts.
 const TURN_TIMEOUT = 10_000;
+// How many rows are read at once where every one is asked for.
+const READS_AT_ONCE = 32;
 
 class NodeRows {
   #storage;
@@ -35,9 +37,11 @@ class NodeRows {
   /** Every row there is, as it is written, in no order. */
   async *all() {
     const keys = await this.#kv.list();
-    for (let i = 0; i < keys.length; i++) {
-      const text = await this.#kv.get(keys[i]);
-      if (text !== null) yield text;
+    for (let i = 0; i < keys.length; i += READS_AT_ONCE) {
+      const reads = [];
+      for (let k = i; k < i + READS_AT_ONCE && k < keys.length; k++) reads.push(this.#kv.get(keys[k]));
+      const texts = await Promise.all(reads);
+      for (let k = 0; k < texts.length; k++) if (texts[k] !== null) yield texts[k];
     }
   }
 

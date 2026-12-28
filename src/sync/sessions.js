@@ -10,7 +10,7 @@
 // argument-errors.js only.
 
 const { coded, grant, refuse, refuseCall } = require('./rules.js');
-const { principalOf, idOf, isDue, renew, touch } = require('./rights.js');
+const { Asker, principalOf, idOf, isDue, renew, touch } = require('./rights.js');
 const { proveMessage } = require('./protocol.js');
 const { isEverything, isException, lessOf } = require('../grants.js');
 const { GLOBAL_SCOPE, isInScope } = require('../scope.js');
@@ -39,6 +39,7 @@ const claimNode = async (host, node, principal, canBind) => {
     host.logger.error({ event: 'sync.principal.unnamed', node, err: new ArgumentError(message) });
     throw coded('This host cannot tell its callers apart', 500, 'PRINCIPAL_ID');
   }
+  // Null past what its user may have.
   let isTheirs = false;
   let isReadOnly = false;
   let isPast = false;
@@ -46,8 +47,10 @@ const claimNode = async (host, node, principal, canBind) => {
     const owner = await host.bindings.ownerOf(node);
     if (owner !== null || !canBind) isTheirs = owner === null || owner === id;
     else if (host.storage.readOnly) isReadOnly = true;
-    else if (await host.bindings.isPast(id, host.limits.nodesPerUser)) isPast = true;
-    else isTheirs = await host.bindings.claim(node, id);
+    else {
+      isTheirs = await host.bindings.claim(node, id, host.limits.nodesPerUser);
+      isPast = isTheirs === null;
+    }
   } catch (error) {
     host.logger.warn({ event: 'sync.node.unread', node, err: error });
     throw refuse(host, 'This host cannot tell now whose node this is: ask again', 503, 'UNDECIDED', node);
@@ -232,10 +235,25 @@ const stateOf = (args, { principal, scopes, revoked, schema, kinds, challenge, s
     signed: null,
     // Over: with its identity, or with the next hello on the connection.
     isOver: false,
+    // Left once nothing of its session is held here any more: what is still asked for it is asked for nobody.
+    asker: new Asker(),
     session: null,
   };
   if (principal !== null) state.identify(principal);
   return state;
+};
+
+// The socket gone (the client's `close`; wrpc hands a reconnect a new client) is no end of an identity: a node away for a
+// moment keeps its state in the room until it times out, as everywhere. Heard once a connection, whatever hello stands on
+// it by then: a user that signed in and out on one left a listener each time.
+const heard = new WeakSet();
+const hearClose = (client) => {
+  if (typeof client.once !== 'function' || heard.has(client)) return;
+  heard.add(client);
+  client.once('close', () => {
+    heard.delete(client);
+    client.data.syncom?.session?.close();
+  });
 };
 
 // A hello taken on a connection that stays: what the transport is to hold for it first — a watch of who said it, the
@@ -269,12 +287,7 @@ const enter = (host, context, state) => {
   if (sessions === undefined) host.sessions.set(state.node, (sessions = new Set()));
   sessions.add(session);
   previous?.replace(state);
-  // The socket gone (the client's `close`; wrpc hands a reconnect a new client) is no end of an identity: a node away
-  // for a moment keeps its state in the room until it times out, as everywhere.
-  // Heard once a connection, whatever hello stands on it by then.
-  if (previous === null && typeof client.once === 'function') {
-    client.once('close', () => client.data.syncom?.session?.close());
-  }
+  hearClose(client);
   const signal = watch?.signal;
   const ended = () => {
     if (typeof signal.reason?.code === 'number') session.end();
@@ -465,6 +478,7 @@ class Session {
   close() {
     this.watch?.release();
     this.watch = null;
+    this.state.asker.leave();
     dropSession(this.#host, this);
   }
 }

@@ -48,8 +48,9 @@ class NodeBindings {
   #storage;
   #rows;
   #tell;
-  // How many nodes a user has, by its id: counted over the rows at the first question of a limit, and kept from there.
-  #counts = null;
+  // The nodes a user has, by its id, a Set each: read off the rows at the first question of a limit, and kept from there.
+  // By their names, not a count: a row read and written at once is one node still.
+  #owned = null;
 
   /** `tell(row)`: a row written here by `claim` or `release`, `{ node, principal, at, released }`. */
   constructor(storage, tell) {
@@ -63,49 +64,66 @@ class NodeBindings {
     return (await this.#read(node)).principal;
   }
 
-  /**
-   * Whether `principal` has `most` nodes or more (undefined, Infinity: never). By this instance's count: what another one
-   * bound since its first look, over one medium, is not in it.
-   */
-  async isPast(principal, most = Infinity) {
-    if (most === Infinity) return false;
-    this.#counts ??= this.#count();
-    return ((await this.#counts).get(principal) ?? 0) >= most;
+  /** The nodes of every user read, ahead of the first question of a limit; asked again by it where that failed. */
+  async owned() {
+    this.#owned ??= this.#readOwned();
+    return this.#owned;
   }
 
-  async #count() {
+  async #readOwned() {
     try {
-      const counts = new Map();
-      for await (const { principal } of this.rows()) this.#move(counts, principal, 1);
-      return counts;
+      const owned = new Map();
+      for await (const { node, principal } of this.rows()) this.#own(owned, principal, node);
+      return owned;
     } catch (error) {
       // Asked anew by the next.
-      this.#counts = null;
+      this.#owned = null;
       throw error;
     }
   }
 
-  #move(counts, principal, by) {
-    if (principal !== null) counts.set(principal, (counts.get(principal) ?? 0) + by);
+  #own(owned, principal, node) {
+    if (principal === null) return;
+    const nodes = owned.get(principal);
+    if (nodes === undefined) owned.set(principal, new Set([node]));
+    else nodes.add(node);
+  }
+
+  #disown(owned, principal, node) {
+    const nodes = owned.get(principal);
+    if (nodes?.delete(node) === true && nodes.size === 0) owned.delete(principal);
   }
 
   // A row written: a node one user's no more, and another's.
-  async #written(before, after) {
-    if (this.#counts === null || before === after) return;
-    const counts = await this.#counts;
-    this.#move(counts, before, -1);
-    this.#move(counts, after, 1);
+  async #written(node, before, after) {
+    if (this.#owned === null || before === after) return;
+    const owned = await this.#owned;
+    this.#disown(owned, before, node);
+    this.#own(owned, after, node);
   }
 
-  /** Whether `node` is `principal`'s from here on: bound to it now where it was nobody's. */
-  claim(node, principal) {
+  /**
+   * Whether `node` is `principal`'s from here on: bound to it now where it was nobody's — null, and not bound, where it
+   * has `most` nodes already (Infinity: never). By what this instance knows: a node another one bound since its first
+   * look, over one medium, is not counted. The place is taken before the row is written, with nothing awaited since it
+   * was looked for: as many hellos as came at once all found the same one free.
+   */
+  claim(node, principal, most = Infinity) {
     return this.#rows.alone(node, async () => {
       const held = await this.#read(node);
       if (held.principal !== null) return held.principal === principal;
+      const owned = most === Infinity ? null : await this.owned();
+      if ((owned?.get(principal)?.size ?? 0) >= most) return null;
+      if (owned !== null) this.#own(owned, principal, node);
       // Past the release it follows, whatever the clocks of the two hubs say.
       const row = { principal, at: Math.max(Date.now(), held.released + 1), released: held.released };
-      await this.#rows.write(node, row);
-      await this.#written(null, principal);
+      try {
+        await this.#rows.write(node, row);
+      } catch (error) {
+        if (owned !== null) this.#disown(owned, principal, node);
+        throw error;
+      }
+      await this.#written(node, null, principal);
       this.#storage.logger.info({ event: 'sync.node.bound', node, principal });
       this.#tell({ node, ...row });
       return true;
@@ -123,7 +141,7 @@ class NodeBindings {
       }
       const row = nobodys(Number.isFinite(held.at) ? held.at : Date.now());
       await this.#rows.write(node, row);
-      await this.#written(held.principal, null);
+      await this.#written(node, held.principal, null);
       this.#storage.logger.info({ event: 'sync.node.released', node, principal: held.principal });
       this.#tell({ node, ...row });
       return true;
@@ -140,7 +158,7 @@ class NodeBindings {
       const row = mergeRows(held, told);
       if (!isSameRow(row, held)) {
         await this.#rows.write(node, row);
-        await this.#written(held.principal, row.principal);
+        await this.#written(node, held.principal, row.principal);
       }
       return row.principal;
     });

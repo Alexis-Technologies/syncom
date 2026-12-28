@@ -11,6 +11,7 @@ const { packOps, unpackOps } = require('../src/ops.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { createServer } = require('../src/testing/mesh.js');
 const { createMemorySharedLog } = require('./utils/shared-log.js');
+const { DISABLED } = require('../src/telemetry/writer.js');
 const { waitUntil } = require('./utils/mesh.js');
 const { refusalOf, isRefusal } = require('./utils/refusal.js');
 
@@ -423,13 +424,54 @@ describe('What a user may have', () => {
     const stuck = [];
     for (let i = 0; i < 64; i++) stuck.push(greet(i).catch((error) => error));
     await turns();
+    // Its own half a minute begins as it asks.
+    t.mock.timers.tick(1000);
     const last = greet(64);
     await turns();
     assert.strictEqual(asked, 64, 'its turn has not come');
     isStuck = false;
-    t.mock.timers.tick(30_000);
+    t.mock.timers.tick(29_000);
     for (const error of await Promise.all(stuck)) assert.ok(isRefusal(error, 503, 'UNDECIDED') || error.details);
     assert.strictEqual((await last).granted, undefined);
+  });
+
+  it('should ask for nobody who is gone, and have who is there wait half a minute and no more, however many ask', async (t) => {
+    t.mock.timers.enable(APIS);
+    // The gauges' readers, the manager's among them.
+    const readers = [];
+    const telemetry = { ...DISABLED, enabled: true, gauges: (read) => readers.push(read) };
+    const waiting = () => readers.map((read) => read().waiting).find((value) => value !== undefined);
+    const host = await open(t, { telemetry });
+    let isStuck = true;
+    let asked = 0;
+    const scopes = () => {
+      asked++;
+      return isStuck ? new Promise(() => {}) : ['a'];
+    };
+    const unit = host.sync.unit({ access: 'public', scopes });
+    const greet = (i) => {
+      const link = new MemoryLink(unit);
+      const hello = link.call('syncom/hello', { node: `n${i}`, version: 1, scopes: ['a'], scoped: true });
+      return { link, answer: hello.catch((error) => error) };
+    };
+    const all = [];
+    for (let i = 0; i < 300; i++) all.push(greet(i));
+    await turns();
+    assert.deepStrictEqual([asked, waiting()], [64, 300]);
+    // Those that wait for a turn leave, and those that have one: what comes back asks for who is there alone.
+    for (const { link } of all) link.disconnect();
+    await turns();
+    assert.strictEqual(waiting(), 0);
+    isStuck = false;
+    const live = greet('live');
+    assert.deepStrictEqual([(await live.answer).granted, asked], [undefined, 65]);
+    isStuck = true;
+    const late = [];
+    for (let i = 0; i < 200; i++) late.push(greet(`late-${i}`));
+    await turns();
+    t.mock.timers.tick(30_000);
+    for (const { answer } of late) assert.strictEqual((await answer).code, 503);
+    assert.strictEqual(waiting(), 0);
   });
 
   it('should ask nobody again for a while after nobody could tell, however often the peer calls, and at once at a word', async (t) => {

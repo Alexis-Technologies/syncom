@@ -1334,7 +1334,8 @@ const ENTRIES = [
   // 279 with a last look before an answer goes (2026-12-28) (278.979 KB measured, 606 B of it). 279, raised by measure.
   // 280.15 with a hub's words that nothing blocks (2026-12-28) (280.110 KB measured, 1158 B of it). 280.15, raised by
   // measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 280.15 },
+  // 280.7 with rights asked for who is there (2026-12-28) (280.666 KB measured, 569 B of it). 280.7, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 280.7 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1891,7 +1892,8 @@ const ENTRIES = [
   // measure.
   // 68.3 with a hub's words that nothing blocks (2026-12-28) (68.259 KB measured, 1078 B of it). 68.3, raised by
   // measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 68.3 },
+  // 68.75 with rights asked for who is there (2026-12-28) (68.723 KB measured, 475 B of it). 68.75, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 68.75 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1963,7 +1965,8 @@ const ENTRIES = [
     // 9) (6.034 KB measured, 94 B of it). 6.05, raised by measure.
     // 6.45 with a hub's words that nothing blocks (2026-12-28) (6.429 KB measured, 59 B of it). 6.45, raised by
     // measure.
-    budget: 6.45,
+    // 6.5 with rights asked for who is there (2026-12-28) (6.479 KB measured, 52 B of it). 6.5, raised by measure.
+    budget: 6.5,
   },
   // Queries: the predicate, the planner and the cursor, measured ALONE with
   // the catalog's value keys it shares with the core.
