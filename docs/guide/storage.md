@@ -14,7 +14,7 @@ the disk, never what your code can do.
 
 | You are building | Use | Why |
 | --- | --- | --- |
-| A browser app | [OPFS](./storage-opfs), the default | Nothing to configure: files in the origin's private file system |
+| A browser app | [OPFS](./storage-opfs) | Files in the origin's private file system; the default of `/all`, `engine: filesEngine()` for the core |
 | A browser app with several tabs, or with many records | [IndexedDB](./storage-indexeddb) | One transaction per write; other tabs can follow the writer |
 | A Node.js app, a CLI, a desktop app | [Filesystem](./storage-filesystem), the default | JSON files you can read, back up and diff |
 | A Node.js service with many records | [SQLite](./storage-sqlite) | One file, one transaction per write |
@@ -103,7 +103,7 @@ entry and its record does not fail the write: it resolves, the record stays read
 
 <<< @/examples/storage.mjs#move
 
-The root module exports Node's backend whole as `defaultFsi`, so `filesEngine(defaultFsi)` reads the files a
+The root module exports Node's backend whole as `defaultFsi` (`@alexify/syncom/fs` does on both platforms), so `filesEngine(defaultFsi)` reads the files a
 database opened without `engine` keeps in Node.js; `createDatabase`, `sqliteEngine` and `schema` are those of the first
 example. `copyEngine()`, from the `@alexify/syncom/engines` subpath, copies a closed database whole: records,
 tags, the op log, the [node](./glossary#node)'s identity. The node opens on the new storage as itself, so its

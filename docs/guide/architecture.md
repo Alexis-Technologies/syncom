@@ -32,7 +32,7 @@ flowchart TB
   end
   core["core<br/>OpLog · EntryStore · Catalog<br/>Clock · chain · hooks"]
   engine[("engine<br/>files over an fsi · memory<br/>IndexedDB · SQLite · MongoDB")]
-  subgraph sync["db.sync: the sync plugin"]
+  subgraph sync["db.sync: the sync and host plugins"]
     direction LR
     dial["SyncManager<br/>dials"]
     host["unit()<br/>hosts"]
@@ -198,7 +198,7 @@ subpaths over the public API. See [Versions and history](./versions).
 ## Where the bytes go
 
 A database stores every byte through its engine (`src/engine.js` is the contract). The files engine
-(`src/fs/files.js`), the default, writes over an `fsi`, five file functions in `src/backend.js`
+(`src/fs/files.js`), the default in Node.js, writes over an `fsi`, five file functions in `src/backend.js`
 implemented by `node:fs` (`src/fsi.js`) and OPFS (`src/fsi.browser.js`). Under it a database is one
 directory:
 
@@ -248,7 +248,7 @@ for a hook and works without it: no signing plugin, no signatures; no chain plug
 | The three write paths | `src/commit.js`, `src/replication/apply.js`, `src/replication/join.js` |
 | The op model, clocks and vectors | `src/ops.js`, `src/vector.js`, `src/header.js`, `src/shape.js` |
 | The log and the records | `src/log.js`, `src/fs/journal.js`, `src/entries.js`, `src/catalog.js` |
-| Replication | `src/sync/manager.js`, `src/host/unit.js`, `src/replication/outbound.js`, `src/scope.js`, `src/wrpc/wrpc.js` |
+| Replication | `src/sync/manager.js`, `src/host/hosting.js`, `src/host/unit.js`, `src/hubs/shared.js`, `src/replication/outbound.js`, `src/scope.js`, `src/wrpc/wrpc.js` |
 | Lists, texts and trees | `src/text/sequence.js`, `src/text/rope.js`, `src/tree/moves.js` |
 | Versions, patches, undo | `src/versions/api.js`, `src/patch.js`, `src/patches.js`, `src/undo/undo.js` |
 | Engines | `src/engine.js`, `src/fs/files.js`, `src/memory/engine.js`, `src/idb/engine.js`, `src/sqlite/sqlite.js`, `src/mongodb/mongodb.js` |
@@ -257,7 +257,7 @@ for a hook and works without it: no signing plugin, no signatures; no chain plug
 Every subpath is a folder under `src/` with its entry and its types beside it, and a folder is a zone:
 a module of the zone lives there even when the core requires it (`src/sync/wire.js`,
 `src/telemetry/writer.js`). The browser halves are `*.browser.js` files that replace their Node.js
-twin through the `browser` field of `package.json`: `fsi`, `utils`, `crc32` and `crypto/digest` in
+twin through the `browser` field of `package.json`: `fsi`, `default-engine`, `utils`, `crc32` and `crypto/digest` in
 the core, `signing/ed25519` and `encryption/rsa` in their subpaths; everything else is shared. The
 package is CommonJS with no build step and no runtime dependencies.
 

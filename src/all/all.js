@@ -1,9 +1,10 @@
 'use strict';
 
 // Everything in one import (@alexify/syncom/all): the core with every plugin
-// the package ships registered — the lists, the texts and the trees, the
-// local documents, the named locks and MongoDB's driver syntax — the
-// way the package worked before it was taken apart into blocks. `createDatabase()`
+// the package ships registered — the lists, the texts and the trees, both
+// sides of the sync and the hubs, the local documents, the named locks and
+// MongoDB's driver syntax — and the files engine by default in a browser too,
+// the way the package worked before it was taken apart into blocks. `createDatabase()`
 // here is `createDatabase()` of the core with those plugins ahead of the caller's
 // (a plugin given twice is given once); `applyOp` and `mergeEntry` fold
 // under the same registry. The exports are spelled out — the core spread

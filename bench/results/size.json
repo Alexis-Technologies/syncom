@@ -1,16 +1,16 @@
 {
-  "generatedAt": "2026-11-02T19:34:22.622Z",
+  "generatedAt": "2026-12-28T19:33:26.312Z",
   "esbuild": "0.28.2",
   "libraries": [
     {
       "id": "syncom",
       "name": "syncom",
-      "entry": "the core over OPFS + the sync plugin + the wrpc link adapter",
+      "entry": "the core + IndexedDB engine + the sync plugin + the wrpc link adapter",
       "packages": [
         "@alexify/syncom@0.0.1"
       ],
-      "min": 260331,
-      "gzip": 89306,
+      "min": 414296,
+      "gzip": 142944,
       "note": "records, counters and sets, the op log and the sync protocol; texts and schemas are plugins of their own"
     },
     {
@@ -126,8 +126,8 @@
       "packages": [
         "@alexify/syncom@0.0.1"
       ],
-      "min": 226161,
-      "gzip": 77374
+      "min": 287544,
+      "gzip": 97227
     },
     {
       "id": "syncom-text",
@@ -136,8 +136,8 @@
       "packages": [
         "@alexify/syncom@0.0.1"
       ],
-      "min": 338638,
-      "gzip": 116525
+      "min": 401074,
+      "gzip": 136885
     },
     {
       "id": "syncom-all",
@@ -146,8 +146,8 @@
       "packages": [
         "@alexify/syncom@0.0.1"
       ],
-      "min": 483203,
-      "gzip": 166563
+      "min": 837158,
+      "gzip": 289054
     },
     {
       "id": "yjs",

@@ -21,7 +21,8 @@ the shared log, the same on every hub, and it resumes wherever the load balancer
 
 ### Open every hub over the broker's log
 
-Every hub process opens its database with the broker's log as `sync.sharedLog`. The example uses wrpc's
+Every hub process opens its database with the broker's log as `sync.sharedLog`, which the `hubs` plugin reads (`/all`
+has it; over the core, `plugins: [sync, host, hubs]`). The example uses wrpc's
 in-process `MemoryBroker`, which has the same log as the real brokers:
 
 <<< @/examples/replication-nats.mjs#hubs

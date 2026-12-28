@@ -342,16 +342,16 @@ in code. Pages marked *Not in syncom* explain why the feature is missing and wha
 <tr class="sc-matrix-group"><td colspan="3"><strong>Dependencies, build and size</strong></td></tr>
 <tr><td>Runtime dependencies</td><td>✅ 0: devDependencies only</td><td>24 direct plus the required peer <code>rxjs</code>: 74 packages installed</td></tr>
 <tr><td>Language and module format</td><td>JavaScript, CommonJS, no build step; <code>src/</code> ships as is</td><td>TypeScript, built by Babel into CommonJS and ESM; <code>sideEffects: false</code></td></tr>
-<tr><td>Entry points</td><td>the core plus 47 subpaths: the plugins, the engines and backends, sync and its adapters, the connectors, the editors, testing and tooling (<code>/all</code> is everything)</td><td>54 subpath exports, one per plugin (<code>rxdb/plugins/*</code>)</td></tr>
+<tr><td>Entry points</td><td>the core plus 56 subpaths: the plugins, the engines and backends, sync and its adapters, the connectors, the editors, testing and tooling (<code>/all</code> is everything)</td><td>54 subpath exports, one per plugin (<code>rxdb/plugins/*</code>)</td></tr>
 <tr><td>TypeScript types</td><td>✅ hand-written <code>.d.ts</code>, tsd-tested; a collection's records typed from its Standard Schema or <code>Schema&lt;Shapes&gt;</code></td><td>✅ generated from the source; document type inferred from the schema</td></tr>
-<tr><td>Browser bundle, minimal store</td><td>77.9 KB min+gzip the core (browser); 180.6 KB <code>@alexify/syncom/all</code>, everything</td><td>80.4 KB min+gzip: <code>createRxDatabase</code> with Dexie; 44.9 KB with localStorage</td></tr>
-<tr><td>Browser bundle with sync</td><td>96.1 KB min+gzip: the core, the sync plugin and the wrpc link adapter</td><td>92.3 KB min+gzip with Dexie and <code>replicateRxCollection</code></td></tr>
-<tr><td>Size budget in CI</td><td>✅ <code>pnpm size</code> fails CI when any entry passes its budget (the core 78.2 KB, <code>/all</code> 182 KB, each subpath its own)</td><td>⚠️ CI prints a webpack build size; no limit in 17.6.0</td></tr>
+<tr><td>Browser bundle, minimal store</td><td>103.4 KB min+gzip: the core (94.8 KB) and the IndexedDB engine; 282.1 KB <code>@alexify/syncom/all</code>, everything</td><td>80.4 KB min+gzip: <code>createRxDatabase</code> with Dexie; 44.9 KB with localStorage</td></tr>
+<tr><td>Browser bundle with sync</td><td>139.6 KB min+gzip: the core, the IndexedDB engine, the sync plugin and the wrpc link adapter</td><td>92.3 KB min+gzip with Dexie and <code>replicateRxCollection</code></td></tr>
+<tr><td>Size budget in CI</td><td>✅ <code>pnpm size</code> fails CI when any entry passes its budget (the core 94.8 KB, <code>/all</code> 282.1 KB, each subpath its own, and a whole client: the core, <code>/idb</code> and <code>/sync</code> in one bundle)</td><td>⚠️ CI prints a webpack build size; no limit in 17.6.0</td></tr>
 <tr class="sc-matrix-group"><td colspan="3"><strong>Runtimes</strong></td></tr>
 <tr><td>Node.js</td><td>✅ ≥24; persists with <code>node:fs</code>; CI on Node 24 and 26</td><td>⚠️ ≥20; free disk persistence only via MongoDB or FoundationDB servers, or the capped SQLite trial<sup>4</sup></td></tr>
 <tr><td>Deno</td><td>⚠️ a smoke runs in CI (<code>tests/smoke/smoke.js</code>: a database in memory, two nodes over the in-process link); the suite is node:test's and runs under Node alone</td><td>✅ <code>rxdb/plugins/storage-denokv</code>; CI runs the Dexie and DenoKV suites on Deno 2.6.5</td></tr>
 <tr><td>Bun</td><td>⚠️ a smoke runs in CI (<code>tests/smoke/smoke.js</code>); the suite is node:test's and runs under Node alone</td><td>⚠️ CI runs the memory-storage suite on Bun 1.4.2; no Bun-specific storage</td></tr>
-<tr><td>Browser persistence</td><td>✅ OPFS (default), IndexedDB (<code>/idb</code>), memory</td><td>✅ free: Dexie (IndexedDB), localStorage, memory; native IndexedDB and OPFS Premium (Pro)</td></tr>
+<tr><td>Browser persistence</td><td>✅ OPFS (<code>/fs</code>, the default of <code>/all</code>), IndexedDB (<code>/idb</code>), memory</td><td>✅ free: Dexie (IndexedDB), localStorage, memory; native IndexedDB and OPFS Premium (Pro)</td></tr>
 <tr><td>Browser requirements</td><td>secure context, OPFS, Web Crypto with Ed25519 and RSA-OAEP</td><td><code>crypto.subtle</code> (secure context) or your own <code>hashFunction</code>; some bundlers need a <code>global</code> shim</td></tr>
 <tr><td>Web Worker and SharedWorker</td><td>✅ the leader in a SharedWorker: <code>openShared({ election: { locks } })</code> there, its <code>serve()</code> handlers reached over the worker's port by a small channel of your own; every tab <code>openShared({ election: { follower: true } })</code></td><td>⚠️ Worker and SharedWorker storages are Premium (Pro Plus); the free core runs inside a worker</td></tr>
 <tr><td>React Native</td><td>❌ not a target: no React Native backend or Web Crypto shim</td><td>⚠️ Premium SQLite or Expo Filesystem storage; the free SQLite trial is capped<sup>5</sup></td></tr>
@@ -389,7 +389,7 @@ in code. Pages marked *Not in syncom* explain why the feature is missing and wha
 <tr><td>Writing your own backend</td><td>✅ an engine (<code>tests/suites/engine.js</code> is the contract as a test, run over every engine that ships) or an <code>fsi</code> of five functions (<code>tests/suites/fsi.js</code>)</td><td>✅ implement <code>RxStorageInstance</code>; the storage suite runs from a clone of the repo</td></tr>
 <tr><td>In-memory</td><td>✅ <code>memoryEngine()</code>: records as the objects handed in, the log as rows, nothing stringified; <code>memory()</code>, a <code>Map</code> of files, for the files engine; Node and browser</td><td>✅ <code>storage-memory</code> (free): plain objects, binary-search indexes; Node and browser</td></tr>
 <tr><td>IndexedDB</td><td>✅ <code>idbEngine()</code>: eight object stores keyed by the database's path, one readwrite transaction per write set and per log group, key ranges for listings, a <code>BroadcastChannel</code> for another tab; <code>createIdbFsi()</code>, a file store, beside it</td><td>✅ <code>storage-dexie</code> (free, Dexie.js); native <code>storage-indexeddb</code> is Premium (Pro)<sup>8</sup></td></tr>
-<tr><td>OPFS</td><td>✅ the default browser backend; async <code>createWritable()</code>, main thread or worker</td><td>⚠️ Premium (Pro) <code>storage-opfs</code>: in a worker (sync handles) or <code>getRxStorageOPFSMainThread()</code></td></tr>
+<tr><td>OPFS</td><td>✅ <code>filesEngine()</code> of <code>/fs</code>, the default of <code>/all</code>; async <code>createWritable()</code>, main thread or worker</td><td>⚠️ Premium (Pro) <code>storage-opfs</code>: in a worker (sync handles) or <code>getRxStorageOPFSMainThread()</code></td></tr>
 <tr><td>localStorage</td><td>⚠️ none shipped; an engine (or an <code>fsi</code> of five functions) over it would do</td><td>✅ <code>storage-localstorage</code> (free): a key per document, a JSON array per index; browser</td></tr>
 <tr><td>Node.js filesystem</td><td>✅ the default under Node: <code>node:fs/promises</code>, plain JSON files</td><td>⚠️ Premium (Pro) <code>storage-filesystem-node</code>; Node and Electron</td></tr>
 <tr><td>SQLite</td><td>✅ <code>sqliteEngine()</code> over <code>node:sqlite</code> or a driver with <code>exec</code>/<code>prepare</code> (better-sqlite3 as is, expo-sqlite through a few lines of adapter): eleven tables in one file, one transaction per write set and per log group, WAL; MIT, no row limit</td><td>⚠️ Premium (Pro) <code>storage-sqlite</code>; the free <code>getRxStorageSQLiteTrial()</code> is capped<sup>9</sup></td></tr>
@@ -905,8 +905,8 @@ fast; the `syncom-secure` line signs every op and verifies each one it receives,
 plain `syncom` line does not. syncom reads a record by its sid about three times as fast, from its cache.
 RxDB's `bulkInsert()` is two orders of magnitude ahead: a syncom bulk write is one transaction,
 but each record in it is still its own logged op (signed too, in the `syncom-secure` line). On disk there is nothing to compare in Node.js, and a browser
-app that keeps records and syncs them ships about 89 KB of syncom against 92 KB of RxDB with
-Dexie, min+gzip.
+app that keeps records in IndexedDB and syncs them ships about 140 KB of syncom against 90 KB of RxDB with
+Dexie, min+gzip: syncom is the larger of the two.
 
 ## Which to choose
 
@@ -917,7 +917,7 @@ Dexie, min+gzip.
 - **syncom** when the nodes replicate among themselves, with no backend of record: servers,
   browser tabs and peers in a mesh, any of which can host. When concurrent edits must merge field
   by field and counters must add up, when you need to prove which node wrote what, verify what is
-  stored and erase it everywhere, and when zero dependencies, a 78 KB core (min+gzip, measured by `node scripts/size.js`) with blocks you add
+  stored and erase it everywhere, and when zero dependencies, a 95 KB core (min+gzip, measured by `node scripts/size.js`) with blocks you add
   one by one and an MIT license for everything, Node.js disk persistence included, are
   requirements.
 - **Neither** for a very long document that many people type into at once. syncom's text fields

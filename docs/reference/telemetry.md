@@ -149,7 +149,7 @@ appears on one.
 | `syncom.shared.asking` | Observable gauge | `{hub}` | — (1 while a hub with no place in the topic waits for what the others hold back from the nodes: it may grant what one of them took, so send it no clients) |
 
 The gauges are observable: the SDK reads them when it collects, through a
-callback the storage registers at open. **One storage per meter** for those —
+callback the storage registers at open. The last four are a host's, observed where the `host` plugin is registered. **One storage per meter** for those —
 two storages on one meter would observe over each other (the counters and
 histograms are fine to share; the SDK merges identical instruments).
 

@@ -1,13 +1,13 @@
 ---
 title: OPFS
-description: The default browser storage, files in the Origin Private File System, from the main thread or a worker; persistence, quota and the one-tab lock.
+description: Store a browser database as files in the Origin Private File System, from the main thread or a worker; persistence, quota and the one-tab lock.
 ---
 
 # OPFS
 
-In a browser, a database writes its files into the Origin Private File System (OPFS) unless you pick another
-storage: the same layout as on disk in Node.js, in a file system private to your origin. It needs no option and
-works on the main thread and in a worker. Choose [IndexedDB](./storage-indexeddb) instead when several tabs open
+The files engine stores a browser database in the Origin Private File System (OPFS): the same layout as on disk in
+Node.js, in a file system private to your origin. It works on the main thread and in a worker, and it is what
+`@alexify/syncom/all` opens with when you pick no other storage. Choose [IndexedDB](./storage-indexeddb) instead when several tabs open
 one database or when a database holds many records.
 
 <div class="sc-steps">
@@ -16,13 +16,18 @@ one database or when a database holds many records.
 
 `@alexify/syncom` resolves to its browser build under the `browser` export condition of `package.json`, which a
 bundler applies when it builds for the browser (esbuild's `platform: 'browser'`, for one). That build swaps the
-file system for OPFS and `node:crypto` for Web Crypto; nothing else changes.
+file system for OPFS and `node:crypto` for Web Crypto.
 
 ### Open a database
 
 `path` names a directory inside the origin's OPFS.
 
 <<< @/examples/storage-opfs.mjs#open
+
+The core alone, `@alexify/syncom`, has no engine in a browser, so that a page over [IndexedDB](./storage-indexeddb) does
+not ship this one. Name it there:
+
+<<< @/examples/storage-opfs-lean.mjs#lean
 
 ### Ask the browser to keep the data
 
@@ -77,7 +82,7 @@ resolved, so a write does not walk the tree from the root. The files are those o
 ## Coming from RxDB
 
 RxDB's OPFS storage is a Premium plugin built for a worker, where it uses synchronous access handles, with a
-separate variant for the main thread. syncom's OPFS backend is the free default, uses the asynchronous API on
+separate variant for the main thread. syncom's OPFS backend is free, uses the asynchronous API on
 any thread, and stores the files of the files engine rather than a format of its own.
 
 <FromRxdb page="rx-storage-opfs" :rows="['opfs', 'browser', 'exclusiveOpen']" />

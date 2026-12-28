@@ -130,7 +130,7 @@ the server:
 ```js
 // hub.js, the file createWorkers() runs in every thread
 module.exports = serveWorker(async (host) => {
-  const hub = await createDatabase({ path, engine, writers: 'many', sync: { sharedLog, scope } });
+  const hub = await createDatabase({ path, engine, writers: 'many', sync: { sharedLog, scope } }); // of /all
   const router = defineRouter({ syncom: hub.sync.unit({ scopes }) });
   return new Server({ router, ...host.listen, ...host.shared, sessions: { ...host.shared.sessions, transport }, auth: true });
 });

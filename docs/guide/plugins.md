@@ -39,7 +39,9 @@ search, which is the `search` option of `createDatabase()` rather than a plugin 
 | `query`      | `@alexify/syncom/query`      | [Queries](./query): `select()`, `count()`, `watch()`                                                 |
 | `schema`     | `@alexify/syncom/schema`     | The `schema` option: [collections](./collection), [validators](./schema-validation), schema versions |
 | `versions`   | `@alexify/syncom/versions`   | [History, diffs and tags](./versions)                                                                |
-| `sync`       | `@alexify/syncom/sync`       | [Replication](./replication): `db.sync`                                                              |
+| `sync`       | `@alexify/syncom/sync`       | [Replication](./replication): `db.sync`, the dialing side                                            |
+| `host`       | `@alexify/syncom/host`       | [Hosting](./server), after `sync`: `db.sync.unit()`, sessions, `revoke()`                            |
+| `hubs`       | `@alexify/syncom/hubs`       | [Several hosts over one shared log](./server-scaling), after `host`                                  |
 | `signing`    | `@alexify/syncom/signing`    | [Signed ops](./signing), the node id as a key                                                        |
 | `chain`      | `@alexify/syncom/chain`      | The [hash chain](./chain) over record files                                                          |
 | `encryption` | `@alexify/syncom/encryption` | [Encrypted records](./encryption)                                                                    |

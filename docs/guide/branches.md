@@ -11,7 +11,9 @@ parent stood when you forked it. When the draft is ready you merge it back, and 
 peer's would, merging with whatever the parent wrote meanwhile.
 
 Branches are `@alexify/syncom/branch`. A branch opens with the parent's plugins unless you pass your own, and
-forking from a past version needs the [`versions`](./versions) plugin, which `@alexify/syncom/all` registers.
+forking from a past version needs the [`versions`](./versions) plugin, which `@alexify/syncom/all` registers. A fork and a
+merge take another database's state, so over the core both databases run the `sync` plugin, or `replication` from
+`@alexify/syncom/replication` when they sync with nobody.
 
 ## Fork, edit, merge
 

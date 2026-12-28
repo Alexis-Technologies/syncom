@@ -181,9 +181,9 @@ purge, and the pusher is told (`ALX_ERR_WRITE_REFUSED`). A host checks, and ever
 
 ## Sync without the plugin
 
-The protocol's two halves are also plain functions of the core, for a transport of your own or a test.
-`outbound()` picks the ops a receiver lacks by its vector, as a push does, and `applyRemote()` runs a
-batch through the gate above:
+The protocol's two halves are also plain functions, for a transport of your own or a test: the plugin of
+`@alexify/syncom/replication`, which `sync` itself stands on. `outbound()` picks the ops a receiver lacks by its vector,
+as a push does, and `db.applyRemote()` runs a batch through the gate above:
 
 <<< @/examples/sync-protocol.mjs#by-hand
 

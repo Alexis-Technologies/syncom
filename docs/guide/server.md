@@ -5,7 +5,7 @@ description: Turn any syncom database into the node other nodes dial, then decid
 
 # Hosting a node
 
-syncom has no separate server product. Any database with the sync plugin can host: it mounts a set of
+syncom has no separate server product. Any database with the `sync` and `host` plugins can host: it mounts a set of
 procedures (the sync unit) on a [wrpc](./replication-websocket) router, and other nodes dial it. A host
 holds a full replica, so it answers from its own data, keeps working when it has no peers, and relays
 what one client writes to every other. Choose this page when you want a node in the middle: a server
@@ -16,7 +16,8 @@ scripts that keep no database. The steps below build a host for the task board a
 
 ### Open the database
 
-The host is an ordinary database. `@alexify/syncom/all` includes the sync plugin, and the host should
+The host is an ordinary database. `@alexify/syncom/all` includes both plugins; over the core you register
+`plugins: [sync, host]`, from `@alexify/syncom/sync` and `@alexify/syncom/host`. The host should also
 run every plugin its peers write with (see [Limitations](#limitations)).
 
 <<< @/examples/server.mjs#open

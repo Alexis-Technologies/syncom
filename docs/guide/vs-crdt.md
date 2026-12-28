@@ -70,9 +70,9 @@ compares all four, row by row, from their source code: 141 rows in seven section
   (`openText()`, what the bindings stand on: keystrokes made at once, logged a window later as one
   transaction, a word typed backward one op) it types 322 000 a second at the end and 94 000 at the start — 262 000 and 93 000 on disk, where Yjs's y-leveldb does 19 000 to 21 000 and Loro's append 40 000. The automerge-perf editing trace (259 778 keystrokes) replays in 1.6 seconds (6.8 signed), Yjs in 5, Automerge in 15, Loro in half a second. Typing at the start through a handle is where Yjs and Loro stay five times ahead, and at random — a new run every keystroke — Loro eight times; Yjs, there, types 28 000.
 - **Size depends on what is counted.** Yjs ships 28 KB min+gzip, all of it. Automerge and Loro
-  ship about 1.1 MB each, almost all of it WebAssembly. syncom's core is 56 KB and the core with
-  the `text` plugin 92 KB — the core carries the storage and the op log, which the three do not;
-  everything, with the sync protocol, queries, versions and signatures, is 129 KB.
+  ship about 1.1 MB each, almost all of it WebAssembly. syncom's core is 95 KB and the core with
+  the `text` plugin 134 KB — the core carries the database and the op log, which the three do not;
+  everything, with the sync protocol, queries, versions and signatures, is 282 KB.
 - **History is kept four ways.** Automerge keeps every change forever, in a graph of SHA-256
   hashes, and never drops any. Loro keeps every change too, until you export a shallow snapshot.
   Yjs keeps the current state and the ids of what was deleted, not the changes; reading the past

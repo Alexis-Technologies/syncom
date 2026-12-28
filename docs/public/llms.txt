@@ -42,7 +42,7 @@ is no conflict handler. One API in Node.js and the browser.
 
 - [Storage overview](https://syncomjs.vercel.app/guide/storage): Where syncom keeps your data, which storage to pick in the browser, in Node.js, on servers and in tests, and how to switch storages or write one.
 - [IndexedDB](https://syncomjs.vercel.app/guide/storage-indexeddb): Store a browser database in IndexedDB with idbEngine(), let other tabs follow it, test it in Node with fake-indexeddb, and when to pick it over OPFS.
-- [OPFS](https://syncomjs.vercel.app/guide/storage-opfs): The default browser storage, files in the Origin Private File System, from the main thread or a worker; persistence, quota and the one-tab lock.
+- [OPFS](https://syncomjs.vercel.app/guide/storage-opfs): Store a browser database as files in the Origin Private File System, from the main thread or a worker; persistence, quota and the one-tab lock.
 - [Memory](https://syncomjs.vercel.app/guide/storage-memory): Keep a database in memory with memoryEngine() for tests, server-side rendering and benchmarks, and see a database's files with the memory() backend.
 - [Filesystem (Node.js)](https://syncomjs.vercel.app/guide/storage-filesystem): Store a database as plain JSON files with Node's file system, the default in Node.js, and learn what is on disk, how fsync works and how the lock behaves.
 - [SQLite](https://syncomjs.vercel.app/guide/storage-sqlite): Keep databases in one SQLite file with sqliteEngine(), over node:sqlite or a driver such as better-sqlite3, with one transaction per write.

@@ -1562,7 +1562,7 @@
         },
         "entryPoints": {
           "mark": "",
-          "text": "the core plus 47 subpaths: the plugins, the engines and backends, sync and its adapters, the connectors, the editors, testing and tooling (`/all` is everything)",
+          "text": "the core plus 56 subpaths: the plugins, the engines and backends, sync and its adapters, the connectors, the editors, testing and tooling (`/all` is everything)",
           "source": "package.json (exports); docs/reference/entry-points.md"
         },
         "types": {
@@ -1572,18 +1572,18 @@
         },
         "size": {
           "mark": "",
-          "text": "77.9 KB min+gzip the core (browser); 180.6 KB `@alexify/syncom/all`, everything",
-          "source": "node scripts/size.js (2026-11-15)"
+          "text": "103.4 KB min+gzip: the core (94.8 KB) and the IndexedDB engine; 282.1 KB `@alexify/syncom/all`, everything",
+          "source": "node scripts/size.js (2026-12-28)"
         },
         "sizeSync": {
           "mark": "",
-          "text": "96.1 KB min+gzip: the core, the sync plugin and the wrpc link adapter",
+          "text": "139.6 KB min+gzip: the core, the IndexedDB engine, the sync plugin and the wrpc link adapter",
           "source": "bench/compare/size.js; bench/results/size.json"
         },
         "sizeGate": {
           "mark": "✅",
-          "text": "`pnpm size` fails CI when any entry passes its budget (the core 78.2 KB, `/all` 182 KB, each subpath its own)",
-          "source": "scripts/size.js (ENTRIES budgets)"
+          "text": "`pnpm size` fails CI when any entry passes its budget (the core 94.8 KB, `/all` 282.1 KB, each subpath its own, and a whole client: the core, `/idb` and `/sync` in one bundle)",
+          "source": "scripts/size.js (ENTRIES budgets, CLIENT)"
         },
         "node": {
           "mark": "✅",
@@ -1602,7 +1602,7 @@
         },
         "browser": {
           "mark": "✅",
-          "text": "OPFS (default), IndexedDB (`/idb`), memory",
+          "text": "OPFS (`/fs`, the default of `/all`), IndexedDB (`/idb`), memory",
           "source": "src/fsi.browser.js; src/idb/idb.js; src/backend.js:40; docs/guide/browser-storage.md"
         },
         "browserReq": {
@@ -1680,7 +1680,7 @@
         },
         "opfs": {
           "mark": "✅",
-          "text": "the default browser backend; async `createWritable()`, main thread or worker",
+          "text": "`filesEngine()` of `/fs`, the default of `/all`; async `createWritable()`, main thread or worker",
           "source": "src/fsi.browser.js:47-53; docs/guide/browser-storage.md",
           "detail": "One file per record, per chain block and per log batch, written through the async API, not sync access handles. RxDB's own storage article notes that one file per document is the slow way to write to OPFS (https://rxdb.info/articles/localstorage-indexeddb-cookies-opfs-sqlite-wasm.html)."
         },

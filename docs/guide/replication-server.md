@@ -24,7 +24,8 @@ npm install @alexify/syncom @alexify/wrpc
 
 ### Host the server node
 
-Open a database, mount `db.sync.unit()` under `syncom` on a wrpc router, and listen:
+Open a database, mount `db.sync.unit()` under `syncom` on a wrpc router, and listen. `/all` has the plugins a server
+needs; over the core they are `sync` and `host`, and a client registers `sync` alone:
 
 <<< @/examples/replication-server.mjs#host
 

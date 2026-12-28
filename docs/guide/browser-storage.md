@@ -14,11 +14,12 @@ list, and shows what happens when the browser runs out of room.
 
 | Storage                          | How you choose it             | Pick it when                                             | Keep in mind                                    |
 | -------------------------------- | ----------------------------- | -------------------------------------------------------- | ----------------------------------------------- |
-| [OPFS](./storage-opfs)           | the default, no option        | one tab or one worker owns the database                  | a second tab gets `ALX_ERR_LOCKED`; a file per record   |
+| [OPFS](./storage-opfs)           | `engine: filesEngine()`       | one tab or one worker owns the database                  | a second tab gets `ALX_ERR_LOCKED`; a file per record   |
 | [IndexedDB](./storage-indexeddb) | `engine: idbEngine({ name })` | several tabs open the database, or it holds many records | every awaited write is an IndexedDB transaction |
 | [Memory](./storage-memory)       | `engine: memoryEngine()`      | tests, previews, data you can fetch again                | nothing survives a reload                       |
 
-With no option, a database in a browser bundle writes its files into OPFS:
+The files engine of `@alexify/syncom/fs` writes a database's files into OPFS. `@alexify/syncom/all` opens with it when
+you name no engine; the core, `@alexify/syncom`, has no engine in a browser, so that a page ships only the one it uses:
 
 <<< @/examples/browser-storage.mjs#default
 
@@ -91,7 +92,7 @@ storage, IndexedDB included, so serve the app over one.
 ## Coming from RxDB
 
 RxDB's article measures every browser storage, localStorage and WebAssembly SQLite included, because RxDB offers
-storages over most of them (some Premium). syncom offers fewer: OPFS by default and IndexedDB for several tabs,
+storages over most of them (some Premium). syncom offers fewer: OPFS and IndexedDB, the latter for several tabs,
 both free, and leaves localStorage and WebAssembly SQLite out. What it adds is quota handling in the core: a full
 origin is a `ALX_ERR_QUOTA` refusal or an `ALX_ERR_UNPERSISTED` write held in memory, not a raw `QuotaExceededError`.
 

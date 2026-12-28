@@ -8,6 +8,8 @@
  *   - min:      fully minified (whitespace + identifier mangling + syntax,
  *               comments stripped)
  *   - min+gzip: the number that matters for shipping to browsers
+ *   - with core: what the entry adds to a bundle that has the main entry already — an entry alone brings the core
+ *     modules it stands on, so `/sync` alone weighs the op model and the log of the core too
  *
  * Only the entry that DOES reach a browser carries a `budget` (min+gzip KB),
  * and exceeding it fails the run, which is what keeps CI honest about bundle
@@ -2828,6 +2830,9 @@ const main = async () => {
   const over = [];
   // `/all`'s bytes as measured: the composite is held to them, not to the row's figure rounded to a tenth of a KB.
   let allBytes = 0;
+  // The main entry through the same glue as an entry beside it, so that the two differ by the entry alone.
+  const weigh = async (entries) => gzipSync(await bundle(together(entries), 'browser', true), { level: 9 }).length;
+  const coreBytes = await weigh(['index.js']);
   for (const { label, entry, platform, budget } of ENTRIES) {
     // The browser entry is bundled through the self-contained plugin, so an
     // import that does not belong fails the build here rather than inflating a
@@ -2839,11 +2844,15 @@ const main = async () => {
       over.push(`${entry}: ${kb(gzip)} min+gzip is over its ${budget} KB budget`);
     }
     if (label.startsWith('all — browser')) allBytes = gzip;
+    // Of the main entry, and of /all, which is made of it, there is nothing to say beside it.
+    const isBeside = platform === 'browser' && entry !== 'browser.js' && entry !== 'src/all/all.js';
+    const beside = isBeside ? kb((await weigh(['index.js', entry])) - coreBytes) : '—';
     rows.push({
       label,
       raw: kb(raw.length),
       min: kb(min.length),
       gzip: kb(gzip),
+      beside,
       budget: budget === undefined ? '—' : `${budget.toFixed(1)} KB`,
     });
   }
@@ -2861,6 +2870,7 @@ const main = async () => {
     raw: '—',
     min: '—',
     gzip: kb(whole),
+    beside: '—',
     budget: `${allRow.gzip} ± ${COMPOSITE_TOLERANCE_KB}`,
   });
 
@@ -2874,13 +2884,14 @@ const main = async () => {
     raw: '—',
     min: kb(client.length),
     gzip: kb(clientGzip),
+    beside: '—',
     budget: `${CLIENT_BUDGET_KB.toFixed(1)} KB`,
   });
 
-  console.log('| Entry | raw | min | min+gzip | budget |');
-  console.log('| ----- | ---:| ---:| --------:| ------:|');
+  console.log('| Entry | raw | min | min+gzip | with core | budget |');
+  console.log('| ----- | ---:| ---:| --------:| ---------:| ------:|');
   for (const row of rows) {
-    console.log(`| ${row.label} | ${row.raw} | ${row.min} | ${row.gzip} | ${row.budget} |`);
+    console.log(`| ${row.label} | ${row.raw} | ${row.min} | ${row.gzip} | ${row.beside} | ${row.budget} |`);
   }
 
   // Reported after the table: seeing every number is what makes a budget

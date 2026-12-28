@@ -38,7 +38,8 @@ so delivering one again is always safe.
 A node connects to another in one of two roles. A node that **hosts** mounts its sync
 [unit](./glossary#unit), the set of procedures other nodes call (`db.sync.unit()`), on a server, and
 other nodes connect to it. A node that **dials** registers a host with `db.sync.addNode()` and opens
-links to it through the `connect` function you give it. Both roles are the same database class: a node
+links to it through the `connect` function you give it. Hosting is a plugin of its own, [`host`](./server), so a
+client that only dials ships none of it. Both roles are the same database class: a node
 can host, dial, or do both, which is how a desktop app can dial the cloud and serve the phones on the
 office network at the same time ([syncom server replication](./replication-server) shows it).
 
