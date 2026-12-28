@@ -938,7 +938,7 @@ describe('Attachments', () => {
     // The writer's consumer stopped: a page the follower forwarded stays in the inbox, the record names nothing
     // yet, and the follower says so — "not yet" (425), to the node that pushed the register and to no other.
     await w.sync.stop();
-    const { packOps } = require('../src/ops.js');
+    const { packOps } = require('../src/sync/wire.js');
     const { toBase64 } = require('../src/crypto/pem.js');
     const probe = new MemoryLink(units.get('F'));
     await probe.call('syncom/hello', { node: 'probe', version: 1 });

@@ -752,7 +752,9 @@ const ENTRIES = [
     // measure.
     // 5.1 with a peer's rooms and its hello ended with its scope and its identity (2026-12-27) (5.096 KB measured, 93 B
     // of it). 5.1, raised by measure.
-    budget: 5.15,
+    // 5.25 with an update's checks in a module of their own (src/presence/update.js), which a client that dials carries
+    // in place of the whole instance (2026-12-28) (5.217 KB measured, 91 B of it). 5.25, raised by measure.
+    budget: 5.25,
   },
   // The editor binding: deltas composed and transformed, the diff between two readings (the text plugin's Myers
   // comes along, and the vector keys), the binding itself, selections and presence cursors. The plan said 4; the
@@ -2775,10 +2777,18 @@ const COMPOSITE = [
 // with it (0.302 KB, measured; held to the bytes `/all` measures, not to its row's rounded figure, which read 321).
 // Raised by measure from 0.3.
 const COMPOSITE_TOLERANCE_KB = 0.35;
-const composite = () => ({
-  contents: COMPOSITE.map((entry, i) => `import * as m${i} from './${entry}'; globalThis.m${i} = m${i};`).join('\n'),
+
+// What a browser app that keeps its records in IndexedDB and dials a host ships, in one bundle: the entries weigh less
+// together than their rows add up to, and code moved from one of them to another changes nothing here — so this row,
+// not theirs, says whether a client got lighter.
+const CLIENT = ['index.js', 'src/idb/idb.js', 'src/sync/sync.js'];
+// 181.5 before the host's side, the files engine and what takes a peer's writes left it (2026-12-28).
+const CLIENT_BUDGET_KB = 181.5;
+
+const together = (entries) => ({
+  contents: entries.map((entry, i) => `import * as m${i} from './${entry}'; globalThis.m${i} = m${i};`).join('\n'),
   resolveDir: ROOT,
-  sourcefile: 'composite.js',
+  sourcefile: 'together.js',
 });
 
 const kb = (bytes) => {
@@ -2812,7 +2822,7 @@ const main = async () => {
 
   // The composite against `/all`: nothing bundled twice.
   const allRow = rows.find((row) => row.label.startsWith('all — browser'));
-  const whole = gzipSync(await bundle(composite(), 'browser', true), { level: 9 }).length;
+  const whole = gzipSync(await bundle(together(COMPOSITE), 'browser', true), { level: 9 }).length;
   if (Math.abs(whole - allBytes) > COMPOSITE_TOLERANCE_KB * 1024) {
     over.push(
       `the core and every block together weigh ${kb(whole)}, /all ${allRow.gzip}: more than ${COMPOSITE_TOLERANCE_KB} KB apart — something is bundled twice`,
@@ -2824,6 +2834,19 @@ const main = async () => {
     min: '—',
     gzip: kb(whole),
     budget: `${allRow.gzip} ± ${COMPOSITE_TOLERANCE_KB}`,
+  });
+
+  const client = await bundle(together(CLIENT), 'browser', true);
+  const clientGzip = gzipSync(client, { level: 9 }).length;
+  if (clientGzip > CLIENT_BUDGET_KB * 1024) {
+    over.push(`a browser client: ${kb(clientGzip)} min+gzip is over its ${CLIENT_BUDGET_KB} KB budget`);
+  }
+  rows.push({
+    label: 'a browser client: core + idb + sync, in one bundle',
+    raw: '—',
+    min: kb(client.length),
+    gzip: kb(clientGzip),
+    budget: `${CLIENT_BUDGET_KB.toFixed(1)} KB`,
   });
 
   console.log('| Entry | raw | min | min+gzip | budget |');

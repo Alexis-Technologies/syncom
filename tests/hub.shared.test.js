@@ -9,7 +9,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const syncom = require('../src/all/all.js');
-const { packOps } = require('../src/ops.js');
+const { packOps } = require('../src/sync/wire.js');
 const { TOPIC: HUB } = require('../src/symbols.js');
 const { createMesh, settle, waitUntil } = require('./utils/mesh.js');
 const { MemoryLink } = require('./utils/memory-link.js');

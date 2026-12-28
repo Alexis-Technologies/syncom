@@ -5,7 +5,8 @@ Never logged; what a host relays. The rules of the core — the op model, the wr
 ## Layout
 
 ```
-src/presence/presence.js  the @alexify/syncom/presence subpath — ephemeral state per node, signed through storage[SIGNER]; requires emitter, shape, symbols, argument-errors, scope only
+src/presence/presence.js  the @alexify/syncom/presence subpath — ephemeral state per node, signed through storage[SIGNER]; requires emitter, shape, symbols, argument-errors, scope, update only
+src/presence/update.js    an update's bounds and the checks of its shape (isUpdate, isEntry, sized): the instance's and both halves' of the sync plugin, which never make an instance — requires shape.js only
 ```
 
 ## Rules

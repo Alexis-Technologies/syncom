@@ -9,8 +9,8 @@ src/sync/sync.js          @alexify/syncom/sync — the sync plugin: `open(ctx)` 
 src/sync/manager.js       SyncManager — the dialing side; `unit()` delegates to hosting.js, a blob's bytes to blobs/transfers.js
 src/sync/undoing.js       Undoing — what a host refused of this node's log taken back, one at a time; writeRefused, its error — requires shape.js, symbols.js and errors.js only
 src/sync/registry.js      NodeRegistry — the dialed nodes on disk (remote/<url>.json), saves coalesced per node — no requires
-src/sync/hosting.js       createUnit — the hosting side: hello/greet, push, snapshot, the two feeds (changes, sharedChanges), the presence event and the unit itself; the rules and the reads below,
-                          `blob` and `blobPut` in blobs/host.js
+src/sync/hosting.js       createUnit — the hosting side: hello/greet, push, snapshot, the feed of its own log (changes), the presence event and the unit itself; the rules and the reads below,
+                          `blob` and `blobPut` in blobs/host.js, the feed over a shared log in hubs/feed.js
 src/sync/options.js       normalizeUnit — what `unit()` is given, checked and defaulted: the names it knows, allow, limits (normalizeLimits), direct, presence, relays — requires protocol.js, reads.js,
                           shape.js, scope.js, symbols.js, blobs/response.js and argument-errors.js only
 src/sync/rules.js         what the procedures stand on: a refusal on the wire (coded, refuse, refuseCall), the refusals told (announceRefused, refuseOps), the push limits (limit), the scopes a read
@@ -31,11 +31,11 @@ src/sync/reads.js         the thin client's reads: query/count (normalizeQuery, 
 src/sync/chunks.js        bytes over a link's stream — a snapshot page's, a blob's: streams (a host's client that carries binary streams); pump (a read written a chunk at a time, each when the
                           transport took the one before; pumpLater, a tick on) and drain (a stream handed on as it comes) for a blob neither end holds; sendAll and collect for bytes held whole — no
                           requires
-src/sync/hubs/            the hubs over one shared log — shared.js, shared-log.js, words.js: a zone, its own CLAUDE.md
+src/sync/hubs/            the hubs over one shared log — shared.js, entry.js, feed.js, shared-log.js, words.js: a zone, its own CLAUDE.md
 src/sync/blobs/           a blob's bytes between two nodes — host.js, transfers.js, uploads.js, direct.js: a zone, its own CLAUDE.md
 src/sync/protocol.js      PROTOCOL, DEFAULT_PAGE_SIZE, scopedVector, schemaOf, kindsOf, proveMessage, untoldOf, refusedFor — what both halves of the sync protocol agree on — requires scope.js,
                           grants.js, vector.js only
-src/sync/wire.js          packOps / unpackOps and the type codes — the ops as they cross between peers; the core's ops.js re-exports them — no requires
+src/sync/wire.js          packOps / unpackOps and the type codes — the ops as they cross between peers — no requires
 src/sync/link.js          isSyncLink — the link contract check; the root barrel and the wrpc adapter take it from here — no requires
 src/sync/outbound.js      outbound(log, { exclude, vector, scopes, own }) — the ops a receiver lacks, the first retained seq per own stream; a push and a branch merge both pick with it — requires
                           scope.js, vector.js only

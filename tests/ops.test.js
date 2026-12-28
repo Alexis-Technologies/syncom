@@ -11,11 +11,10 @@ const {
   observedTags,
   latestClock,
   latestHeld,
-  packOps,
-  unpackOps,
   MAX_COUNT,
   kindOf,
 } = require('../src/ops.js');
+const { packOps, unpackOps } = require('../src/sync/wire.js');
 // The folds under the shipped plugins' registry: the lean core alone refuses a splice or a tree op as a kind it lacks.
 const { applyOp, mergeEntry, PLUGINS } = require('../src/all/all.js');
 const { createPlugins } = require('../src/plugin.js');

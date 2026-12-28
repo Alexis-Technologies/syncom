@@ -212,7 +212,7 @@ const runSignatureTests = (assert, createStorage) => {
 
   it('should announce a hosted push with refused signatures; a require host refuses a keyless hello', async (t2) => {
     const { MemoryLink } = require('../utils/memory-link.js');
-    const { packOps } = require('../../src/ops.js');
+    const { packOps } = require('../../src/sync/wire.js');
     const host = await createStorage(t2, 'H');
     const refused = [];
     host.sync.on('refused', (event) => refused.push(event));

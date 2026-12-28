@@ -51,7 +51,7 @@ const { isWellFormed, VERDICT, isPlainObject, isStreamName } = require('../shape
 const { withholdOp } = require('../header.js');
 const { SIGNER, REWIND, DB, SOURCE, LISTEN, TOPIC } = require('../symbols.js');
 const { isDigest } = require('../blobs/door.js');
-const { isUpdate: isPresenceUpdate, isEntry: isPresenceEntry, MAX_STATES } = require('../presence/presence.js');
+const { isUpdate: isPresenceUpdate, isEntry: isPresenceEntry, MAX_STATES } = require('../presence/update.js');
 
 // A page that fails this many times in a row leaves its peer `stuck`.
 const MAX_PAGE_RETRIES = 3;

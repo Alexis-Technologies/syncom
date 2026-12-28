@@ -900,7 +900,7 @@ describe('Storage telemetry', () => {
 
   it('should count a push a hosted unit refuses by its limits', async (t2) => {
     const { meter, points } = createMetrics();
-    const { packOps } = require('../src/ops.js');
+    const { packOps } = require('../src/sync/wire.js');
     const { storage } = await openTemp(t2, { telemetry: { meter } });
     const link = new MemoryLink(storage.sync.unit({ access: 'public', limits: { opsPerPush: 1 } }));
     await link.call('syncom/hello', { node: 'peer', version: 1 });

@@ -7,8 +7,11 @@ Several hosts over one log of a broker (`sync.sharedLog`): the relay, the consum
 ```
 src/sync/hubs/shared.js   SharedHub — the hubs' shared log (`sync.sharedLog`): the relay (what this hub accepts → the topic, a batch an entry), the consumer (the topic and the inbox → applyRemote; a
                           read-only hub shadows the vector), the marker a snapshot is positioned at, a read-only hub's forwarded push, what its pages named (expect/expects) and the bytes a follower
-                          kept (landed → the inbox); normalizeShared, parseEntry — requires wire.js, protocol.js, revocations.js, shared-log.js, words.js, vector.js, shape.js, errors.js, hooks.js,
+                          kept (landed → the inbox); normalizeShared — requires protocol.js, shared-log.js, entry.js, feed.js, words.js, vector.js, shape.js, errors.js, hooks.js,
                           random.js, symbols.js, sleep.js only
+src/sync/hubs/entry.js    what an entry of the topic says: the one writer of its text (entryText, inboxText, refusedText…) and its one reader (parseEntry) — requires wire.js, revocations.js, shape.js only
+src/sync/hubs/feed.js     what a unit serves over the log in place of its own: sharedChanges, positioned — handed to the host by the hub (`SharedHub.changes`), so a host without one carries neither —
+                          requires entry.js, wire.js, rules.js, rights.js, sessions.js, scope.js, sleep.js, symbols.js only
 src/sync/hubs/shared-log.js isSharedLog — the shared-log contract (wrpc BrokerLog shape: append/read/parseId); the root barrel exports it — no requires
 src/sync/hubs/words.js    WordQueue — what a hub says to the others beside its ops, a key each on disk until the topic took it — no requires
 ```

@@ -57,6 +57,8 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed (breaking)
 
+- **A browser client carries what a client needs.** Budgets raised by measure: `/presence` 5.25 (5.217 KB, 91 B of it).
+
 - **A node goes on asking for what was taken back from it.** After a `sync.revoke()` the registry entry of a node keeps
   the `scopes` it was registered with and has what is left as `granted` (it took the scope out of `scopes`, and nobody
   could give it back): read `granted ?? scopes` for what a node has of a host. SYNC-41.

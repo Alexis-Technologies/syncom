@@ -4,15 +4,15 @@
 // `blob` serves an attachment's bytes — or a URL its store signed, or a link for a reader — to a peer that names a
 // record in its scopes holding the digest (`blobHeld`: the one door, `blobPut`'s too). `blobPut` takes the bytes of
 // an attachment whose register the peer pushed: a stream written into a session of the store (`keep`), base64 in
-// the call, or the peer's word that they went to a URL this host signed (`uploaded`: never believed). `namedBlobs`
-// is the registers an op's data names — what a dialer uploads and a forwarding hub waits for — and `publishSoon`
+// the call, or the peer's word that they went to a URL this host signed (`uploaded`: never believed). `publishSoon`
 // lays the published copy of what this host took. The rules are the zone's (the CLAUDE.md beside this file).
-// Requires rules.js, sessions.js, chunks.js, scope.js, shape.js, symbols.js, pem.js, hasher.js, door.js, response.js,
+// Requires rules.js, sessions.js, chunks.js, named.js, scope.js, shape.js, symbols.js, pem.js, hasher.js, door.js, response.js,
 // public.js, register.js, stream.js and pipe.js only.
 
 const { coded, refuseCall, pushesBarred } = require('../rules.js');
 const { peerOf, endOf } = require('../sessions.js');
 const { streams, pumpLater, collect, drain } = require('../chunks.js');
+const { MAX_INLINE_BLOB } = require('./named.js');
 const { isInScope } = require('../../scope.js');
 const { isPlainObject, own } = require('../../shape.js');
 const { DB, SOURCE } = require('../../symbols.js');
@@ -21,7 +21,7 @@ const { createHasher } = require('../../crypto/hasher.js');
 const { isDigest, MAX_BLOB_BYTES } = require('../../blobs/door.js');
 const { responseOf, isSeconds } = require('../../blobs/response.js');
 const { isPublic, copyUrl } = require('../../blobs/public.js');
-const { FIELD, PREFIX, isRegister } = require('../../blobs/register.js');
+const { FIELD, isRegister } = require('../../blobs/register.js');
 const { hasStreams, letGo, streamed } = require('../../blobs/stream.js');
 const { keep } = require('../../blobs/pipe.js');
 
@@ -80,18 +80,6 @@ const admitted = (host, state, direction) => {
     if (left === 0) slots.byNode.delete(node);
     else slots.byNode.set(node, left);
   };
-};
-
-// The attachments an op's data names — the `_attachments/<name>` registers, kept apart as an op and a record file
-// keep every path — each `[name, digest]`, pushed onto `out`: what a dialer uploads after a push, and what a hub
-// that forwarded the page waits for its writer to land.
-const namedBlobs = (data, out) => {
-  for (const key of Object.keys(data)) {
-    const entry = data[key];
-    if (key.startsWith(PREFIX) && isPlainObject(entry) && isDigest(entry.digest)) {
-      out.push([key.slice(PREFIX.length), entry.digest]);
-    }
-  }
 };
 
 // The register `name` of the record `sid` as `read` reads it, where it is one, names `digest` and the record is in the
@@ -274,11 +262,6 @@ const linkedBlob = async (host, state, args, held, notFound) => {
   const size = entry === null ? there.size : entry.length;
   return { digest, size, type: said.type, url, expires: Date.now() + seconds * 1000, public: false };
 };
-
-// What a host answers inline, as base64 in the call's own answer, where the connection carries no stream: a third
-// larger on the wire and one message whole, in this host's memory and the peer's. Past it a blob is served over a
-// binary stream alone (413 `NEEDS_STREAM`): the peer dials a transport that has one.
-const MAX_INLINE_BLOB = 4 * 1024 * 1024;
 
 // Whether what is served is the peer's still, for as long as it is read and goes out: `isHeld()` asked again whenever its
 // grant is another one (src/sync/sessions.js: `standing`), `stop()` called where it says no, or its hello is over.
@@ -771,4 +754,4 @@ const served = (host, handler) => async (context, args) => {
 const blob = (host) => served(host, serveBlob(host));
 const blobPut = (host) => served(host, takeBlob(host));
 
-module.exports = { namedBlobs, blobNamed, publishSoon, MAX_INLINE_BLOB, blob, blobPut };
+module.exports = { blobNamed, publishSoon, blob, blobPut };

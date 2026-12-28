@@ -20,7 +20,7 @@ const { bench } = require('./support/harness.js');
 const { createDatabase } = require('../src/all/all.js');
 const { MemoryLink } = require('../tests/utils/memory-link.js');
 const { PROTOCOL } = require('../src/sync/protocol.js');
-const { packOps } = require('../src/ops.js');
+const { packOps } = require('../src/sync/wire.js');
 
 const record = { name: 'Example', email: 'example@example.com', hits: 0 };
 

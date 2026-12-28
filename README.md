@@ -102,7 +102,7 @@ with every plugin registered (see
 | order — browser (@alexify/syncom/order) | 6.4 KB | 2.8 KB | 1.2 KB | 1.5 KB |
 | undo — browser (@alexify/syncom/undo) | 59.8 KB | 26.3 KB | 9.6 KB | 9.6 KB |
 | branch — browser (@alexify/syncom/branch) | 44.2 KB | 20.6 KB | 8.4 KB | 8.4 KB |
-| presence — browser (@alexify/syncom/presence) | 31.4 KB | 12.7 KB | 5.1 KB | 5.2 KB |
+| presence — browser (@alexify/syncom/presence) | 32.0 KB | 13.1 KB | 5.2 KB | 5.3 KB |
 | editor — browser (@alexify/syncom/editor) | 33.9 KB | 14.5 KB | 5.4 KB | 6.5 KB |
 | codemirror — browser (@alexify/syncom/codemirror) | 44.1 KB | 18.9 KB | 7.1 KB | 8.0 KB |
 | quill — browser (@alexify/syncom/quill) | 93.9 KB | 39.5 KB | 13.8 KB | 14.2 KB |
@@ -142,7 +142,8 @@ with every plugin registered (see
 | mcp — browser | 15.3 KB | 7.3 KB | 3.2 KB | 3.2 KB |
 | pipeline — browser (@alexify/syncom/pipeline) | 35.9 KB | 14.7 KB | 5.9 KB | 5.9 KB |
 | cleanup — browser (@alexify/syncom/cleanup) | 21.0 KB | 9.2 KB | 3.9 KB | 4.0 KB |
-| core + every block, in one bundle (= /all) | — | — | 281.7 KB | 281.4 KB ± 0.35 |
+| core + every block, in one bundle (= /all) | — | — | 280.4 KB | 280.2 KB ± 0.35 |
+| a browser client: core + idb + sync, in one bundle | — | 520.8 KB | 180.1 KB | 181.5 KB |
 
 ## Quick Start
 

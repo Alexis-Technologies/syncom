@@ -7,7 +7,7 @@
 const { it } = require('node:test');
 const { createMesh, settle, waitUntil } = require('../utils/mesh.js');
 const { MemoryLink } = require('../utils/memory-link.js');
-const { packOps } = require('../../src/ops.js');
+const { packOps } = require('../../src/sync/wire.js');
 const { INVALID_ARGUMENT } = require('../utils/errors.js');
 
 const remoteOp = (origin, seq, type, sid, extra = {}) => ({ origin, seq, ts: Date.now() + seq, type, sid, ...extra });

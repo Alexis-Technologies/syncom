@@ -7,7 +7,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const syncom = require('../src/all/all.js');
-const { packOps } = require('../src/ops.js');
+const { packOps } = require('../src/sync/wire.js');
 const { isSharedLog } = require('../src/sync/hubs/shared-log.js');
 const { createTemp, cleanupTemp } = require('./utils/temp.js');
 const { MemoryLink } = require('./utils/memory-link.js');

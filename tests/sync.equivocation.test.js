@@ -12,7 +12,7 @@ const assert = require('node:assert/strict');
 const syncom = require('../src/all/all.js');
 const core = require('../index.js');
 const { memory } = require('../src/memory/memory.js');
-const { packOps, unpackOps } = require('../src/ops.js');
+const { packOps, unpackOps } = require('../src/sync/wire.js');
 const { signOp } = require('../src/signing/sign.js');
 const { createMesh, waitUntil } = require('./utils/mesh.js');
 

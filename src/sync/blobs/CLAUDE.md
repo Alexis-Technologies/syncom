@@ -7,12 +7,13 @@ An attachment's bytes as they cross a link: the hosting side's two procedures, t
 ```
 src/sync/blobs/host.js    the hosting side: blob (the bytes, a signed URL or a link, served by the record that names the digest —
                           blobHeld, the one door) and blobPut (a stream kept through `keep`, base64, or the word that the bytes went
-                          to a URL: uploaded); namedBlobs (the registers an op's data names), publishSoon; MAX_INLINE_BLOB —
-                          requires rules.js, sessions.js, chunks.js, scope.js, shape.js, symbols.js, pem.js, hasher.js, door.js,
-                          response.js, public.js, register.js, stream.js and pipe.js only
+                          to a URL: uploaded); publishSoon — requires rules.js, sessions.js, chunks.js, named.js, scope.js, shape.js,
+                          symbols.js, pem.js, hasher.js, door.js, response.js, public.js, register.js, stream.js and pipe.js only
+src/sync/blobs/named.js   what both ends say one way: namedBlobs (the registers an op's data names), MAX_INLINE_BLOB — apart from
+                          the host's half, which a node that dials alone does not carry — requires door.js, register.js and shape.js only
 src/sync/blobs/transfers.js BlobTransfers — the dialing side, over the peers the manager lends: noteUploads, uploadSoon (#upload: a
                           probe, then #sendBytes — #putDirect, #streamUp or base64), blobLanded; fetchBlob, fetchBytes, blobLink
-                          (#askForBlob, #blobSource); the `transfer` event (#counted) — requires direct.js, host.js, uploads.js,
+                          (#askForBlob, #blobSource); the `transfer` event (#counted) — requires direct.js, named.js, uploads.js,
                           chunks.js, hooks.js, shape.js, symbols.js, errors.js, digest.js, pem.js, door.js, response.js, stream.js,
                           bounds.js and pipe.js only
 src/sync/blobs/uploads.js UploadQueue — the attachments each dialed node waits for the bytes of, on disk: a key an entry in the
@@ -240,7 +241,7 @@ landed }` entry → `manager.adoptBlob` → `blobLanded`: a writer that dials re
   fetch's). One transfer a digest (`#fetching`): whoever asks meanwhile waits for it. `fetchBytes` is the WHOLE fetch
   — collected, hashed, put, the bytes answered even where the put failed — for a reader that answers a Uint8Array
   (`db.attachments.get`), within MAX_BLOB_BYTES. Over a connection without a stream a host answers base64 inline up to
-  `MAX_INLINE_BLOB` (4 MiB; host.js) and 413 `NEEDS_STREAM` past it — the size known from the reading, the blob never
+  `MAX_INLINE_BLOB` (4 MiB; named.js) and 413 `NEEDS_STREAM` past it — the size known from the reading, the blob never
   read whole to be refused. Base64 in the call is what remains where no stream goes (a text-only transport — SSE — a
   `MemoryLink` without `streams`), and it is bound the same in BOTH directions: a host refuses a `blobPut` whose text
   is past `MAX_INLINE_BLOB` (413 `NEEDS_STREAM`), and a dialer reads no such blob at all — `needsStream` is thrown

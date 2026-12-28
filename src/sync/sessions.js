@@ -357,6 +357,9 @@ const handPresence = (host, context, scopes) => {
   }
 };
 
+// The signal a feed lasts by: its subscription's, and the grant it was opened under (`standing`).
+const lastingBy = (signal, standing) => (signal ? AbortSignal.any([signal, standing.signal]) : standing.signal);
+
 // The session of a hello, by node: what `sync.revoke(node, scopes)` reaches.
 class Session {
   #host;
@@ -539,4 +542,5 @@ module.exports = {
   enter,
   prove,
   handPresence,
+  lastingBy,
 };
