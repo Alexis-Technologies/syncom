@@ -16,8 +16,8 @@ const STALE = 1500;
 const INSTANCE = 'web-1';
 
 // The holder, open: `ask(message)` answers what it says back; a holder that exits instead rejects with what it said.
-const hold = async (options) => {
-  const args = [JSON.stringify({ ...options, instance: INSTANCE, staleAfter: STALE })];
+const hold = async (options, staleAfter) => {
+  const args = [JSON.stringify({ ...options, instance: INSTANCE, staleAfter })];
   const child = fork(path.join(__dirname, 'paused-writer.js'), args, { stdio: 'pipe' });
   let said = '';
   child.stderr.on('data', (chunk) => (said += chunk));
@@ -59,14 +59,14 @@ const walked = (entries) => {
 /**
  * Stops the holder of the slot past its lease, takes the slot over here and wakes it. `options` are the holder's
  * (`{ engine: 'sqlite', file, path }` or `{ url, name, path }`), `open(lock, writers)` opens the same database in
- * this process. Answers what happened: `{ sameOrigin, before, woken, again, sids, twice, held }` — the holder's
+ * this process, `staleAfter` the lease of both. Answers what happened: `{ sameOrigin, before, woken, again, sids, twice, held }` — the holder's
  * writes before the stop, at its waking and after (`{ ok, code }`), the log's sids in order as a fresh open of the
  * instance reads it, how many ops it holds twice, and whether the records `before`, `after-1` and `after-2` are there.
  */
-const pausedPastLease = async (t, { options, open }) => {
-  const lock = { mode: 'wait', staleAfter: STALE, poll: 25, timeout: 60_000 };
+const pausedPastLease = async (t, { options, open, staleAfter = STALE }) => {
+  const lock = { mode: 'wait', staleAfter, poll: 25, timeout: 60_000 };
   const writers = { mode: 'many', instance: INSTANCE };
-  const holder = await hold(options);
+  const holder = await hold(options, staleAfter);
   let isStopped = false;
   t.after(() => {
     // Never left stopped, whatever failed: a stopped process outlives its parent.

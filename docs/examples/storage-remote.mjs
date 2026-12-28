@@ -35,6 +35,8 @@ await createDatabase({ path: 'other', engine }).catch((error) => console.log(err
 const outside = await createDatabase({ path: 'other', engine }).catch((error) => error);
 assert.equal(outside.name, 'ArgumentError');
 
+// The record's own write follows its log within 16 ms (`defer`): landed, or a slow machine counts it as on its way.
+await board.flush();
 // #region stats
 console.log(engine.stats()); // { inflight: 0, oldestMs: 0, calls: 33, failures: 2, closed: false }
 // #endregion stats

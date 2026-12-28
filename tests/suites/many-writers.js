@@ -1081,7 +1081,7 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     const live = [];
     for (let i = 0; i < 1500; i++) live.push(await writer.insert({ $type: 'Task', i: 100 + i }));
     held.resolve();
-    await waitUntil(() => live.every((sid) => handled.has(sid)), { timeout: 15_000 });
+    await waitUntil(() => live.every((sid) => handled.has(sid)), { timeout: 60_000 });
     await pipe.awaitIdle();
     // One rebuild: its position fell out of the topic while it drained, and it began again, and again.
     assert.strictEqual(rebuilds.length, 1);
@@ -1100,7 +1100,8 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
       const pipe = createPipeline(db, { name: 'audit', source: 'Task', handler, leader: db.maintenance });
       t.after(() => pipe.stop());
       await pipe.start();
-      await waitUntil(() => db.maintenance.isLeader());
+      // With no position to read from it hands over what there is first: a record written meanwhile is of that.
+      await waitUntil(() => pipe.rebuilt);
       return pipe;
     };
     const db = await open({ sync: { sharedLog: log } });
@@ -1708,18 +1709,20 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     };
     // Every pause the most the backoff allows: 150 ms.
     t.mock.method(Math, 'random', () => 1);
-    const writers = { mode: 'many', retries: 8, backoff: { step: 150, max: 150 } };
+    const writers = { mode: 'many', retries: 40, backoff: { step: 150, max: 150 } };
     const db = await createDatabase({ engine, path: `hot-${++n}`, logger: false, writers });
     t.after(() => db.close());
     await db.set('hot', { n: 0 });
-    left = 4;
-    const startedMs = Date.now();
-    const hot = db.set('hot', { n: 1 });
-    // While the hot record's write waits out four pauses (600 ms), the other records' land.
+    left = Infinity;
+    let isHotOver = false;
+    const hot = db.set('hot', { n: 1 }).finally(() => (isHotOver = true));
+    hot.catch(() => {});
+    // While the hot record's write waits out its pauses — six seconds of them before it gives up —, the other records'
+    // land: told by which was over first, not by how long they took.
     for (let i = 0; i < 5; i++) await db.set(`cold-${i}`, { i });
-    const coldMs = Date.now() - startedMs;
+    assert.strictEqual(isHotOver, false, "the other records landed behind the hot one's pauses");
+    left = 0;
     await hot;
-    assert.ok(coldMs < 300, `the other records landed in ${coldMs} ms, behind the hot one's pauses`);
     assert.deepStrictEqual(await db.get('hot'), { n: 1 });
     // Two writes of the record asked one after the other: the second waits for the first, made again or not.
     left = 2;

@@ -61,13 +61,21 @@ describe('Hosting limits', () => {
     const host = await openTemp(t2);
     const unit = host.sync.unit({ access: 'public', limits: { opsPerSecond: 10 } });
     const link = new MemoryLink(unit);
+    // The bucket is filled by the mock's clock: by the wall's, a first push of 100 ms (a loaded Windows) had one op back
+    // in it before the second was sent.
+    t2.mock.timers.enable({ apis: ['Date'], now: Date.now() });
     await link.call('syncom/hello', { node: 'peer', version: 1 });
     assert.strictEqual((await link.call('syncom/push', { ops: packOps(ops('peer', 1, 10)) })).applied, 10);
     await assert.rejects(
       () => link.call('syncom/push', { ops: packOps(ops('peer', 11, 1)) }),
       refusalOf(429, 'OPS_PER_SECOND', { message: 'Rate limited: 1 ops over opsPerSecond 10' }),
     );
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    t2.mock.timers.tick(90);
+    await assert.rejects(
+      () => link.call('syncom/push', { ops: packOps(ops('peer', 11, 1)) }),
+      refusalOf(429, 'OPS_PER_SECOND'),
+    );
+    t2.mock.timers.tick(20);
     assert.strictEqual((await link.call('syncom/push', { ops: packOps(ops('peer', 11, 1)) })).applied, 1, 'refilled');
     // Another peer has its own bucket.
     const other = new MemoryLink(unit);

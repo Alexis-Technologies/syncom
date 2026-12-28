@@ -85,6 +85,8 @@ describe('A process stopped past its lease (MongoDB)', { skip: pauseSkip() }, ()
     const open = (lock, writers) => createDatabase({ engine, path: 'board', logger: false, lock, writers });
     // The holder is stopped while idle: one frozen INSIDE a transaction keeps its lease document locked until the
     // server ends the transaction (a minute), which is the engine's documented limit and no test of a suite.
-    assertTakenOver(await pausedPastLease(t, { options: { url, name, path: 'board' }, open }));
+    // A renewal has a third of the lease on the server: of 1.5 s the taker lost its own over a loaded one.
+    const options = { url, name, path: 'board' };
+    assertTakenOver(await pausedPastLease(t, { options, open, staleAfter: 4500 }));
   });
 });

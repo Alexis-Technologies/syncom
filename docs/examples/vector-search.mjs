@@ -37,7 +37,9 @@ assert.deepEqual(
   english.map(({ row }) => row.title),
   ['Cats', 'Kittens'],
 );
-assert.deepEqual(Object.keys(english[0].row).sort(), ['sid', 'title']);
+// A row has its storage's `_id` as well once the record landed (`defer`, 16 ms): here on a slow machine, not on a fast one.
+const { _id, ...projected } = english[0].row;
+assert.deepEqual(Object.keys(projected).sort(), ['sid', 'title']);
 
 // #region distance
 await db.Doc.select().nearest('embedding', question, 3, { distance: 'euclidean' });

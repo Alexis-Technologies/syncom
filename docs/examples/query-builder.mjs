@@ -26,10 +26,14 @@ console.log(rows);
 // [ { sid: 't2', title: 'Ship it', due: '2026-11-20' },
 //   { sid: 't4', title: 'Answer issues', due: '2026-11-25' } ]
 // #endregion chain
-assert.deepEqual(rows, [
-  { sid: 't2', title: 'Ship it', due: '2026-11-20' },
-  { sid: 't4', title: 'Answer issues', due: '2026-11-25' },
-]);
+// A row has its storage's `_id` as well once the record landed (`defer`, 16 ms): here on a slow machine, not on a fast one.
+assert.deepEqual(
+  rows.map(({ _id, ...row }) => row),
+  [
+    { sid: 't2', title: 'Ship it', due: '2026-11-20' },
+    { sid: 't4', title: 'Answer issues', due: '2026-11-25' },
+  ],
+);
 
 // #region reuse
 const open = db.Task.select({ done: false });

@@ -125,7 +125,7 @@ const bulkWrites = async (fn, { failing = null } = {}) => {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const settle = () => sleep(20);
-const until = async (check, what, timeout = 3000) => {
+const until = async (check, what, timeout = 10_000) => {
   const started = Date.now();
   while (!check()) {
     if (Date.now() - started > timeout) throw new Error(`timed out waiting for ${what}`);
@@ -174,12 +174,12 @@ const takeOver = (database, path) =>
 // generation, and none of a newer lease is written over, removed or sealed
 // by an older one; the same over the fake and the driver, with and without
 // transactions.
-const fenceHolds = async (client, name, path, transactions) => {
+const fenceHolds = async (client, name, path, transactions, staleAfter = 60) => {
   const database = client.db(name);
   const engine = mongoEngine({ client, name, transactions });
   const old = await engine.open(path);
   const lost = [];
-  const lease = await old.lock({ staleAfter: 60, onLost: (error) => lost.push(error) });
+  const lease = await old.lock({ staleAfter, onLost: (error) => lost.push(error) });
   assert.strictEqual(lease.gen, 1);
   const set = (value) => ({
     records: [{ sid: 'r', stored: stored({ n: value }), pieces: { put: [['r~1.json', `{"n":${value}}`]] } }],
@@ -256,10 +256,10 @@ const fenceHolds = async (client, name, path, transactions) => {
 };
 
 // S-2, the database: a writer whose lease was lost writes nothing more — not at its close either.
-const lostLeaseWritesNothing = async (client, name, path) => {
+const lostLeaseWritesNothing = async (client, name, path, staleAfter = 60) => {
   const database = client.db(name);
   const engine = mongoEngine({ client, name });
-  const options = { path, engine, logger: false, lock: { staleAfter: 60 } };
+  const options = { path, engine, logger: false, lock: { staleAfter } };
   const a = await createDatabase({ ...options, defer: 1000 });
   const errors = [];
   a.on('error', (error) => errors.push(error));
@@ -1430,6 +1430,9 @@ describe('MongoDB engine (the driver in memory): many writers, each through a sl
 
 describe('MongoDB engine (the driver)', { skip: serviceSkip('MONGODB_URL') }, () => {
   let client = null;
+  // A take and a renewal have a third of the lease on the server: 20 ms of one of 60 were not enough for a loaded one,
+  // whose lease document nobody held was answered as busy.
+  const LEASE = 3000;
   const name = `syncom-test-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   before(async () => {
     const { MongoClient } = require('mongodb');
@@ -1472,12 +1475,12 @@ describe('MongoDB engine (the driver)', { skip: serviceSkip('MONGODB_URL') }, ()
   });
 
   it('should fence the old holder when another instance takes the lease (the driver)', async () => {
-    await fenceHolds(client, name, '/fence-ordered', false);
-    await fenceHolds(client, name, '/fence-transactions', true);
+    await fenceHolds(client, name, '/fence-ordered', false, LEASE);
+    await fenceHolds(client, name, '/fence-transactions', true, LEASE);
   });
 
   it('should let a writer whose lease was lost write nothing more, not at its close (the driver)', async () => {
-    await lostLeaseWritesNothing(client, name, '/lost');
+    await lostLeaseWritesNothing(client, name, '/lost', LEASE);
   });
 
   it('should keep two slots’ logs apart over one path and share every other store (the driver)', async () => {

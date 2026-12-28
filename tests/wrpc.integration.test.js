@@ -766,8 +766,11 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
     // a window per procedure, so hello and changes keep their own.
     const rateLimitFromMeta = rateLimitRecipe();
     const hub = await openTemp(t2);
+    // A window no machine is too slow to send six pushes in, passed below by the clock and not by waiting: of one of
+    // 500 ms a slow one saw the next begin, and no push was refused.
+    const windowMs = 5000;
     const router = wrpc.defineRouter(
-      { syncom: hub.sync.unit({ access: 'public', scopes: '*', meta: { rateLimit: { limit: 5, windowMs: 500 } } }) },
+      { syncom: hub.sync.unit({ access: 'public', scopes: '*', meta: { rateLimit: { limit: 5, windowMs } } }) },
       { hooks: { onRequest: rateLimitFromMeta } },
     );
     const server = new wrpc.Server({ router, host: '127.0.0.1', port: 0, protocol: 'http', logger: false });
@@ -795,7 +798,8 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
     await waitUntil(() => c.sync.peers()[0].subscribed, { timeout: 5000 });
     // The window passes; the next push — a sync(), a relay, a page that comes
     // in — sends what the hub's vector says it lacks: two pages, not seven.
-    await new Promise((resolve) => setTimeout(resolve, 600));
+    const now = Date.now.bind(Date);
+    t2.mock.method(Date, 'now', () => now() + windowMs);
     await c.sync.sync(url);
     await settle([hub, c], { timeout: 10_000 });
     assert.strictEqual((await hub.list()).length, 7);

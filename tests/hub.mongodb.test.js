@@ -418,7 +418,8 @@ describe('A writer and a follower hub over one MongoDB database', () => {
     assert.match(parsed.inbox, /^[a-z0-9]+\.\d+$/);
     assert.strictEqual(writer.sync.shared().dropped, 1);
     assert.ok(refused.some((event) => event.via === 'inbox' && event.reason === 'equivocation'));
-    await waitUntil(async () => follower.sync.shared().entries >= 2);
+    // The follower has read that entry: told by its place in the topic, not by how many entries it passed.
+    await waitUntil(() => Number(follower.sync.shared().cursor.topic?.split('.')[1]) >= told.n);
     const { answer } = await probe('again', { scopes: ['A'] });
     assert.strictEqual(answer.vector['probe@A'], 1, 'the shadow holds nothing of the dropped op');
     // The client's genuine op at that seq is forwarded, and lands.

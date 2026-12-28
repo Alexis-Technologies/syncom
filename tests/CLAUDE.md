@@ -28,8 +28,13 @@ query there delivers in turns of the loop where Node's delivers in microtasks: a
 means (`waitUntil`), never for a time (`turn(ms)`), which a loaded machine outruns (it did, 2026-12-12: one full run in
 three). A mocked clock outruns it too: signatures are checked on the thread pool, in time no mock holds, so a test that
 steps a clock steps it until what it waits for is there, held to the wall's clock, never for so many ms of steps
-(tests/hub.words.test.js: a minute of them was over before a hub had read its topic, CI on 2026-12-28). Cross-platform
-behaviour goes in `tests/suites/` and is run against both halves (`schema`, `catalog`, `query`, `search`, `purge`,
+(tests/hub.words.test.js: a minute of them was over before a hub had read its topic, CI on 2026-12-28). Nor does a
+test stand on the machine's speed in any other way (a dozen did, found by running the suite ten times slower): what came
+first is asserted, never how many ms it took; a window or a bucket is passed by moving `Date`, not by waiting; a cost is
+a ratio to the same work without what is measured, the least of a few tries; a lease over a real server is seconds, a
+third of it being all a take is given; and a cursor's row has its `_id` once the record landed (16 ms), so it is left out
+of a comparison. Cross-platform behaviour goes in `tests/suites/`
+and is run against both halves (`schema`, `catalog`, `query`, `search`, `purge`,
 `hooks`, `fsi`, `sync-engine`, `signatures`, `signing`, each with a `*.test.js`
 and a `*.browser.test.js`
 wrapper); `tests/suites/sync-engine.js` runs the

@@ -48,31 +48,37 @@ const runCollectionTests = (assert, createStorage) => {
       for (let i = 0; i < n; i++) out.push({ slug: `${prefix}${i}` });
       return out;
     };
-    const timed = async (run) => {
+    // What batches of N cost with a unique key, over the same without one: the least of three tries, taken again only
+    // while past `bound` — a machine busy with something else in the middle of one try is no scan.
+    const N = 3000;
+    const timed = async (entity, prefix, batches) => {
+      const running = [];
       const t0 = performance.now();
-      await run();
+      for (let i = 0; i < batches; i++) running.push(db[entity].bulkInsert(rows(`${prefix}${i}-`, N)));
+      await Promise.all(running);
       return performance.now() - t0;
     };
-    // The same batch twice, once into a collection with a unique key: a scan
-    // of every row of the transaction per row made the second one quadratic
-    // (4 000 rows in 1.8 s against 0.16 s without the key).
-    const N = 3000;
+    const costOf = async (prefix, batches, bound) => {
+      let least = Infinity;
+      for (let i = 0; i < 3 && least >= bound; i++) {
+        const plain = await timed('Note', `${prefix}${i}-`, batches);
+        least = Math.min(least, (await timed('Post', `${prefix}${i}-`, batches)) / plain);
+      }
+      t2.diagnostic(`${batches} at once: with a unique key ×${least.toFixed(1)} of without`);
+      return least;
+    };
     await db.Note.bulkInsert(rows('w', 50));
     await db.Post.bulkInsert(rows('w', 50));
-    const plain = await timed(() => db.Note.bulkInsert(rows('n', N)));
-    const unique = await timed(() => db.Post.bulkInsert(rows('p', N)));
-    t2.diagnostic(`with a unique key ${unique.toFixed(0)} ms, without ${plain.toFixed(0)} ms`);
-    assert.ok(unique < plain * 2 + 150, `with a unique key ${unique.toFixed(0)} ms, without ${plain.toFixed(0)} ms`);
-    // Two batches in flight together: the second is checked against the first's
-    // rows while they land — by their keys, not a scan of every one per row.
-    const twin = await timed(() => Promise.all([db.Post.bulkInsert(rows('q', N)), db.Post.bulkInsert(rows('r', N))]));
-    t2.diagnostic(`two batches in flight together ${twin.toFixed(0)} ms`);
-    assert.ok(
-      twin < plain * 4 + 300,
-      `two batches in flight together ${twin.toFixed(0)} ms, one without a key ${plain.toFixed(0)} ms`,
-    );
+    // A scan of every row of the transaction per row made it quadratic: ×3.7 of the same without the key, ×1.4 at most
+    // where it is not.
+    const one = await costOf('p', 1, 2.5);
+    assert.ok(one < 2.5, `with a unique key ×${one.toFixed(1)} of without`);
+    // Two batches in flight together: the second is checked against the first's rows while they land — by their keys,
+    // not a scan of every one per row (×14, and ×1.7 at most).
+    const twin = await costOf('q', 2, 5);
+    assert.ok(twin < 5, `two batches in flight together ×${twin.toFixed(1)} of the same without a key`);
     // And the key is still checked inside the batch and against the catalog.
-    const dup = await db.Post.bulkInsert([{ slug: 'd1' }, { slug: 'd1' }, { slug: 'p7' }]);
+    const dup = await db.Post.bulkInsert([{ slug: 'd1' }, { slug: 'd1' }, { slug: 'p0-0-7' }]);
     assert.strictEqual(dup.success.length, 1);
     assert.deepStrictEqual(
       dup.error.map(({ index, error }) => [index, error.code, error.issues[0].conflict === null]),
