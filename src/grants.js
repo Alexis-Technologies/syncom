@@ -17,13 +17,17 @@ const isEverything = (scopes) => {
   return true;
 };
 
-/** `scopes` less the ones `taken` (a Set) names — `{ kept, gone }`: the list left, and the scopes that were in it. */
+/**
+ * `scopes` less the ones `taken` (a Set) names, every one where it names `'*'` — `{ kept, gone }`: the list left, and the
+ * scopes that were in it.
+ */
 const lessOf = (scopes, taken) => {
   const kept = [];
   const gone = [];
-  const hasEverything = scopes.includes(GLOBAL_SCOPE) && !taken.has(GLOBAL_SCOPE);
+  const isAllTaken = taken.has(GLOBAL_SCOPE);
+  const hasEverything = scopes.includes(GLOBAL_SCOPE) && !isAllTaken;
   for (let i = 0; i < scopes.length; i++) {
-    if (taken.has(scopes[i])) gone.push(scopes[i]);
+    if (isAllTaken ? !isException(scopes[i]) : taken.has(scopes[i])) gone.push(scopes[i]);
     // What was left out of everything is out of a list without being said.
     else if (hasEverything || !isException(scopes[i])) kept.push(scopes[i]);
   }

@@ -2873,6 +2873,11 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   Budgets raised by measure: the main entry 114.85 (114.809 KB, 208 B of it), `/all` 276.7 (276.666 KB, 641 B of
   it), `/sync` 65.3 (65.295 KB, 440 B of it), `/versions` 49.15 (49.105 KB, 139 B of it).
 
+- **`sync.revoke(node, ['*'])` takes everything back.** From a node granted scopes by their names it took nothing, and
+  said it had; a node that had been granted `'*'` was sent no more and yet forgot none of it. Every scope goes now,
+  whatever it was granted by, and the node keeps the global records alone. SYNC-52.
+  Budgets raised by measure: `/sync` 65.35 (65.310 KB, 15 B of it).
+
 - **SECURITY.md speaks of what the code does.** It told of a `token` in `addNode()` that is gone, and of events that say
   no more of a peer than its node; it says now what access taken back ends and when, what a host that says "refused" is
   trusted with, and that whoever may append to a shared log is one of the hubs. `bench/sync.js` ran no more on a host

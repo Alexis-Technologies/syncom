@@ -1337,7 +1337,7 @@ class SyncManager extends Emitter {
     // What it brings of them is to go too.
     await this.#hasLanded(peer);
     if (this.#hooks.onRevoke !== null) await runHook(this.#hooks, 'onRevoke', { url, node, scopes, durable });
-    else await this.#forgetScopes(taken, held ?? (await this.#heldIn(taken)));
+    else await this.#forgetScopes(taken, held ?? (await this.#heldIn(taken.has(GLOBAL_SCOPE) ? null : taken)));
   }
 
   // The records held here by the scope each is in, but for the global one — of `names` alone where given — a Map of
@@ -1361,9 +1361,9 @@ class SyncManager extends Emitter {
     return held;
   }
 
-  // Every record of the scopes taken back, forgotten here.
+  // Every record of the scopes taken back, forgotten here: of every scope held where everything was.
   async #forgetScopes(taken, held) {
-    for (const scope of taken) {
+    for (const scope of taken.has(GLOBAL_SCOPE) ? held.keys() : taken) {
       const sids = held.get(scope) ?? [];
       for (let i = 0; i < sids.length; i += FORGET_PAGE) {
         await this.#storage[SOURCE].forget(sids.slice(i, i + FORGET_PAGE));

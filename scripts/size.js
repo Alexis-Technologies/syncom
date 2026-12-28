@@ -1877,7 +1877,9 @@ const ENTRIES = [
   // 64.9 with the hosted nodes and the undoing modules of their own (2026-12-27) (64.865 KB measured, 148 B of it).
   // 64.9, raised by measure.
   // 65.3 with what a walk at random found (2026-12-27) (65.295 KB measured, 440 B of it). 65.3, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 65.3 },
+  // 65.35 with a revoke of everything that takes everything (2026-12-27) (65.310 KB measured, 15 B of it). 65.35,
+  // raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 65.35 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in

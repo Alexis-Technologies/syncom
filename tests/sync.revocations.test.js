@@ -79,6 +79,7 @@ describe('A grant of everything but some', () => {
       [['*', 'a'], ['a'], ['*', '@a'], ['a']],
       [['*', '@a'], ['*'], [], ['*']],
       [['a', 'b'], ['a', 'c'], ['b'], ['a']],
+      [['a', 'b'], ['*'], [], ['a', 'b']],
       [[], ['a'], [], []],
     ];
     for (const [scopes, taken, kept, gone] of cases) {
@@ -165,6 +166,34 @@ describe('A grant of everything but some', () => {
       revoked.map((error) => [error.scopes, error.durable]),
       [[['a'], true]],
     );
+  });
+
+  it('should be nothing but the global records once everything was taken, however it was granted, across a restart too', async (t) => {
+    for (const asks of [['a', 'b'], ['*']]) {
+      const engine = memoryEngine();
+      let host = await open(t, { engine });
+      const mounted = { unit: mount(host) };
+      await host.set('a1', { team: 'a' });
+      await host.set('g1', { n: 1 });
+      const link = () => new MemoryLink(mounted.unit, { server: createServer() });
+      const phone = await open(t, { path: `phone-${asks[0]}`, sync: { autoStart: false, connect: link } });
+      await phone.sync.addNode({ url: 'mem://host', scopes: asks });
+      await phone.sync.start();
+      await waitUntil(() => phone.hasRecord('a1') && phone.hasRecord('g1'));
+      await host.sync.revoke(phone.nodeId, ['*']);
+      await waitUntil(() => !phone.hasRecord('a1'));
+      await host.close();
+      host = await open(t, { engine });
+      mounted.unit = mount(host);
+      await phone.sync.enableNode('mem://host', false);
+      await phone.sync.enableNode('mem://host', true);
+      await host.set('a2', { team: 'a' });
+      await host.set('g2', { n: 2 });
+      await waitUntil(() => phone.hasRecord('g2'));
+      assert.deepStrictEqual((await phone.list()).toSorted(), ['g1', 'g2']);
+      const { granted, revoked } = await greet(mounted.unit, asks, phone.nodeId);
+      assert.deepStrictEqual([granted, revoked], [[], asks]);
+    }
   });
 
   it('should be asked again as it is: a user who may have everything still has what was taken from the node no more', async (t) => {

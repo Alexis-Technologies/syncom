@@ -451,10 +451,11 @@ export interface SyncManager {
   awaitDocumentPushed(sid: string, options?: { signal?: AbortSignal | null }): Promise<void>;
   /**
    * Hosting side: takes `scopes` back from the peer `node` on every unit of this manager — its live feeds end, it
-   * is told at once (`syncom/revoke`), its grant is narrower from here on and its next hello says so (`revoked`). Of a
-   * grant of everything the rest is left (`['*', '@a']`: every scope but `a`). All of that at the call. Resolves once it
-   * is on the medium, so that a restart grants the scopes no more; rejects with `ALX_ERR_UNPERSISTED` where it is not
-   * (held back for as long as this process lasts: say it again), and with `ALX_ERR_READ_ONLY` on a hub that cannot write.
+   * is told at once (`syncom/revoke`), its grant is narrower from here on and its next hello says so (`revoked`).
+   * `['*']` takes every scope, by whatever name it was granted: the global records alone are left. Of a grant of
+   * everything the rest is left (`['*', '@a']`: every scope but `a`). All of that at the call. Resolves once it is on
+   * the medium, so that a restart grants the scopes no more; rejects with `ALX_ERR_UNPERSISTED` where it is not (held
+   * back for as long as this process lasts: say it again), and with `ALX_ERR_READ_ONLY` on a hub that cannot write.
    */
   revoke(node: string, scopes: string[]): Promise<void>;
   /**
