@@ -234,12 +234,16 @@ class SyncManager extends Emitter {
     // What this node still owes the hosts it dials, and the write sessions it holds open for a blob on its way — an
     // upload a unit is keeping, a blob being fetched into the store — for the gauges (the writer reads the keys it
     // knows and no other).
-    this.#otel.gauges(() => ({
-      uploads: this.#transfers.pending,
-      sessions: this.#keeping.open,
-      undecided: this.#hosted.undecided(),
-      words: this.#shared?.stats().words ?? 0,
-    }));
+    this.#otel.gauges(() => {
+      const { words = 0, asking = false } = this.#shared?.stats() ?? {};
+      return {
+        uploads: this.#transfers.pending,
+        sessions: this.#keeping.open,
+        undecided: this.#hosted.undecided(),
+        words,
+        asking: asking ? 1 : 0,
+      };
+    });
     return this.#init();
   }
 

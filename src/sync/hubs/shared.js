@@ -55,7 +55,7 @@ const { asJson, isPlainObject, isStreamName, isWellFormed } = require('../../sha
 const { SyncomError, ArgumentError } = require('../../errors.js');
 const { notify } = require('../../hooks.js');
 const { randomText } = require('../../random.js');
-const { WordQueue } = require('./words.js');
+const { REFUSED, WordQueue } = require('./words.js');
 const { isMark } = require('../revocations.js');
 const { SOURCE } = require('../../symbols.js');
 
@@ -102,13 +102,19 @@ const DEFAULT_STOP_WAIT = 5000;
 // and the bytes of a register the writer was about to land would never go up.
 const MAX_EXPECTED = 1024;
 // A hub that starts with no place in the topic asks the others for what they keep of the nodes — what was taken back,
-// whose they are: how long it waits before it takes it that nobody is there to say, and what each of the others waits,
-// at random within it, so that one of them answers.
+// whose they are: how long it waits, once it read the topic up to its own question and from every page of an answer on,
+// before it takes it that nobody is there to say, and what each of the others waits, at random within it, so that one
+// of them answers.
 const ASK_WAIT = 3000;
 const ANSWER_SPREAD = 500;
 // The bytes of records one word of refused ops has at most, but for a record larger than that: a broker takes entries of
 // a size (1 MB is a common bound).
 const WORD_BYTES = 512 * 1024;
+// How many refused ops one entry of the topic names, and one word on disk.
+const WORD_REFUSALS = 1000;
+// How often a hub says what was refused, in ms: a client whose ops are refused, a few bytes each, had the hub put a
+// record of up to WORD_BYTES beside every one of them into the topic. What comes in between is one word.
+const REFUSED_EVERY = 250;
 const NOOP = () => {};
 
 const token = () => `${Date.now().toString(36)}${randomText(8)}`;
@@ -146,6 +152,7 @@ const inboxText = (ops, { node, scopes, isRelay, principal, author }) => {
   return JSON.stringify(entry);
 };
 // Ops a host refused and this hub undid, or refused of a client's, with the records as they are without them.
+// `records` null: as they are by each hub's own log, where the topic takes no entry of their size.
 const refusedText = (node, refused, records) => JSON.stringify({ v: ENTRY_VERSION, node, refused, records });
 // Whose a node is, told by the hub that bound or released it (src/sync/nodes.js): its row.
 const bindingText = (node, binding) => JSON.stringify({ v: ENTRY_VERSION, node, binding });
@@ -268,7 +275,8 @@ const parseEntry = (text) => {
       ops: [],
       scopes: null,
       refused: objectsOf(value.refused),
-      records: objectsOf(value.records),
+      // None at all is another thing than none of these: each hub goes by its own log then (src/sync/undoing.js).
+      records: value.records === null ? null : objectsOf(value.records),
     };
   }
   if (!Array.isArray(value.ops)) return undefined;
@@ -287,8 +295,6 @@ const wordOf = (parsed) => {
     : null;
 };
 
-// A failure of the shared log as the manager reports it: `reason` names the half.
-// The newest stamp among the ops of an entry, 0 for none.
 // The records the ops of an entry name, each once (`parsed` as `parseEntry` answers: none for a marker or no entry).
 const sidsOf = (parsed) => {
   const sids = [];
@@ -303,6 +309,7 @@ const sidsOf = (parsed) => {
   return sids;
 };
 
+// The newest stamp among the ops of an entry, 0 for none.
 const newestTs = (ops) => {
   let newest = 0;
   for (let i = 0; i < ops.length; i++) {
@@ -311,6 +318,7 @@ const newestTs = (ops) => {
   return newest;
 };
 
+// A failure of the shared log as the manager reports it: `reason` names the half.
 const failed = (reason, message, fields) =>
   new SyncomError(message, { code: 'ALX_ERR_SHARED_LOG_FAILED', reason, ...fields });
 
@@ -344,7 +352,15 @@ class SharedHub {
   #words;
   #wordTimer = null;
   #wordBackoff = 0;
-  // A hub new to the topic, that asked what the others keep of the nodes and has no answer yet: the timer that ends it.
+  // The kinds of the words the topic did not take that were told of, until it takes one.
+  #toldWords = new Set();
+  // The word of what was refused that waits to be said, for the next refusal to join — `{ word, refused, sids }` — and
+  // when one was said last.
+  #refusing = null;
+  #refusedAt = 0;
+  // A hub new to the topic, that asked what the others keep of the nodes and has no answer yet: `{ timer, others,
+  // tellers }`, the timer that ends it (null until its question went by in the topic), the hubs whose entries it read
+  // meanwhile and those that told it something, if in part.
   #asking = null;
   // The hubs whose asking this one is about to answer: a signal each, cut by another's answer.
   #answering = new Map();
@@ -489,6 +505,7 @@ class SharedHub {
     this.#answered();
     clearTimeout(this.#wordTimer);
     this.#wordBackoff = 0;
+    this.#toldWords.clear();
     if (this.#recoverTimer !== null) {
       clearTimeout(this.#recoverTimer);
       this.#recoverTimer = null;
@@ -761,8 +778,8 @@ class SharedHub {
   }
 
   // A word of this hub's for the others, said as soon as the topic takes it: resolves once it is on disk.
-  #say(text) {
-    const kept = this.#words.add(text);
+  #say(kind, text) {
+    const { kept } = this.#words.add(kind, text);
     this.#sayLater();
     return kept;
   }
@@ -778,24 +795,82 @@ class SharedHub {
   async #sayWords() {
     if (!this.#isRunning || this.#isBehind || this.#storage.readOnly) return;
     clearTimeout(this.#wordTimer);
-    const headers = { by: this.#token };
-    const failure = await this.#words.say((text) => {
+    const isDue = (kind) => kind !== REFUSED || Date.now() - this.#refusedAt >= REFUSED_EVERY;
+    const { failure, refused, said } = await this.#words.say((text, word) => {
       if (!this.#isRunning) throw failed('stopped', 'The shared log was stopped', { topic: this.#topic });
-      return this.#log.append(this.#topic, text, { headers });
-    });
+      return this.#sayWord(text, word);
+    }, isDue);
+    if (!this.#isRunning) return;
+    if (said.has(REFUSED)) this.#refusedAt = Date.now();
+    for (const kind of said) if (!refused.has(kind)) this.#toldWords.delete(kind);
     if (failure === null) {
       this.#wordBackoff = 0;
+      // What was refused since the last word of it.
+      if (this.#words.size > 0) this.#sayIn(REFUSED_EVERY);
       return;
     }
-    if (!this.#isRunning) return;
-    if (this.#wordBackoff === 0) {
-      this.#logger.warn({ event: 'shared.word.failed', topic: this.#topic, words: this.#words.size, err: failure });
-      const message = `The shared log ${this.#topic} did not take what this hub has to say to the others (${this.#words.size}): said again until it does`;
-      notify(this.#manager, this.#logger, 'error', failed('word', message, { topic: this.#topic, cause: failure }));
-    }
+    this.#untaken(refused, failure);
     this.#wordBackoff = this.#wordBackoff === 0 ? BACKOFF : Math.min(this.#wordBackoff * 2, MAX_BACKOFF);
-    this.#wordTimer = setTimeout(() => this.#sayLater(), this.#wordBackoff * (0.75 + Math.random() / 2));
+    this.#sayIn(this.#wordBackoff * (0.75 + Math.random() / 2));
+  }
+
+  #sayIn(ms) {
+    this.#wordTimer = setTimeout(() => this.#sayLater(), ms);
     this.#wordTimer.unref?.();
+  }
+
+  // Words the topic did not take, told once a run of failures of their kind: a refusal it never takes had a revoke that
+  // failed after it go untold.
+  #untaken(kinds, failure) {
+    let isNews = false;
+    for (const kind of kinds) {
+      if (!this.#toldWords.has(kind)) isNews = true;
+      this.#toldWords.add(kind);
+    }
+    if (!isNews) return;
+    const waiting = this.#words.kinds();
+    this.#logger.warn({ event: 'shared.word.failed', topic: this.#topic, words: waiting, err: failure });
+    const message = `The shared log ${this.#topic} did not take what this hub has to say to the others (${Object.keys(waiting).join(', ')}): said again until it does`;
+    const fields = { topic: this.#topic, words: waiting, cause: failure };
+    notify(this.#manager, this.#logger, 'error', failed('word', message, fields));
+  }
+
+  // One word appended, `node` whose hub says it.
+  async #sayWord(text, { kind, failures }, node = this.#storage.nodeId) {
+    const headers = { by: this.#token };
+    if (kind !== REFUSED) return void (await this.#log.append(this.#topic, text, { headers }));
+    const { refused, sids } = JSON.parse(text);
+    try {
+      await this.#sayRefused(node, refused, new Set(sids));
+    } catch (error) {
+      if (failures === 0) throw error;
+      // Refused before too: its size, where it goes without its records.
+      for (let i = 0; i < refused.length; i += WORD_REFUSALS) {
+        const page = refusedText(node, refused.slice(i, i + WORD_REFUSALS), null);
+        await this.#log.append(this.#topic, page, { headers });
+      }
+      this.#logger.warn({ event: 'shared.word.lean', topic: this.#topic, refused: refused.length, err: error });
+    }
+  }
+
+  // What was refused, with the records `sids` as they are now: in entries of no more than WORD_BYTES of them, but for a
+  // record larger than that.
+  async #sayRefused(node, refused, sids) {
+    const headers = { by: this.#token };
+    for (let i = 0; i < refused.length; i += WORD_REFUSALS) {
+      let rest = refused.slice(i, i + WORD_REFUSALS);
+      let waiting = new Set();
+      for (let k = 0; k < rest.length; k++) if (sids.has(rest[k].sid)) waiting.add(rest[k].sid);
+      while (rest.length > 0) {
+        const { records, left } = await this.#storage[SOURCE].recordsOf(waiting, null, WORD_BYTES);
+        const page = [];
+        const later = [];
+        for (let k = 0; k < rest.length; k++) (left.has(rest[k].sid) ? later : page).push(rest[k]);
+        if (page.length > 0) await this.#log.append(this.#topic, refusedText(node, page, records), { headers });
+        rest = later;
+        waiting = left;
+      }
+    }
   }
 
   /**
@@ -826,7 +901,7 @@ class SharedHub {
       ops.push(entries[i].op);
       if (entries[i].seq > last) last = entries[i].seq;
     }
-    const run = this.#appending.then(() => this.#appendPages(ops, node)).then(() => this.#sayOf(words));
+    const run = this.#appending.then(() => this.#appendPages(ops, node)).then(() => this.#sayOf(words, node));
     this.#appending = run.catch(NOOP);
     await run;
     if (ops.length === 0) return 0;
@@ -838,9 +913,8 @@ class SharedHub {
   }
 
   // What a slot nobody holds had to say, as its own hub would have.
-  async #sayOf(words) {
-    const headers = { by: this.#token };
-    const failure = await words.say((text) => this.#log.append(this.#topic, text, { headers }));
+  async #sayOf(words, node) {
+    const { failure } = await words.say((text, word) => this.#sayWord(text, word, node));
     if (failure !== null) throw failure;
   }
 
@@ -915,8 +989,10 @@ class SharedHub {
     }
     const headers = entry.headers;
     const isOwn = headers !== undefined && headers !== null && headers.by === this.#token;
-    if (!isOwn) {
+    if (isOwn) this.#heardOwn(entry);
+    else {
       const parsed = parseEntry(entry.value);
+      if (name === 'topic') this.#heardOf(parsed);
       if (parsed === undefined) {
         this.#stats.malformed++;
         this.#otel.recordSharedEntry('malformed');
@@ -964,30 +1040,62 @@ class SharedHub {
   }
 
   // A page of what another hub keeps of the nodes, in answer to a hub that asked: this one, or one this one was about to
-  // answer itself and need not, once it was told all.
+  // answer itself and need not, once it was told all. Taken whenever it comes: rows merge in any order, and a hub that
+  // waited for it no more once dropped it, and granted for good what the others hold back.
   async #adoptTables({ to, tables, isLast }) {
     if (isLast) this.#answering.get(to)?.abort();
-    if (to !== this.#storage.nodeId || this.#asking === null) return;
+    if (to !== this.#storage.nodeId) return;
     const { revoked, nodes } = tables;
     for (let i = 0; i < revoked.length; i++) await this.#manager.adoptRevocation(revoked[i].node, revoked[i].marks);
     for (let i = 0; i < nodes.length; i++) await this.#manager.adoptBinding(nodes[i]);
     if (isLast) this.#answered();
+    // The next page has as long.
+    else if (this.#asking !== null) this.#waitForAnswer();
   }
 
   // A hub that has no place in the topic — new to it, or away for longer than it keeps — asks the others what they keep
   // of the nodes: the entries that said so may be gone. Several writers share one medium, and have it there.
   #ask() {
     if (this.#isMany || this.#storage.readOnly || this.#asking !== null) return;
-    this.#asking = setTimeout(() => {
-      this.#logger.info({ event: 'shared.ask.unanswered', topic: this.#topic });
-      this.#answered();
-    }, ASK_WAIT);
-    this.#asking.unref?.();
-    this.#say(askText(this.#storage.nodeId)).catch(NOOP);
+    this.#asking = { timer: null, others: new Set(), tellers: new Set() };
+    this.#say('ask', askText(this.#storage.nodeId)).catch(NOOP);
+  }
+
+  // Whether an answer can be on its way at all: the question went by, and everything before it was read. Counted from the
+  // start of the hub, a topic of a few seconds' reading had the wait over before the question was reached.
+  #heardOwn({ value }) {
+    if (this.#asking !== null && this.#asking.timer === null && parseEntry(value)?.ask === true) this.#waitForAnswer();
+  }
+
+  // Who else there is in the topic, while this hub waits for one of them.
+  #heardOf(parsed) {
+    if (this.#asking === null || parsed === null || parsed === undefined || parsed.ask === true) return;
+    const { others, tellers } = this.#asking;
+    if (parsed.tables !== undefined && parsed.to === this.#storage.nodeId) tellers.add(parsed.node);
+    else others.add(parsed.node);
+  }
+
+  #waitForAnswer() {
+    clearTimeout(this.#asking.timer);
+    this.#asking.timer = setTimeout(() => this.#unanswered(), ASK_WAIT);
+    this.#asking.timer.unref?.();
+  }
+
+  // Nobody told it all. No news where nobody else ever wrote to the topic, or each that did said what it has, being as
+  // new as this one; what any other took back may be granted here, until somebody says it again.
+  #unanswered() {
+    const { others, tellers } = this.#asking;
+    this.#answered();
+    const silent = [];
+    for (const node of others) if (!tellers.has(node) && node !== this.#storage.nodeId) silent.push(node);
+    if (silent.length === 0) return;
+    this.#logger.warn({ event: 'shared.ask.unanswered', topic: this.#topic, hubs: silent });
+    const message = `No hub of the shared log ${this.#topic} said what was taken back from the nodes and whose they are: this one may grant what another holds back`;
+    notify(this.#manager, this.#logger, 'error', failed('unanswered', message, { topic: this.#topic, hubs: silent }));
   }
 
   #answered() {
-    clearTimeout(this.#asking);
+    clearTimeout(this.#asking?.timer);
     this.#asking = null;
   }
 
@@ -1009,11 +1117,11 @@ class SharedHub {
     await idle(Math.random() * ANSWER_SPREAD, signal);
     if (signal.aborted) return;
     const { nodeId } = this.#storage;
-    // One that asks itself tells what it has, and that it is not all.
+    // One that asks itself tells what it has, if nothing, and that it is not all.
     const isWhole = this.#asking === null;
     for await (const { tables, isLast } of this.#manager.tables(this.#pageSize)) {
       const isEmpty = tables.revoked.length + tables.nodes.length === 0;
-      if (isWhole || !isEmpty) await this.#say(tablesText(nodeId, to, tables, isLast && isWhole));
+      if (isWhole || isLast || !isEmpty) await this.#say('tables', tablesText(nodeId, to, tables, isLast && isWhole));
     }
   }
 
@@ -1364,42 +1472,45 @@ class SharedHub {
 
   /** What was taken back from a node, its marks here, said to every other hub: resolves once the word is on disk. */
   tellRevocation(node, marks) {
-    return this.#say(revokedText(this.#storage.nodeId, node, marks));
+    return this.#say('revoked', revokedText(this.#storage.nodeId, node, marks));
   }
 
   /** The same once some of it was given back: the row has it, and a word that is lost leaves the others holding on. */
   async tellGivenBack(node, marks) {
-    await this.#kept(revokedText(this.#storage.nodeId, node, marks));
+    await this.#kept(this.#say('revoked', revokedText(this.#storage.nodeId, node, marks)));
   }
 
   /**
    * Ops a host refused, undone here, or refused here of a client's push another hub forwarded: said to every hub, to
-   * undo and to tell the peers it feeds — with the records `sids`, in words of no more than WORD_BYTES of them.
+   * undo and to tell the peers it feeds — with the records `sids`, as they are when it is said. One word for what is
+   * refused until then.
    */
   async tellRefused(refused, sids) {
-    let waiting = sids;
-    let rest = refused;
-    for (;;) {
-      const { records, left } = await this.#storage[SOURCE].recordsOf(waiting, null, WORD_BYTES);
-      const said = [];
-      const later = [];
-      for (let i = 0; i < rest.length; i++) (left.has(rest[i].sid) ? later : said).push(rest[i]);
-      if (said.length > 0) await this.#kept(refusedText(this.#storage.nodeId, said, records));
-      if (left.size === 0) return;
-      rest = later;
-      waiting = left;
+    const open = this.#refusing;
+    if (open !== null && open.refused.length + refused.length <= WORD_REFUSALS) {
+      const all = { refused: open.refused.concat(refused), sids: [...new Set([...open.sids, ...sids])] };
+      const kept = this.#words.amend(open.word, JSON.stringify(all));
+      if (kept !== null) {
+        Object.assign(open, all);
+        return void (await this.#kept(kept));
+      }
     }
+    const said = { refused, sids: [...sids] };
+    const { word, kept } = this.#words.add(REFUSED, JSON.stringify(said));
+    this.#refusing = { word, ...said };
+    this.#sayLater();
+    await this.#kept(kept);
   }
 
   /** Whose a node is, bound or released on this hub, said to the others. */
   async tellBinding(row) {
-    await this.#kept(bindingText(this.#storage.nodeId, row));
+    await this.#kept(this.#say('binding', bindingText(this.#storage.nodeId, row)));
   }
 
   // A word nobody waits on the medium for: where it did not take it, the word is said from memory.
-  async #kept(text) {
+  async #kept(keeping) {
     try {
-      await this.#say(text);
+      await keeping;
     } catch (error) {
       this.#logger.warn({ event: 'shared.word.unkept', topic: this.#topic, err: error });
     }

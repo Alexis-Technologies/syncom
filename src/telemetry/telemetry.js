@@ -137,6 +137,11 @@ const GAUGES = Object.freeze([
     'Sessions of a host nobody can tell the rights of now: nothing goes by them',
   ],
   ['syncom.shared.words', 'words', 'What a hub has to say to the others beside its ops and the topic did not take yet'],
+  [
+    'syncom.shared.asking',
+    'asking',
+    '1 while a hub waits for what the others hold back from the nodes: it may grant what one of them took',
+  ],
 ]);
 const GAUGE_UNITS = Object.freeze({
   log: '{entry}',
@@ -145,6 +150,7 @@ const GAUGE_UNITS = Object.freeze({
   sessions: '{session}',
   undecided: '{session}',
   words: '{word}',
+  asking: '{hub}',
 });
 
 // Label sets for the fixed-attribute samples, built once: they ride on every

@@ -555,7 +555,7 @@ export interface SharedStats {
   behind: boolean;
   /** What this hub has to say to the others beside its ops — scopes taken back, whose a node is, what a host refused — and the topic did not take yet: on disk, said again until it does. */
   words: number;
-  /** This hub has no place in the topic, asked the others what they keep of the nodes, and has no answer yet (3 s at most): it may grant what another took back. Send it clients once it is false. */
+  /** This hub has no place in the topic, asked the others what they keep of the nodes, and has no answer yet (until 3 s after it read the topic up to its question): it may grant what another took back. Send it clients once it is false. */
   asking: boolean;
   /** A topic whose entry a rule refused three times (a hook that throws, a bug): nothing past it is taken until `stop()` and `start()`. */
   stuck: { topic: boolean; inbox: boolean };

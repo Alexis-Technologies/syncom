@@ -633,7 +633,9 @@ const undoneFor = (host, { refused, records }, scopes) => {
   for (let i = 0; i < refused.length; i++) {
     if (isInScope(refused[i].scope ?? GLOBAL_SCOPE, scopes)) told.push(refused[i]);
   }
-  return told.length === 0 ? null : { refused: told, records: host.storage[SOURCE].readableOf(records, scopes) };
+  if (told.length === 0) return null;
+  // No records at all (an entry too large for the topic): the peer goes by its own log.
+  return { refused: told, records: records === null ? null : host.storage[SOURCE].readableOf(records, scopes) };
 };
 
 // sharedChanges' read of the topic from the feed's cursor, read again after a failure, backed off.

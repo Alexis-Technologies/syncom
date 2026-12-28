@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const { createDatabase, memoryEngine } = require('../src/all/all.js');
 const { DB, SOURCE } = require('../src/symbols.js');
 const { hashText } = require('../src/crypto/digest.js');
+const { WordQueue } = require('../src/sync/hubs/words.js');
 const { createServer } = require('../src/testing/mesh.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { createMemorySharedLog } = require('./utils/shared-log.js');
@@ -251,6 +252,160 @@ describe('What a hub says to the others', () => {
     await sleep(600);
     const answers = log.entries(TOPIC).filter(({ value }) => value.includes('"tables":'));
     assert.strictEqual(new Set(answers.map(({ value }) => JSON.parse(value).node)).size, 1);
+  });
+});
+
+describe('A word the topic takes late, or never', () => {
+  // Time passes as the test says, a turn of the loop at every step: a hub waits three seconds for an answer.
+  const passing = (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    return async (ms, isDone = () => false) => {
+      for (let at = 0; at < ms && !(await isDone()); at += 50) {
+        t.mock.timers.tick(50);
+        for (let i = 0; i < 5; i++) await new Promise(setImmediate);
+      }
+    };
+  };
+
+  it('should be taken by the hub that asked whenever it comes, which waits from its own question on', async (t) => {
+    const log = createMemorySharedLog();
+    const one = await hubOf(t, 'one', log);
+    for (let i = 0; i < 5; i++) await one.sync.revoke(`phone-${i}`, ['a']);
+    for (let i = 0; i < 100; i++) await one.set(`r${i}`, { i });
+    await settled([one]);
+    // A topic of some ten seconds' reading, what said what was taken back trimmed from it.
+    const slow = {
+      ...log,
+      read: (topic, options) => {
+        const inner = log.read(topic, options);
+        const entries = async function* () {
+          for await (const entry of inner) {
+            if (entry.value?.includes('"revoked":{')) continue;
+            await sleep(100);
+            yield entry;
+          }
+        };
+        return { ready: inner.ready, [Symbol.asyncIterator]: entries };
+      },
+    };
+    const pass = passing(t);
+    const two = await hubOf(t, 'two', slow);
+    const { sync } = two;
+    await pass(500, () => sync.shared().asking);
+    await pass(5000);
+    assert.strictEqual(sync.shared().asking, true, 'its question is behind what it reads still');
+    await pass(60_000, () => !sync.shared().asking);
+    assert.deepStrictEqual((await greet(two, 'ann', 'phone-4')).revoked, ['a']);
+    let isClosed = false;
+    two.close().then(() => (isClosed = true));
+    await pass(20_000, () => isClosed);
+  });
+
+  it('should be told where nobody answered and others wrote there, never by the first hub of a topic', async (t) => {
+    const log = createMemorySharedLog();
+    const pass = passing(t);
+    const told = [];
+    const asked = async (hub, name) => {
+      hub.sync.on('error', ({ reason, hubs }) => {
+        if (reason === 'unanswered') told.push([name, hubs]);
+      });
+      await pass(1000, () => hub.sync.shared().asking);
+      await pass(10_000, () => !hub.sync.shared().asking);
+    };
+    const one = await hubOf(t, 'one', log);
+    await one.set('k', { n: 1 });
+    await asked(one, 'one');
+    const { nodeId } = one;
+    await one.close();
+    await asked(await hubOf(t, 'two', log), 'two');
+    assert.deepStrictEqual(told, [['two', [nodeId]]]);
+  });
+
+  it('should hold up no other, however many the broker takes for no size: a revoke goes, and what was refused without its records', async (t) => {
+    const log = createMemorySharedLog();
+    const MAX = 100_000;
+    const small = refusing(log, (text) => text.length > MAX);
+    const center = await open(t, 'center');
+    for (let i = 0; i < 4; i++) {
+      await center.set(`big${i}`, { n: 0 });
+      for (const field of ['a', 'b', 'c']) await center.update(`big${i}`, { [field]: field.repeat(MAX / 2) });
+    }
+    const unit = center.sync.unit({ access: 'public', authorizeWrite });
+    const connect = async () => new MemoryLink(unit);
+    const sharedLog = { log: small, inbox: false };
+    const one = await hubOf(t, 'one', small, { sync: { sharedLog, autoStart: false, pageSize: 1, connect } });
+    const errors = [];
+    one.sync.on('error', ({ code, words }) => {
+      if (code === 'ALX_ERR_SHARED_LOG_FAILED') errors.push(words);
+    });
+    await one.sync.addNode({ url: 'mem://center' });
+    await one.sync.start();
+    const two = await hubOf(t, 'two', small);
+    const has = (n) => async () => (await two.get('big3'))?.n === n;
+    await waitUntil(() => two.hasRecord('big3') && two.hasRecord('big0'));
+    for (let i = 0; i < 4; i++) {
+      await one.update(`big${i}`, { n: 1 }, NO);
+      await waitUntil(() => one.sync.shared().words > 0);
+      await sleep(260);
+    }
+    await one.sync.revoke('phone', ['a']);
+    await waitUntil(async () => (await greet(two, 'ann')).revoked?.length === 1);
+    assert.deepStrictEqual(errors[0], { refused: 1 });
+    await settled([one]);
+    await waitUntil(has(0), { timeout: 8000 });
+    assert.ok(log.entries(TOPIC).some(({ value }) => value.includes('"records":null')));
+  });
+
+  it('should be one with what else was refused meanwhile, its record in the topic once', async (t) => {
+    const log = createMemorySharedLog();
+    const engine = memoryEngine();
+    const sync = { sharedLog: { log }, authorizeWrite };
+    const writer = await open(t, 'hub', { engine, sync });
+    await writer.set('k', { title: 'x'.repeat(10_000) });
+    const follower = await open(t, 'hub', { engine, readOnly: true, sync });
+    const unit = follower.sync.unit({ access: 'public' });
+    const phone = await open(t, 'phone', { sync: { autoStart: false, connect: async () => new MemoryLink(unit) } });
+    await phone.sync.addNode({ url: 'mem://hub', direction: 'push' });
+    await phone.sync.start();
+    for (let i = 1; i <= 60; i++) await phone.inc('k', 'hits', 1, NO);
+    await waitUntil(() => writer.sync.shared().applied >= 0 && said(log, 'refused') > 0);
+    const named = () =>
+      log
+        .entries(TOPIC)
+        .filter(({ value }) => value.includes('"refused":'))
+        .flatMap(({ value }) => JSON.parse(value).refused).length;
+    await waitUntil(() => named() === 60, { timeout: 5000 });
+    assert.ok(said(log, 'refused') <= 5, `${said(log, 'refused')} entries`);
+  });
+
+  it('should take the number of no word a run before left, where those did not read at first', async () => {
+    const texts = new Map();
+    let isDown = false;
+    const kv = {
+      list: async () => {
+        if (isDown) throw new Error('EIO');
+        return [...texts.keys()];
+      },
+      get: async (space, key) => texts.get(key) ?? null,
+      put: async (space, key, text) => void texts.set(key, text),
+      remove: async (space, key) => void texts.delete(key),
+    };
+    const logger = { warn() {} };
+    const before = new WordQueue(kv, logger);
+    await before.add('revoked', 'old').kept;
+    const queue = new WordQueue(kv, logger);
+    isDown = true;
+    await assert.rejects(queue.load(), /EIO/);
+    const { kept } = queue.add('revoked', 'new');
+    await assert.rejects(kept, /EIO/, 'nothing is written while the numbers taken are not known');
+    const heard = [];
+    const append = async (text) => void heard.push(text);
+    // Said all the same.
+    assert.strictEqual((await queue.say(append)).failure.message, 'EIO');
+    isDown = false;
+    await queue.add('binding', 'newer').kept;
+    assert.strictEqual((await queue.say(append)).failure, null);
+    assert.deepStrictEqual([heard, texts.size], [['new', 'old', 'newer'], 0]);
   });
 });
 

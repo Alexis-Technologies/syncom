@@ -2866,6 +2866,23 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A client whose ops are refused filled the shared log with records.** Beside every refused op of a push a follower
+  had forwarded, of a few bytes, the writer put the record as it is into the topic, up to 512 KB each. What was
+  refused is one entry four times a second at most now, each record in it once and as it is when it is said. The error
+  `word` and its log line say how many words of each kind wait (`words`), a kind is told of once a run of failures of
+  its own, and `syncom.shared.asking` is a gauge. A queue whose keys could not be read at the start wrote new words
+  over those a run before had left; it reads them before it writes any. SHARED-7.
+
+- **A revoke could stay unknown to the other hubs of a shared log for good.** In two ways. A hub new to the topic
+  asked the others what they hold back, and dropped the answer where it came more than 3 s after its start — a topic
+  of a few seconds' reading is enough — so it granted what had been taken. It takes an answer whenever it comes now,
+  waits 3 s from its own question in the topic on, and reports `ALX_ERR_SHARED_LOG_FAILED` `unanswered` (`hubs`) where
+  others wrote there and none told it. And three words the broker takes at no try stood at the head of the hub's queue
+  in every round, with everything behind them unsaid: a client made them with three refused ops on records larger than
+  the broker's entries. A word that failed goes behind those that did not, what was refused goes last, and without its
+  records where the topic takes none of their size (`shared.word.lean`). SHARED-7. Budgets raised by measure: `/all`
+  280.15 (280.110 KB, 1158 B of it), `/sync` 68.3 (68.259 KB, 1078 B of it), `/telemetry` 6.45 (6.429 KB, 59 B of it).
+
 - **What was on its way as access was taken back still arrived.** A page of a snapshot, the rows of a query and a
   count that were being read, the records beside a push's refusals, and a blob already going out were handed over
   whole after `sync.revoke()` had said that they were not the node's: of an 8 MB attachment 8 060 928 bytes went after

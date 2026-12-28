@@ -72,6 +72,18 @@ src/sync/hubs/words.js    WordQueue — what a hub says to the others beside its
   node, whose a node is, what a host refused go through `#say` (src/sync/hubs/words.js): on disk, then appended on the
   ops' chain, behind every op offered before — a hub that heard an op refused before it had the op would take the op
   after. One the topic refuses holds up no op and no other word (one too large for the broker would stop the relay for
-  good), so no word may need another before it, and each means the same said twice. The reader takes them by the loop an
-  op's entry goes by (`#land`): never catch one and pass on. A hub with no cursor asks for the tables (`#ask`), since
-  the topic is trimmed.
+  good), so no word may need another before it, and each means the same said twice. A round goes by the words that
+  failed least, what was refused last (`byTurn`): begun at the head every time, three the broker takes in no round —
+  a client makes them, with refused ops on three large records — stood before every revoke for good. The reader takes
+  them by the loop an op's entry goes by (`#land`): never catch one and pass on.
+- **What was refused is one word until it is said, and has its records when it is.** On disk it is the refusals and the
+  sids (`tellRefused` adds to the one that waits, `amend`); the records are read as it goes (`#sayRefused`), four times
+  a second at most: a client whose ops of a few bytes are refused had a record of up to 512 KB put into the topic beside
+  each. Refused by the topic twice it goes without them (`records: null`, never an empty list: a hub goes by its own log
+  then, src/sync/undoing.js).
+- **A hub with no cursor asks for the tables, and takes the answer whenever it comes** (`#ask`), since the topic is
+  trimmed. `asking` is what a load balancer goes by, never a condition of `#adoptTables`: counted from the hub's start,
+  the wait was over before a topic of a few seconds' reading was read, the answer behind it was dropped, and what the
+  others held back was granted for good. The wait begins as the hub's own question goes by (`#heardOwn`), and anew with
+  every page. A hub that asks itself answers too, with an empty page if it has nothing: what tells a hub as new as this
+  one from one that is gone (`#unanswered`).

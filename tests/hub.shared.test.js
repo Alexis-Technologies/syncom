@@ -225,8 +225,8 @@ describe('Hubs over a shared log', () => {
     const h2 = await createStorage(t2, 'H2', { sync: { sharedLog: shared } });
     const errors = [];
     h1.sync.on('error', (error) => errors.push(error));
-    // What a hub new to the topic asks is said first.
-    await waitUntil(() => shared.entries(TOPIC).length === 2);
+    // What two hubs new to the topic ask each other, and answer, is said first.
+    await waitUntil(() => shared.entries(TOPIC).length === 4);
     shared.fail(TOPIC, 2);
     const a = await h1.insert({ n: 1 });
     await waitUntil(() => h1.sync.shared().behind === true);

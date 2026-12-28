@@ -1431,13 +1431,16 @@ keeps — asks the others what they keep of the nodes, since what said it may be
 gone from there: `{ v: 1, node, ask: true }`, answered after a pause at random
 in pages `{ v: 1, node, to, tables: { revoked: [{ node, marks }…], nodes:
 [{ node, principal, at, released }…] }, last }`, `to` the hub that asked, by one
-that holds it all (`last` with its last page) and in part by those that ask
-themselves. A hub keeps what it says beside its ops on disk until the topic took
+that holds it all (`last` with its last page) and in part, one page at least, by
+those that ask themselves. The hub that asked takes the pages whenever they come. A hub keeps what it says beside its ops on disk until the topic took
 it, so an entry of these may come twice, and means the same.
 `{ v: 1, node, refused, records }` is what a
 host refused this hub and it undid, or what a writer refused of an inbox entry,
 as the answer to a [`push`](#push) has them: every hub undoes it, and tells the
-clients it feeds. `{ v: 1, node, dropped: [[key, seq]…], inbox }` names what a
+clients it feeds. A hub says so four times a second at most, what was refused
+meanwhile in one entry of 1 000 ops and 512 KB of records, or of one larger
+record; `records` is null where the topic took no entry with them, and each hub
+goes by its own log then. `{ v: 1, node, dropped: [[key, seq]…], inbox }` names what a
 writer did not take of the inbox entry `inbox` — a gap, an equivocation —
 by stream key and seq: a follower lets go of the hold it kept on the
 client's stream for it (an op refused by the rule or as out of scope is

@@ -65,15 +65,17 @@ A new client still starts with a snapshot. The hub first appends a marker to the
 its consumer has passed it, and takes the first page there, so nothing lands between the pages and the
 cursor the client resumes from. How long the topic keeps entries is the broker's retention (or
 `trim()`); a client whose cursor was trimmed away bootstraps again. A [revocation](./partial-sync) made
-on one hub goes into the topic too, so no hub grants those scopes again. A hub that joins later, or was away for longer
-than the topic keeps its entries, asks the others for what they hold back and whose each device is. Until one of them
-answers, for 3 seconds at most, it may grant what another took back, so let your load balancer send it clients once
-`hub.sync.shared().asking` is `false`.
+on one hub goes into the topic too, and every hub stops granting those scopes as it reads it. A hub that joins later, or
+was away for longer than the topic keeps its entries, reads the topic first and asks the others for what they hold back
+and whose each device is. Until one of them answers it may grant what another took back, so let your load balancer send it
+clients once `hub.sync.shared().asking` is `false`. It stops waiting 3 seconds after it has read the topic up to its own
+question. When other hubs wrote to the topic and none of them answered, it reports `unanswered` with their ids in `hubs`:
+revoke again whatever only they knew. An answer that comes later still counts.
 
 When the broker fails, the hub reports `ALX_ERR_SHARED_LOG_FAILED` on its manager's `error` event with a
 `reason`, and recovers by itself: an append that failed (`append`) is retried with everything its log
 holds above the last position it knows reached the topic, a revocation or another word to the other hubs (`word`) waits
-on disk and is said again until the topic takes it, a cursor the broker trimmed (`gone`) is read
+on disk and is said again until the topic takes it (`words` on the error counts what waits, by kind), a cursor the broker trimmed (`gone`) is read
 from the oldest entry, an entry that could not be applied (`apply`) is retried with backoff. An entry
 that a hook refuses three times leaves the topic `stuck` until you stop and start the manager.
 `hub.sync.shared()` shows the cursors, those positions and the counts.
