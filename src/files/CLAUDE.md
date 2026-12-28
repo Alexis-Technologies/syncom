@@ -60,6 +60,11 @@ src/files/journal.js      createJournalStore(fsi, path): the op log's medium —
   space the same way, double `^` and write `<>:"|?*` as `^%xx` — a plain lowercase name is itself, so every file the core
   names stays where it was. A listing reads back only a canonical spelling (`nameOf` re-encodes and compares). A bitmap, never
   a mark per capital: a peer's 128-character sid of capitals stays a 155-character name, under every file system's 255.
+- **A record's file is written in place, so a read of one may find it cut short.** Never atomic (a rename at every landing
+  cost a third of the disk's write rate; the log's replay mends a torn one), and what a peer's page lands is in no cache
+  until it is written: `records.get` that does not parse waits for the write under way (`landing`) and reads again, and
+  says `ALX_ERR_INTEGRITY` only of a file nobody writes that reads the same twice. A new write of a record's file goes
+  through `landFile`.
 - **The order of a write set is the crash order.** The `_id`s' counter first where the set makes a record past its
   block (the rule above), then the reservations — drop, remove, put — ahead of the kv puts and the records (the
   core's marker of the keys reserved is a kv put of the rows it names), then the kv puts (a chain block before the

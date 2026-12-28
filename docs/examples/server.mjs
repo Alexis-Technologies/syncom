@@ -1,7 +1,8 @@
 // The Hosting a node page (docs/guide/server.md) shows the regions of this file.
 // tests/package/docs-examples.test.js runs it from an empty temporary directory.
 import assert from 'node:assert/strict';
-import { Server, defineRouter, WrpcClient } from '@alexify/wrpc';
+import { MemorySessionStore, Server, WrpcClient, defineRouter } from '@alexify/wrpc';
+import { bearerTransport } from '@alexify/wrpc/auth';
 import { createWrpcLink } from '@alexify/syncom/wrpc';
 
 const wait = async (check) => {
@@ -18,14 +19,13 @@ const server = await createDatabase({
 });
 // #endregion open
 
-// #region authorize
-// One token per device, issued by your own sign-in flow.
-const devices = new Map([
-  ['laptop-secret', 'ada'],
-  ['reports-secret', 'reports'],
-]);
-const authorize = (context, hello) => devices.has(hello.token);
-// #endregion authorize
+// #region sessions
+// One session per device, written by your own sign-in flow; every server of yours shares the store.
+const store = new MemorySessionStore();
+await store.set('laptop-secret', { id: 'ada' });
+await store.set('reports-secret', { id: 'reports' });
+const sessions = { store, transport: bearerTransport() }; // `Authorization: Bearer laptop-secret`
+// #endregion sessions
 
 // #region rules
 // Clients add and edit tasks; only the server deletes them.
@@ -38,45 +38,49 @@ const limits = { opsPerPush: 500, bytesPerPush: 1 << 20, opsPerSecond: 200 };
 
 // #region mount
 const router = defineRouter({
-  syncom: server.sync.unit({ access: 'public', authorize, authorizeWrite, limits, query: true }),
+  syncom: server.sync.unit({ authorizeWrite, limits, query: true }),
 });
-const http = new Server({ router, host: '127.0.0.1', port: 8300, protocol: 'http' });
+// `auth`: every call is a signed-in user's, or refused with 401 before syncom is asked anything.
+const http = new Server({ router, sessions, auth: true, host: '127.0.0.1', port: 8300, protocol: 'http' });
 await http.listen();
 // #endregion mount
 
 const hellos = [];
 const refusals = [];
 // #region observe
-server.sync.on('hello', ({ node, scopes }) => hellos.push({ node, scopes }));
+server.sync.on('hello', ({ node, principal, scopes }) => hellos.push({ node, user: principal.id, scopes }));
 server.sync.on('refused', ({ node, reason, count }) => refusals.push({ node, reason, count }));
 // #endregion observe
 
 // #region dial
+const signedIn = (token) => ({ headers: { authorization: `Bearer ${token}` }, retry: { attempts: Infinity } });
+
 const laptop = await createDatabase({
   path: 'laptop',
   schema: { entities: { Task: { index: ['done'] } } },
   sync: {
-    connect: async (node) => createWrpcLink(await WrpcClient.connect(node.url)),
+    connect: async (node) => createWrpcLink(await WrpcClient.connect(node.url, signedIn('laptop-secret'))),
   },
 });
-await laptop.sync.addNode({ url: 'ws://127.0.0.1:8300/api', token: 'laptop-secret' });
+await laptop.sync.addNode({ url: 'ws://127.0.0.1:8300/api' });
 await laptop.sync.awaitInSync();
 // #endregion dial
 assert.equal(hellos.length, 1);
 assert.equal(hellos[0].node, laptop.nodeId);
 assert.deepEqual(hellos[0].scopes, ['*']);
+assert.equal(hellos[0].user, 'ada');
 
-// A device without a valid token is refused at hello.
+// A device without a session is refused at hello.
 const stranger = await createDatabase({
   path: 'stranger',
-  sync: { connect: async (node) => createWrpcLink(await WrpcClient.connect(node.url)) },
+  sync: { connect: async (node) => createWrpcLink(await WrpcClient.connect(node.url, signedIn('guess'))) },
 });
 const strangerErrors = [];
 stranger.sync.on('error', (error) => strangerErrors.push(error));
-await stranger.sync.addNode({ url: 'ws://127.0.0.1:8300/api', token: 'guess' });
+await stranger.sync.addNode({ url: 'ws://127.0.0.1:8300/api' });
 await wait(() => strangerErrors.length > 0);
-assert.equal(strangerErrors[0].code, 403);
-assert.equal(stranger.sync.peers()[0].lastError.code, 403);
+assert.equal(strangerErrors[0].code, 401);
+assert.equal(stranger.sync.peers()[0].lastError.code, 401);
 await stranger.close();
 
 const task = await server.Task.insert({ title: 'Review the release notes', done: false });
@@ -109,8 +113,11 @@ await server.Task.insert({ title: 'Plan the sprint', done: false });
 
 // #region thin
 // reports.mjs: a script that keeps no database of its own
-const client = await WrpcClient.connect('http://127.0.0.1:8300/api', { transport: 'http' });
-const hello = { node: 'reports-1', token: 'reports-secret' };
+const client = await WrpcClient.connect('http://127.0.0.1:8300/api', {
+  transport: 'http',
+  headers: { authorization: 'Bearer reports-secret' },
+});
+const hello = { node: 'reports-1' };
 const { rows } = await client.call('syncom/query', {
   hello,
   entity: 'Task',
@@ -129,10 +136,12 @@ assert.deepEqual(
   ['Plan the sprint'],
 );
 assert.equal(count, 1);
+const nobody = await WrpcClient.connect('http://127.0.0.1:8300/api', { transport: 'http' });
 await assert.rejects(
-  () => client.call('syncom/query', { hello: { node: 'x', token: 'nope' }, entity: 'Task' }),
-  (error) => error.code === 403,
+  () => nobody.call('syncom/query', { hello: { node: 'x' }, entity: 'Task' }),
+  (error) => error.code === 401,
 );
+nobody.close();
 await assert.rejects(
   () => client.call('syncom/query', { hello, entity: 'Task', query: { title: { $regex: '^Plan' } } }),
   (error) => error.code === 400,
@@ -141,24 +150,27 @@ client.close();
 
 // #region mirror
 // A read-only mirror: peers read its feed and snapshots, and every push is refused (403).
-const mirror = server.sync.unit({ access: 'public', authorize, allow: { push: false } });
+const mirror = server.sync.unit({ allow: { push: false } });
 // #endregion mirror
 assert.equal(typeof mirror.push.handler, 'function');
 
 // #region hook
-// A bucket per client and per procedure; the limit rides on the unit's procedures.
-const buckets = new WeakMap();
+// A window per procedure, a count per user in it; the limit rides on the unit's procedures. Over HTTP every
+// request is a client of its own, so the count is the user's, or the address's where nobody signed in.
+const windows = new Map();
 const rateLimit = (context) => {
   const config = context.procedure.meta?.rateLimit;
   if (!config) return;
-  let perClient = buckets.get(context.client);
-  if (!perClient) buckets.set(context.client, (perClient = new Map()));
-  let bucket = perClient.get(context.procedure);
   const now = Date.now();
-  if (!bucket || now - bucket.start >= config.windowMs) {
-    perClient.set(context.procedure, (bucket = { start: now, used: 0 }));
+  let open = windows.get(context.procedure);
+  if (!open || now - open.start >= config.windowMs) {
+    // A new window drops the old counts, so the table never outgrows one window.
+    windows.set(context.procedure, (open = { start: now, counts: new Map() }));
   }
-  if (++bucket.used > config.limit) {
+  const key = context.session?.state.id ?? context.client.meta.remoteAddress;
+  const used = (open.counts.get(key) ?? 0) + 1;
+  open.counts.set(key, used);
+  if (used > config.limit) {
     const error = new Error('Rate limit exceeded');
     error.code = 429;
     error.expose = true;
@@ -168,21 +180,19 @@ const rateLimit = (context) => {
 
 const limited = defineRouter(
   {
-    syncom: server.sync.unit({
-      access: 'public',
-      authorize,
-      meta: { rateLimit: { limit: 200, windowMs: 1000 } },
-    }),
+    syncom: server.sync.unit({ meta: { rateLimit: { limit: 200, windowMs: 1000 } } }),
   },
   { hooks: { onRequest: rateLimit } },
 );
 // #endregion hook
 assert.ok(limited);
-const fakeClient = {};
 const fakeProcedure = { meta: { rateLimit: { limit: 2, windowMs: 1000 } } };
-rateLimit({ client: fakeClient, procedure: fakeProcedure });
-rateLimit({ client: fakeClient, procedure: fakeProcedure });
-assert.throws(() => rateLimit({ client: fakeClient, procedure: fakeProcedure }), { code: 429 });
+// Two requests of one address, each a client of its own, as HTTP makes them; then another address.
+const request = (remoteAddress) => ({ client: { meta: { remoteAddress } }, procedure: fakeProcedure });
+rateLimit(request('10.0.0.1'));
+rateLimit(request('10.0.0.1'));
+assert.throws(() => rateLimit(request('10.0.0.1')), { code: 429 });
+rateLimit(request('10.0.0.2'));
 
 const hosted = server.sync.hosted();
 assert.equal(hosted.length, 1);

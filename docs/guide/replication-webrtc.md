@@ -41,13 +41,18 @@ the database's unit, so start the sync manager by hand once both exist:
 
 ### Decide which peers may sync with you
 
-A browser that hosts admits peers with `authorize`, like a server does. Under wrpc's default trust mode,
-every peer link carries a session naming the peer id the hub admitted, which the peer cannot forge:
+A browser that hosts says what each caller may have with `scopes`, like a server does. Under wrpc's default trust
+mode every peer link names the peer id the hub admitted, which the peer cannot forge. wrpc's auth gate hands it to
+the unit as the user who calls:
 
-<<< @/examples/replication-webrtc.mjs#authorize
+<<< @/examples/replication-webrtc.mjs#scopes
 
 With the [signing](./signing) plugin on every peer, `unit({ prove: true })` also makes each peer prove it
 holds the key that is its node id before it can push or read.
+
+A peer the gate knows pushes what it wrote itself and nothing of others. In a room where every peer links to every
+other, that is all there is to push. A peer that carries the work of peers you cannot reach has to be named in
+`unit({ relays, prove: true })`, by its node id.
 
 ### Start the peer and dial the hub
 
@@ -72,8 +77,8 @@ Using wrpc's rule (the lower peer id dials) means both sides agree without a wor
 ## Reconnects and closed links
 
 Nothing here is syncom's own. When wrpc redials a link (an ICE restart, a new peer connection), the link
-announces `reconnect` after wrpc has restored the subscription, and syncom says hello again and pushes what
-the peer lacks. When wrpc gives up on a link, or the other side closes it, syncom sees `close`, emits `peer`
+announces `reconnect`, and syncom says hello again, pushes what the peer lacks and opens its feed from where it
+stopped. When wrpc gives up on a link, or the other side closes it, syncom sees `close`, emits `peer`
 with `connected: false` and dials nothing; in a room, wrpc dials the edge again and `join` fires, which is
 what `attach` above handles. `removeNode(id)` or `enableNode(id, false)` closes the whole link, both
 directions, and the other side sees it leave.
@@ -114,8 +119,7 @@ for any policy above that.
 - **Trust is the hub's word.** Under `trust: 'link'` a peer is who the hub said it was; with
   `trust: 'assertion'` the hub signs a token per peer, bound to its connection's certificate
   ([wrpc: identity and trust](https://wrpc.vercel.app/guide/webrtc-trust)). Neither can be revoked except by
-  closing the link. With `trust: 'none'` there is no session, and a unit with `access: 'session'` refuses
-  every call.
+  closing the link. With `trust: 'none'` nobody is named, and the unit refuses every call.
 - **Not through a worker proxy.** A data channel cannot be reached through wrpc's worker proxy, so the
   tab that runs the database runs the peer.
 - **A hub is still needed.** Peers find each other through signaling, and a peer that is offline when

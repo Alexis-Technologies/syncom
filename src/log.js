@@ -30,7 +30,7 @@ const { SyncomError, isQuotaError, ArgumentError } = require('./errors.js');
 // fails: what a writer chains its next op to (`prev`), and what a peer's op is
 // held to (src/apply.js).
 
-const { formatEventId, parseEventId, vectorAdvance, opKey } = require('./vector.js');
+const { formatEventId, parseEventId, vectorAdvance, opKey, seqAt } = require('./vector.js');
 const { GLOBAL_SCOPE, isInScope } = require('./scope.js');
 const { writerOf, traced, now } = require('./telemetry/writer.js');
 const { scrubOp, proofOf } = require('./header.js');
@@ -46,11 +46,35 @@ const FINGERPRINT = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
 const DONE = Promise.resolve();
 
 const ascending = (a, b) => a - b;
+// How many tellings of refused ops the list of them has over twice the entries held, before it is cut to those.
+const SPARE_TELLINGS = 64;
+// The place in `sorted` of its first number past `value`.
+const firstPast = (sorted, value) => {
+  let low = 0;
+  let high = sorted.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (sorted[mid] <= value) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+};
 
 // The fingerprint an append is handed for its op at `i`: by index (`byIndex`), by op, or none.
 const fpAt = (fps, byIndex, i, op) => {
   if (fps === null) return undefined;
   return byIndex ? fps[i] : fps.get(op);
+};
+
+// `vector` as it was before the entries from `from` on.
+const takeBack = (vector, entries, from) => {
+  for (let i = from; i < entries.length; i++) {
+    const { op } = entries[i];
+    const key = opKey(op);
+    if (!(seqAt(vector, key) >= op.seq)) continue;
+    if (op.seq === 1) delete vector[key];
+    else vector[key] = op.seq - 1;
+  }
 };
 
 const isAppliedHere = (entry, { version, ahead }) =>
@@ -99,6 +123,8 @@ class OpLog {
   // its way to disk: appends that come while one is written join the next,
   // which goes as one file once the first is down — group commit.
   #group = null;
+  // The one on its way, from the moment it is taken until its entries are here.
+  #writing = null;
   #isFlushing = false;
   // Open files whose records may not be written yet: first seq → { first,
   // last, left } with `left` the seqs not yet marked applied — kept in
@@ -114,6 +140,15 @@ class OpLog {
   // Record sid → the seqs of its entries: what a scrub rewrites, found
   // without a walk over everything retained.
   #bySid = new Map();
+  // The entries applied here and undone since, a host having refused them (`withhold`), by seq: each as it was told of
+  // last, `{ entry, seq, at }`, `at` which telling of this log's it was — what a feed that sent them before looks at.
+  #undone = new Map();
+  #undoings = 0;
+  // The same in the order they were told of, and their seqs in order: a feed looks at what was told since it last did,
+  // and at what it goes past, not at every one there is at every page — and keeps nothing of what it was told itself: a
+  // number for each, in each of a hundred feeds, was 90 MB at 20 000.
+  #tellings = [];
+  #undoneSeqs = [];
   // The entries held for a newer schema version, by seq, in log order: few, and asked for by every page of a snapshot.
   #held = new Map();
   // Whether the log is past its retention for a pin's sake, and that was said.
@@ -280,6 +315,7 @@ class OpLog {
 
   #indexEntry(entry) {
     if (entry.held !== undefined) this.#held.set(entry.seq, entry);
+    if (entry.undone !== undefined) this.#tell(entry);
     const sid = entry.op?.sid;
     if (typeof sid !== 'string') return;
     let seqs = this.#bySid.get(sid);
@@ -289,6 +325,7 @@ class OpLog {
 
   #unindexEntry(entry) {
     this.#held.delete(entry.seq);
+    this.#undone.delete(entry.seq);
     const sid = entry.op?.sid;
     if (typeof sid !== 'string') return;
     const seqs = this.#bySid.get(sid);
@@ -516,8 +553,29 @@ class OpLog {
    * row the catalog saved before it landed. `lastEventId` without `sealApplied`.
    */
   get appliedEventId() {
-    const unapplied = this.#unappliedFrom;
-    return formatEventId(this.#epoch, unapplied === Infinity ? this.#next - 1 : unapplied - 1);
+    return formatEventId(this.#epoch, this.#appliedTo);
+  }
+
+  // Before the oldest batch not applied whole, and before the groups still on their way to the medium: their seqs are
+  // taken already.
+  get #appliedTo() {
+    const reserved = (this.#writing ?? this.#group)?.from ?? this.#next;
+    return Math.min(this.#unappliedFrom, reserved) - 1;
+  }
+
+  /**
+   * Where whoever read the records goes on from, `{ eventId, vector }`: `appliedEventId`, and the vector as of there.
+   * `lastEventId` and `vector` run ahead of the records — a seq is taken before its record is there — and a bootstrap
+   * that took them was never given that record: not on its pages, and before the position it went on from. Taken before
+   * the first record is read, never waited for: a medium that does not answer holds no reader up.
+   */
+  landed() {
+    const to = this.#appliedTo;
+    const vector = { ...this.#vector };
+    takeBack(vector, this.#entries, this.#lowerBound(to + 1));
+    if (this.#writing !== null) takeBack(vector, this.#writing.entries, 0);
+    if (this.#group !== null) takeBack(vector, this.#group.entries, 0);
+    return { eventId: formatEventId(this.#epoch, to), vector };
   }
 
   formatId(seq) {
@@ -567,6 +625,7 @@ class OpLog {
   enqueue(ops, options = {}) {
     const skipped = options.skipped ?? null;
     const held = options.held ?? null;
+    const undone = options.undone ?? null;
     const ready = options.ready ?? null;
     const fps = options.fps ?? null;
     const headers = options.headers ?? null;
@@ -586,6 +645,8 @@ class OpLog {
       // Logged as a scrub leaves it (the caller took the payload): no rewrite to come.
       if (scrubbed?.has(op)) entry.scrubbed = true;
       if (held?.has(op)) entry.held = held.get(op);
+      // Refused as it came: why, and whose push it was.
+      if (undone?.has(op)) entry.undone = [seq, ...undone.get(op)];
       const fp = fpAt(fps, isByIndex, i, op);
       entries.push(entry);
       group.entries.push(entry);
@@ -692,6 +753,7 @@ class OpLog {
   async #flushGroup() {
     const group = this.#group;
     this.#group = null;
+    this.#writing = group;
     const { entries } = group;
     const first = entries[0].seq;
     const last = entries[entries.length - 1].seq;
@@ -738,6 +800,7 @@ class OpLog {
         if (seqs !== null) seqs.push(entry.seq);
       }
       if (seqs !== null) this.#hold(seqs);
+      this.#writing = null;
       // The records the group carried, laid once the medium has both — before a roll, which seals what is applied.
       if (this.#land !== null) await this.#land.landed(entries, landed);
       // A roll is what makes one append slow every `rollAfter` groups: its
@@ -789,6 +852,7 @@ class OpLog {
     }
     const later = this.#group;
     this.#group = null;
+    this.#writing = null;
     this.#next = group.from;
     // The later group first: the seqs and heads before the first are the ones kept.
     for (const failed of later === null ? [group] : [later, group]) {
@@ -1093,9 +1157,86 @@ class OpLog {
     });
   }
 
+  /**
+   * The ops of `sid` that `named` has (`<stream>:<seq>` → why a host refused it) taken back: withheld as that host left
+   * them — the header alone, applied nowhere — and skipped here, by every replay, fold and feed of this log from now on.
+   * Each entry says so for as long as it is held, with the position the log had then (`undone`: `[at, reason]`, another
+   * one where it is said again): who reads this log is told (`undone()`), once `tellUndone(sid, named)` says the record
+   * is made again — who had the op, and who had its header alone, since a record handed over may have held it.
+   */
+  withhold(sid, named) {
+    return this.#serialize(() => this.#scrub([sid], true, named));
+  }
+
+  tellUndone(sid, named) {
+    const entries = this.entriesOf(sid);
+    for (let i = 0; i < entries.length; i++) {
+      const { op, undone } = entries[i];
+      if (undone !== undefined && named.has(`${opKey(op)}:${op.seq}`)) this.#tell(entries[i]);
+    }
+  }
+
+  // An entry undone, told of from here on. What the log let go of stays in the two lists until they are twice as long as
+  // what it holds.
+  #tell(entry) {
+    const { seq } = entry;
+    if (!this.#undone.has(seq)) {
+      const seqs = this.#undoneSeqs;
+      const at = seqs.length === 0 || seqs.at(-1) < seq ? seqs.length : firstPast(seqs, seq - 1);
+      if (seqs[at] !== seq) seqs.splice(at, 0, seq);
+    }
+    const telling = { entry, seq, at: ++this.#undoings };
+    this.#undone.set(seq, telling);
+    this.#tellings.push(telling);
+    if (this.#tellings.length > 2 * this.#undone.size + SPARE_TELLINGS) this.#dropTellings();
+  }
+
+  #dropTellings() {
+    const tellings = [...this.#undone.values()];
+    tellings.sort((a, b) => a.at - b.at);
+    this.#tellings = tellings;
+    const seqs = [...this.#undone.keys()];
+    seqs.sort(ascending);
+    this.#undoneSeqs = seqs;
+  }
+
+  /** How many undoings were told of since the open: another number, and `undone()` may say something new. */
+  get undoings() {
+    return this.#undoings;
+  }
+
+  /**
+   * What the feed of `node` is to tell of refused ops as it goes past `sent`: the entries up to there undone here once the
+   * log was at `heed.from`, where the feed was resumed, or past it, and those `node` pushed here and was refused — of
+   * them what was told of since its last look (`heed.undoings`, -1 for none) and what it goes past since (`heed.sent`).
+   */
+  undone(heed, sent, node) {
+    const from = parseEventId(heed.from)?.seq ?? 0;
+    const to = parseEventId(sent)?.seq ?? 0;
+    const entries = [];
+    const look = ({ entry }) => {
+      const by = entry.undone[2];
+      const isDue = entry.undone[0] >= from && entry.seq <= to;
+      if (isDue && (by === undefined || by === node)) entries.push(entry);
+    };
+    const past = parseEventId(heed.sent)?.seq ?? 0;
+    const seqs = this.#undoneSeqs;
+    for (let i = firstPast(seqs, past); i < seqs.length && seqs[i] <= to; i++) {
+      const telling = this.#undone.get(seqs[i]);
+      if (telling !== undefined) look(telling);
+    }
+    const tellings = this.#tellings;
+    for (let i = tellings.length - 1; i >= 0 && tellings[i].at > heed.undoings; i--) {
+      // What the feed went past just now was looked at above; of one told of twice, the last.
+      const telling = tellings[i];
+      if (telling.seq <= past && this.#undone.get(telling.seq) === telling) look(telling);
+    }
+    return entries;
+  }
+
   // `skip`: the entries are flagged `skipped` too — never applied here again, by a replay or a fold
   // (`forget(sid)`: the record is gone from this node, its ops stay in the stream as headers).
-  async #scrub(sids, skip = false) {
+  async #scrub(sids, skip = false, named = null) {
     // Every entry of each sid (from the index, not a walk), for the files to
     // rewrite; the ones still holding a payload, for the count. A rewrite
     // that failed last time left the files behind memory: the sid stays
@@ -1115,15 +1256,17 @@ class OpLog {
       const isTorn = this.#torn.has(sid);
       for (const seq of seqs) {
         const entry = this.#entryAt(seq);
-        if (!entry) continue;
+        if (!entry || (named !== null && !named.has(`${opKey(entry.op)}:${entry.op.seq}`))) continue;
         const isSkipping = skip && entry.skipped !== true;
         if (isSkipping) entry.skipped = true;
+        if (named !== null) entry.undone = [this.#next - 1, named.get(`${opKey(entry.op)}:${entry.op.seq}`)];
         if (!entry.scrubbed) {
           scrubOp(entry.op);
           entry.scrubbed = true;
           fresh++;
           taken.push(seq);
-        } else if (isTorn || isSkipping) taken.push(seq);
+        } else if (isTorn || isSkipping || named !== null) taken.push(seq);
+        if (named !== null) entry.op.withheld = true;
       }
     }
     if (taken.length === 0) return 0;

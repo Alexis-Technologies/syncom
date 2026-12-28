@@ -22,7 +22,9 @@ let n = 0;
 let clientOf = () => createFakeMongo();
 
 // A medium of its own per test: a fresh fake, or the server's database (each test opens a path of its own).
-const medium = () => mongoEngine({ client: clientOf(), name: 'syncom_many', transactions: true, changes: true });
+// Of this process alone: another run of this file over the same server drops its own at its end.
+const DATABASE = `syncom_many_${process.pid}`;
+const medium = () => mongoEngine({ client: clientOf(), name: DATABASE, transactions: true, changes: true });
 
 // The lease of a slot is the engine's own here (`db.mutex`, a document of `mutexes`): lapsed on the server, as a
 // holder away past it would leave it.
@@ -85,9 +87,9 @@ const runLeaseTests = () => {
 const runMongoTests = () => {
   it('should host from every instance over the shared log: a client reads what both wrote, and resumes on the other', async (t) => {
     const client = clientOf();
-    const engine = mongoEngine({ client, name: 'syncom_many', transactions: true, changes: true });
+    const engine = mongoEngine({ client, name: DATABASE, transactions: true, changes: true });
     const path = `hosted-${process.pid}-${++n}`;
-    const sharedLog = () => mongoSharedLog({ client, name: 'syncom_many', collection: `log_${path}`, poll: 20 });
+    const sharedLog = () => mongoSharedLog({ client, name: DATABASE, collection: `log_${path}`, poll: 20 });
     const open = async () => {
       const db = await createDatabase({
         engine,
@@ -149,7 +151,7 @@ describe('Several writers (MongoDB, the driver)', { skip: serviceSkip('MONGODB_U
   after(async () => {
     clientOf = () => createFakeMongo();
     if (client === null) return;
-    await client.db('syncom_many').dropDatabase();
+    await client.db(DATABASE).dropDatabase();
     await client.close();
   });
   runManyWriterTests(medium, { lapse });

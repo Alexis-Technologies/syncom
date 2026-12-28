@@ -440,6 +440,10 @@ class EntryStore {
     }
     if (stored === null) return this.#fromTombstone(sid);
     const entry = await this.#fromStored(sid, stored);
+    // Laid while this read was under way: a landing's, newer than what was read. The read put back the record as it
+    // was before (a record made again — `repair()`, an op undone — is written with nothing of it in the cache).
+    const laid = this.#cache.get(sid);
+    if (laid !== undefined) return laid;
     this.remember(sid, entry);
     return entry;
   }
@@ -463,6 +467,7 @@ class EntryStore {
     const data = isPlainObject(parsed.data) ? parsed.data : {};
     const entry = { data, meta: parsed.meta, encrypted: false, block: null };
     if (typeof parsed.type === 'string') entry.type = parsed.type;
+    if (typeof parsed.scope === 'string') entry.scope = parsed.scope;
     this.#folded.add(sid);
     this.remember(sid, entry);
     return entry;
@@ -500,7 +505,8 @@ class EntryStore {
         marks.push(keeping.done);
       }
       const type = typeof entry.data.$type === 'string' ? entry.data.$type : (this.#catalog.row(sid)?.type ?? null);
-      puts.push([TOMBSTONES, sid, JSON.stringify({ type, data: entry.data, meta: entry.meta })]);
+      const { scope, data, meta } = entry;
+      puts.push([TOMBSTONES, sid, JSON.stringify({ type, scope, data, meta })]);
       // Several writers: the record goes only at the rev it was judged at — another instance may have revived it
       // since this one read it, and a removal that knew nothing of that took the revival with the tombstone.
       removals.push(this.#isConcurrent ? [sid, entry.rev ?? 0] : sid);
@@ -662,6 +668,8 @@ class EntryStore {
     const entry = { data, meta: await this.#assemble(sid, meta, stored.gen, true), encrypted: false, block };
     // A tombstone's collection rides on its stored record (`type`): its data is empty.
     if (typeof stored.type === 'string') entry.type = stored.type;
+    // And its scope (src/ops.js `keepScope`), a purged record's too: who may be told of it.
+    if (typeof stored.scope === 'string') entry.scope = stored.scope;
     // The storage's own id of the record (src/engine.js): the catalog's row keeps it from here.
     if (stored._id !== undefined) entry._id = stored._id;
     if (rev !== undefined) entry.rev = rev;
@@ -970,6 +978,7 @@ class EntryStore {
         const type = typeof entry.data?.$type === 'string' ? entry.data.$type : (this.#catalog.row(sid)?.type ?? null);
         if (type !== null) stored.type = type;
       }
+      if (entry.scope !== undefined) stored.scope = entry.scope;
       const row = { sid, stored };
       const known = this.localIdOf(sid, entry);
       if (known !== undefined) row._id = known;
@@ -1032,6 +1041,7 @@ class EntryStore {
         block: blockHash,
         composed: entry.composed,
       };
+      if (entry.scope !== undefined) cached.scope = entry.scope;
       const localId = assigned?.get(sid) ?? rows[i]._id;
       if (localId !== undefined) cached._id = localId;
       // The rev the record has now: the next write of it is based on it.
@@ -1085,6 +1095,7 @@ class EntryStore {
   // At once — a promise only where the row waits for a lens.
   hold(sid, entry) {
     const cached = { data: entry.data, meta: entry.meta, encrypted: false, block: null, composed: entry.composed };
+    if (entry.scope !== undefined) cached.scope = entry.scope;
     const localId = this.localIdOf(sid, entry);
     if (localId !== undefined) cached._id = localId;
     this.#held.add(sid);

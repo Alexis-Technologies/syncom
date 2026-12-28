@@ -404,7 +404,26 @@ const ENTRIES = [
   // by measure.
   // 111.45 with a Web Lock taken by another context told as lost (code review №12, cluster 15) (111.421 KB measured,
   // 35 B of it). 111.45, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 111.45 },
+  // 111.8 with a tombstone's scope kept on its entry and handed on with a snapshot (2026-12-27) (111.758 KB measured,
+  // 345 B of it). 111.8, raised by measure.
+  // 112.2 with the scope an op declares held to its record's, a client without scopes refused (2026-12-27) (112.197 KB
+  // measured, 450 B of it). 112.2, raised by measure.
+  // 112.4 with a node bound to its user, a user's own ops and name alone (2026-12-27) (112.389 KB measured, 196 B of
+  // it). 112.4, raised by measure.
+  // 113.35 with a refused op undone (2026-12-27) (113.310 KB measured, 943 B of it). 113.35, raised by measure.
+  // 113.9 with what a host refused, told on (2026-12-27) (113.893 KB measured, 597 B of it). 113.9, raised by measure.
+  // 114.15 with what is taken back staying taken (2026-12-27) (114.119 KB measured, 232 B of it). 114.15, raised by
+  // measure.
+  // 114.4 with records beside a refusal within a bound (2026-12-27) (114.362 KB measured, 249 B of it). 114.4, raised
+  // by measure.
+  // 114.6 with a change of rights that costs its own sessions (2026-12-27) (114.587 KB measured, 230 B of it). 114.6,
+  // raised by measure.
+  // 114.65 with a host that says what becomes of its sessions (2026-12-27) (114.605 KB measured, 19 B of it). 114.65,
+  // raised by measure.
+  // 114.85 with what a walk at random found (2026-12-27) (114.809 KB measured, 208 B of it). 114.85, raised by measure.
+  // 114.95 with a record read again once it is written (2026-12-28) (114.934 KB measured, 128 B of it). 114.95, raised by
+  // measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 114.95 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -675,6 +694,7 @@ const ENTRIES = [
   // 5.1 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
   // place of array destructuring, the helpers the lint split out (5.064 KB measured). 5.1, raised by name.
   {
+    // 8.4 with what is taken back staying taken (2026-12-27) (8.356 KB measured, 296 B of it). 8.4, raised by measure.
     label: 'branch — browser (@alexify/syncom/branch)',
     entry: 'src/branch/branch.js',
     platform: 'browser',
@@ -706,11 +726,15 @@ const ENTRIES = [
     // 7.9, raised by measure.
     // 8.05 with one rule in one place (code review №12, cluster 14) (8.021 KB measured, 127 B of it). 8.05, raised
     // by measure.
-    budget: 8.05,
+    // 8.1 with a node bound to its user, a user's own ops and name alone (2026-12-27) (8.067 KB measured, 47 B of it).
+    // 8.1, raised by measure.
+    // 8.45 with a scope more fetched alone (2026-12-28) (8.414 KB measured, 37 B of it). 8.45, raised by measure.
+    budget: 8.45,
   },
   // Presence: the emitter, the bounds, the signed entries; the identity comes from the storage.
   // 4.5 (over by bytes) with the writer's new record methods it bundles (review №6, E7; 2026-11-02). 4.75, raised by name.
   {
+    // 5.15 with what is taken back staying taken (2026-12-27) (5.121 KB measured, 26 B of it). 5.15, raised by measure.
     label: 'presence — browser (@alexify/syncom/presence)',
     entry: 'src/presence/presence.js',
     platform: 'browser',
@@ -726,7 +750,9 @@ const ENTRIES = [
     // 4.95, raised by measure.
     // 5.05 with one rule in one place (code review №12, cluster 14) (5.005 KB measured, 59 B of it). 5.05, raised by
     // measure.
-    budget: 5.05,
+    // 5.1 with a peer's rooms and its hello ended with its scope and its identity (2026-12-27) (5.096 KB measured, 93 B
+    // of it). 5.1, raised by measure.
+    budget: 5.15,
   },
   // The editor binding: deltas composed and transformed, the diff between two readings (the text plugin's Myers
   // comes along, and the vector keys), the binding itself, selections and presence cursors. The plan said 4; the
@@ -902,7 +928,7 @@ const ENTRIES = [
   // 160.5 with a purge's ids scrubbed together through the log and the tags (review №6, E5.5). 161, raised by name.
   // 161.3 with the events, the guards and the bounds of E6 (review №6, E6). 161.5, raised by name.
   // 162.3 with the blocks recording their work (review №6, E7). 162.5, raised by name.
-  // 165.9 with the shared log (src/sync/shared.js: the relay, the consumer, a read-only hub's shadow vector and its
+  // 165.9 with the shared log (src/sync/hubs/shared.js: the relay, the consumer, a read-only hub's shadow vector and its
   // forwarded pushes; the feed and the positioned snapshot in hosting.js; sync-parity plan, S0; 2026-11-04). 166.5,
   // raised by name.
   // 167.1 with one-way links, a host's `allow`, the idle page and the awaits, register conflicts (sync-parity plan,
@@ -1273,7 +1299,53 @@ const ENTRIES = [
   // raised by measure.
   // 261.25 with a Web Lock taken by another context told as lost (code review №12, cluster 15) (261.208 KB measured,
   // 70 B of it). 261.25, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 261.25 },
+  // 261.6 with a tombstone's scope kept on its entry and handed on with a snapshot (2026-12-27) (261.572 KB measured,
+  // 353 B of it). 261.6, raised by measure.
+  // 262.25 with the scope an op declares held to its record's, a client without scopes refused (2026-12-27) (262.240 KB
+  // measured, 684 B of it). 262.25, raised by measure.
+  // 262.3 with a refusal's check in the details wrpc carries (2026-12-27) (262.283 KB measured, 41 B of it). 262.3,
+  // raised by measure.
+  // 263.3 with a peer's rooms and its hello ended with its scope and its identity (2026-12-27) (263.286 KB measured,
+  // 1027 B of it). 263.3, raised by measure.
+  // 265.35 with a user's scopes asked at hello and again, a node living by its grant (2026-12-27) (265.314 KB measured,
+  // 2077 B of it). 265.35, raised by measure.
+  // 267.65 with a node bound to its user, a user's own ops and name alone (2026-12-27) (267.643 KB measured, 2384 B of
+  // it). 267.65, raised by measure.
+  // 267.9 with a word that rights changed (2026-12-27) (267.883 KB measured, 246 B of it). 267.9, raised by measure.
+  // 268 with what syncom asks again itself, a feed opened by sync(url) (2026-12-27) (267.992 KB measured, 112 B of it).
+  // 268, raised by measure.
+  // 269.3 with a refused op undone (2026-12-27) (269.278 KB measured, 1317 B of it). 269.3, raised by measure.
+  // 270.9 with what a host refused, told on (2026-12-27) (270.892 KB measured, 1652 B of it). 270.9, raised by measure.
+  // 271 with one hello on a connection (2026-12-27) (270.961 KB measured, 71 B of it). 271, raised by measure.
+  // 271.7 with what is taken back staying taken (2026-12-27) (271.679 KB measured, 735 B of it). 271.7, raised by
+  // measure.
+  // 273.3 with what the hubs say kept until it is heard (2026-12-27) (273.261 KB measured, 1619 B of it). 273.3,
+  // raised by measure.
+  // 273.85 with what a host lets out (2026-12-27) (273.843 KB measured, 596 B of it). 273.85, raised by measure.
+  // 274.6 with records beside a refusal within a bound (2026-12-27) (274.555 KB measured, 729 B of it). 274.6, raised
+  // by measure.
+  // 275.3 with a change of rights that costs its own sessions (2026-12-27) (275.267 KB measured, 707 B of it). 275.3,
+  // raised by measure.
+  // 275.9 with a host that says what becomes of its sessions (2026-12-27) (275.894 KB measured, 639 B of it). 275.9,
+  // raised by measure.
+  // 276.05 with the hosted nodes and the undoing modules of their own (2026-12-27) (276.040 KB measured, 150 B of
+  // it). 276.05, raised by measure.
+  // 276.7 with what a walk at random found (2026-12-27) (276.666 KB measured, 641 B of it). 276.7, raised by measure.
+  // 278.3 with scopes given back (2026-12-28) (278.257 KB measured, 1606 B of it). 278.3, raised by measure.
+  // 278.4 with a hello that no word goes past (2026-12-28) (278.388 KB measured, 134 B of it). 278.4, raised by
+  // measure.
+  // 279 with a last look before an answer goes (2026-12-28) (278.979 KB measured, 606 B of it). 279, raised by measure.
+  // 280.15 with a hub's words that nothing blocks (2026-12-28) (280.110 KB measured, 1158 B of it). 280.15, raised by
+  // measure.
+  // 280.7 with rights asked for who is there (2026-12-28) (280.666 KB measured, 569 B of it). 280.7, raised by measure.
+  // 280.8 with rooms that are silent while nobody can tell (2026-12-28) (280.777 KB measured, 114 B of it). 280.8,
+  // raised by measure.
+  // 281.25 with a scope more fetched alone (2026-12-28) (281.200 KB measured, 433 B of it). 281.25, raised by measure.
+  // 281.3 with the options of a unit a module (2026-12-28) (281.269 KB measured, 110 B of it). 281.3, raised by
+  // measure.
+  // 281.5 with a record read again once it is written and a pause of a hub's words that is one (2026-12-28) (281.452 KB
+  // measured, 187 B of it). 281.5, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 281.5 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1414,7 +1486,9 @@ const ENTRIES = [
   // (4.414 KB measured, 88 B of it). 4.45, raised by measure.
   // 4.5 with several writers under load: a hot record holds up nothing else, SQLite lets the timers run, two builds
   // share their rows (code review №12, cluster 11) (4.455 KB measured, 42 B of it). 4.5, raised by measure.
-  { label: 'chain — browser (@alexify/syncom/chain)', entry: 'src/chain/chain.js', platform: 'browser', budget: 4.5 },
+  // 4.55 with a node bound to its user, a user's own ops and name alone (2026-12-27) (4.502 KB measured, 4 B of it).
+  // 4.55, raised by measure.
+  { label: 'chain — browser (@alexify/syncom/chain)', entry: 'src/chain/chain.js', platform: 'browser', budget: 4.55 },
   // Sealed records (the RSA half) and the at-rest wrapper (AES-GCM, PBKDF2).
   // 4.1 with the key pair read through a store (engines plan, E1.3). 4.5, raised by name.
   // 5.7 with atRest over an engine (src/encryption/at-rest-engine.js: every store's value sealed, the log's entries and
@@ -1585,7 +1659,7 @@ const ENTRIES = [
   // 22.5 with the review's sync fixes: proof for own streams, the hash chain's heads, presence refusals reported,
   // a bootstrap's pages checked (ALX_ERR_BAD_PAGE, maxPageBytes; 2026-10-27). 23, raised by name.
   // 23.0 with sets shared between versions (the core's ops.js it bundles). 23.5, raised by name.
-  // 25.4 with the shared log (src/sync/shared.js), one-way links, the awaits, a host's rules — authorizeWrite,
+  // 25.4 with the shared log (src/sync/hubs/shared.js), one-way links, the awaits, a host's rules — authorizeWrite,
   // prove, revoke, query/count — and the dialer's beforeSend and revert (sync-parity plan, S0–S1; 2026-11-06).
   // 25.5, raised by name.
   // 26.4 with the host's `blob` procedure and the dialer's `fetchBlob` (sync-parity plan, S4). 27, raised by name.
@@ -1788,7 +1862,52 @@ const ENTRIES = [
   // stamp (code review №12, cluster 6) (52.067 KB measured, 104 B of it). 52.1, raised by measure.
   // 52.4 with one rule in one place (code review №12, cluster 14) (52.354 KB measured, 285 B of it). 52.4, raised by
   // measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 52.4 },
+  // 52.6 with the scope an op declares held to its record's, a client without scopes refused (2026-12-27) (52.586 KB
+  // measured, 237 B of it). 52.6, raised by measure.
+  // 52.65 with a refusal's check in the details wrpc carries (2026-12-27) (52.621 KB measured, 31 B of it). 52.65,
+  // raised by measure.
+  // 53.7 with a peer's rooms and its hello ended with its scope and its identity (2026-12-27) (53.664 KB measured, 1068
+  // B of it). 53.7, raised by measure.
+  // 55.6 with a user's scopes asked at hello and again, a node living by its grant (2026-12-27) (55.579 KB measured,
+  // 1961 B of it). 55.6, raised by measure.
+  // 58.9 with a node bound to its user, a user's own ops and name alone (2026-12-27) (58.869 KB measured, 3369 B of
+  // it). 58.9, raised by measure.
+  // 59.15 with a word that rights changed (2026-12-27) (59.120 KB measured, 257 B of it). 59.15, raised by measure.
+  // 59.25 with what syncom asks again itself, a feed opened by sync(url) (2026-12-27) (59.248 KB measured, 131 B of
+  // it). 59.25, raised by measure.
+  // 59.55 with a refused op undone (2026-12-27) (59.538 KB measured, 297 B of it). 59.55, raised by measure.
+  // 60.6 with what a host refused, told on (2026-12-27) (60.557 KB measured, 1043 B of it). 60.6, raised by measure.
+  // 60.7 with one hello on a connection (2026-12-27) (60.683 KB measured, 129 B of it). 60.7, raised by measure.
+  // 61.5 with what is taken back staying taken (2026-12-27) (61.450 KB measured, 786 B of it). 61.5, raised by
+  // measure.
+  // 62.9 with what the hubs say kept until it is heard (2026-12-27) (62.884 KB measured, 1468 B of it). 62.9, raised
+  // by measure.
+  // 63.5 with what a host lets out (2026-12-27) (63.466 KB measured, 596 B of it). 63.5, raised by measure.
+  // 63.9 with records beside a refusal within a bound (2026-12-27) (63.893 KB measured, 437 B of it). 63.9, raised by
+  // measure.
+  // 63.95 with records beside a refusal within a bound (2026-12-27) (63.930 KB measured, 475 B of it). 63.95, raised
+  // by measure.
+  // 64.4 with a change of rights that costs its own sessions (2026-12-27) (64.371 KB measured, 461 B of it). 64.4,
+  // raised by measure.
+  // 64.75 with a host that says what becomes of its sessions (2026-12-27) (64.721 KB measured, 357 B of it). 64.75,
+  // raised by measure.
+  // 64.9 with the hosted nodes and the undoing modules of their own (2026-12-27) (64.865 KB measured, 148 B of it).
+  // 64.9, raised by measure.
+  // 65.3 with what a walk at random found (2026-12-27) (65.295 KB measured, 440 B of it). 65.3, raised by measure.
+  // 65.35 with a revoke of everything that takes everything (2026-12-27) (65.310 KB measured, 15 B of it). 65.35,
+  // raised by measure.
+  // 66.5 with scopes given back (2026-12-28) (66.497 KB measured, 1216 B of it). 66.5, raised by measure.
+  // 66.7 with a hello that no word goes past (2026-12-28) (66.674 KB measured, 181 B of it). 66.7, raised by measure.
+  // 67.25 with a last look before an answer goes (2026-12-28) (67.206 KB measured, 545 B of it). 67.25, raised by
+  // measure.
+  // 68.3 with a hub's words that nothing blocks (2026-12-28) (68.259 KB measured, 1078 B of it). 68.3, raised by
+  // measure.
+  // 68.75 with rights asked for who is there (2026-12-28) (68.723 KB measured, 475 B of it). 68.75, raised by measure.
+  // 68.9 with rooms that are silent while nobody can tell (2026-12-28) (68.881 KB measured, 163 B of it). 68.9, raised
+  // by measure.
+  // 69.3 with a scope more fetched alone (2026-12-28) (69.264 KB measured, 392 B of it). 69.3, raised by measure.
+  // 69.4 with the options of a unit a module (2026-12-28) (69.384 KB measured, 157 B of it). 69.4, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 69.4 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1834,6 +1953,9 @@ const ENTRIES = [
   // 4.8 with ten instruments more — the shared log's ops, entries and lag, the revokes, the reads and their rows, the blobs
   // and their bytes, the tabs' calls and failovers — and a refusal's reason (review №7, E9; 2026-11-07). 5, raised by name.
   {
+    // 6.35 with a host that says what becomes of its sessions (2026-12-27) (6.324 KB measured, 297 B of it). 6.35,
+    // raised by measure.
+    // 6.4 with scopes given back (2026-12-28) (6.371 KB measured, 48 B of it). 6.4, raised by measure.
     label: 'telemetry — browser (@alexify/syncom/telemetry)',
     entry: 'src/telemetry/telemetry.js',
     platform: 'browser',
@@ -1855,7 +1977,10 @@ const ENTRIES = [
     // B of it). 5.95, raised by measure.
     // 6.05 with who holds a lock, and what the instances count, said where it was dropped (code review №12, cluster
     // 9) (6.034 KB measured, 94 B of it). 6.05, raised by measure.
-    budget: 6.05,
+    // 6.45 with a hub's words that nothing blocks (2026-12-28) (6.429 KB measured, 59 B of it). 6.45, raised by
+    // measure.
+    // 6.5 with rights asked for who is there (2026-12-28) (6.479 KB measured, 52 B of it). 6.5, raised by measure.
+    budget: 6.5,
   },
   // Queries: the predicate, the planner and the cursor, measured ALONE with
   // the catalog's value keys it shares with the core.
@@ -1920,6 +2045,15 @@ const ENTRIES = [
   // 42.35 with the error classes of alexiskills 1.2 (2026-11-27): the code and the fields in the options,
   // `(message, { code, ...fields })`, at every construction (42.314 KB measured). 42.35, raised by name.
   {
+    // 48.6 with what is taken back staying taken (2026-12-27) (48.589 KB measured, 186 B of it). 48.6, raised by
+    // measure.
+    // 48.7 with records beside a refusal within a bound (2026-12-27) (48.680 KB measured, 93 B of it). 48.7, raised by
+    // measure.
+    // 48.95 with a change of rights that costs its own sessions (2026-12-27) (48.948 KB measured, 275 B of it). 48.95,
+    // raised by measure.
+    // 49 with a host that says what becomes of its sessions (2026-12-27) (48.970 KB measured, 22 B of it). 49, raised
+    // by measure.
+    // 49.15 with what a walk at random found (2026-12-27) (49.105 KB measured, 139 B of it). 49.15, raised by measure.
     label: 'versions — browser (@alexify/syncom/versions)',
     entry: 'src/versions/versions.js',
     platform: 'browser',
@@ -2006,7 +2140,12 @@ const ENTRIES = [
     // 47.5 with several writers under load: a hot record holds up nothing else, SQLite lets the timers run, two
     // builds share their rows (code review №12, cluster 11) (47.462 KB measured, 137 B of it). 47.5, raised by
     // measure.
-    budget: 47.5,
+    // 47.6 with a tombstone's scope kept on its entry and handed on with a snapshot (2026-12-27) (47.553 KB measured,
+    // 262 B of it). 47.6, raised by measure.
+    // 48.05 with a refused op undone (2026-12-27) (48.030 KB measured, 470 B of it). 48.05, raised by measure.
+    // 48.45 with what a host refused, told on (2026-12-27) (48.407 KB measured, 386 B of it). 48.45, raised by measure.
+    // 49.2 with a scope more fetched alone (2026-12-28) (49.152 KB measured, 37 B of it). 49.2, raised by measure.
+    budget: 49.2,
   },
   // Local documents: a store over the `local` kv namespace, the plugin — measured with the kv namespace and the
   // contained event it shares with the core (collections plan, C4.1). 2.3 measured; 2.5.
@@ -2205,7 +2344,9 @@ const ENTRIES = [
   // B of it). 15.65, raised by measure.
   // 15.9 with one rule in one place (code review №12, cluster 14) (15.853 KB measured, 230 B of it). 15.9, raised by
   // measure.
-  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 15.9 },
+  // 15.95 with what is taken back staying taken (2026-12-27) (15.903 KB measured, 9 B of it). 15.95, raised by
+  // measure.
+  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 15.95 },
   // Connectors: a collection kept in step with a backend through pull/push handlers, the checkpoint in the `connector`
   // kv namespace (sync-parity plan, S2). The plan said 5; measured alone it brings shape.js (the id check, the canonical
   // JSON it compares a document by) and the emitter — 7.0; 7.5, raised by name.
@@ -2477,7 +2618,11 @@ const ENTRIES = [
   // measure.
   // 11.4 with the engine contract, its wrappers and the port (code review №12, cluster 13) (11.354 KB measured, 145
   // B of it). 11.4, raised by measure.
-  { label: 'testing — browser', entry: 'src/testing/testing.js', platform: 'browser', budget: 11.4 },
+  // 11.55 with a refusal's check in the details wrpc carries (2026-12-27) (11.512 KB measured, 161 B of it). 11.55,
+  // raised by measure.
+  // 11.95 with a peer's rooms and its hello ended with its scope and its identity (2026-12-27) (11.901 KB measured, 399
+  // B of it). 11.95, raised by measure.
+  { label: 'testing — browser', entry: 'src/testing/testing.js', platform: 'browser', budget: 11.95 },
   // Agent tools: the definitions per collection and the argument check — the plan said 2 KB (sync-parity plan, S6).
   // 2.7 with `$regex` refused at the door, the `tools` allowlist, `annotations` on every tool and `changes` paged by
   // `limit` through `log.read` (review №7, E5.4; 2026-11-07). 2.75, raised by name — the plan's cap.
@@ -2537,7 +2682,9 @@ const ENTRIES = [
     // B of it). 5.65, raised by measure.
     // 5.85 with one rule in one place (code review №12, cluster 14) (5.835 KB measured, 229 B of it). 5.85, raised
     // by measure.
-    budget: 5.85,
+    // 5.9 with a rebuild from a position of its own (2026-12-28) (5.891 KB measured, 49 B of it). 5.9, raised by
+    // measure.
+    budget: 5.9,
   },
   // Tombstone cleanup: a tombstone's file folded into its catalog row (collections plan, C4.5–C4.6).
   // 3.0 with a sweep spanned and counted through the writer (review №6, E7; 2026-11-02). 3.25, raised by name.

@@ -25,11 +25,15 @@ src/testing/mesh.js       createMesh(names, edges, { createStorage, link, sync, 
   `sync.connect` (the links) and `autoStart: false` over what `nodes[name]` and `sync` say, and spreads them into
   its own `createDatabase()` — the engine, the plugins, the schema under test are the caller's; this module
   requires nothing of the core but `utils.js` (the emitter) and the memory engine it re-exports.
-- **The link is wrpc at the boundary, no more.** Arguments and results cross as JSON (the tracked symbol stripped),
+- **The link is wrpc at the boundary, no more.** Arguments and results cross as JSON (the tracked symbol stripped), and
+  so does an error (`wireError`): the numeric `code`, the message and `details`, a 5xx's words only where it says
+  `expose`. It once handed the handler's own error over, and the suite never saw that a dialer read a field no wire
+  carries (`reason`: every upload refused `BUSY` failed over wrpc, and none here).
   `changes` runs as an async generator with `{ lastEventId, signal }`, `disconnect()` aborts it and fails every call
   with code 503, `reconnect()` re-opens every subscription from the last event id it delivered against a fresh
   server-side client (its `data` bag empty, so the host greets it again) and then announces `reconnect` — wrpc's
-  restore, nothing wrpc does not do. The event id moves only after a page is handed over (`onData` done), never for
+  restore, nothing wrpc does not do. A subscription made while the link is down goes out with that, and never on one that
+  was closed: opened at once, it was a feed the host served to nobody. The event id moves only after a page is handed over (`onData` done), never for
   a page `drop` lost: a socket never loses one message and carries on, so a dropped page takes the link down
   (`disconnect()`, `close` announced) and nothing after it is delivered until `reconnect()` hands it over again. The
   links of one host share a server (rooms, `sendTo`), as wrpc's do. A call the socket went under fails (503) whatever
@@ -39,7 +43,9 @@ src/testing/mesh.js       createMesh(names, edges, { createStorage, link, sync, 
   `drain` after, wrpc's `writeAll` (pieces of 64 KiB, each when the writable takes it, false once it closed), a
   reader's `terminate` that stops its writer as wrpc does (`closed`, `close` announced, `error` with code 499),
   every stream closed with the socket — so a snapshot page and an attachment's bytes cross as they do over a
-  WebSocket. And a stream FAILS as wrpc 3.1 fails one (read from wrpc's own streams module, written anew): what was queued
+  WebSocket. A call's context is made anew (`#contextOf`): `principal`, `watch()` and `join()` follow the identity of the
+  link (`identify`), 256 watches at most, as wrpc's — a host that lets go of none is refused here too.
+  And a stream FAILS as wrpc 3.1 fails one (read from wrpc's own streams module, written anew): what was queued
   is let go of, the reader's iteration THROWS the error with wrpc's code and the writer stops with it — past the
   size `createStream(name, size)` announced or ended short of it (400), let go of by its own sender (`terminate()`:
   499), its socket gone before its end (503; a stream that had ended is still read to its end), and whatever

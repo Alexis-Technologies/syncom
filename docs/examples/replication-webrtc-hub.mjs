@@ -5,7 +5,9 @@ import assert from 'node:assert/strict';
 import { createDatabase } from '@alexify/syncom/all';
 
 const schema = { entities: { Task: {} } };
-const hub = await createDatabase({ path: 'hub', schema, sync: { scope: (sid, data) => data.board ?? '*' } });
+// A task belongs to its board: the same function on the hub and on every peer.
+const scope = (sid, data) => data.board ?? '*';
+const hub = await createDatabase({ path: 'hub', schema, sync: { scope } });
 
 // #region hub
 import { Server, defineRouter } from '@alexify/wrpc';
@@ -20,7 +22,8 @@ const router = defineRouter(
       authorize: (context, info) => info.action !== 'join' || info.room.startsWith('board:'),
     }),
     // syncom's unit, on the same server: the hub is a node the browsers sync with too.
-    syncom: hub.sync.unit({ access: 'public', limits: { opsPerPush: 500, opsPerSecond: 2000 } }),
+    // `scopes: '*'` lets every caller have every board; name a user's boards as the peers do below.
+    syncom: hub.sync.unit({ access: 'public', scopes: '*', limits: { opsPerPush: 500, opsPerSecond: 2000 } }),
   },
   { hooks: createSignalingHooks() },
 );
@@ -35,7 +38,10 @@ import { settle } from '@alexify/syncom/testing';
 const laptop = await createDatabase({
   path: 'laptop',
   schema,
-  sync: { connect: async (node) => createWrpcLink(await WrpcClient.connect(node.url)) },
+  sync: {
+    scope,
+    connect: async (node) => createWrpcLink(await WrpcClient.connect(node.url, { retry: { attempts: Infinity } })),
+  },
 });
 await laptop.sync.addNode({ url: 'ws://127.0.0.1:8204/api' });
 const task = await laptop.Task.insert({ title: 'Through the hub', board: 'design' });

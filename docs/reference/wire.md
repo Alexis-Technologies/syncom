@@ -255,8 +255,8 @@ that throws is that op's `ALX_ERR_BAD_SIGNATURE`, never the page's failure.
 
 What a signature leaves open: `actor` is signed, so no relay changes it,
 but it is still the writer's claim about itself — a host that knows who a
-peer is (what `authorize` established) holds it to the claim in
-`beforeApply`. A snapshot carries records, not ops: a node that bootstraps
+peer is (`peer.principal`, the transport's word) holds it to the claim in
+`authorizeWrite`. A snapshot carries records, not ops: a node that bootstraps
 signs the joined state as `merge` and `advance` ops of its own, under its
 own key, so under `'require'` a bootstrap is the one way unverified state
 enters a node — from a host it chose, and `beforeBootstrap` let through.
@@ -376,8 +376,10 @@ again once read); `payload` its `data`, `meta`, `key`, `value` and `vector`
 and `flags` the entry's: `skipped: true` for a peer's op a `beforeApply`
 hook or a validator declined (accepted into the log, never applied here, so
 a reopen does not apply it either), `held: <version>` for an op of a newer
-schema version kept for the node that runs it, and `scrubbed: true` once a
-purge took its payload. The last two are left out when empty (`rest` is null
+schema version kept for the node that runs it, `scrubbed: true` once a
+purge took its payload, and `undone` for a refused op: `[at, reason]` where a host
+refused it after it was applied here, `at` the log's position as it was undone,
+`[at, reason, node]` where this node did as `node` pushed it. The last two are left out when empty (`rest` is null
 where only `flags` are there). Read back, an entry is `{ seq, op, fp }` and
 its flags again. An entry without `fp` is
 read; its op is then nothing a chain is held to. The index after a clean
@@ -527,8 +529,10 @@ a folded tombstone lives whole in the `tombstones` kv namespace, see [cleanup](.
 taken on a peer's [word](#snapshot), in shards by the last two digits of the CRC-32 of the stream's key), `local/` (the
 local documents), `pipeline/` (the pipelines' checkpoints), `tags/`, `blobs/<digest>` (an attachment's bytes under
 their SHA-256, base64 text in the files engine), and the texts a block keeps in the root namespace or one of its own:
-`revoked.json` `{ v: 1, nodes: { "<node>": ["<scope>", …] } }` (the scopes a host took back from each node,
-[revoke](#the-revoke-event)), `uploads/<digest>.<node>` `{ v: 1, url, sid, name, at }` (an attachment a dialed node still
+`revoked/<hash>` `{ v: 1, node, marks }` (what a host took back from a node and gave back, a row each under the SHA-256 of
+its id as base64url: [revoke](#the-revoke-event)), `nodes/<hash>` `{ v: 1, node, principal, at, released }`
+(whose a node is on a host that knows its users, under the SHA-256 of its id as base64url: bound at `at`, `principal`
+null for nobody's, `released` the `at` of the last binding let go of), `uploads/<digest>.<node>` `{ v: 1, url, sid, name, at }` (an attachment a dialed node still
 waits for the bytes of, a key each: `<node>` 20 characters of the SHA-256 of the node's url, `at` its place in the
 order noted — [`blobPut`](#blobput)), `shared/cursor.json` (a hub's cursors over the [shared log](#the-shared-log)),
 `connector/<name>` `{ pull, pushed, known: { "<sid>": "<22 base64url characters of the SHA-256>" | null }, refused: ["<sid>"], parked: { "<sid>": "<reason>" } }`
@@ -542,12 +546,15 @@ source `rotateAtRest` copied away, fenced: `createDatabase` refuses it as `ALX_E
 A host mounts `storage.sync.unit()` as a wrpc router unit named `syncom`;
 a dialer calls `syncom/hello`, `syncom/push`, `syncom/snapshot` and
 subscribes to `syncom/changes`. Arguments and answers are JSON. A refusal
-is an error with a numeric `code` (what wrpc carries) and a `reason`
-naming the check.
+is an error with a numeric `code`, a message and `details` — all that wrpc
+carries of one: `details.check` is a constant naming the check, the word the
+tables below give, and a 403 has wrpc's `details.reason: 'forbidden'` beside
+it, which tells a client that a new credential would not help. The host's log
+lines and metrics name the check as `reason`.
 
 | Procedure | Direction | Purpose |
 | --- | --- | --- |
-| `hello` | dialer → host | Node ids, vectors, the log's epoch, schemas, kinds and the protocol version, both ways; the host's `authorize` |
+| `hello` | dialer → host | Node ids, vectors, the log's epoch, schemas, kinds and the protocol version, both ways; what of the scopes asked for the caller is granted |
 | `prove` | dialer → host | The challenge hello handed the dialer, signed under its key — first, where the host asks (`unit({ prove })`) |
 | `push` | dialer → host | Ops the host lacks, by its vector, a page at a time |
 | `changes` | host → dialer | A subscription: what lands in the host's log from the cursor on, live, an idle page once read to its end |
@@ -556,9 +563,11 @@ naming the check.
 | `query`, `count` | caller → host | A thin client's read of the host's records in its scopes (`unit({ query: true })`) |
 
 `push`, `snapshot`, `changes`, `query`, `count` and `blob` from a client
-that has not said hello on this connection are 428 `HELLO_FIRST` — the
-ordinary course of a wrpc reconnect, whose restored subscription reaches a
-new server-side client: the dialer greets again. A unit that does not serve
+that has not said hello on this connection — or was said hello for by another
+user, who signed in on it since — are 428 `HELLO_FIRST` — every
+connection is a new client to a host, one wrpc made again too: the dialer
+greets again. One hello stands on a connection: a feed opened under the one
+before ends with 428 as the next is taken. A unit that does not serve
 a procedure (`unit({ allow })`) refuses it with 403: `READ_ONLY` for a push,
 `NOT_SERVED` for a snapshot, a feed or a blob; a host without `query`
 mounts no `query` or `count` (wrpc answers Not Found).
@@ -568,7 +577,7 @@ sequenceDiagram
   autonumber
   participant D as dialer
   participant H as host
-  D->>H: hello { node, version, vector, scopes, token, schema, kinds }
+  D->>H: hello { node, version, vector, scopes, scoped, direction, schema, kinds }
   H-->>D: { node, vector, epoch, version, schema, kinds, proof?, challenge?, revoked? }
   D->>H: prove { sig } (only when the answer carried a challenge)
   D->>H: push { ops the host lacks }
@@ -583,24 +592,40 @@ sequenceDiagram
 ### `hello`
 
 ```
-→ { node, version: 1, vector, scopes, token?, schema, kinds }
-← { node, vector, epoch, version: 1, schema, kinds, duplicate?, proof?, challenge?, revoked? }
+→ { node, version: 1, vector, scopes, scoped, direction, schema, kinds }
+← { node, vector, epoch, version: 1, schema, kinds, duplicate?, proof?, challenge?, granted?, relays?, revoked? }
 ```
 
 `challenge` is there when the host asks for a proof of the key (`unit({ prove })`,
 on by default under `signatures: 'require'`): 32 random bytes as base64url,
 to be signed under the caller's key and answered with `prove` before
-anything else is taken or handed. `revoked` names the scopes the host took
-back from this node (`sync.revoke`): asked for again, they are not granted.
+anything else is taken or handed. `revoked` names the scopes the host holds
+back from this node (`sync.revoke`): asked for, they are not granted.
+`granted` is the scopes the caller has of the host from here on, there only
+when they are less than it asked for: what the user behind it may have, as the
+host's `scopes(principal, hello)` says, of what the node asked, less what was
+taken back from the node (`['*', '@B']`: everything but `B`). The dialer
+pushes and reads those alone, keeps asking for what it was registered with, lets
+go of the records of a scope it had before and has no more, and bootstraps where
+it was granted one it had not.
+`relays: false` says the host takes from the caller the ops the caller made and
+no other node's: it knows its users, and the caller is not one of its relays
+(`unit({ relays })`). The dialer keeps the others and tells of them once
+(`ALX_ERR_NOT_RELAYED`).
 
 `vector`, both ways, is the version vector as far as the two have to do with
 each other: the global streams, those of the scopes asked for — of those
 granted, in the answer — and the caller's own streams of every scope, which is
 how a rewound node finds out (`proof`). It names no other scope. `scopes` are
 the scopes the caller asks to be held to (`['*']` for all, and the vector is
-whole then); `token` its registered credential,
-for the host's `authorize`; `schema` `{ version, hash }` or `null`; `kinds`
-the names of the kind plugins it runs.
+whole then); `schema` `{ version, hash }` or `null`; `kinds`
+the names of the kind plugins it runs. `scoped` says the caller has a
+`sync.scope` of its own, `direction` what its link carries (`'both'`, `'pull'`,
+`'push'`): a host with a scope function takes no writes from a node without
+one, whose every op would say it is global, so such a node greets it with
+`direction: 'pull'` or not at all, and what greets with `'pull'` writes nothing
+(403 `READ_ONLY`). A read that carries its hello writes nothing either, and is
+asked neither.
 
 Over a [shared log](#the-shared-log) `epoch` is the log's
 (`shared:<topic>`), the same on every hub, so a client moved between hubs
@@ -625,22 +650,31 @@ op of it names as `prev`. The answer, from the run above:
 {"node":"VLH7Ywu…","vector":{"VLH7Ywu…":16},"epoch":"mvqe40dinmi2cx","version":1,"schema":{"version":1,"hash":null},"kinds":["text","tree"]}
 ```
 
-| Code | `reason` | When |
+| Code | `check` | When |
 | --- | --- | --- |
 | 400 | `BAD_HELLO` | No `node`, or one that is no stream name (an `@`, a control character, past 128 characters) |
 | 400 | `PROTOCOL` | `version` is not this host's |
 | 409 | `SELF` | The caller's node id is the host's — a copied directory |
 | 403 | `UNSIGNED` | The host requires signatures and the node id is no key |
-| 403 | `UNAUTHORIZED` | `authorize(context, hello)` said no |
+| 403 | `UNAUTHORIZED` | The host's `scopes(principal, hello)` answered no list: the caller may have nothing |
+| 503 | `UNDECIDED` | The function threw, or did not answer in 30 s: nobody can tell now, `details.reason: 'undecided'` — ask again; what it says changed as often as it was asked; or whose the node is, or what was taken back from it, could not be read |
+| 403 | `NODE_CLAIMED` | The node is another user's (`unit({ nodes: 'bind' })`) |
+| 403 | `READ_ONLY` | The node is nobody's yet, and this hub cannot write whose it is: greet one that writes first |
+| 429 | `NODES_PER_USER` | The user has as many nodes as `limits.nodesPerUser` lets it; one has to be released first |
+| 500 | `PRINCIPAL_ID` | The host's own fault: its transport says who calls without an `id` to bind the node to |
 | 400 | `BAD_HELLO` | More than 256 scopes asked for |
+| 400 | `UNSCOPED` | The host has a `sync.scope`, the caller none (`scoped` is not `true`), and it does not only pull |
 
 A refused hello reaches the dialer's `error` event with the code and is kept
 as `peers()[i].lastError`; the host is greeted again when the link
-reconnects, or after `enableNode(url, false)` and `true`. An answer without
+reconnects, at `sync(url)`, or after `enableNode(url, false)` and `true`. A 400
+is what the same hello gets every time, and a 401 — nobody signed in on the
+link, which renewed nothing — what every call does: the peer is `terminal`, and
+nobody waits for it, until one succeeds. An answer without
 a node id is the dialer's `ALX_ERR_BAD_HELLO`. `schema` both ways is `{ version, hash }`
 — the node's schema version and the hash of its snapshot (a hash past 128 characters is none) — or `null`; `kinds`
 is read as at most 64 names of 128 characters; the
-host's `authorize` sees the dialer's, the dialer keeps the host's as
+host's `scopes` function sees the dialer's, the dialer keeps the host's as
 `listNodes()[i].remote.schema`, and the `peer` and `hello` events carry it.
 The same version with another hash on the far side is **drift** (two builds
 of one schema that disagree): both sides emit `schema` `{ kind: 'drift',
@@ -654,32 +688,43 @@ that answers 428 to five fresh hellos in a row is reported once as
 
 ```
 → { ops: [packed…] }
-← { vector, applied, skipped, duplicates, gaps, malformed, unsigned, forged, outOfScope, equivocations, refused, gapped }
+← { vector, applied, skipped, duplicates, gaps, malformed, unsigned, forged, outOfScope, equivocations, refused?, records?, left?, gapped? }
 ```
 
-`refused` names the ops the host refused and took — `{ origin, seq, scope,
-sid, actor, reason, current?, kinds? }`, `actor` the op's own (null for none) and
-`reason` why: `'rule'` for its `authorizeWrite`, with `current` the record as
-the host holds it (null for none) and `kinds`, `{ field: kind }` for its fields
-that are no registers (absent where every field is one: a reading does not
-tell a counter's sum from a number); `'scope'` for a record the host reads as
-outside the pusher's scopes, without `current` (handing the record over would
-be a read outside the grant); `'ahead'` for an op of a schema version more than
-the host's `schema.aheadMax` ahead of the one it runs, under `ahead: 'hold'`,
-without `current` too. Each is logged there as a withheld scrub
-(skipped, scrubbed, slot 20 `2`) and relayed as a no-op, so the stream has no
-gap. The pusher reports each (`ALX_ERR_WRITE_REFUSED`, with the `reason`) and sets
-itself straight after a rule's refusal of its own op: the fields the op
-touched brought back to `current` through the kinds' own ops — each made the
-kind `kinds` says, a field of another kind here unset and made again — or the
-record forgotten where the host holds nothing; an op whose `actor` is `revert` is
-reported and reverted no further. A refusal of scope or of a version is
-reported alone.
+`refused` names the ops the host refused and took — `{ stream, origin, seq,
+scope, sid, reason }`, `stream` the vector key `seq` counts in and `reason`
+why: `'rule'` for its `authorizeWrite`; `'actor'` for an op of the pusher's own
+that names another author than the user behind it (`unit({ actor })`);
+`'scope'` for a record the host reads as outside the pusher's scopes, or that is
+in another scope than the op says; `'ahead'` for an op of a schema version more
+than the host's `schema.aheadMax` ahead of the one it runs, under `ahead:
+'hold'`. Each is logged there as a withheld scrub (skipped, scrubbed, slot 20
+`2`) and relayed as a no-op, so the stream has no gap.
+
+`records` are those records as the host holds them once the whole page has
+landed — `{ sid, data, meta, scope?, seen }` as in a [snapshot](#snapshot), `data`
+and `meta` null for one it holds nothing of, `seen` the newest op of each stream
+that is in the record — each once: for every refusal of a rule
+or of an author, and one of a scope where the pusher may read the record (never
+one outside the grant), but for a sealed one. As many as the unit's `pageBytes`
+hold, one at least: `left` names the sids of the others, whose refusals and
+records come down the caller's [feed](#changes), a page of `pageBytes` at a
+time. `records` is null on a unit that serves neither `snapshot` nor `changes`:
+what a sink holds is not its pushers' to read, and the pusher makes its record
+again from its own log. The pusher reports each refusal
+(`ALX_ERR_WRITE_REFUSED`, with the `reason`) and undoes its own whose record
+came: the record becomes the host's, with the ops of this node's log past `seen`
+applied over it, but for the refused ones, which its log keeps as
+the host's does — the header alone, withheld. No op is made of it: one that took
+the refused op back would be applied by the host too, to a record that never had
+it.
 
 `vector` carries the keys the page touched, and those a relay's `advance` in it
 moved, not the host's whole vector.
 An op that declares a scope hello did not grant is refused before anything
 reads it (`outOfScope`, not logged: a stream the peer may not write here);
+so is an op another node made, new to the host, from a user's node that is no
+relay of the unit's (`forged`, the host's `refused` event the same);
 one whose record the host reads as outside the grant is counted in
 `outOfScope` too and taken as a withheld scrub (`refused`, `reason:
 'scope'`); one that [equivocates](#the-per-stream-chain) is refused
@@ -697,14 +742,15 @@ attachments a forwarded page names are remembered for the node that pushed
 it, 30 s and 1 024 a node: a [`blobPut`](#blobput) of one answers "not yet"
 until the hub hears the record.
 
-| Code | `reason` | When |
+| Code | `check` | When |
 | --- | --- | --- |
-| 428 | `HELLO_FIRST` | No hello on this connection — the ordinary course of a reconnect |
+| 428 | `HELLO_FIRST` | No hello on this connection, or the host forgot it; a `snapshot` or a `changes` that names a scope its hello granted and its user may have no more; a `snapshot`, a `query` or a `count` whose scopes were taken back while it was read |
 | 413 | `OPS_PER_PUSH` / `BYTES_PER_PUSH` | Over `unit({ limits })` |
 | 429 | `OPS_PER_SECOND` | The peer's token bucket is empty |
-| 403 | `READ_ONLY` | The unit takes no pushes (`allow.push` false) |
+| 403 | `READ_ONLY` | The unit takes no pushes (`allow.push` false), or the caller said at hello that it only pulls |
 | 403 | `UNPROVEN` | The host asked for a proof of the key and has none yet |
 | 503 | `READ_ONLY` | A hub that cannot write and forwards nothing — push to another |
+| 500 | `UNIT_FAILED` | The host's own fault: its `unit({ actor })` or `unit({ forward })` threw (`sync.unit.failed` in its log) |
 
 ### `prove`
 
@@ -935,6 +981,8 @@ said, are `sync.blob.mismatch`, and the next peer is asked too. A blob larger th
 (`ALX_ERR_BLOB_TOO_LARGE`) and a failure of that store end the fetch: no other peer mends either. 404
 `BLOB_NOT_FOUND` where the host holds none (or has no blobs store), 403 `NOT_SERVED` where `allow.blob` is off, 400
 `BAD_DIGEST` for what is no digest, 428 `HELLO_FIRST` before a hello, 403 `UNPROVEN` under `prove`.
+A record's scope taken back from the peer while its blob goes out ends the stream (499 at its reader), and one taken
+back while the blob was read is the same 404 as any other miss.
 
 ### `query` and `count`
 
@@ -962,12 +1010,14 @@ quantifier, no quantified alternation, one unbounded quantifier and eight in
 all at most, no backreference or lookaround, run over a value's first 1 000
 characters; `regex: true`: any — a trusted
 peer's, since a pattern runs on the host's event loop). An entity or a query
-the cursor refuses is 400 `BAD_QUERY`. A unit made without `query` mounts
+the cursor refuses is 400 `BAD_QUERY`, in the cursor's words; a read that failed
+at the host is 500 `READ_FAILED`, with none of the host's (`sync.read.failed` in
+its log). A unit made without `query` mounts
 neither procedure — the transport answers that there is none — and the
 handler reached any other way answers 403 `QUERY_DISABLED`. A caller that said
 no hello is 428 `HELLO_FIRST` — unless the call carries one: `hello` is the
-[hello](#hello)'s own arguments, taken as a hello is (`authorize`, the scopes,
-the revocations; 403 `UNPROVEN` under `prove`) and kept nowhere — no room, no session, no presence
+[hello](#hello)'s own arguments, taken as a hello is (the scopes its user may
+have, the revocations; 403 `UNPROVEN` under `prove`) and kept nowhere — no room, no session, no presence
 — for a client over a stateless transport (plain HTTP, where one request is
 one client and nothing can come first).
 
@@ -975,10 +1025,14 @@ one client and nothing can come first).
 
 ```
 → { cursor: null | lastSid, scopes? }
-← { records: [{ sid, data, meta }…], cursor: null | lastSid, eventId, vector?, proofs? }
+← { records: [{ sid, data, meta, scope? }…], cursor: null | lastSid, eventId, vector?, proofs? }
 ```
 
-Records in sid order, tombstones included, each with its `meta`; `cursor`
+Records in sid order, tombstones included, each with its `meta`. A tombstone's
+data is empty, so it names its `scope`: the one the record was in when it was
+deleted or purged, on the page of a peer of that scope alone, and the scope of
+the `merge` op whoever joins it makes. One that nothing says a scope of (made
+before the host had a `sync.scope`) is on a page for every scope only. `cursor`
 is the last sid of the page and `null` when the page is the last; `vector`
 rides on the first page only. Over a [shared log](#the-shared-log) the
 first page's `eventId` is the id of a marker the host appended — behind
@@ -986,7 +1040,7 @@ every op it offered to the topic — and its consumer passed before the page
 was taken, and its `vector` is what the host's reads reflect (every op
 announced, none merely reserved in its log). A hub that cannot write serves
 no snapshot: 403 `READ_ONLY` (bootstrap from a hub that writes); a log that
-did not answer is 503 `SHARED_LOG` with `detail` `behind` (the relay has an
+did not answer is 503 `SHARED_LOG` with `details.detail` `behind` (the relay has an
 append to recover first), `marker` (the consumer did not reach it in time)
 or `stopped`. On a binary-capable transport a page under
 `pageBytes` (4 MiB) goes as a wrpc stream of NDJSON — one record per line
@@ -994,6 +1048,11 @@ or `stopped`. On a binary-capable transport a page under
 stream to read. `scopes` narrows what hello granted (403 `SCOPES` when it
 names scopes none of which was granted; an empty list asks for no scope —
 the global records alone, whatever the grant — and no list for the whole grant).
+`global: false` leaves the global records out of the pages and their streams out
+of the `vector`: what a peer that has them asks for a scope more with.
+A scope the hello granted and the user behind the session may have no more is 428 `HELLO_FIRST` where
+it is named, on a page as on a feed: the rest served without a word would move the
+dialer on past what it asked for.
 
 The dialer side of a bootstrap, entered when the feed answers `{ bootstrap:
 true }`: `beforeBootstrap` may refuse it (nothing is received from that host
@@ -1004,7 +1063,13 @@ joins each page as one batch — one log append, one chain block, every
 record a `merge` op of its own, in the `@~` stream of that host and the record's scope — adopts the host's
 `vector` as of the first page (its own streams' keys left out), and
 subscribes again from that page's `eventId`; whatever landed while it paged
-replays and folds in as a no-op. A record the dialer keeps sealed is left as
+replays and folds in as a no-op. Of scopes a hello granted it since it had its
+feed it pages those alone, with `global: false`, adopts the `vector` of their
+streams alone and subscribes from the cursor it HAD: the feed goes on for the
+rest, and what it brings of the new scopes is a duplicate as far as the pages
+went. A grant of `'*'` to a node of a list, a rewound node, one without a cursor
+and one whose cursor the host's log no longer has (`{ bootstrap: true }`) fetch
+everything. A record the dialer keeps sealed is left as
 it is; a record stamped beyond `sync.maxSkew`, under a sid that is no
 record sid, or nesting past 80 levels is left out (`sync.record.malformed`);
 a peer's meta is rebuilt into the trusted shape before it is joined, and a
@@ -1066,6 +1131,14 @@ subscriber's own and what came from it. Once the feed is read to its end
 the host sends one empty page marked `{ ops: [], eventId, idle: true }`,
 labelled with the position (the log's first, `<epoch>.0`, when nothing was
 read yet), and again after every page with ops: the dialer's `caughtUp`.
+A page may carry `refused` and `records` beside its ops, or alone: ops a host refused
+that this one had taken and undid since, and ops the subscriber pushed here and this
+host refused (the answer may have been lost with the link), as the answer to a
+[`push`](#push) has them. The subscriber undoes them once the page's ops landed. The
+word goes with the page that passes the op or, for one passed before, ahead of
+anything past the position it was undone at (`undone` on the log's entry), so a feed
+resumed from before that is told as well; one told twice finds nothing to undo. A
+node whose cursor the host's log let go of is not told.
 `{ bootstrap: true }` ends the
 feed when the cursor cannot be resumed — another epoch, or compacted past
 it — and the dialer pages `snapshot` instead. Over a [shared log](#the-shared-log)
@@ -1079,20 +1152,65 @@ feed with `bootstrap` too.
 ### The revoke event
 
 ```
-host → dialer   syncom/revoke { scopes: ['…'] }
+host → dialer   syncom/revoke { scopes: ['…'], durable?: false }
 ```
 
 `sync.revoke(node, scopes)` on the host: the peer's live feeds end, this
 event reaches it at once — every connection of the node's live session, a
-session going with its socket — its grant is narrower from here on, and its
-next hello says `revoked`. The host keeps what it took back in `revoked.json`
-of its root kv namespace (`{"v":1,"nodes":{"<node>":["B"]}}`), so a restart
-grants it no more, and over a [shared log](#the-shared-log) appends it to the
-topic (`{ v: 1, node, revoke: { node, scopes } }`), so every hub takes it
-back. The dialer narrows its registry entry, reports `ALX_ERR_REVOKED`, runs
-`onRevoke` — without the hook it forgets every record of those scopes
-(`forget(sid)`: no op) — and opens its feed again, under an empty grant too
-(the global records alone) when the revoke took its last scope.
+session going with its socket — with the scopes it had and has no more, its
+grant is narrower from here on, and its next hello says `revoked`. The host
+keeps what it took back in a row of its `revoked` kv namespace
+(`{"v":1,"node":"<node>","marks":[["B","<hub>",1767225600000,0]]}`), read at
+every hello, so a restart grants it no more; while the row cannot be read a
+hello of that node is 503 `UNDECIDED`: nothing is granted, and nothing is taken
+from it either. Over a [shared log](#the-shared-log) it appends the marks to the
+topic (`{ v: 1, node, revoked: { node, marks } }`), so every hub takes it back.
+Of `'*'` every scope is held back, by whatever name it was granted, and the
+global records are left.
+
+A mark is `[scope, hub, taken, given]`: the number of that hub's last
+revocation of the scope — its own clock in milliseconds, and past every number it
+used before — and of the last one of them that was given back. The scope is held
+back while the `taken` of any hub is past its `given`. `sync.unrevoke(node,
+scopes)` lifts `given` to `taken` in every mark of the scope the host has, so it
+gives back what it has heard of: a revocation another hub made meanwhile stands.
+Two rows of a node merge to the greater of every number, the same in any order,
+twice or late, and the numbers of two hubs are never compared.
+
+A node that was granted everything keeps the rest: `granted` is then
+`['*', '@B']`, every scope but `B` — an entry that begins with `@`, which no
+scope's name has in it, leaves a scope out of a list that has `'*'`. The host
+holds the node's pushes, feeds, snapshots, queries and blobs to it, and names
+the scope in no vector it answers; the dialer sends nothing of it and waits for
+nothing of it. What a caller itself asks for
+by such an entry is not read.
+
+The dialer keeps what is left as the `granted` of its registry entry, reports
+`ALX_ERR_REVOKED`, runs `onRevoke` — without the hook it forgets every record of
+those scopes (`forget(sid)`: no op) — and opens its feed again, under an empty
+grant too (the global records alone) when the revoke took its last scope. It goes
+on asking for all it was registered with, at every hello: what it asked for no
+more nobody could give back to it.
+
+With `durable: false` nothing was taken from the node: the user behind it may
+have those scopes no more as far as the host knows now (its `scopes` function,
+asked again), the feed of the older grant is over and the rooms are left. The
+dialer greets the host again and lives by what that hello grants (`granted`).
+
+### The greet event
+
+```
+host → dialer   syncom/greet {}
+```
+
+The peer may have more than its last hello was granted: scopes were given back to
+its node (`sync.unrevoke`), or its user may have more (its `scopes` function,
+asked again). A session is never widened — a feed that took a scope up halfway
+would begin its streams in the middle — so the host says this, once a hello, and
+the dialer lets its feed go, greets again and [fetches](#snapshot) the records
+of the scopes it had not. A host with more than 32 nodes greeted says it to each
+at random within 5 ms a node, 10 s at most, so they do not all fetch at once. A
+peer that does not listen hears of it at its next hello.
 
 ### The presence event
 
@@ -1117,6 +1235,22 @@ key is shown) — counted, announced, never relayed. What passes goes to the roo
 into the host's memory of the room (`max` 1 024 states per scope, for
 `timeout` ms, 30 000), which a newcomer is sent at hello.
 
+While nobody can tell what its user may have (503 `UNDECIDED`, or an answer more
+than a second on its way) a peer is out of its rooms, with nobody told; once
+there is an answer it is back in those it may have, and is sent their states as
+at hello.
+
+A peer is in a room for as long as it may be: a scope the host took back, a
+hello that asks for it no more, and the end of the identity that said hello — a
+logout, a token run out, another user on the connection — take it out, and its
+state with it, unless the node is in the room by another connection. The others
+are told by the host, for the node signs only its own word: `{ p: 1, scope, s:
+[], gone: [node…] }`, taken from a host alone (400 `PRESENCE_MALFORMED` from a
+peer). A receiver lets those states go as with a leave: at the clock it held, so
+nothing late brings one back and a newer state does. The peer itself hears no
+more of the room and lets go of whoever it knew through it. A socket that
+closed is no such end: a node away for a moment stays until its state times out.
+
 ## Scopes
 
 By default a database is one scope, `'*'`, and every peer gets everything.
@@ -1140,10 +1274,19 @@ the op and after it: a peer may write only records it may read. An op that
 would touch a record outside its scopes — a `set` declared global on a scoped
 record, a `write` that would move one into the peer's own scope, a new record
 whose data puts it in another — is refused too, and so is one the host's
-scope function throws on. Such an op rides a stream the peer may write, so it
+scope function throws on. And the scope an op declares is what every relay
+sends it by, so it must be one its record is in, from a peer granted `'*'` too:
+the scope what the op leaves of the record reads as, or, for an op that moves
+the record nowhere, one the record was in here before somebody moved or deleted
+it — the op's writer had not heard, and the peers of that scope held the record
+as well. Once the host's log knows of the old scope no more, such an edit is
+refused. A refused op rides a stream the peer may write, so it
 is taken as a withheld scrub: logged skipped without its payload, relayed as
 a header that applies nowhere, and named in the push's answer (`refused`,
-`reason: 'scope'`, without the record), so the stream goes on past it. `snapshot` and `changes` serve the intersection of what is asked
+`reason: 'scope'`), so the stream goes on past it. The answer has the record as
+the host holds it (`current`) where the pusher may read it, and the pusher
+brings its own back to it; of a record outside the pusher's scopes it says
+nothing. `snapshot` and `changes` serve the intersection of what is asked
 and what was granted: asking for `'*'` or giving no list is asking for the
 granted list, asking only for other scopes is 403 `SCOPES`, and an empty list
 asks for no scope — the global records alone, whatever the grant. The granted
@@ -1170,8 +1313,10 @@ What the dialing side does around the procedures (`src/sync/manager.js`).
 
 **The registry.** Each registered node is a file of the `remote` namespace
 (`<path>/remote/` under the files engine), named by its percent-encoded url,
-holding `{ url, token, scopes, direction, enabled, lastSync, cursor, remote:
-{ id, epoch, schema }, acked }`. The cursor and the remote node's identity
+holding `{ url, scopes, granted?, direction, enabled, lastSync, cursor, remote:
+{ id, epoch, schema }, acked, gaps?, unjoined? }` (`granted` what its last hello has of the
+scopes, where that is less than it asks for; `gaps` the streams it was sent ops
+past; `unjoined` the scopes a hello granted whose records are still to be fetched, `true` for all of them). The cursor and the remote node's identity
 are kept there, which is why a restart resumes instead of bootstrapping, and
 why a node is registered once (`addNode()` of a url already there is
 `ALX_ERR_NODE_EXISTS`). `url` is whatever `connect(node)` understands; syncom never
@@ -1212,17 +1357,20 @@ reopened from the last cursor saved, and the page comes again (`error` with
 leaves the peer **stuck** (`ALX_ERR_STUCK`, `peers()[i].stuck`): nothing past that
 page is taken until `enableNode(url, false)` then `true`. The cursor never
 moves past a page that did not land. A peer the host refused for good — a
-403 on the feed or the bootstrap, a handshake loop, a stuck feed, a kinds
+403 on the feed or the bootstrap, a 401 on any call, a handshake loop, a stuck feed, a kinds
 mismatch — is `terminal`: the awaits (`awaitInSync()` and the others) do
-not wait for it until a hello succeeds again. A hello that answers another
+not wait for it until a hello succeeds again, which `sync(url)` says at once —
+to any peer on a link that stands whose feed is closed. A hello that answers another
 epoch than the one saved (a host reinstalled) voids the cursor, and the feed
 answers `bootstrap`.
 
-**Reconnects** are the link's: reconnecting, backing off and reopening the
-subscription from its last event id — a wrpc client does all three. After a
-reconnect the manager repeats `hello` and the push, the outbound half a
-transport cannot know about; a 428 on the restored subscription triggers a
-fresh hello, at most five in a row (`ALX_ERR_HANDSHAKE_LOOP`). Timeouts on a call are
+**Reconnects** are the link's: reconnecting and backing off, as a wrpc client
+does. The manager lets go of its feed as the connection closes, and after a
+reconnect says `hello`, pushes and subscribes from the cursor it saved, so a
+host serves a dialer one feed; a 428 on a feed (the host forgot the node), or
+on a push where the link only pushes, triggers a fresh hello, at most five in a
+row (`ALX_ERR_HANDSHAKE_LOOP`). A 503 is the link's to ask again (wrpc's
+`retry`), but for a push and a blob's bytes, which the manager sends again. Timeouts on a call are
 the link's: give `connect(node)` a wrpc client with a `timeout`.
 `await db.close()` stops sync and seals the log; a write that arrives once
 `close()` was called is refused at once.
@@ -1282,11 +1430,32 @@ headers  { "by": "<the appender's token, one per process>" }
 `ops` are the [twenty-one slots](#packed-the-twenty-one-slots), at most the
 appender's `pageSize` (500) an entry, in the order the appender accepted
 them; `scopes` rides on an inbox entry alone — the scopes the forwarding
-hub granted the client, what the landing hub bounds the ops to — and so does
-`relay`, of a client the forwarding hub's unit names in `relays`. A `mark`
+hub granted the client, what the landing hub bounds the ops to — and so do
+`relay`, of a client the forwarding hub's unit names in `relays`, `principal`,
+who is behind the client as that hub knows its users — `{ id }` and what its
+`unit({ forward })` picks, no more of the session — for the landing hub's
+`authorizeWrite`, and `actor`, the only author the client's own ops may name
+(null for none; absent where the hub holds them to nobody). A `mark`
 positions a snapshot: the id its append answered is the first page's
-`eventId`. `{ v: 1, node, revoke: { node, scopes } }` is a revocation for
-every hub to fold (`sync.revoke`). `{ v: 1, node, dropped: [[key, seq]…], inbox }` names what a
+`eventId`. `{ v: 1, node, revoked: { node, marks } }` is what was taken
+back from a node and given back, for every hub to fold ([the revoke event](#the-revoke-event)), `{ v: 1, node, binding: { node, principal,
+at, released } }` whose a node is (`unit({ nodes: 'bind' })`): two such rows of
+one node merge to the last `released` of both and, of the bindings made after
+it, the earliest — the same on every hub in whatever order it hears them. A hub with no place in the topic — new to it, or away for longer than it
+keeps — asks the others what they keep of the nodes, since what said it may be
+gone from there: `{ v: 1, node, ask: true }`, answered after a pause at random
+in pages `{ v: 1, node, to, tables: { revoked: [{ node, marks }…], nodes:
+[{ node, principal, at, released }…] }, last }`, `to` the hub that asked, by one
+that holds it all (`last` with its last page) and in part, one page at least, by
+those that ask themselves. The hub that asked takes the pages whenever they come. A hub keeps what it says beside its ops on disk until the topic took
+it, so an entry of these may come twice, and means the same.
+`{ v: 1, node, refused, records }` is what a
+host refused this hub and it undid, or what a writer refused of an inbox entry,
+as the answer to a [`push`](#push) has them: every hub undoes it, and tells the
+clients it feeds. A hub says so four times a second at most, what was refused
+meanwhile in one entry of 1 000 ops and 512 KB of records, or of one larger
+record; `records` is null where the topic took no entry with them, and each hub
+goes by its own log then. `{ v: 1, node, dropped: [[key, seq]…], inbox }` names what a
 writer did not take of the inbox entry `inbox` — a gap, an equivocation —
 by stream key and seq: a follower lets go of the hold it kept on the
 client's stream for it (an op refused by the rule or as out of scope is
@@ -1312,7 +1481,7 @@ true }` and relays it to the topic, where every hub applies it with `via`
 `{ url: null, node: <the appending hub>, shared: true }` and appends it no
 further.
 
-What a hub does with the log (`src/sync/shared.js`):
+What a hub does with the log (`src/sync/hubs/shared.js`):
 
 - **The relay.** Every op the hub accepts — its own writes, a client's push,
   a joined snapshot — is appended to the topic, a batch an entry, except what
@@ -1394,7 +1563,7 @@ interface SyncLink {
   stream?(id: string): AsyncIterable<Uint8Array>; // binary-capable transports: a stream the host announced
   createStream?(name: string, size: number): SyncLinkWritable; // binary-capable transports: a stream to the host
   send?(event: 'syncom/presence', data: unknown): void; // a fire-and-forget event to the host
-  on(event: 'open' | 'close' | 'reconnect' | 'syncom/presence' | 'syncom/revoke', listener): void;
+  on(event: 'open' | 'close' | 'reconnect' | 'syncom/presence' | 'syncom/revoke' | 'syncom/greet', listener): void;
   off(event, listener): void;
   close(): void;
 }
@@ -1541,11 +1710,11 @@ has no deadline of its own ignores `options`.
   bootstrap. Idempotent: run it again.
 - **Chains diverge.** Each node's audit chain is its own record of what it
   applied, in the order it applied it; it is not a consensus.
-- **Who may push rests on `authorize`**, the token and the transport (use
-  `wss://`). `op.actor` is a claim the writer made about itself, signed and
-  so unchanged in transit; a host that knows who a peer is can hold it to the
-  claim in `beforeApply` — `({ op, peer }) => op.actor === userOf(peer.node)`
-  — and skip the op otherwise.
+- **Who may push rests on the transport**, which says who calls (use
+  `wss://`), and on the unit's `scopes`, which says what they may have.
+  `op.actor` is a claim the writer made about itself, signed and so unchanged
+  in transit; a host whose transport knows its callers can hold it to the
+  claim in `authorizeWrite` — `({ op, peer }) => op.actor === peer.principal.id`.
 - **A held op lives in the log.** With `ahead: 'hold'` an op from a newer
   schema version — a `merge` by its record's `meta.v` — waits as a flagged
   entry, and the log keeps it, and every entry after it, past any retention

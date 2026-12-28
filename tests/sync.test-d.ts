@@ -34,10 +34,12 @@ expectError((await createDatabase()).sync);
 // sync
 const sync = storage.sync;
 expectType<Node[]>(sync.listNodes());
-expectType<Promise<void>>(sync.addNode({ url: 'ws://a', token: 't', scopes: ['*'] }));
+expectType<Promise<void>>(sync.addNode({ url: 'ws://a', scopes: ['*'] }));
 expectType<Promise<void>>(sync.addNode({ url: 'ws://a' }));
 expectError(sync.addNode({ url: 'ws://a', type: 'uplink' }));
-expectError(sync.addNode({ token: 't' }));
+expectError(sync.addNode({ scopes: ['*'] }));
+// Who is behind a node is the transport's to say: no credential goes through syncom.
+expectError(sync.addNode({ url: 'ws://a', token: 't' }));
 expectType<Promise<void>>(sync.start());
 expectType<Promise<void>>(sync.stop());
 expectType<Promise<void>>(sync.close());
@@ -67,6 +69,8 @@ expectType<SyncUnit>(sync.unit({ limits: { bytesPerBlob: 1 << 20 } }));
 expectType<SyncProcedure>(sync.unit().blobPut);
 expectError(sync.unit({ limits: { bytesPerBlob: 'big' } }));
 expectType<SyncUnit>(sync.unit({ limits: { blobsAtOnce: 16, blobsPerPeer: 4 } }));
+expectType<SyncUnit>(sync.unit({ limits: { nodesPerUser: 256 }, forward: ({ id }) => ({ name: id }) }));
+expectError(sync.unit({ forward: ['roles'] }));
 expectError(sync.unit({ limits: { blobsAtOnce: 'many' } }));
 expectError(sync.unit({ allow: { blob: 'maybe' } }));
 sync.unit({ direct: true });
@@ -118,8 +122,31 @@ expectType<string | null>(sync.listNodes()[0].cursor);
 expectType<SchemaInfo | null>(sync.listNodes()[0].remote!.schema);
 sync.on('hello', ({ schema }) => expectType<SchemaInfo | null>(schema));
 sync.on('peer', ({ schema }) => expectType<SchemaInfo | null | undefined>(schema));
-expectType<SyncUnit>(sync.unit({ authorize: (_context, hello) => hello.schema?.version === 2 }));
-expectType<SyncUnit>(sync.unit({ access: 'public', authorize: async () => true }));
+expectType<SyncUnit>(
+  sync.unit({ scopes: (principal, hello) => (hello.schema?.version === 2 ? [`${principal?.id}`] : null) }),
+);
+expectType<SyncUnit>(
+  sync.unit({ access: 'public', scopes: async (principal) => (principal === null ? false : ['*']) }),
+);
+expectType<SyncUnit>(sync.unit({ scopes: '*', revalidate: 0 }));
+expectType<SyncUnit>(sync.unit({ nodes: 'prove', actor: (principal) => principal.email }));
+expectType<SyncUnit>(sync.unit({ nodes: 'app', actor: false }));
+expectError(sync.unit({ nodes: 'mine' }));
+expectType<Promise<boolean>>(sync.release('phone'));
+expectType<number>(sync.reauthorize());
+expectType<number>(sync.reauthorize(({ node, principal }) => node === 'phone' || principal?.id === 'ann'));
+expectError(sync.reauthorize('ann'));
+expectError(sync.unit({ scopes: 'design' }));
+expectError(sync.unit({ scopes: () => true }));
+expectError(sync.unit({ authorize: () => true }));
+expectType<string[] | null>(sync.peers()[0].granted);
+expectType<string[] | undefined>(sync.listNodes()[0].granted);
+expectType<true | string[] | undefined>(sync.listNodes()[0].unjoined);
+sync.on('bootstrap', ({ records, scopes }) => {
+  expectType<number>(records);
+  expectType<string[] | null>(scopes);
+});
+expectType<string[] | undefined>(sync.sessions()[0].principals);
 expectType<string>(sync.unit().hello.access);
 expectType<SyncUnit>(
   sync.unit({
@@ -132,6 +159,7 @@ storage.sync.on('refused', (event) => {
   expectType<
     | 'scope'
     | 'rule'
+    | 'actor'
     | 'forged'
     | 'unsigned'
     | 'equivocation'
@@ -142,6 +170,7 @@ storage.sync.on('refused', (event) => {
     | 'PRESENCE_FORGED'
     | 'PRESENCE_UNSIGNED'
     | 'PRESENCE_UNPROVEN'
+    | 'PRESENCE_UNDECIDED'
   >(event.reason);
   expectType<number>(event.count);
   expectType<string | null>(event.node);
@@ -159,7 +188,23 @@ storage.sync.on('error', (error) => {
 expectType<boolean>(storage.sync.peers()[0].behind);
 
 expectType<HostedPeer[]>(storage.sync.hosted());
-expectType<Array<{ node: string; connections: number }>>(storage.sync.sessions());
+expectType<Array<{ node: string; connections: number; principals?: string[]; undecided?: number }>>(
+  storage.sync.sessions(),
+);
+expectType<Promise<void>>(storage.sync.revoke('node-id', ['a']));
+expectType<Promise<string[]>>(storage.sync.unrevoke('node-id', ['a']));
+storage.sync.on('unrevoke', ({ node, scopes, via }) => {
+  expectType<string>(node);
+  expectType<string[]>(scopes);
+  expectType<'shared' | undefined>(via);
+});
+expectType<number | undefined>(storage.sync.shared()?.words);
+expectType<boolean | undefined>(storage.sync.shared()?.asking);
+storage.sync.on('session', ({ node, reason, scopes }) => {
+  expectType<string>(node);
+  expectType<'narrowed' | 'refused' | 'identity' | 'claimed'>(reason);
+  expectType<string[]>(scopes);
+});
 expectType<SyncProcedure>(storage.sync.unit().blob);
 expectType<string | null>(storage.sync.hosted()[0].cursor);
 expectType<number | null | string>(storage.sync.peers()[0].lastError!.code);

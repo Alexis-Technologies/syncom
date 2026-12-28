@@ -88,12 +88,12 @@ const bind = (db) => {
 };
 
 // The checkpoint as it was saved: a log position of one writer's (`eventId`), or with several a position of the
-// topic it names (`at`, null for its oldest entry) — one of another topic, or of one writer's log, is none here.
+// topic it names (`at`) — one of another topic, or of one writer's log, is none here.
 const positionOf = (binding, text) => {
   const saved = JSON.parse(text);
   if (binding.topic === null) return { at: saved.eventId ?? null, isPositioned: false };
-  const isPositioned = saved.topic === binding.topic.topic;
-  return { at: isPositioned ? (saved.at ?? null) : null, isPositioned };
+  const isPositioned = saved.topic === binding.topic.topic && typeof saved.at === 'string';
+  return { at: isPositioned ? saved.at : null, isPositioned };
 };
 
 /**
@@ -311,12 +311,17 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
 
   // Several writers, no position of the topic to read from (none saved, or the topic no longer has it): every record
   // of the source once, as the engine holds them — read again first, this instance's catalog trails what the others
-  // landed — from the position the hub had passed BEFORE that reading: an instance appends an entry after it landed
-  // its records, so an entry at or behind the position names nothing the reading lacks, and the ones after it are
-  // handed over as they come (some of them again: at least once).
+  // landed — from a position made BEFORE that reading (a marker of the hub's): an instance appends an entry after it
+  // landed its records, so an entry at or behind the position names nothing the reading lacks, and the ones after it
+  // are handed over as they come (some of them again: at least once). Where the hub had read to was no such position:
+  // a hub behind what the topic keeps stands on one that is gone, and each rebuild began the next at once.
+  // Null where the pipeline was let go of meanwhile.
   const rebuildAt = async (binding) => {
-    const at = binding.topic.cursor;
+    const { signal } = binding.reading;
+    const at = await binding.topic.position();
+    if (signal.aborted) return null;
     await binding.seam.refresh(null);
+    if (signal.aborted) return null;
     isRebuilt = true;
     const sids = binding.seam.sids(source);
     binding.logger.info({ event: 'pipeline.rebuild', name, records: sids.length });
@@ -411,12 +416,15 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
     const { signal } = binding.reading;
     let cursor = checkpoint;
     let hasPosition = isPositioned;
+    let hasTurned = true;
     let backoff = 0;
     while (!signal.aborted) {
       try {
         if (!hasPosition) {
           cursor = await rebuildAt(binding);
+          if (signal.aborted) return;
           hasPosition = true;
+          hasTurned = false;
           // The topic is read on while the rebuild's pages drain; what it names is handed over after the last.
           gathered = { wanted: new Set(), known: new Set(), eventId: cursor, ts: null };
           const rebuilt = running ?? Promise.resolve();
@@ -425,6 +433,7 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
         for await (const turn of binding.topic.turns(cursor, signal)) {
           if (signal.aborted) return;
           backoff = 0;
+          hasTurned = true;
           isTaking = true;
           try {
             await take(binding, turn);
@@ -445,9 +454,10 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
           // Trimmed past the position, or another log: as where a log cannot resume — every record, once.
           binding.logger.warn({ event: 'pipeline.position.lost', name, cursor, err: cause });
           hasPosition = false;
-          continue;
-        }
-        if (backoff === 0) binding.logger.warn({ event: 'pipeline.read.failed', name, cursor, err: cause });
+          // Gone before one turn was read from it: the topic moves past what it keeps faster than the records are read.
+          // Begun again after a pause, or it is every record over and over with nothing else let run in between.
+          if (hasTurned) continue;
+        } else if (backoff === 0) binding.logger.warn({ event: 'pipeline.read.failed', name, cursor, err: cause });
       }
       if (signal.aborted) return;
       backoff = backoff === 0 ? READ_BACKOFF : Math.min(backoff * 2, MAX_READ_BACKOFF);

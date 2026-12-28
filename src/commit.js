@@ -10,7 +10,7 @@
 // lensed readers — see Storage#open.
 
 const { assignData } = require('./lazy.js');
-const { applyOp, isAlive, latestHeld, observedTags, kindOf, kindsOf } = require('./ops.js');
+const { applyOp, keepScope, isAlive, latestHeld, observedTags, kindOf, kindsOf } = require('./ops.js');
 const { missing } = require('./plugin.js');
 const { opKey } = require('./vector.js');
 const { digest, headerText } = require('./header.js');
@@ -187,28 +187,34 @@ const commitSealed = async (core, type, sid, payload, current, context, source) 
 };
 
 // The record as the op leaves it, as far as its scope goes: a write's own
-// data, a set's on top of the record's, the record's for the rest (a delete
-// or a purge empties it, but the op still belongs where the record was). A
-// set's delta alone would name no scope a field-based `sync.scope` reads,
-// and the op would go to every peer.
+// data (a merge's, from a peer), a set's on top of the record's, the record's
+// for the rest (a delete or a purge empties it, but the op still belongs where
+// the record was). A set's delta alone would name no scope a field-based
+// `sync.scope` reads, and the op would go to every peer. One reading for the
+// writer and for the host that holds a pushed op to it (src/apply.js): `payload`
+// is a peer's op there, of any shape.
 const scopeData = (type, payload, current) => {
   const data = current?.data ?? {};
-  if (type === 'write') return payload.data ?? data;
-  if (type === 'set') return { ...data, ...payload.data };
+  const given = isPlainObject(payload.data) ? payload.data : null;
+  if (type === 'write' || type === 'merge') return given ?? data;
+  if (type === 'set') return { ...data, ...given };
   if (type === 'unset' || type === 'version') {
     const left = { ...data };
-    const fields = payload.value ?? [];
+    const fields = Array.isArray(payload.value) ? payload.value : [];
     for (let i = 0; i < fields.length; i++) delete left[fields[i]];
-    return type === 'unset' ? left : Object.assign(left, payload.data);
+    return type === 'unset' ? left : Object.assign(left, given);
   }
   return data;
 };
 
 // The op's stream: its scope, and the next seq there (seqs run per stream,
 // see vector.js opKey). The record (`dataOf()`) is read for it only where a
-// scope function was given (`core.scoped`); `scopeOf` composes it.
-const assignScope = (core, op, dataOf) => {
-  const scope = core.scoped ? core.scopeOf(op.sid, dataOf()) : GLOBAL_SCOPE;
+// scope function was given (`core.scoped`); `scopeOf` composes it. A tombstone
+// holds nothing to read one from: a purge of it goes where the record was
+// (`current.scope`, src/ops.js keepScope), never to every peer.
+const assignScope = (core, op, dataOf, current = null) => {
+  let scope = GLOBAL_SCOPE;
+  if (core.scoped) scope = (op.type === 'write' ? undefined : current?.scope) ?? core.scopeOf(op.sid, dataOf());
   if (scope === GLOBAL_SCOPE) delete op.scope;
   else op.scope = scope;
   op.seq = core.seqOf(opKey(op)) + 1;
@@ -316,7 +322,7 @@ const prepareOp = (core, type, sid, payload, current, who, from) => {
   // version lenses the record through.
   if (core.version !== null) op.v = core.version;
   if (who !== null) op.actor = who;
-  assignScope(core, op, () => scopeData(type, payload, current));
+  assignScope(core, op, () => scopeData(type, payload, current), current);
   if (payload.data !== undefined) op.data = payload.data;
   if (payload.key !== undefined) op.key = payload.key;
   if (payload.value !== undefined) op.value = payload.value;
@@ -423,7 +429,7 @@ const validates = (core, entry, type) => {
 const applyLocal = (core, op, current) => {
   const { entry, changed, delta, rejected, changes } = applyOp(current, op, core.limits);
   refuse(core, op.sid, rejected);
-  return changed ? { entry: keepRev(entry, current), delta, changes } : null;
+  return changed ? { entry: keepScope(core, keepRev(entry, current), current, op), delta, changes } : null;
 };
 
 /**
@@ -556,7 +562,7 @@ const announced = (core, op, entry, delta, source, via, committed, changes, refr
     const event = commitEvent(core, op, entry, isAlive(entry), committed, source, changes);
     core.emit('commit', event);
   }
-  // The log position rides on the event: what a relay covers the op by (src/sync/shared.js).
+  // The log position rides on the event: what a relay covers the op by (src/sync/hubs/shared.js).
   core.emit('change', op, via, { changes, seq: committed === null ? null : committed.seq });
 };
 
@@ -1700,6 +1706,7 @@ const upgrading = async (core, type, sid, payload, options, turn) => {
 module.exports = {
   MISMATCH,
   ABSENT,
+  scopeData,
   prepareOp,
   applyLocal,
   link,

@@ -73,8 +73,8 @@ snapshot, changes, query, count and blob calls are refused with 403 `UNPROVEN`, 
 signing plugin cannot prove anything: its peer view's `lastError` says `ALX_ERR_UNPROVEN`. `prove` is on by default
 for a unit under `signatures: 'require'`, and needs the signing plugin on the host.
 
-Proof of key matters when the host grants something per node: [scopes](./partial-sync) by node id, an
-`authorize` rule that trusts `hello.node`, or presence. Without it, a peer can greet with someone else's
+Proof of key matters when the host grants something per node: a `scopes` function that trusts
+`hello.node`, a write rule by `peer.node`, or presence. Without it, a peer can greet with someone else's
 id; its pushes would fail as forged, but it could read what that id may read.
 
 ## What a signature proves, and what it does not
@@ -83,7 +83,7 @@ A signature proves that the op, header and content, was made by the holder of th
 whatever path it took. It does not prove more than that:
 
 - `actor` is signed, so a relay cannot change it, but it is still what the writer claimed about itself.
-  Check it against what your `authorize` established, in a `beforeApply` [hook](./hooks).
+  Check it against who the transport says is calling (`peer.principal`), in `authorizeWrite`.
 - A snapshot carries records, not ops: a node that bootstraps signs the joined state as ops of its own. Under
   `'require'` that is the one way unverified state enters a node, from a host it chose to bootstrap from.
 - What a snapshot covers is proved. The host hands over the signature of the last op of every stream it counts as

@@ -1,17 +1,18 @@
 'use strict';
 
 // The host's reads — `query` and `count` (`unit({ query })`: a thin client's door through the query plugin, in its
-// scopes, never a sealed record) — over the rules of src/sync/rules.js and the `[CURSOR]`/`[SOURCE]` seams; what a
-// thin client's call carries as its hello is taken as a hello is and left on the client no longer than the call
-// (`greeted`, `ungreet`). An attachment's bytes (`blob`) are src/sync/blobs/host.js. Requires rules.js,
-// safe-regex.js, scope.js, shape.js, symbols.js and argument-errors.js only.
+// scopes, never a sealed record) — over the rules of src/sync/rules.js and the `[CURSOR]`/`[SOURCE]` seams; what a thin
+// client's call carries as its hello is taken as a hello is, for the call alone (`greeted`). An attachment's bytes
+// (`blob`) are src/sync/blobs/host.js. Requires rules.js, sessions.js, safe-regex.js, scope.js, shape.js, symbols.js
+// and argument-errors.js only.
 
-const { refuseCall, peerOf, grant } = require('./rules.js');
+const { refuseCall, grant } = require('./rules.js');
+const { peerOf, checkStanding, checkProven } = require('./sessions.js');
 const { safeRegex, boundRegex } = require('../query/safe-regex.js');
 const { isInScope } = require('../scope.js');
 const { isPlainObject } = require('../shape.js');
 const { CURSOR, SOURCE } = require('../symbols.js');
-const { ArgumentError } = require('../argument-errors.js');
+const { ArgumentError, ArgumentRangeError, DataError } = require('../argument-errors.js');
 
 // `unit({ query })`: false (the default: no `query`, no `count` mounted), true, or `{ regex }` — whether a `$regex`
 // is taken from the wire: false (the default under true: refused, 400 REGEX), 'safe' (one `safeRegex` passes), or
@@ -69,6 +70,13 @@ const regexRefusal = (query, mode) => {
 // matched over a value's first characters alone. A copy, the peer's query left as it is; called once
 // `regexRefusal` has bounded its size (a recursion at most MAX_QUERY_NODES deep). A malformed `$options` is left for
 // the cursor to refuse.
+const boundOf = (source, flags) => {
+  try {
+    return boundRegex(source, flags);
+  } catch (error) {
+    throw new ArgumentError(`$regex is invalid — ${error.message}`, { cause: error });
+  }
+};
 const boundRegexes = (value) => {
   if (Array.isArray(value)) {
     const out = [];
@@ -81,7 +89,7 @@ const boundRegexes = (value) => {
   const out = {};
   for (const key of Object.keys(value)) {
     if (isPattern && key === '$options') continue;
-    out[key] = isPattern && key === '$regex' ? boundRegex(value.$regex, options ?? '') : boundRegexes(value[key]);
+    out[key] = isPattern && key === '$regex' ? boundOf(value.$regex, options ?? '') : boundRegexes(value[key]);
   }
   return out;
 };
@@ -90,6 +98,15 @@ const boundRegexes = (value) => {
 // plugin — `{ entity, query, order, limit, offset }` — the rows narrowed to the peer's scopes (as the host scopes a
 // record, the scope function reading the row; one it throws on is left out) and capped by `limits.rowsPerQuery`.
 const BAD_QUERY = 'BAD_QUERY';
+
+// What a read that failed is answered with: what the caller asked wrong, in the cursor's words (400); anything else is
+// the host's own — a medium down, a bug — and stays in its log: its message named a file of the host's to every client.
+const refusalOf = (host, procedure, state, error) => {
+  const isAsked = error instanceof ArgumentError || error instanceof ArgumentRangeError || error instanceof DataError;
+  if (isAsked) return refuseCall(host, procedure, error.message, 400, BAD_QUERY, state.node);
+  host.logger.error({ event: 'sync.read.failed', procedure, node: state.node, err: error });
+  return refuseCall(host, procedure, 'This host could not read', 500, 'READ_FAILED', state.node);
+};
 
 const cursorOf = (host, args, procedure, state) => {
   if (!host.query) throw refuseCall(host, procedure, 'This host answers no queries', 403, 'QUERY_DISABLED', state.node);
@@ -117,28 +134,21 @@ const cursorOf = (host, args, procedure, state) => {
       }
     }
   } catch (error) {
-    throw refuseCall(host, procedure, error.message, 400, BAD_QUERY, state.node);
+    throw refusalOf(host, procedure, state, error);
   }
   return cursor;
 };
 
-// The peer of a read: greeted before, or — a thin client over a stateless transport, where one request is one
-// client and no hello can come first — greeting with the call itself, `args.hello` the hello's own arguments, taken
-// as a hello is (authorize, the scopes, the revocations) and kept nowhere: `ephemeral` says so, and the read takes
-// the state off the client when it is done (a persistent socket greeted by a read would otherwise push and
-// subscribe on a state no session knows of, which no revoke could reach).
-const greeted = async (host, context, args, procedure) => {
-  let isEphemeral = false;
-  if (!context?.client?.data?.syncom && isPlainObject(args?.hello)) {
-    await host.greet(context, args.hello, false);
-    isEphemeral = true;
-  }
-  return { state: peerOf(host, context, procedure), ephemeral: isEphemeral };
-};
-
-// What a read greeted for the call alone leaves: nothing.
-const ungreet = (context, ephemeral) => {
-  if (ephemeral && context?.client?.data !== undefined) delete context.client.data.syncom;
+// `read(state)` for the peer of it: greeted before, or — a thin client over a stateless transport, where one request is
+// one client and no hello can come first — greeting with the call itself, `args.hello` the hello's own arguments, taken
+// as a hello is (the scopes its user may have, the revocations). Its state is this read's alone and never laid on the
+// client: a feed opened on that connection while the read ran took it for its own, and no revoke could reach it.
+const greeted = async (host, context, args, procedure, read) => {
+  if (context?.client?.data?.syncom || !isPlainObject(args?.hello)) return read(await peerOf(host, context, procedure));
+  return host.greet(context, args.hello, (state) => {
+    checkProven(host, state, procedure);
+    return read(state);
+  });
 };
 
 // A scoped read walks the cursor — in its order, `batch` rows a page — until the window is full or the read budget
@@ -174,65 +184,57 @@ const walkScoped = async (host, cursor, scopes, { limit, offset, budget }) => {
   return { rows, capped: read >= budget && rows.length < limit };
 };
 
-const query = (host) => async (context, args) => {
-  const { state, ephemeral } = await greeted(host, context, args, 'query');
+const queryFor = async (host, args, state) => {
+  let cursor = cursorOf(host, args, 'query', state);
+  const cap = host.limits.rowsPerQuery;
+  const limit = Number.isInteger(args.limit) && args.limit > 0 ? Math.min(args.limit, cap) : cap;
+  const offset = Number.isInteger(args.offset) && args.offset > 0 ? args.offset : 0;
+  const { standing } = state;
+  const scopes = grant(args.scopes, state.scopes);
+  let answer = null;
   try {
-    let cursor = cursorOf(host, args, 'query', state);
-    const cap = host.limits.rowsPerQuery;
-    const limit = Number.isInteger(args.limit) && args.limit > 0 ? Math.min(args.limit, cap) : cap;
-    const offset = Number.isInteger(args.offset) && args.offset > 0 ? args.offset : 0;
-    const scopes = grant(args.scopes, state.scopes);
-    try {
-      // A grant of everything: the window is the cursor's, the cap the rows answered. A scoped peer: the cap bounds
-      // what is read, the window what goes out.
-      if (scopes !== null) {
-        const answer = await walkScoped(host, cursor, scopes, { limit, offset, budget: cap });
-        host.otel.recordRead('query', answer.capped ? 'capped' : 'ok', answer.rows.length);
-        return answer;
-      }
+    // A grant of everything: the window is the cursor's, the cap the rows answered. A scoped peer: the cap bounds
+    // what is read, the window what goes out.
+    if (scopes !== null) answer = await walkScoped(host, cursor, scopes, { limit, offset, budget: cap });
+    else {
       if (limit !== Infinity) cursor = cursor.limit(limit);
       if (offset > 0) cursor = cursor.offset(offset);
-      const rows = await cursor.fetch();
-      host.otel.recordRead('query', 'ok', rows.length);
-      return { rows, capped: false };
-    } catch (error) {
-      throw refuseCall(host, 'query', error.message, 400, BAD_QUERY, state.node);
+      answer = { rows: await cursor.fetch(), capped: false };
     }
-  } finally {
-    ungreet(context, ephemeral);
+  } catch (error) {
+    throw refusalOf(host, 'query', state, error);
   }
+  checkStanding(host, state, standing, scopes);
+  host.otel.recordRead('query', answer.capped ? 'capped' : 'ok', answer.rows.length);
+  return answer;
 };
 
-const count = (host) => async (context, args) => {
-  const { state, ephemeral } = await greeted(host, context, args, 'count');
+const query = (host) => (context, args) =>
+  greeted(host, context, args, 'query', (state) => queryFor(host, args, state));
+
+const countFor = async (host, args, state) => {
+  const cursor = cursorOf(host, args, 'count', state);
+  const { standing } = state;
+  const scopes = grant(args.scopes, state.scopes);
+  let answer = null;
   try {
-    const cursor = cursorOf(host, args, 'count', state);
-    const scopes = grant(args.scopes, state.scopes);
-    try {
-      if (scopes === null) {
-        const total = await cursor.count();
-        host.otel.recordRead('count', 'ok', total);
-        return { count: total, capped: false };
-      }
+    if (scopes === null) answer = { count: await cursor.count(), capped: false };
+    else {
       // A scoped count reads the rows (the catalog knows no scopes), as many as the budget allows: `capped` says
       // when it ended the count.
       const budget = host.limits.rowsPerQuery;
       const { rows, capped } = await walkScoped(host, cursor, scopes, { limit: Infinity, offset: 0, budget });
-      host.otel.recordRead('count', capped ? 'capped' : 'ok', rows.length);
-      return { count: rows.length, capped };
-    } catch (error) {
-      throw refuseCall(host, 'count', error.message, 400, BAD_QUERY, state.node);
+      answer = { count: rows.length, capped };
     }
-  } finally {
-    ungreet(context, ephemeral);
+  } catch (error) {
+    throw refusalOf(host, 'count', state, error);
   }
+  checkStanding(host, state, standing, scopes);
+  host.otel.recordRead('count', answer.capped ? 'capped' : 'ok', answer.count);
+  return answer;
 };
 
-/**
- * The unit `manager.unit(options)` returns. `access` defaults to wrpc's own
- * default, 'session'; `authorize(context, hello)` gates a peer by whatever
- * the transport presented. `drift(schema, peer)` is the manager's report of
- * a schema that disagrees with this node's.
- */
+const count = (host) => (context, args) =>
+  greeted(host, context, args, 'count', (state) => countFor(host, args, state));
 
 module.exports = { normalizeQuery, query, count };

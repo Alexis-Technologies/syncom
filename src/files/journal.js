@@ -59,7 +59,7 @@ const parseJson = (text) => {
 // flags]` — the op's header as src/header.js writes it (the text its
 // fingerprint hashed: handed in where the writer has it, made here where it
 // has not), its payload, the rest of the op (a signature, a nonce) and the
-// entry's flags (`skipped`, `held`, `scrubbed`), the last two left out when
+// entry's flags (`skipped`, `held`, `scrubbed`, `undone`), the last two left out when
 // there is nothing in them. An absent fingerprint is null.
 const entryText = (entry, header) => {
   const { op } = entry;
@@ -69,6 +69,7 @@ const entryText = (entry, header) => {
   if (entry.skipped === true) (flags ??= {}).skipped = true;
   if (entry.held !== undefined) (flags ??= {}).held = entry.held;
   if (entry.scrubbed === true) (flags ??= {}).scrubbed = true;
+  if (entry.undone !== undefined) (flags ??= {}).undone = entry.undone;
   const fp = entry.fp === undefined ? 'null' : JSON.stringify(entry.fp);
   let text = `[${entry.seq},${fp},${header ?? headerText(op)},${payload === null ? 'null' : JSON.stringify(payload)}`;
   if (rest !== null || flags !== null) text += `,${rest === null ? 'null' : JSON.stringify(rest)}`;
@@ -88,6 +89,7 @@ const entryOf = (value) => {
     if (flags.skipped === true) entry.skipped = true;
     if (flags.held !== undefined) entry.held = flags.held;
     if (flags.scrubbed === true) entry.scrubbed = true;
+    if (Array.isArray(flags.undone)) entry.undone = flags.undone;
   }
   return entry;
 };

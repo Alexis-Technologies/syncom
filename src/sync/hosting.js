@@ -11,48 +11,65 @@
 // The dialing side is src/sync/manager.js; `SyncManager.unit()` builds the unit here
 // with what the two halves share: the storage, the telemetry writer, the
 // wakers every live feed waits on and the set `hosted()` lists. The rules the
-// procedures stand on — refusals, the peer of a call, the options, the limits,
-// the grant, the proof, the sessions — are src/sync/rules.js; the reads a thin
+// procedures stand on — refusals, the push limits, the grant — are
+// src/sync/rules.js, the unit's options src/sync/options.js, what a host keeps for a greeted peer
+// (its session, its proof, its presence) src/sync/sessions.js; the reads a thin
 // client makes (`query`, `count`) are src/sync/reads.js, and an attachment's
 // bytes both ways (`blob`, `blobPut`) src/sync/blobs/host.js; here are the
 // hello, the push, the snapshot, the two feeds, the presence and the unit.
 
 const { packOps, unpackOps } = require('./wire.js');
-const { opKey, scopedVector } = require('../vector.js');
+const { opKey, seqAt } = require('../vector.js');
 const { notify } = require('../hooks.js');
-const { GLOBAL_SCOPE, isOpInScope } = require('../scope.js');
-const { isKeyId, isPlainObject, isStreamName, VERDICT } = require('../shape.js');
-const { SIGNER, SOURCE } = require('../symbols.js');
+const { GLOBAL_SCOPE, isInScope, isOpInScope } = require('../scope.js');
+const { isEverything, isException, lessOf } = require('../grants.js');
+const { isKeyId, isPlainObject, isStreamName, isWellFormed, VERDICT } = require('../shape.js');
+const { SOURCE } = require('../symbols.js');
 const { streams, sendLater } = require('./chunks.js');
-const { ArgumentError } = require('../argument-errors.js');
 const {
+  coded,
   refuse,
   refuseCall,
-  peerOf,
+  pushesBarred,
+  tellRefused,
   announceRefused,
   refuseOps,
-  normalizeAllow,
-  normalizeLimits,
-  unitDirect,
   limit,
-  grant,
   challengeOf,
-  prove,
-  joinRooms,
-  remember,
-  handPresence,
 } = require('./rules.js');
-const { normalizeQuery, query, count } = require('./reads.js');
+const {
+  MAX_ASKS,
+  Asker,
+  principalOf,
+  idOf,
+  scopeListOf,
+  grantedOf,
+  Asks,
+  allowedTo,
+  standsUntil,
+  settleRights,
+} = require('./rights.js');
+const {
+  claimNode,
+  scopesFor,
+  endOf,
+  checkStanding,
+  peerOf,
+  stateOf,
+  enter,
+  prove,
+  handPresence,
+} = require('./sessions.js');
+const { normalizeUnit } = require('./options.js');
+const { query, count } = require('./reads.js');
 const { namedBlobs, blob, blobPut } = require('./blobs/host.js');
 const { isUpdate: isPresenceUpdate, isEntry: isPresenceEntry, sized } = require('../presence/presence.js');
-const { PROTOCOL, DEFAULT_PAGE_SIZE, schemaOf, kindsOf, refusedFor } = require('./protocol.js');
-const { parseEntry } = require('./shared.js');
+const { PROTOCOL, scopedVector, withoutGlobal, schemaOf, kindsOf, refusedFor } = require('./protocol.js');
+const { parseEntry } = require('./hubs/shared.js');
 const { idle } = require('../sleep.js');
 
 // The scopes a hello may ask for: every op of a feed is matched against them.
 const MAX_SCOPES = 256;
-
-const DEFAULT_PAGE_BYTES = 4 << 20;
 
 const TRACKED = Symbol.for('wrpc.tracked');
 
@@ -86,22 +103,42 @@ const nextOrIdle = (pending, ms) =>
     );
   });
 
+const DIRECTIONS = new Set(['both', 'pull', 'push']);
+
 const NOOP = () => {};
 const encoder = new TextEncoder();
+
+// Whoever says hello, gone where its client's socket closes between here and `release()`. One heard for good would be a
+// listener a hello.
+const watchSocket = (client) => {
+  const asker = new Asker();
+  const onClose = () => asker.leave();
+  const canHear = typeof client?.once === 'function' && typeof client.off === 'function';
+  if (canHear) client.once('close', onClose);
+  return {
+    asker,
+    release: () => {
+      if (canHear) client.off('close', onClose);
+    },
+  };
+};
+
+// The signal a feed lasts by: its subscription's, and the grant it was opened under (src/sync/sessions.js).
+const lastingBy = (signal, standing) => (signal ? AbortSignal.any([signal, standing.signal]) : standing.signal);
 
 // Resolves on the next change (or abort). The manager keeps ONE listener on
 // the storage and wakes every waiting subscription from it, because a host
 // has as many `changes` feeds as it has peers.
 const waitFor = (wakers, signal) =>
   new Promise((resolve) => {
-    if (signal?.aborted) return void resolve();
+    if (signal.aborted) return void resolve();
     const done = () => {
       wakers.delete(done);
-      signal?.removeEventListener?.('abort', done);
+      signal.removeEventListener('abort', done);
       resolve();
     };
     wakers.add(done);
-    signal?.addEventListener?.('abort', done, { once: true });
+    signal.addEventListener('abort', done, { once: true });
   });
 
 // A snapshot page as a wrpc stream — NDJSON, serialized first because a
@@ -148,12 +185,30 @@ const proofOf = (storage, node, claimed, held) => {
   return ops.length === 0 ? null : packOps(ops);
 };
 
-// A hello: the peer named, checked and granted its scopes, its state on the client; `keep` false for a hello
-// carried by a thin client's call over a stateless transport (one request, one client — `greeted`): the state is
-// set for the call and nothing of the client is kept — no room, no session, no presence.
-const hello = (host) => (context, args) => greet(host, context, args, true);
+// The scopes taken back from a node (`sync.revoke`), as a Set: read at every hello. What does not read is no word that
+// nothing was.
+const takenFrom = async (host, node) => {
+  try {
+    return await host.revocations.of(node);
+  } catch (error) {
+    host.logger.warn({ event: 'sync.revoked.unreadable', node, err: error });
+    throw refuse(
+      host,
+      'This host cannot tell now what was taken back from this node: ask again',
+      503,
+      'UNDECIDED',
+      node,
+    );
+  }
+};
 
-const greet = async (host, context, args, keep) => {
+// The peer of a hello, checked and granted its scopes: `land` is handed its state (`stateOf`), what it asked for, and the
+// scopes of it taken back from the node, and answers for it. `keep` false for a hello a read carries over a stateless
+// transport (one request, one client — src/sync/reads.js `greeted`): nothing is bound, the state is asked about never
+// again, and `land` is the read. Until a hello has its session, or a read its answer, no word of what the node may have
+// finds it but by `host.greetings`: said meanwhile, the hello is met anew. Nothing is awaited between the last look and
+// the session — a revoke in between was lost, its promise resolved and the node reading on.
+const meet = async (host, context, args, { keep, land, asker = null }) => {
   const { storage } = host;
   // A node id is a stream name (no `@`, no control character, 128 characters at most): it goes into the session,
   // the events, the logs and every op's `via` — a peer's text of any size and shape once went there as it came.
@@ -170,77 +225,89 @@ const greet = async (host, context, args, keep) => {
   if (storage.signatures === 'require' && !isKeyId(args.node)) {
     throw refuse(host, 'This host requires signed ops; hello needs a signing-key node id', 403, 'UNSIGNED', args.node);
   }
-  if (host.authorize && !(await host.authorize(context, args))) {
-    throw refuse(host, 'Not authorized to sync', 403, 'UNAUTHORIZED', args.node);
+  // A client without a scope function mints every op a global one, for every peer to read; it may read here, not write.
+  // A read that carries its hello (`keep` false) writes nothing either.
+  if (host.isScoped && keep && args.direction !== 'pull' && args.scoped !== true) {
+    const message = "This host scopes its records; hello needs sync.scope on the client, or direction 'pull'";
+    throw refuse(host, message, 400, 'UNSCOPED', args.node);
   }
-  let scopes = [GLOBAL_SCOPE];
+  let asked = [GLOBAL_SCOPE];
   if (Array.isArray(args.scopes)) {
     // A scope is a stream name or the global one, each once, MAX_SCOPES at
     // most: every op of a feed is matched against them.
     if (args.scopes.length > MAX_SCOPES) {
       throw refuse(host, `hello asks for more than ${MAX_SCOPES} scopes`, 400, 'BAD_HELLO', args.node);
     }
-    scopes = [];
-    const asked = new Set();
-    for (let i = 0; i < args.scopes.length; i++) {
-      const scope = args.scopes[i];
-      if (asked.has(scope) || (scope !== GLOBAL_SCOPE && !isStreamName(scope))) continue;
-      asked.add(scope);
-      scopes.push(scope);
-    }
+    asked = scopeListOf(args.scopes);
   }
   const schema = schemaOf(args.schema);
   const kinds = kindsOf(args.kinds);
-  // Scopes taken back from this node (`sync.revoke`): never granted again, and named in the answer.
-  const taken = host.revoked.get(args.node);
-  let revoked = null;
-  if (taken !== undefined) {
-    const kept = [];
-    revoked = [];
-    for (let i = 0; i < scopes.length; i++) (taken.has(scopes[i]) ? revoked : kept).push(scopes[i]);
-    scopes = kept;
-  }
-  const challenge = host.prove ? challengeOf() : null;
-  if (context?.client) {
-    context.client.data ??= {};
-    // A repeated hello keeps the rate buckets: greeting again is not a refill.
-    const bucket = context.client.data.syncom?.bucket;
-    const presenceBucket = context.client.data.syncom?.presenceBucket;
-    const ref = { url: null, node: args.node };
-    const state = {
-      node: args.node,
-      scopes,
-      schema,
-      kinds,
-      bucket,
-      presenceBucket,
-      ref,
-      challenge,
-      proven: false,
-      // Counted up by a revoke: a feed opened under an older grant ends, one opened after serves the new one.
-      generation: 0,
-      // The uploads this session was signed a URL for and has not reported yet (src/sync/blobs/host.js).
-      signed: null,
-    };
-    state.keep = keep;
-    context.client.data.syncom = state;
-    if (keep) {
-      // Under `prove` the rooms and the presence wait for the proof: nothing is handed before the key is shown.
-      if (!host.prove) joinRooms(context, scopes);
-      remember(host, context, state);
+  // What the user may have of it: asked with who calls, and with what the node said of itself — what a hello has and no
+  // more, since it is kept for as long as the session lasts: a peer's words of any size were.
+  const principal = principalOf(context);
+  const said = { node: args.node };
+  if (args.version !== undefined) said.version = PROTOCOL;
+  if (Array.isArray(args.scopes)) said.scopes = asked;
+  if (typeof args.scoped === 'boolean') said.scoped = args.scoped;
+  if (args.schema !== undefined) said.schema = schema;
+  if (args.kinds !== undefined) said.kinds = kinds;
+  if (DIRECTIONS.has(args.direction)) said.direction = args.direction;
+  // No session is there yet to be told that rights changed (`sync.reauthorize`), that a scope was taken back or that the
+  // node is another's: this is, and it is asked again.
+  // `isStale`: what its user may have is to be asked; `isMoved`: what the host itself keeps of the node is another thing.
+  const greeting = { node: args.node, principal, isStale: true, isMoved: false };
+  host.greetings.add(greeting);
+  try {
+    let allowed = asked;
+    for (let asks = 0; asks < MAX_ASKS; asks++) {
+      if (greeting.isStale) {
+        greeting.isStale = false;
+        allowed = grantedOf(asked, await allowedTo(host, principal, said, { asker }));
+      }
+      greeting.isMoved = false;
+      // And whose node it says it is. Under `prove` a node is bound once its key is shown, not at its name.
+      await claimNode(host, args.node, principal, keep && !host.prove);
+      // And what was taken back from it: not granted, and named in the answer.
+      const taken = await takenFrom(host, args.node);
+      if (greeting.isStale || greeting.isMoved) continue;
+      const { kept: scopes, gone: revoked } = lessOf(allowed, taken);
+      const challenge = keep && host.prove ? challengeOf() : null;
+      const dueAt = standsUntil(host);
+      const granting = { principal, scopes, revoked, schema, kinds, challenge, said: keep ? said : null, dueAt };
+      const met = { state: stateOf(args, granting), asked, revoked };
+      if (keep) return land(met);
+      const answer = await land(met);
+      if (!greeting.isStale && !greeting.isMoved) return answer;
     }
+    throw refuse(host, 'What this user may have changes as it is asked: ask again', 503, 'UNDECIDED', args.node);
+  } finally {
+    host.greetings.delete(greeting);
   }
-  notify(host.manager, host.logger, 'hello', { node: args.node, scopes, schema, kinds });
-  host.drift(schema, { url: null, node: args.node });
-  if (keep && !host.prove) handPresence(host, context, scopes);
+};
+
+// A peer greeted, told to the application.
+const announceHello = (host, { node, scopes, schema, kinds, principal }) => {
+  const greeting = { node, scopes, schema, kinds };
+  if (principal !== null) greeting.principal = principal;
+  notify(host.manager, host.logger, 'hello', greeting);
+  host.drift(schema, { url: null, node });
+};
+
+// A hello met: its session on the connection, and what it goes on from. Never awaits (`meet`).
+const welcome = (host, context, args, { state, asked, revoked }) => {
+  const { storage, shared } = host;
+  if (context?.client) enter(host, context, state);
+  announceHello(host, state);
+  // As they are now: a listener of `hello` may have taken some back.
+  const { node, scopes, principal, challenge } = state;
+  if (!host.prove) handPresence(host, context, scopes);
   // Over a shared log the epoch is the log's, the same on every hub, so a
   // client moved between hubs keeps its cursor; a hub that cannot write
   // answers the vector as the log moved it, not its own as of its open.
-  const { shared } = host;
   const whole = (shared === null ? null : shared.vector()) ?? storage.vector;
   const answer = {
     node: storage.nodeId,
-    vector: scopedVector(whole, scopes, args.node),
+    vector: scopedVector(whole, scopes, node),
     epoch: shared === null ? storage.log.epoch : shared.epoch,
     version: PROTOCOL,
     schema: schemaOf(storage.schemaInfo),
@@ -249,36 +316,115 @@ const greet = async (host, context, args, keep) => {
     // would lack those fields.
     kinds: storage.kinds,
   };
-  const proof = proofOf(storage, args.node, args.vector, answer.vector);
+  // Less than it asked for, said: what it holds of the rest, and pushes of it, is its own to think of.
+  const isWhole = asked.includes(GLOBAL_SCOPE) ? isEverything(scopes) : scopes.length === asked.length;
+  if (!isWhole) answer.granted = scopes;
+  // A user's node speaks for itself: what other nodes made is not taken from it (`push`), so it need not be sent.
+  if (principal !== null && !isRelayNode(host, node)) answer.relays = false;
+  const proof = proofOf(storage, node, args.vector, answer.vector);
   if (proof !== null) answer.proof = proof;
   if (challenge !== null) answer.challenge = challenge;
-  if (revoked !== null && revoked.length > 0) answer.revoked = revoked;
+  if (revoked.length > 0) answer.revoked = revoked;
   return answer;
 };
 
-// The pushers whose word a unit takes of what their state covers (`unit({ relays })`), as a Set, or null for none. A
-// node id is a claim until its key is proved, so a unit that names one asks for the proof.
-const normalizeRelays = (relays, isProving) => {
-  if (relays === undefined || relays === null) return null;
-  if (!Array.isArray(relays)) throw new ArgumentError('unit({ relays }): an array of node ids');
-  const nodes = new Set();
-  for (let i = 0; i < relays.length; i++) {
-    if (!isStreamName(relays[i])) throw new ArgumentError('unit({ relays }): an array of node ids');
-    nodes.add(relays[i]);
+const hello = (host) => async (context, args) => {
+  const socket = watchSocket(context?.client);
+  // The socket went while its user's rights were asked: its `close` was heard, and will not be again — a session made
+  // now would stay for as long as the database is open. Nobody is there to read an answer either.
+  const { asker } = socket;
+  const land = (met) => (asker.isGone ? null : welcome(host, context, args, met));
+  try {
+    return await meet(host, context, args, { keep: true, land, asker });
+  } finally {
+    socket.release();
   }
-  if (nodes.size === 0) return null;
-  if (!isProving) throw new ArgumentError('unit({ relays }): needs prove: true — a node id is a claim until then');
-  return nodes;
 };
 
+const isRelayNode = (host, node) => host.relays !== null && host.relays.has(node);
+
 // Whether the peer of a session is one this unit takes that word of: named, and its key proved.
-const isRelay = (host, state) => host.relays !== null && state.proven === true && host.relays.has(state.node);
+const isRelay = (host, state) => state.proven === true && isRelayNode(host, state.node);
+
+// Of a page a user's node pushed, what is its own to push: its own ops, and what this host holds already (a duplicate,
+// told as one). An op another node made comes from that node, or by a relay the unit names: its user is known to
+// nobody here, and taken into the log — its payload refused, its header alone — it would stand where the real op of
+// that seq belongs, and the stream be over for the node it is named after. So it is refused as a forged one is.
+const ownOps = (host, state, ops) => {
+  if (state.principal === null || isRelay(host, state)) return { ops, foreign: 0 };
+  const { storage, shared } = host;
+  const seqs = storage.readOnly && shared !== null ? shared.vector() : null;
+  const taking = [];
+  for (const op of ops) {
+    const isOwn = op.origin === state.node || !isWellFormed(op);
+    if (isOwn || op.seq <= (seqs === null ? storage.log.seqOf(opKey(op)) : seqAt(seqs, opKey(op)))) taking.push(op);
+  }
+  return { ops: taking, foreign: ops.length - taking.length };
+};
+
+// What a function of the unit's answers of the user behind a peer. One that throws is the host's own fault, said in its
+// log by the option's name: the peer is told that much, and nothing of it is taken.
+const saysOf = (host, option, state) => {
+  try {
+    return host[option](state.principal);
+  } catch (error) {
+    host.logger.error({ event: 'sync.unit.failed', option, node: state.node, err: error });
+    throw coded('This host cannot tell what it has to of the caller', 500, 'UNIT_FAILED');
+  }
+};
+
+// Who the ops of a user's node may name as their author (`unit({ actor })`), or null where it is not held to one.
+const authorOf = (host, state) => {
+  if (state.principal === null || host.actor === null) return null;
+  const actor = saysOf(host, 'actor', state);
+  return { origin: state.node, actor: typeof actor === 'string' ? actor : null };
+};
+
+// Who is behind a peer, as the hub that lands its push is told: the user's id, and what `unit({ forward })` picks of the
+// rest — never the principal whole, a session's own state under wrpc: a log of the broker's is no place for its tokens.
+const forwardedOf = (host, state) => {
+  if (state.principal === null) return null;
+  const picked = host.forward === null ? null : saysOf(host, 'forward', state);
+  return { ...(isPlainObject(picked) ? picked : null), id: idOf(state.principal) };
+};
+
+// The records of refused ops an answer has no room for: they come down the pusher's feed, with the refusals they belong
+// to — this host's log tells those itself (`refusedUpTo`), a shared log has to be told. Of a unit that serves no reads
+// nothing comes: `records` null says so, and the pusher goes by its own log.
+const tellLater = async (host, result, left, isServing) => {
+  if (!isServing) result.records = null;
+  else if (host.allow.changes) {
+    result.left = left;
+    if (host.shared === null) return;
+    const sids = new Set(left);
+    const refused = [];
+    for (const refusal of result.refused) if (sids.has(refusal.sid)) refused.push(refusal);
+    await host.shared.tellRefused(refused, sids);
+  }
+};
+
+// Everything of a page this host would not take, told by what it was refused for.
+const tellRefusals = (host, state, result) => {
+  for (const reason of ['rule', 'ahead', 'actor']) {
+    const refusals = refusedFor(result.refused, reason);
+    if (refusals > 0) refuseOps(host, state, reason, refusals);
+  }
+  if (result.outOfScope > 0) refuseOps(host, state, 'scope', result.outOfScope);
+  if (result.forged > 0) announceRefused(host, state, 'forged', result.forged);
+  if (result.unsigned > 0) announceRefused(host, state, 'unsigned', result.unsigned);
+  if (result.equivocations > 0) announceRefused(host, state, 'equivocation', result.equivocations);
+};
+
+// Of the records beside a push's refusals, those its peer may have still: scopes were taken back while the page landed.
+const stillReadable = (host, state, { records }) =>
+  state.isOver ? [] : host.storage[SOURCE].readableOf(records, state.scopes);
 
 const push = (host) => async (context, args) => {
   const { storage, limits } = host;
-  const state = peerOf(host, context, 'push');
+  const state = await peerOf(host, context, 'push');
   const { node, scopes } = state;
-  if (!host.allow.push) throw refuseCall(host, 'push', 'This host takes no pushes', 403, 'READ_ONLY', node);
+  const barred = pushesBarred(host, state);
+  if (barred !== null) throw refuseCall(host, 'push', barred, 403, 'READ_ONLY', node);
   // The bounds before a row is read: an oversized push is refused at its length, never unpacked first.
   limit(host.otel, state, args, limits);
   const ops = unpackOps(args?.ops);
@@ -289,13 +435,16 @@ const push = (host) => async (context, args) => {
   // record outside them is refused inside applyRemote, which reads the
   // record: logged withheld there, so its stream goes on, and named in
   // `refused` with `reason: 'scope'` and no record.)
-  const granted = [];
+  const scoped = [];
   let outOfScope = 0;
   for (const op of ops) {
-    if (isOpInScope(op, scopes)) granted.push(op);
+    if (isOpInScope(op, scopes)) scoped.push(op);
     else outOfScope++;
   }
-  if (outOfScope > 0) refuseOps(host, node, 'scope', outOfScope);
+  if (outOfScope > 0) refuseOps(host, state, 'scope', outOfScope);
+  const { ops: granted, foreign } = ownOps(host, state, scoped);
+  if (foreign > 0) refuseOps(host, state, 'forged', foreign);
+  const author = authorOf(host, state);
   // A hub that cannot write — a follower, a writer whose lease was lost —
   // lands nothing: over a shared log with an inbox it forwards the page for a
   // writer to land (held to the vector as the log moved it), else the client
@@ -316,9 +465,10 @@ const push = (host) => async (context, args) => {
       else if (verdicts[i] === VERDICT.FORGED) forged++;
       else unsigned++;
     }
-    if (forged > 0) refuseOps(host, node, 'forged', forged);
-    if (unsigned > 0) refuseOps(host, node, 'unsigned', unsigned);
-    const result = await host.shared.forward(taking, node, scopes, isRelay(host, state));
+    if (forged > 0) refuseOps(host, state, 'forged', forged);
+    if (unsigned > 0) refuseOps(host, state, 'unsigned', unsigned);
+    const from = { node, scopes, isRelay: isRelay(host, state), principal: forwardedOf(host, state), author };
+    const result = await host.shared.forward(taking, from);
     // The attachments the page names are the writer's to land yet: their bytes are "not yet" this hub's to take
     // (`blobPut`), rather than unnamed.
     const named = [];
@@ -331,7 +481,7 @@ const push = (host) => async (context, args) => {
     }
     return {
       ...result,
-      forged: result.forged + forged,
+      forged: result.forged + forged + foreign,
       unsigned: result.unsigned + unsigned,
       outOfScope: outOfScope + result.outOfScope,
     };
@@ -343,15 +493,15 @@ const push = (host) => async (context, args) => {
   const options = { via, scopes, peer: via, bound: scopes };
   if (host.authorizeWrite !== null) options.authorize = host.authorizeWrite;
   if (isRelay(host, state)) options.adoptFrom = node;
-  const { adopted = null, ...result } = await storage.applyRemote(granted, options);
-  for (const reason of ['rule', 'ahead']) {
-    const refusals = refusedFor(result.refused, reason);
-    if (refusals > 0) refuseOps(host, node, reason, refusals);
-  }
-  if (result.outOfScope > 0) refuseOps(host, node, 'scope', result.outOfScope);
-  if (result.forged > 0) announceRefused(host, node, 'forged', result.forged);
-  if (result.unsigned > 0) announceRefused(host, node, 'unsigned', result.unsigned);
-  if (result.equivocations > 0) announceRefused(host, node, 'equivocation', result.equivocations);
+  if (author !== null) options.author = author;
+  // A unit that serves no reads hands none over beside a refusal either: a sink's records are not its pushers'.
+  const isServing = host.allow.snapshot || host.allow.changes;
+  options.recordBytes = isServing ? host.pageBytes : 0;
+  const { standing } = state;
+  const { adopted = null, left = null, ...result } = await storage.applyRemote(granted, options);
+  if (standing.signal.aborted && result.records !== undefined) result.records = stillReadable(host, state, result);
+  if (left !== null) await tellLater(host, result, left, isServing);
+  tellRefusals(host, state, result);
   // The vector the dialer merges in: the keys this page touched, not the
   // whole thing — a hub's has a key per client and scope.
   const vector = {};
@@ -364,7 +514,7 @@ const push = (host) => async (context, args) => {
   if (adopted !== null) {
     for (const key of Object.keys(adopted)) vector[key] = storage.log.seqOf(key);
   }
-  return { vector, ...result, outOfScope: outOfScope + result.outOfScope };
+  return { vector, ...result, forged: result.forged + foreign, outOfScope: outOfScope + result.outOfScope };
 };
 
 // Over a shared log a snapshot is positioned in the log, not in this hub's
@@ -388,29 +538,25 @@ const positioned = async (host, node) => {
     return id;
   } catch (error) {
     host.logger.warn({ event: 'sync.snapshot.failed', err: error });
-    const refused = refuseCall(
-      host,
-      'snapshot',
-      `The shared log did not answer: ${error.message}`,
-      503,
-      'SHARED_LOG',
-      node,
-    );
+    const refused = refuseCall(host, 'snapshot', 'The shared log did not answer', 503, 'SHARED_LOG', node);
     // What of the log: the relay `behind`, the `marker` not reached in time, a `stopped` consumer.
-    refused.detail = error.reason ?? null;
+    refused.details.detail = error.reason ?? null;
     throw refused;
   }
 };
 
 const snapshot = (host) => async (context, args) => {
-  const state = peerOf(host, context, 'snapshot');
+  const state = await peerOf(host, context, 'snapshot');
   if (!host.allow.snapshot) {
     throw refuseCall(host, 'snapshot', 'This host serves no snapshots', 403, 'NOT_SERVED', state.node);
   }
   const cursor = args?.cursor ?? null;
   const position = host.shared !== null && cursor === null ? await positioned(host, state.node) : null;
-  const scopes = grant(args?.scopes, state.scopes);
-  const page = await host.storage.snapshot({ cursor, limit: host.pageSize, scopes });
+  const { standing } = state;
+  const scopes = scopesFor(host, state, args?.scopes);
+  // `global: false`: of the scopes alone, for a peer that has the global records.
+  const global = args?.global !== false;
+  const page = await host.storage.snapshot({ cursor, limit: host.pageSize, scopes, global });
   if (position !== null) {
     page.eventId = position;
     page.vector = host.shared.vector();
@@ -420,8 +566,10 @@ const snapshot = (host) => async (context, args) => {
   if (cursor !== null) page.vector = undefined;
   else {
     page.vector = scopedVector(page.vector, scopes);
+    if (!global) page.vector = withoutGlobal(page.vector);
     page.proofs = await host.storage[SOURCE].proofsOf(page.vector);
   }
+  checkStanding(host, state, standing, scopes);
   return streamed(host, context?.client, page, host.pageBytes);
 };
 
@@ -437,8 +585,19 @@ const peerOps = (entryOps, node, scopes, ops) => {
   return isEchoed;
 };
 
+// What a peer of `scopes` is told of a refusal a hub appended, or null for nothing of its.
+const undoneFor = (host, { refused, records }, scopes) => {
+  const told = [];
+  for (let i = 0; i < refused.length; i++) {
+    if (isInScope(refused[i].scope ?? GLOBAL_SCOPE, scopes)) told.push(refused[i]);
+  }
+  if (told.length === 0) return null;
+  // No records at all (an entry too large for the topic): the peer goes by its own log.
+  return { refused: told, records: records === null ? null : host.storage[SOURCE].readableOf(records, scopes) };
+};
+
 // sharedChanges' read of the topic from the feed's cursor, read again after a failure, backed off.
-const sharedFeed = async function* (host, state, generation, feed, signal) {
+const sharedFeed = async function* (host, state, feed, signal) {
   const { shared } = host;
   const { node, scopes } = feed;
   let cursor = feed.cursor;
@@ -447,11 +606,11 @@ const sharedFeed = async function* (host, state, generation, feed, signal) {
   // Whether the last page told the peer it was caught up: told once per lull.
   let isIdle = false;
   for (;;) {
-    if (signal?.aborted) return;
-    // The read is this feed's own: let go of with it however the feed leaves (a revoke's generation, its consumer's
+    if (signal.aborted) return;
+    // The read is this feed's own: let go of with it however the feed leaves (its grant over, its consumer's
     // return) — its tail's reader count and change stream once stayed for good, a read in flight unheard.
     const reading = new AbortController();
-    const readSignal = signal ? AbortSignal.any([signal, reading.signal]) : reading.signal;
+    const readSignal = AbortSignal.any([signal, reading.signal]);
     let iterator = null;
     let pending = null;
     try {
@@ -461,7 +620,7 @@ const sharedFeed = async function* (host, state, generation, feed, signal) {
         // A lull in the log — nothing for IDLE_AFTER — is the peer's `caughtUp`: an empty page, labelled
         // with the cursor, says so once; the read goes on.
         const result = isIdle ? await pending : await nextOrIdle(pending, IDLE_AFTER);
-        if (signal?.aborted || state.generation !== generation) return;
+        if (signal.aborted) return;
         if (result === IDLE) {
           isIdle = true;
           yield host.track(cursor, { ops: [], eventId: cursor, idle: true });
@@ -472,6 +631,8 @@ const sharedFeed = async function* (host, state, generation, feed, signal) {
         pending = iterator.next();
         backoff = 0;
         const parsed = parseEntry(entry.value);
+        // An op a hub took and a host refused it, or its writer did a client's (src/sync/hubs/shared.js `tellRefused`).
+        const undone = parsed?.refused === undefined ? null : undoneFor(host, parsed, scopes);
         const ops = [];
         // The peer's own op, landed by a writer: no page for it, but the lull after it is told (an idle
         // page) — what the peer waits for of its own ops, an upload this hub said "not yet" to, is asked again.
@@ -479,21 +640,24 @@ const sharedFeed = async function* (host, state, generation, feed, signal) {
         cursor = entry.id;
         // Nothing for this peer: the position moves without a page, labelled
         // every PASS_EVERY entries so a resume looks at few of these again.
-        if (ops.length === 0 && ++passed < PASS_EVERY) continue;
+        if (ops.length === 0 && undone === null && ++passed < PASS_EVERY) continue;
         passed = 0;
         isIdle = false;
         feed.cursor = cursor;
         // `beforeSend` rules a hosted page as it rules a push: an op it says no to goes as its header.
         const sent = ops.length === 0 ? ops : await host.manager.sendable(ops, state.ref);
         // Whose word of what a state covers these ops may carry: the hub that appended them — as good as this one's,
-        // which takes it itself (src/sync/shared.js #apply).
-        const page = { ops: packOps(sent), eventId: cursor };
+        // which takes it itself (src/sync/hubs/shared.js #apply).
+        const page = { ops: packOps(sent), eventId: cursor, ...undone };
         if (parsed !== null && parsed !== undefined && parsed.node !== host.storage.nodeId) page.by = parsed.node;
+        // The last thing before a page goes: whether its reader may still have it. (A hook was awaited since.)
+        await settleRights(host, state, signal);
+        if (signal.aborted) return;
         yield host.track(cursor, page);
       }
       // The read ended without an abort — the log closed, a tail that ends: read again from the cursor.
     } catch (error) {
-      if (signal?.aborted) return;
+      if (signal.aborted) return;
       if (error?.code === 410 || error?.code === 400) {
         yield { bootstrap: true };
         return;
@@ -519,10 +683,10 @@ const sharedFeed = async function* (host, state, generation, feed, signal) {
 // from the cursor, backed off.
 const sharedChanges = async function* (host, context, args, subscription) {
   const { feeds } = host;
-  const state = peerOf(host, context);
-  const { node, scopes: granted, generation } = state;
+  const state = await peerOf(host, context);
+  const { node, standing } = state;
   const { lastEventId, signal } = subscription;
-  const scopes = grant(args?.scopes, granted);
+  const scopes = scopesFor(host, state, args?.scopes);
   if (lastEventId === undefined || lastEventId === null) {
     yield { bootstrap: true };
     return;
@@ -530,21 +694,81 @@ const sharedChanges = async function* (host, context, args, subscription) {
   const feed = { node, scopes, since: Date.now(), cursor: lastEventId };
   feeds.add(feed);
   try {
-    yield* sharedFeed(host, state, generation, feed, signal);
+    yield* sharedFeed(host, state, feed, lastingBy(signal, standing));
+    if (state.isOver && !signal?.aborted) throw endOf(host, state);
   } finally {
     feeds.delete(feed);
   }
 };
 
+// What a feed tells of refused ops as it goes past `sent`, the ones it told before left out: what a host refused of those
+// it handed over and this node undid, and what this one refused of the peer's own pushes (their answer may have been
+// lost with the link) — `{ refused, records }` for the peer to undo them by, as the answer to a push has them
+// (src/sync/manager.js `#refused`), but for the records, whose sids it names (`withRecords`), or null: at once, since a
+// feed that awaited between its read and its wait slept through the op that came meanwhile. `heed`: from which position
+// on, how many undoings it has looked at, and how far it went: the log says each once by that (`OpLog.undone`). It goes
+// with the page that passes the op, or alone, never behind anything past the position it was undone at: a feed resumed
+// further on would not hear.
+const refusedUpTo = (host, { node, scopes }, heed, sent) => {
+  const { log } = host.storage;
+  const { undoings } = log;
+  if (sent === undefined || (heed.undoings === undoings && heed.sent === sent)) return null;
+  const entries = log.undone(heed, sent, node);
+  heed.undoings = undoings;
+  heed.sent = sent;
+  const refused = [];
+  const sids = new Set();
+  for (let i = 0; i < entries.length; i++) {
+    const { op, undone } = entries[i];
+    if (!isOpInScope(op, scopes)) continue;
+    const { origin, sid, scope = null } = op;
+    refused.push({ stream: opKey(op), origin, seq: op.seq, scope, sid, reason: undone[1] });
+    // An op of a version too far ahead stands at who made it: no record goes with it, as with the answer to a push.
+    if (undone[1] !== 'ahead') sids.add(sid);
+  }
+  return refused.length === 0 ? null : { refused, sids };
+};
+// Those refusals in pages of no more bytes of records than the unit's `pageBytes`: `{ refused, records }` each.
+const refusedPages = async function* (host, { refused, sids }, scopes) {
+  let rest = refused;
+  let waiting = sids;
+  for (;;) {
+    const { records, left } = await host.storage[SOURCE].recordsOf(waiting, scopes, host.pageBytes);
+    const page = [];
+    const later = [];
+    for (let i = 0; i < rest.length; i++) (left.has(rest[i].sid) ? later : page).push(rest[i]);
+    yield { refused: page, records };
+    if (left.size === 0) return;
+    rest = later;
+    waiting = left;
+  }
+};
+
+// Every one of `pages` but the last sent at the position `at`, each while its reader may have it; answers the last, for
+// the page it goes with.
+const allButLast = async function* (host, state, { pages, at, signal }) {
+  let last = null;
+  for await (const page of pages) {
+    if (last !== null) {
+      await settleRights(host, state, signal);
+      if (signal.aborted) return null;
+      yield host.track(at, { ops: [], eventId: at, ...last });
+    }
+    last = page;
+  }
+  return last;
+};
+
 const changes = (host) =>
   async function* (context, args, subscription = {}) {
     const { storage, feeds, wakers, pageSize } = host;
-    const state = peerOf(host, context, 'changes');
-    const { node, scopes: granted, generation } = state;
+    const state = await peerOf(host, context, 'changes');
+    const { node, standing } = state;
     if (!host.allow.changes) throw refuseCall(host, 'changes', 'This host serves no feed', 403, 'NOT_SERVED', node);
     if (host.shared !== null) return yield* sharedChanges(host, context, args, subscription);
-    const { lastEventId, signal } = subscription;
-    const scopes = grant(args?.scopes, granted);
+    const { lastEventId } = subscription;
+    const signal = lastingBy(subscription.signal, standing);
+    const scopes = scopesFor(host, state, args?.scopes);
     let cursor = lastEventId ?? undefined;
     // What hosted() lists while this feed is live.
     const feed = { node, scopes, since: Date.now(), cursor: cursor ?? null };
@@ -552,16 +776,27 @@ const changes = (host) =>
     try {
       // Whether the last page told the peer it was caught up: told once per lull.
       let isIdle = false;
+      const heed = { from: lastEventId, undoings: -1, sent: null };
       for (;;) {
-        // The feed ends when the socket does, or when scopes were taken back (`sync.revoke`): the peer opens a
-        // feed again under the narrower grant, which is another generation of its session.
-        // And when the storage closes: woken, the feed ends rather than wait on a database that writes no more.
-        if (signal?.aborted || host.closing() || state.generation !== generation) return;
+        // The feed ends when the socket does, and when the storage closes: woken, it ends rather than wait on a
+        // database that writes no more. When its hello is over it says so. And when scopes were taken back
+        // (`sync.revoke`): the peer opens a feed again under the narrower grant.
+        if (subscription.signal?.aborted || host.closing()) return;
+        if (state.isOver) throw endOf(host, state);
+        if (signal.aborted) return;
         const page = storage.log.read(cursor, { scopes, limit: pageSize });
         if (page === null) {
           // Cannot resume: another epoch, or compacted past the cursor.
           yield { bootstrap: true };
           return;
+        }
+        const past = refusedUpTo(host, { node, scopes }, heed, cursor);
+        if (past !== null) {
+          const told = yield* allButLast(host, state, { pages: refusedPages(host, past, scopes), at: cursor, signal });
+          await settleRights(host, state, signal);
+          if (signal.aborted) continue;
+          yield host.track(cursor, { ops: [], eventId: cursor, ...told });
+          continue;
         }
         const { entries, last } = page;
         if (entries.length === 0) {
@@ -582,6 +817,8 @@ const changes = (host) =>
             isIdle = true;
             const at = cursor ?? storage.log.formatId(0);
             yield host.track(at, { ops: [], eventId: at, idle: true });
+            // Looked at once more before the wait: what landed while the page went out woke nobody.
+            continue;
           }
           await waitFor(wakers, signal);
           continue;
@@ -590,14 +827,22 @@ const changes = (host) =>
         for (const { op } of entries) {
           if (op.origin !== node && op.from !== node) ops.push(op);
         }
+        const before = cursor ?? storage.log.formatId(0);
         cursor = storage.log.formatId(entries[entries.length - 1].seq);
         feed.cursor = cursor;
         isIdle = false;
         // `beforeSend` rules a hosted page as it rules a push: an op it says no to goes as its header.
         const sent = ops.length === 0 ? ops : await host.manager.sendable(ops, state.ref);
+        const due = refusedUpTo(host, { node, scopes }, heed, cursor);
+        // All but the last at the position before: a feed resumed at this one would hear no more of them.
+        const pages = due === null ? null : refusedPages(host, due, scopes);
+        const undone = pages === null ? null : yield* allButLast(host, state, { pages, at: before, signal });
+        // The last thing before a page goes: whether its reader may still have it. (A hook was awaited since.)
+        await settleRights(host, state, signal);
+        if (signal.aborted) continue;
         // Labelled even when every op was the peer's own echo: the position
         // still moves, and a resume must not replay it.
-        yield host.track(cursor, { ops: packOps(sent), eventId: cursor });
+        yield host.track(cursor, { ops: packOps(sent), eventId: cursor, ...undone });
       }
     } finally {
       feeds.delete(feed);
@@ -620,6 +865,7 @@ const PRESENCE_REASONS = Object.freeze({
   PRESENCE_FORGED: 'forged',
   PRESENCE_UNSIGNED: 'unsigned',
   PRESENCE_UNPROVEN: 'unproven',
+  PRESENCE_UNDECIDED: 'undecided',
 });
 
 const presence = (host) => async (context, update) => {
@@ -629,9 +875,15 @@ const presence = (host) => async (context, update) => {
     const node = session?.node ?? null;
     host.otel.recordPresenceRefused(PRESENCE_REASONS[reason], 1);
     host.logger.warn({ event: 'sync.presence.refused', node, reason });
-    notify(host.manager, host.logger, 'refused', { node, reason, count: 1 });
+    tellRefused(host, session, reason, 1);
   };
   if (!session) return void no('HELLO');
+  try {
+    // As a call is: whoever said hello, with its rights asked again where they are due.
+    await peerOf(host, context);
+  } catch (error) {
+    return void no(error.details?.check === 'HELLO_FIRST' ? 'HELLO' : 'PRESENCE_UNDECIDED');
+  }
   // Under `prove` nothing is taken before the key is shown — a presence update neither.
   if (host.prove && session.proven !== true) return void no('PRESENCE_UNPROVEN');
   const { node, scopes } = session;
@@ -642,8 +894,9 @@ const presence = (host) => async (context, update) => {
   bucket.at = now;
   if (bucket.tokens < 1) return void no('PRESENCE_RATE');
   bucket.tokens -= 1;
-  if (!isPresenceUpdate(update)) return void no('PRESENCE_MALFORMED');
-  if (!scopes.includes(update.scope)) return void no('PRESENCE_SCOPE');
+  // Who is gone is a host's to say, never a peer's of another.
+  if (!isPresenceUpdate(update) || update.gone !== undefined) return void no('PRESENCE_MALFORMED');
+  if (!scopes.includes(update.scope) || isException(update.scope)) return void no('PRESENCE_SCOPE');
   for (const entry of update.s) {
     // Checked as a receiver checks it — the shape, a stamp not ahead, the
     // bounds — before the host keeps or relays a byte of it.
@@ -693,64 +946,20 @@ const createUnit = (
     ending = new AbortController().signal,
     serving = new Set(),
     keeping = { open: 0 },
+    asking = { open: 0 },
     drift,
     shared = null,
     sessions = new Map(),
-    revoked = new Map(),
+    revocations = null,
     scopeOf = null,
+    isScoped = false,
     landed = null,
+    bindings = null,
+    greetings = new Set(),
   },
 ) => {
-  const {
-    access = 'session',
-    authorize = null,
-    // The manager's rule (`sync.authorizeWrite`) unless the unit names its own.
-    authorizeWrite = manager.authorizeWrite ?? null,
-    tracked = null,
-    pageSize = DEFAULT_PAGE_SIZE,
-    pageBytes = DEFAULT_PAGE_BYTES,
-    meta,
-    prove: proving = storage.signatures === 'require',
-  } = options;
-  const serveQuery = normalizeQuery(options.query);
-  if (authorizeWrite !== null && typeof authorizeWrite !== 'function') {
-    throw new ArgumentError('unit({ authorizeWrite }): authorizeWrite must be a function');
-  }
-  if (typeof proving !== 'boolean') throw new ArgumentError('unit({ prove }): prove must be a boolean');
-  if (proving && storage[SIGNER] === null) {
-    throw new ArgumentError('unit({ prove }): a proof of key needs the signing plugin (@alexify/syncom/signing)');
-  }
-  const presenceOptions = options.presence ?? {};
-  if (typeof presenceOptions !== 'object' || presenceOptions === null) {
-    throw new ArgumentError('unit({ presence }): presence must be an object');
-  }
-  const { timeout: presenceTimeout = 30_000, rate: presenceRate = 20, max: presenceMax = 1024 } = presenceOptions;
-  for (const entry of [
-    ['timeout', presenceTimeout],
-    ['rate', presenceRate],
-    ['max', presenceMax],
-  ]) {
-    const name = entry[0];
-    const value = entry[1];
-    if (!Number.isFinite(value) || value <= 0) {
-      throw new ArgumentError(`unit({ presence: { ${name} } }): a positive number`);
-    }
-  }
-  const relays = normalizeRelays(options.relays, proving);
-  const limits = normalizeLimits(options.limits);
-  const allow = normalizeAllow(options.allow);
-  const direct = unitDirect(options.direct);
-  // A URL is the store's to sign or to publish: a host over a store that does neither says so when it is made, not
-  // at a peer's call.
-  const kept = storage[SOURCE].blobStore();
-  if (direct !== null && kept?.presign === undefined && kept?.publication === undefined) {
-    throw new ArgumentError(
-      'unit({ direct }): the blobs store of this database signs no URLs and publishes none — s3Blobs({ presigner })',
-    );
-  }
-  if (meta !== undefined && (typeof meta !== 'object' || meta === null || Array.isArray(meta))) {
-    throw new ArgumentError('unit({ meta }): meta must be an object');
-  }
+  const given = normalizeUnit(options, { manager, storage, isScoped });
+  const { access, meta, tracked, presence: presenceLimits } = given;
   // What every procedure reaches of the host.
   const host = {
     manager,
@@ -768,10 +977,11 @@ const createUnit = (
     drift,
     shared,
     sessions,
-    revoked,
+    revocations,
     scopeOf: scopeOf ?? (() => GLOBAL_SCOPE),
+    isScoped,
     // Whether a URL is answered in place of the bytes, and for how long one is good (null: never).
-    direct,
+    direct: given.direct,
     // Bytes a peer uploaded, kept: the manager's to send on (src/sync/blobs/transfers.js #blobLanded).
     landed: landed ?? (() => {}),
     // The uploads being checked against the store, by digest: one check a digest at a time (blobs/host.js).
@@ -783,21 +993,39 @@ const createUnit = (
     // The transfers of a blob's bytes this unit carries now, in all and by node (`limits.blobsAtOnce`,
     // `limits.blobsPerPeer`: blobs/host.js `admitted`).
     transfers: { open: 0, byNode: new Map() },
-    authorize,
-    authorizeWrite,
-    prove: proving,
-    relays,
-    query: serveQuery,
-    limits,
-    allow,
-    pageSize,
-    pageBytes,
+    scopes: given.scopes,
+    revalidate: given.revalidate,
+    nodes: given.nodes,
+    bindings,
+    greetings,
+    asks: new Asks(asking),
+    actor: given.actor,
+    forward: given.forward,
+    authorizeWrite: given.authorizeWrite,
+    prove: given.prove,
+    relays: given.relays,
+    query: given.query,
+    limits: given.limits,
+    allow: given.allow,
+    pageSize: given.pageSize,
+    pageBytes: given.pageBytes,
     logger: storage.logger,
     track: tracked ?? ((id, data) => ({ [TRACKED]: true, id: `${id}`, data })),
-    // What a read that carries its hello greets through (src/sync/reads.js `greeted`).
-    greet: (context, args, keep) => greet(host, context, args, keep),
-    presence: { timeout: presenceTimeout, rate: presenceRate, max: presenceMax, rooms: new Map() },
+    // What a read that carries its hello greets through (src/sync/reads.js `greeted`): `read(state)`, the state the
+    // read's alone — made again where what the node may have changed as it was made.
+    greet: (context, args, read) => {
+      let isTold = false;
+      const land = ({ state }) => {
+        if (!isTold) announceHello(host, state);
+        isTold = true;
+        return read(state);
+      };
+      return meet(host, context, args, { keep: false, land });
+    },
+    presence: { ...presenceLimits, rooms: new Map() },
   };
+  // Read ahead of the first hello that needs it: every row there is. (What fails is asked again by that hello.)
+  if ((given.limits.nodesPerUser ?? Infinity) !== Infinity && !storage.readOnly) bindings?.owned().catch(NOOP);
   // `meta` rides on every procedure: what a wrpc `onRequest` hook reads as
   // `context.procedure.meta` — a hub-wide policy (rate limits, audit) stays
   // the host's, and the unit stays a plain object.
@@ -813,7 +1041,7 @@ const createUnit = (
     // An inbound event (wrpc's `on` block): fire-and-forget, never answered.
     on: { presence: procedure(presence(host)) },
   };
-  if (serveQuery) {
+  if (given.query) {
     unit.query = procedure(query(host));
     unit.count = procedure(count(host));
   }

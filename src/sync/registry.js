@@ -1,7 +1,7 @@
 'use strict';
 
 // The nodes a storage dials, on disk: one `remote/<url>.json` per node (its
-// url, token, scopes, whether enabled, the cursor of its feed, what its
+// url, scopes, whether enabled, the cursor of its feed, what its
 // hello said), over the storage's own backend. A file is rewritten on every
 // page received; one torn by a crash is reported and skipped at the load,
 // never fatal to the open. Writes are coalesced AND serialized per node: a

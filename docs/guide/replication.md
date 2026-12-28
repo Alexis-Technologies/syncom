@@ -170,9 +170,10 @@ waited for.
 
 `peer` fires when a link comes up, drops or comes back. `sync` fires after every push (`pushed`) and every
 page received (`applied`, and counts of what was skipped). `bootstrap` fires when a snapshot was joined.
-`error` carries the failures on the way to a peer, each with its `url`. Three of them are worth handling
-in an app. A numeric `403` means the host refused the hello: a wrong token, or [scopes](./partial-sync)
-it does not grant. `ALX_ERR_STUCK` means a page of the feed failed three times in a row and nothing more is taken
+`error` carries the failures on the way to a peer, each with its `url`. Four of them are worth handling
+in an app. A numeric `401` means nobody is signed in on the link any more, and nothing goes to that host until
+someone [signs in again](./replication-websocket#sign-in-again); a `403` means the user may not have what the node
+asked for ([scopes](./partial-sync)). `ALX_ERR_STUCK` means a page of the feed failed three times in a row and nothing more is taken
 from that host until you fix the cause and call `enableNode(url, false)`, then `enableNode(url, true)`.
 `ALX_ERR_REVOKED` means the host took scopes back ([Partial sync](./partial-sync#take-access-back)). The other
 codes and every payload are in the [events reference](../reference/events#sync-manager-events) and the

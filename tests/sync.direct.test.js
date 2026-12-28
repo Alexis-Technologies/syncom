@@ -26,6 +26,7 @@ const { pattern } = require('./suites/blobs.js');
 const { runBlobStoreTests } = require('./suites/blob-store.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
 const { DISABLED } = require('../src/telemetry/writer.js');
+const { refusalOf } = require('./utils/refusal.js');
 
 const MIB = 1024 * 1024;
 const sha = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -659,8 +660,8 @@ describe('a direct transfer', () => {
     assert.ok(probe.put.expires > Date.now() + 50_000 && probe.put.expires <= Date.now() + 60_000);
     assert.deepStrictEqual(Object.keys(probe.put.headers).sort(), ['content-type', 'x-amz-checksum-sha256']);
     // Through the door: a blob no record names is signed for by nobody, nor one past what the host takes.
-    await assert.rejects(call({ direct: true, name: 'other.bin' }), { code: 404, reason: 'NOT_NAMED' });
-    await assert.rejects(call({ done: true, name: 'other.bin' }), { code: 404, reason: 'NOT_NAMED' });
+    await assert.rejects(call({ direct: true, name: 'other.bin' }), refusalOf(404, 'NOT_NAMED'));
+    await assert.rejects(call({ done: true, name: 'other.bin' }), refusalOf(404, 'NOT_NAMED'));
     const capped = host.sync.unit({ access: 'public', direct: true, limits: { bytesPerBlob: 10 } });
     await capped.hello.handler(context, { node: 'probe', scopes: ['*'], protocol: 1 }).catch(() => {});
     await assert.rejects(
@@ -673,23 +674,23 @@ describe('a direct transfer', () => {
     // with no URL of the session's behind it is answered as a probe is: nothing there, and no refusal of the bytes
     // (they are sent again, over the link); bytes there, `have`, with nothing checked and nothing read.
     await unit.hello.handler(context, { node: 'probe', scopes: ['*'], protocol: 1 }).catch(() => {});
-    await assert.rejects(call({ done: true }), { code: 409, reason: 'NOT_UPLOADED' });
+    await assert.rejects(call({ done: true }), refusalOf(409, 'NOT_UPLOADED'));
     for (const bad of [{ done: 'yes' }, { done: true, size: undefined }, { done: true, base64: 'AA==' }]) {
-      await assert.rejects(call(bad), { code: 400, reason: 'BAD_BLOB' });
+      await assert.rejects(call(bad), refusalOf(400, 'BAD_BLOB'));
     }
     // A URL signed for this session, and then: bytes of another size, and other bytes of the same size, under the
     // digest — taken away, and refused. The URL's word is spent with it: said again, it is a probe's answer.
     const signed = async () => assert.strictEqual(typeof (await call({ direct: true })).put.url, 'string');
     await signed();
     await space.put(digest, bytes.subarray(0, 100));
-    await assert.rejects(call({ done: true }), { code: 400, reason: 'BLOB_MISMATCH' });
+    await assert.rejects(call({ done: true }), refusalOf(400, 'BLOB_MISMATCH'));
     assert.strictEqual(await space.has(digest), false, 'what was no blob is gone');
-    await assert.rejects(call({ done: true }), { code: 409, reason: 'NOT_UPLOADED' });
+    await assert.rejects(call({ done: true }), refusalOf(409, 'NOT_UPLOADED'));
     const other = bytes.slice();
     other[9] ^= 1;
     await signed();
     await space.put(digest, other);
-    await assert.rejects(call({ done: true }), { code: 400, reason: 'BLOB_MISMATCH' });
+    await assert.rejects(call({ done: true }), refusalOf(400, 'BLOB_MISMATCH'));
     assert.strictEqual(await space.has(digest), false);
     // The one thing a host takes away is said, with what it was and whose word it was — and the refusal names the
     // blob too: a line with a code and a reason alone could be traced to nothing.
@@ -728,7 +729,7 @@ describe('a direct transfer', () => {
     const quietly = (args) =>
       quiet.blobPut.handler(context, { digest, sid, name: 'a.bin', size: bytes.length, ...args });
     assert.strictEqual((await quietly({ direct: true })).put, undefined);
-    await assert.rejects(quietly({ done: true }), { code: 409, reason: 'NOT_UPLOADED' });
+    await assert.rejects(quietly({ done: true }), refusalOf(409, 'NOT_UPLOADED'));
     await space.put(digest, bytes);
     assert.deepStrictEqual(await quietly({ done: true }), { digest, have: true });
     assert.deepStrictEqual(await quietly({}), { digest, have: true }, 'the bytes are there, by a probe too');
@@ -842,8 +843,8 @@ describe('a direct transfer', () => {
     const lost = (args) => call({ digest: missing, name: 'gone.bin', size: nowhere.length, ...args });
     received.length = 0;
     assert.strictEqual(typeof (await lost({ direct: true })).put.url, 'string');
-    await assert.rejects(lost({ done: true }), { code: 409, reason: 'NOT_UPLOADED' });
-    await assert.rejects(lost({ done: true }), { code: 409, reason: 'NOT_UPLOADED' });
+    await assert.rejects(lost({ done: true }), refusalOf(409, 'NOT_UPLOADED'));
+    await assert.rejects(lost({ done: true }), refusalOf(409, 'NOT_UPLOADED'));
     assert.deepStrictEqual(received, [
       ['absent', 0],
       ['absent', 0],
@@ -897,7 +898,7 @@ describe('a direct transfer', () => {
     const failedAt = async (name, call) => {
       hazard[name] = true;
       try {
-        await assert.rejects(call(), { code: 503, reason: 'STORE_FAILED' });
+        await assert.rejects(call(), refusalOf(503, 'STORE_FAILED'));
       } finally {
         hazard[name] = false;
       }
@@ -1334,11 +1335,11 @@ describe('a direct transfer', () => {
     const ask = (args) =>
       unit.blob.handler(context, { digest: entry.digest, sid, name: 'photo.png', link: true, ...args });
     for (const expires of [0, 1.5, '60', -5]) {
-      await assert.rejects(ask({ expires }), { code: 400, reason: 'BAD_EXPIRES' });
+      await assert.rejects(ask({ expires }), refusalOf(400, 'BAD_EXPIRES'));
     }
     hazard.sign = new Error('no credentials');
     warned.length = 0;
-    await assert.rejects(ask({}), { code: 503, reason: 'SIGN_FAILED' });
+    await assert.rejects(ask({}), refusalOf(503, 'SIGN_FAILED'));
     assert.deepStrictEqual(
       warned.map((event) => [event.event, event.digest, event.err?.message]),
       [['sync.blob.sign.failed', entry.digest, 'no credentials']],

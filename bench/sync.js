@@ -20,6 +20,7 @@ const { bench } = require('./support/harness.js');
 const { createDatabase } = require('../src/all/all.js');
 const { MemoryLink } = require('../tests/utils/memory-link.js');
 const { PROTOCOL } = require('../src/sync/protocol.js');
+const { packOps } = require('../src/ops.js');
 
 const record = { name: 'Example', email: 'example@example.com', hits: 0 };
 
@@ -42,6 +43,27 @@ const createNodes = async (root, names, options = {}) => {
 };
 
 const applied = (storage) => new Promise((resolve) => storage.once('change', resolve));
+
+// Pages of 500 `set` ops a peer pushes to `host`, over 100 records of the peer's scope.
+const benchPush = async (label, host, data) => {
+  const { scope } = data;
+  const link = new MemoryLink(host.sync.unit({ access: 'public', scopes: '*' }));
+  const scopes = scope === undefined ? ['*'] : [scope];
+  await link.call('syncom/hello', { node: 'pusher', version: PROTOCOL, scopes, scoped: true });
+  let seq = 0;
+  const page = () => {
+    const ops = [];
+    for (let i = 0; i < 500; i++) {
+      seq++;
+      const op = { origin: 'pusher', seq, ts: Date.now(), type: seq > 100 ? 'set' : 'write', sid: `p-${seq % 100}` };
+      op.data = seq > 100 ? { n: seq } : { ...data, n: seq };
+      if (scope !== undefined) op.scope = scope;
+      ops.push(op);
+    }
+    return { ops: packOps(ops) };
+  };
+  await bench(label, () => link.call('syncom/push', page()), { warmup: 20 });
+};
 
 const main = async () => {
   console.log(`Sync benchmark — Node ${process.version}\n`);
@@ -113,6 +135,15 @@ const main = async () => {
       { warmup: 1, measureMs: 3000 },
     );
 
+    // What a node that greets costs its host: whose it is and what was taken back from it, read from the medium.
+    const greeted = H.sync.unit({ access: 'public', scopes: () => ['*'] });
+    let hellos = 0;
+    await bench('hello — a node of a user greets and leaves', async () => {
+      const link = new MemoryLink(greeted, { principal: { id: 'ann' } });
+      await link.call('syncom/hello', { node: `n-${++hellos % 100}`, version: PROTOCOL });
+      link.close();
+    });
+
     // The live feed under scopes: a subscriber of scope `a` while the host
     // appends ops of scope `b` only — every append wakes the feed, which
     // moves its cursor past the op and sends nothing.
@@ -121,9 +152,9 @@ const main = async () => {
       logger: false,
       sync: { autoStart: false, scope: (id, data) => data.scope ?? '*' },
     });
-    const unit = scoped.sync.unit({ access: 'public' });
+    const unit = scoped.sync.unit({ access: 'public', scopes: '*' });
     const link = new MemoryLink(unit);
-    await link.call('syncom/hello', { node: 'listener', version: PROTOCOL, scopes: ['a'] });
+    await link.call('syncom/hello', { node: 'listener', version: PROTOCOL, scopes: ['a'], scoped: true });
     link.subscribe('syncom/changes', { scopes: ['a'] }, { onData() {} });
     let k = 0;
     await bench(
@@ -133,6 +164,10 @@ const main = async () => {
         warmup: 20,
       },
     );
+
+    // What a host pays for a page a peer pushes, and what holding every op of it to the scope of its record adds.
+    await benchPush('push — a page of 500 ops', H, {});
+    await benchPush('push — a page of 500 ops, a host that scopes its records', scoped, { scope: 'a' });
     await scoped.close();
     await H.close();
   } finally {

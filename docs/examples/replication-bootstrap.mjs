@@ -52,7 +52,7 @@ await phone.sync.awaitInSync();
 // snapshot from mem://server with 31 records
 // #endregion long-gone
 await settle([server, phone]);
-assert.deepEqual(snapshots, [{ url: 'mem://server', records: 31 }]);
+assert.deepEqual(snapshots, [{ url: 'mem://server', records: 31, scopes: null }]);
 assert.equal((await phone.Task.select({}).fetch()).length, 31);
 assert.deepEqual(await server.Task.get(offline.sid), { title: 'Written in the drawer', done: false, $type: 'Task' });
 

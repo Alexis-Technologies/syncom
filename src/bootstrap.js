@@ -10,15 +10,25 @@
 // Storage#open.
 
 const { assignData } = require('./lazy.js');
-const { applyOp, isAlive, latestClock, latestHeld, mergeEntry, normalizeMeta, settleMeta } = require('./ops.js');
+const {
+  applyOp,
+  isAlive,
+  keepScope,
+  latestClock,
+  latestHeld,
+  mergeEntry,
+  normalizeMeta,
+  settleMeta,
+} = require('./ops.js');
 const { keepRev } = require('./local-id.js');
 const { ENTRIES } = require('./symbols.js');
-const { seqAt, opKey } = require('./vector.js');
+const { seqAt, opKey, parseEventId } = require('./vector.js');
 const { sayingOf, takenOf, newsOf, tellWords } = require('./word.js');
 const { fingerprintOf } = require('./header.js');
 const { link } = require('./commit.js');
 const { traced, now } = require('./telemetry/writer.js');
 const { GLOBAL_SCOPE, isInScope } = require('./scope.js');
+const { isEverything } = require('./grants.js');
 const { isPlainObject, asJson, isRecordSid, isStreamName, nestsWithin, MAX_WIRE_DEPTH } = require('./shape.js');
 const { isUnder } = require('./paths.js');
 const { isNewer, heldOver } = require('./hold.js');
@@ -38,6 +48,90 @@ const upperBound = (sorted, value) => {
   return low;
 };
 
+// Whether a record goes on a page for `scopes`: a live one as the scope function reads it, a tombstone — whose data is
+// empty — by the scope it was buried in (src/ops.js `keepScope`), and one nothing says a scope of (made before this
+// database had a scope function) on a page for every scope alone. A scope function that throws on a record leaves
+// that record out — never the page, which would fail every snapshot of this node while the record is there.
+// `hasGlobal` false leaves the global records out: a peer that has them asks for a scope more.
+const isOnPage = (core, sid, entry, scopes, hasGlobal = true) => {
+  if (scopes === null && hasGlobal) return true;
+  const isIn = (scope) => isInScope(scope, scopes) && (hasGlobal || scope !== GLOBAL_SCOPE);
+  if (core.scoped && !isAlive(entry)) return entry.scope === undefined ? isEverything(scopes) : isIn(entry.scope);
+  try {
+    return isIn(core.scopeOf(sid, entry.data));
+  } catch (error) {
+    core.logger.warn({ event: 'snapshot.skipped', sid, reason: 'scope', err: error });
+    return false;
+  }
+};
+
+// A record as it goes to a peer. A tombstone's scope goes with it: whoever joins it tells its own peers by it.
+const recordFrom = (sid, { data, meta, scope }) =>
+  scope === undefined ? { sid, data, meta } : { sid, data, meta, scope };
+
+// The ops this node's log retains of a record that are in it as it reads by now, by stream: the newest seq of each. One a
+// validator or a hook passed over here is not, and one still landing (`applied`, the log's position) is not said to be.
+const seenOf = (log, sid, applied) => {
+  const seen = {};
+  const entries = log.entriesOf(sid);
+  for (let i = 0; i < entries.length; i++) {
+    const { op, seq, skipped } = entries[i];
+    if (seq <= applied && (skipped !== true || op.withheld === true)) seen[opKey(op)] = op.seq;
+  }
+  return seen;
+};
+
+// Such a record, or null for one that is left out: a peer of `scopes` may not read it, it is sealed, or cannot be read.
+const recordOf = async (core, sid, scopes) => {
+  const applied = parseEventId(core.log.appliedEventId)?.seq ?? 0;
+  const seen = seenOf(core.log, sid, applied);
+  let entry = null;
+  try {
+    entry = await core.current(sid);
+  } catch (error) {
+    core.logger.warn({ event: 'snapshot.skipped', sid, err: error });
+    return null;
+  }
+  if (entry?.encrypted) return null;
+  if (core.ahead === 'hold') entry = heldOver(core, sid, entry);
+  if (entry && !isOnPage(core, sid, entry, scopes)) return null;
+  return { ...(entry ? asJson(recordFrom(sid, entry)) : { sid, data: null, meta: null }), seen };
+};
+
+/**
+ * The records `sids` as a peer of `scopes` is handed them beside refused ops: as a snapshot has them, copies, `data` and
+ * `meta` null for one this node holds nothing of, and with `seen`, which ops are in each — what the peer has past them
+ * it lays over it. One it may not read, a sealed one and one that cannot be read are left out. As many as `bytes` hold,
+ * one at least (none for 0): `{ records, left }`, `left` the sids that are to come, a Set — a page of ops of a few bytes
+ * may name records of megabytes.
+ */
+const recordsOf = async (core, sids, scopes, bytes = Infinity) => {
+  const records = [];
+  const left = new Set();
+  let size = 0;
+  let isFull = bytes === 0;
+  for (const sid of sids) {
+    const record = isFull ? null : await recordOf(core, sid, scopes);
+    if (isFull) left.add(sid);
+    if (record === null) continue;
+    if (bytes !== Infinity) size += JSON.stringify(record).length;
+    isFull = size > bytes;
+    if (isFull && records.length > 0) left.add(sid);
+    else records.push(record);
+  }
+  return { records, left };
+};
+
+/** Of such records, handed over by another hub of a shared log, the ones a peer of `scopes` may read. */
+const readableOf = (core, records, scopes) => {
+  const readable = [];
+  for (let i = 0; i < records.length; i++) {
+    const { sid, data, meta, scope } = records[i];
+    if (data === null || isOnPage(core, sid, { data, meta, scope }, scopes)) readable.push(records[i]);
+  }
+  return readable;
+};
+
 // One page, over the catalog, which knows every entry with a file — live
 // records, tombstones, sealed ones — in sid order: no directory listing per
 // page, no load of what the row already says is sealed. `cursor` is the
@@ -45,8 +139,10 @@ const upperBound = (sorted, value) => {
 // something is held of for a newer schema version (src/hold.js), sorted: such
 // a record goes out as it will be, whether or not anything of it reads here
 // — the vector beside the page says this node has those ops.
-const pageOf = async (core, { cursor = null, limit = DEFAULT_LIMIT, scopes = null } = {}, held = []) => {
+const pageOf = async (core, { cursor = null, limit = DEFAULT_LIMIT, scopes = null, global } = {}, held = []) => {
   const { catalog, log } = core;
+  // Before a record is read: what lands while the page is made is past it, and comes by the log.
+  const { eventId, vector } = log.landed();
   const sids = catalog.all();
   const records = [];
   let last = cursor;
@@ -72,24 +168,11 @@ const pageOf = async (core, { cursor = null, limit = DEFAULT_LIMIT, scopes = nul
     if (entry?.encrypted) continue;
     if (isWaiting) entry = heldOver(core, sid, entry);
     if (!entry) continue;
-    // A page for every scope reads no record's scope; one for some does, and a
-    // scope function that throws on a record leaves that record out — never
-    // the page, which would fail every snapshot of this node while the record
-    // is there.
-    if (scopes !== null) {
-      let scope = '';
-      try {
-        scope = core.scopeOf(sid, entry.data);
-      } catch (error) {
-        core.logger.warn({ event: 'snapshot.skipped', sid, reason: 'scope', err: error });
-        continue;
-      }
-      if (!isInScope(scope, scopes)) continue;
-    }
-    records.push({ sid, data: entry.data, meta: entry.meta });
-    if (records.length >= limit) return { records, cursor: last, eventId: log.lastEventId, vector: log.vector };
+    if (!isOnPage(core, sid, entry, scopes, global !== false)) continue;
+    records.push(recordFrom(sid, entry));
+    if (records.length >= limit) return { records, cursor: last, eventId, vector };
   }
-  return { records, cursor: null, eventId: log.lastEventId, vector: log.vector };
+  return { records, cursor: null, eventId, vector };
 };
 
 /** One page of this node's state for a peer: `storage.snapshot(options)`. */
@@ -106,6 +189,57 @@ const snapshotPage = (core, options = {}, held = undefined) => {
   );
 };
 
+// The scope of a snapshot's record on this node: a live one's as the scope function reads it; a tombstone's as this
+// node filed it, else as it was where this node still holds the record alive, else as the page says — undefined where
+// nothing does.
+const scopeOfRecord = (core, record, data, meta, current) => {
+  if (!core.scoped) return GLOBAL_SCOPE;
+  if (isAlive({ meta: meta ?? {} })) return core.scopeOf(record.sid, data ?? current?.data ?? {});
+  if (current?.scope !== undefined) return current.scope;
+  if (current && isAlive(current)) return core.scopeOf(record.sid, current.data);
+  return record.scope === GLOBAL_SCOPE || isStreamName(record.scope) ? record.scope : undefined;
+};
+
+// A peer's record as a copy this node may join — `{ data, meta }` — or null, told: nested past what an op may carry (the
+// merge op made of it would be malformed at every peer: a gap in this node's own stream for good), or stamped beyond the
+// skew allowed, refused as an op's is in applyRemote: a snapshot is the other way a clock reaches this node.
+const joinable = (core, record, horizon) => {
+  const isShaped =
+    isPlainObject(record) &&
+    isRecordSid(record.sid) &&
+    nestsWithin(record.data, MAX_WIRE_DEPTH) &&
+    nestsWithin(record.meta, MAX_WIRE_DEPTH);
+  if (!isShaped) {
+    const sid = isPlainObject(record) ? record.sid : typeof record;
+    core.logger.warn({ event: 'sync.record.malformed', sid });
+    return null;
+  }
+  const data = asJson(record.data);
+  const meta = settleMeta(asJson(record.meta));
+  const latest = latestClock(meta, false, core.limits);
+  if (latest === null || latest[0] <= horizon) return { data, meta };
+  const ahead = latest[0] - horizon;
+  core.logger.warn({ event: 'sync.record.skew', sid: record.sid, ts: latest[0], ahead });
+  return null;
+};
+
+/**
+ * A host's record of `sid` as an entry of this node's shape: null where the host holds none, undefined where it cannot
+ * stand for this node's — malformed, or of a newer schema version than this node applies.
+ */
+const entryOfRecord = (core, record) => {
+  if (isPlainObject(record) && record.data === null && record.meta === null) return null;
+  const taken = joinable(core, record, Date.now() + core.maxSkew);
+  if (taken === null || (isNewer(core, { type: 'merge', ...taken }) && core.ahead === 'hold')) return undefined;
+  const { sid } = record;
+  core.observe(latestClock(taken.meta, false, core.limits), sid);
+  const op = { origin: core.nodeId, seq: 0, ts: core.clock.now(), type: 'merge', sid, ...taken };
+  const { entry } = applyOp(null, op, core.limits);
+  const scope = scopeOfRecord(core, record, taken.data, taken.meta, null);
+  if (scope === undefined) return entry;
+  return keepScope(core, entry, null, { ...op, scope });
+};
+
 // One snapshot record as a merge op of this node's own: run through the
 // write hooks, stamped above everything this node holds for it and above
 // the joined meta. A record that is refused or changes nothing leaves no op.
@@ -115,29 +249,11 @@ const snapshotPage = (core, options = {}, held = undefined) => {
 const mergeOne = async (batch, record) => {
   const { core, via, from } = batch;
   const { otel } = core;
-  // Nested past what an op may carry, the merge op made of it would be
-  // malformed at every peer: a gap in this node's own stream for good.
-  const shaped =
-    isPlainObject(record) &&
-    isRecordSid(record.sid) &&
-    nestsWithin(record.data, MAX_WIRE_DEPTH) &&
-    nestsWithin(record.meta, MAX_WIRE_DEPTH);
-  if (!shaped) {
-    return void core.logger.warn({
-      event: 'sync.record.malformed',
-      sid: isPlainObject(record) ? record.sid : typeof record,
-    });
-  }
-  const { sid } = record;
-  // A stamp beyond the skew allowed is refused here as an op's is in
-  // applyRemote: a snapshot is the other way a clock reaches this node.
   const startedMs = otel.enabled ? now() : 0;
-  const data = asJson(record.data);
-  const meta = settleMeta(asJson(record.meta));
-  const latest = latestClock(meta, false, core.limits);
-  if (latest !== null && latest[0] > batch.horizon) {
-    return void core.logger.warn({ event: 'sync.record.skew', sid, ts: latest[0], ahead: latest[0] - batch.horizon });
-  }
+  const taken = joinable(core, record, batch.horizon);
+  if (taken === null) return;
+  const { sid } = record;
+  const { data, meta } = taken;
   const current = batch.touched.get(sid) ?? (await core.current(sid));
   if (current?.encrypted) {
     // Sealed here for this node alone: a peer's state of it is not taken.
@@ -153,18 +269,20 @@ const mergeOne = async (batch, record) => {
   if (!isHeld && (await core.hook('beforeWrite', context)) !== undefined) {
     throw new ArgumentError('beforeWrite may only replace data for write and set');
   }
-  const scope = core.scopeOf(sid, data ?? current?.data ?? {});
+  const scope = scopeOfRecord(core, record, data, meta, base);
   core.observe(latestHeld(current?.meta), sid);
   // The meta normalized for the skew check above is the one asked here and
   // joined below (src/ops.js normalizeMeta keeps it per object): one walk.
   core.observe(latestClock(meta, false, core.limits), sid);
   const op = { origin: core.nodeId, seq: 0, ts: core.clock.now(), type: 'merge', sid };
-  if (scope !== GLOBAL_SCOPE) op.scope = scope;
+  if (scope !== undefined && scope !== GLOBAL_SCOPE) op.scope = scope;
   if (from) op.from = from;
   if (data !== undefined) op.data = data;
   if (meta !== undefined) op.meta = meta;
   const { entry, changed, delta, rejected, changes } = applyOp(base, op, core.limits);
   keepRev(entry, base);
+  // Of a scope nothing says, it stays so here: never filed as a global one.
+  if (scope !== undefined) keepScope(core, entry, base, op);
   // A block of a kind no plugin here knows is left out of what this node
   // holds: told once per record, since the field is gone for its peers too.
   for (const refusal of rejected) {
@@ -391,4 +509,4 @@ const readingOf = (core, { sid, data, meta }, version) => {
   return core.view(sid, entry);
 };
 
-module.exports = { snapshotPage, mergeBatch, adopt, readingOf };
+module.exports = { recordsOf, readableOf, snapshotPage, entryOfRecord, mergeBatch, adopt, readingOf };

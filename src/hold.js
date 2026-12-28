@@ -8,7 +8,7 @@
 // this node serves it (`heldOver`): this node's vector says those ops are here, so whoever joins through it would
 // otherwise never be offered them. Requires ops.js, log.js and shape.js only.
 
-const { applyOp, isAlive } = require('./ops.js');
+const { applyOp, isAlive, keepScope } = require('./ops.js');
 const { isAppliedHere } = require('./log.js');
 const { isPlainObject } = require('./shape.js');
 
@@ -47,7 +47,9 @@ const heldOver = (core, sid, entry) => {
   let state = entry;
   const entries = core.log.entriesOf(sid);
   for (let i = 0; i < entries.length; i++) {
-    if (isWaiting(core, entries[i])) state = applyOp(state, entries[i].op, core.limits).entry;
+    if (!isWaiting(core, entries[i])) continue;
+    const { op } = entries[i];
+    state = keepScope(core, applyOp(state, op, core.limits).entry, state, op);
   }
   return state;
 };

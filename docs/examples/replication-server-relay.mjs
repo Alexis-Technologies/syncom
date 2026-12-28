@@ -8,7 +8,7 @@ import { createWrpcLink } from '@alexify/syncom/wrpc';
 import { settle } from '@alexify/syncom/testing';
 
 const schema = { entities: { Task: {} } };
-const connect = async (node) => createWrpcLink(await WrpcClient.connect(node.url));
+const connect = async (node) => createWrpcLink(await WrpcClient.connect(node.url, { retry: { attempts: Infinity } }));
 const host = async (db, port) => {
   const server = new Server({
     router: defineRouter({ syncom: db.sync.unit({ access: 'public' }) }),

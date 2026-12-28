@@ -340,6 +340,18 @@ describe('createTelemetry: what enables it', () => {
     h2.sync.revoke('nobody-else', ['y']);
     await waitUntil(async () => (await labelled(collect, 'syncom.revoke', { 'syncom.via': 'shared' })) === 1);
     assert.strictEqual(await labelled(collect, 'syncom.revoke', { 'syncom.via': 'local' }), 1);
+    // A session cut short by its user's rights, and how long those took to ask.
+    let rights = ['x'];
+    const asked = new MemoryLink(h1.sync.unit({ access: 'public', scopes: () => rights }), {
+      principal: { id: 'ann' },
+    });
+    await asked.call('syncom/hello', { node: 'anns', version: 1, scopes: ['x'], scoped: true });
+    rights = [];
+    h1.sync.reauthorize(({ node }) => node === 'anns');
+    await waitUntil(
+      async () => (await labelled(collect, 'syncom.session.changes', { 'syncom.reason': 'narrowed' })) === 1,
+    );
+    assert.strictEqual((await points('syncom.scopes.duration'))[0].value.count, 2);
     // A thin client's reads, and a $regex refused by reason.
     const link = new MemoryLink(h1.sync.unit({ access: 'public', query: true }));
     await link.call('syncom/hello', { node: 'thin', version: 1 });
@@ -1256,12 +1268,15 @@ describe('What the engine adds beyond the write path', () => {
     assert.ok(point(hooks, { 'syncom.hook': 'beforeWrite' }).value.sum >= 2);
     assert.strictEqual((await points('syncom.open.lock.wait'))[0].value.count, 1);
     // Refusals before the handler, by code.
-    const unit = storage.sync.unit({ access: 'public', authorize: (context, hello) => hello.token === 'ok' });
+    const unit = storage.sync.unit({
+      access: 'public',
+      scopes: (principal, hello) => (hello.node === 'p' ? null : ['*']),
+    });
     const link = new MemoryLink(unit);
     await assert.rejects(() => link.call('syncom/push', { ops: [] }), { code: 428 });
     await assert.rejects(() => link.call('syncom/hello', {}), { code: 400 });
-    await assert.rejects(() => link.call('syncom/hello', { node: 'p', token: 'no' }), { code: 403 });
-    await assert.rejects(() => link.call('syncom/hello', { node: storage.nodeId, token: 'ok' }), { code: 409 });
+    await assert.rejects(() => link.call('syncom/hello', { node: 'p' }), { code: 403 });
+    await assert.rejects(() => link.call('syncom/hello', { node: storage.nodeId }), { code: 409 });
     const refused = await points('syncom.hello.refused');
     for (const code of ['428', '400', '403', '409']) {
       assert.strictEqual(point(refused, { 'syncom.code': code }).value, 1, code);
@@ -1370,10 +1385,9 @@ describe('What the engine adds beyond the write path', () => {
       throw new Error('read boom');
     });
     assert.doesNotThrow(() => observed({ observe: hostile }), 'a reader that throws is contained');
-    // The last gauge registered reads the write sessions held open for a blob on its way (the sync plugin's own
-    // reader hands that key and what is owed the dialed hosts, and no other); a key that is no number is observed
-    // by none.
-    createTelemetry({ meter: observing }).gauges(() => ({ uploads: 3, sessions: 2, cache: 'not a number' }));
+    // The last gauge registered reads whether a hub waits for an answer of the others (the sync plugin's own reader
+    // hands that key among a few, and no other); a key that is no number is observed by none.
+    createTelemetry({ meter: observing }).gauges(() => ({ uploads: 3, words: 1, asking: 2, cache: 'not a number' }));
     const seen = [];
     observed({ observe: (value) => seen.push(value) });
     assert.deepStrictEqual(seen, [2]);

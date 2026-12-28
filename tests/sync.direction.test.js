@@ -12,6 +12,7 @@ const { packOps } = require('../src/ops.js');
 const { createMesh, settle, waitUntil } = require('./utils/mesh.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { createMemorySharedLog } = require('./utils/shared-log.js');
+const { isRefusal } = require('./utils/refusal.js');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -77,16 +78,16 @@ describe('Directions, allow, idle pages and the awaits', () => {
     const op = { origin: 'peer', seq: 1, ts: Date.now(), type: 'write', sid: 'x', data: {} };
     await assert.rejects(
       () => link.call('syncom/push', { ops: packOps([op]) }),
-      (error) => error.code === 403 && error.reason === 'READ_ONLY',
+      (error) => isRefusal(error, 403, 'READ_ONLY'),
     );
     await assert.rejects(
       () => link.call('syncom/snapshot', { cursor: null }),
-      (error) => error.code === 403 && error.reason === 'NOT_SERVED',
+      (error) => isRefusal(error, 403, 'NOT_SERVED'),
     );
     link.subscribe('syncom/changes', {}, { onError: (error) => refusals.push(error) });
     await waitUntil(() => refusals.length === 1);
     assert.strictEqual(refusals[0].code, 403);
-    assert.strictEqual(refusals[0].reason, 'NOT_SERVED');
+    assert.strictEqual(refusals[0].details.check, 'NOT_SERVED');
     assert.strictEqual(host.hasRecord('x'), false);
     // A unit that serves pushes alone, beside one that serves everything.
     const pushes = new MemoryLink(host.sync.unit({ access: 'public', allow: { changes: false, snapshot: false } }));

@@ -39,13 +39,18 @@ await db.flush(); // or wait for the window to pass
 // #endregion typing
 assert.equal((await db.Task.get(sid)).notes, 'agenda');
 
-// Six awaited keystrokes: a log group each, and the record lands far fewer times than it was written.
+// Ten awaited keystrokes in one window: a log group each, and the record lands once. The window is longer than any
+// machine takes to type them: of the default's 16 ms a slow one needs several.
+const windowed = await createDatabase({ path: 'windowed', engine, defer: 60_000 });
+const plan = await windowed.insert({ title: 'Plan' });
+await windowed.flush();
 let cost = since();
-for (const ch of ' and dates') await db.push(sid, 'notes', ch);
-await db.flush();
+for (const ch of ' and dates') await windowed.push(plan, 'notes', ch);
+await windowed.flush();
 let spent = cost();
 assert.equal(spent.log, 10);
-assert.ok(spent.writeSets <= 3, `the window merged the record's landings (${spent.writeSets} write sets)`);
+assert.equal(spent.writeSets, 1);
+await windowed.close();
 
 // The same keystrokes with no window: a write set per write.
 const eager = await createDatabase({ path: 'eager', engine, defer: 0 });

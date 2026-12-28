@@ -34,8 +34,9 @@ const fieldMethods = require('./fields.js');
 const patchMethods = require('./patches.js');
 const blame = require('./blame.js');
 const { applyBatch, checkPage } = require('./apply.js');
-const { snapshotPage, mergeBatch, adopt, readingOf } = require('./bootstrap.js');
-const { applyOp, isAlive, kindOf, kindsOf } = require('./ops.js');
+const { recordsOf, readableOf, snapshotPage, mergeBatch, adopt, readingOf, entryOfRecord } = require('./bootstrap.js');
+const { refOf, foldedFromLog, remade, isSameEntry, toldOver } = require('./remake.js');
+const { applyOp, isAlive, keepScope, kindOf } = require('./ops.js');
 const { keepRev } = require('./local-id.js');
 const { Clock } = require('./vector.js');
 const { notify, runHook, normalizeHooks } = require('./hooks.js');
@@ -67,26 +68,17 @@ const { Catalog, isTextIndex } = require('./catalog.js');
 const { DISABLED, isWriter, writerOf, traced, now } = require('./telemetry/writer.js');
 const { GLOBAL_SCOPE } = require('./scope.js');
 const { normalizeStorageOptions } = require('./options.js');
-const {
-  isPlainObject,
-  isRecordSid,
-  invalidSid,
-  isStreamName,
-  VALIDATED,
-  MAX_ACTOR,
-  asJson,
-  deepEqual,
-} = require('./shape.js');
+const { isPlainObject, isRecordSid, invalidSid, isStreamName, VALIDATED, MAX_ACTOR, asJson } = require('./shape.js');
 const { isOperators } = require('./operators.js');
 const { NO_COLLECTION_METHODS, checkOrm, withCollectionMethods, tombstone, operate, modifyIn } = require('./writes.js');
 const { dropDatabase } = require('./drop.js');
 const { Observers } = require('./observe.js');
 const { DeferredWindow } = require('./defer.js');
 const { fieldName, triesIn } = require('./args.js');
-const { compose, composeData, decompose } = require('./compose.js');
-const { diffViews } = require('./patch.js');
+const { compose, composeData } = require('./compose.js');
 
 const {
+  ENTRIES,
   COMMIT,
   REFRESH,
   SOURCE,
@@ -148,10 +140,6 @@ const definitionsOf = (defs) => {
   return given;
 };
 
-// The ops that leave a record's whole state behind them — where a repair
-// can start replaying from. A purge counts even scrubbed; the others not.
-const WHOLE = new Set(['write', 'merge', 'delete']);
-
 const NOOP = () => {};
 
 // How many records a collection defined after the open indexes at a time, inside the queue.
@@ -198,14 +186,6 @@ const STRANGERS_MAX = 10_000;
 const CLOSE_SLOW = 5000;
 
 const createDatabase = (options) => new Database(options);
-
-// Whether a proper prefix of the path `field` is among `prefixes` (a Set): `a` or `a/b` for `a/b/c`.
-const isUnder = (field, prefixes) => {
-  for (let at = field.indexOf('/'); at !== -1; at = field.indexOf('/', at + 1)) {
-    if (prefixes.has(field.slice(0, at))) return true;
-  }
-  return false;
-};
 
 class Database extends Emitter {
   #path;
@@ -1124,6 +1104,25 @@ class Database extends Emitter {
       // instance cost its medium.
       isPatient: true,
     });
+  }
+
+  // One writer: nobody else writes, and `fn` is asked as it is. Several: under the named lock `@<name>`.
+  async #alone(name, fn, timeout) {
+    if (!this.#isMany) return fn();
+    const { staleAfter, poll } = this.#lockOptions ?? {};
+    const lock = await acquireNamed({
+      db: this.#slotHandle,
+      path: this.#path,
+      name: `@${name}`,
+      staleAfter,
+      poll,
+      timeout,
+    });
+    try {
+      return await fn();
+    } finally {
+      await lock.release();
+    }
   }
 
   // Several writers: a slot held first (its lock through a handle of the database's own), the slot's handle opened —
@@ -2413,7 +2412,7 @@ class Database extends Emitter {
       }
       if (current?.encrypted) continue;
       const { entry, changed } = applyOp(current, op, this.#limits);
-      if (changed) touched.set(op.sid, keepRev({ ...entry, seq }, current));
+      if (changed) touched.set(op.sid, keepScope(this.#core, keepRev({ ...entry, seq }, current), current, op));
     }
     return touched;
   }
@@ -2631,6 +2630,9 @@ class Database extends Emitter {
       // A node's own state written in this instance's slot (`what`: a local document, a registered node): told once an
       // instance where the slot is the first free one of the pool rather than one the process names.
       slotBound: (what) => this.#slotBound(what),
+      // `fn()` with no other instance over this database in one of the same `name`: what a block reads and writes in the
+      // kv the instances share as one step (whose a node is). Rejects where the name is not had in `timeout` ms.
+      alone: (name, fn, timeout) => this.#alone(name, fn, timeout),
       // A plugin's own write (a local document) refused as the queue would refuse a write: closed, or read-only.
       guard: (what) => {
         if (this.#isClosed) throw new SyncomError('Storage is closed', { code: 'ALX_ERR_CLOSED' });
@@ -2734,12 +2736,16 @@ class Database extends Emitter {
       proofsOf: (vector) => this.#proofsOf(vector),
       // A peer's vector adopted as its word, with the proofs that came with it: `adoptVector` is the caller's own.
       adoptWord: (vector, options) => this.#run(() => adopt(this.#core, vector, { ...options, isChecked: true })),
-      // The record brought to what a host holds of it (the dialer's revert of a refused op): the fields named —
-      // every one for null — made to read as `target` (the host's data, flat) reads AND to be the kind the host
-      // holds them as (`options.kinds`: its fields that are no registers), through the kinds' patches: a counter
-      // moves by an inc, a set by adds and removes, a text by its diff, and a field of another kind here is unset
-      // and made again as the host's — nothing the host accepted since is touched; `target` null forgets the record.
-      revert: (sid, target, fields, options) => this.#revert(sid, target, fields, options),
+      // A record without the ops of it a host refused, `refs` by stream and seq (src/remake.js): the host's own as its
+      // answer gives it (`record`, undefined where it cannot stand for this node's) with what this node's log has past
+      // the ops that are in it (`record.seen`). No op is made of it. Answers whether it was: false where nothing says what the record is without them.
+      undo: (sid, refs, options) => this.#undo(sid, refs, options),
+      // The records `sids` as a peer of `scopes` is handed them beside a refusal, and which of a hub's such a peer reads.
+      recordsOf: (sids, scopes, bytes) => recordsOf(this.#core, sids, scopes, bytes),
+      readableOf: (records, scopes) => readableOf(this.#core, records, scopes),
+      // Which scope each of the records is in, and records forgotten together: what a scope taken back takes with it.
+      scopesOf: (sids) => this.#scopesOf(sids),
+      forget: (sids) => this.#forget(sids),
       // SHA-256 of a text as base64url (src/crypto/digest.js hashText): what a connector names the backend's state
       // by in its checkpoint, so that it bundles no hasher of its own.
       digest: (text) => hashText(text),
@@ -3535,7 +3541,8 @@ class Database extends Emitter {
       const logged = this.#log.entriesOf(sid);
       for (let k = 0; k < logged.length; k++) {
         if (logged[k].seq < fromSeq || logged[k].seq > toSeq || logged[k].skipped) continue;
-        entry = keepRev(applyOp(entry, logged[k].op, this.#limits).entry, entry);
+        const { op } = logged[k];
+        entry = keepScope(this.#core, keepRev(applyOp(entry, op, this.#limits).entry, entry), entry, op);
       }
       touched.set(sid, entry);
     }
@@ -4114,17 +4121,44 @@ class Database extends Emitter {
     if (!isRecordSid(sid)) {
       throw new DataError(`forget(): ${String(sid)} is not a record sid`, { code: 'ALX_ERR_INVALID_SID' });
     }
-    // One turn of the queue: the deferred slot goes with the record (a flush after would lay it back as a file),
-    // then the log's entries are scrubbed and flagged skipped — before the next turn can write the sid again.
+    await this.#forget([sid]);
+  }
+
+  // One turn of the queue: the deferred slots go with the records (a flush after would lay them back as files), then the
+  // log's entries are scrubbed and flagged skipped, a file of it once for them all — before the next turn can write a sid
+  // again.
+  async #forget(sids) {
     await this.#run(async () => {
-      await this.#landing(() => {
-        this.#window.settle(sid, Infinity);
-        return this.#entries.remove(sid);
+      await this.#landing(async () => {
+        for (let i = 0; i < sids.length; i++) {
+          this.#window.settle(sids[i], Infinity);
+          await this.#entries.remove(sids[i]);
+        }
       });
-      await this.#log.scrub([sid], { skip: true });
+      await this.#log.scrub(sids, { skip: true });
     });
-    this.#records.delete(sid);
-    this.#emitUpdate(sid, null, {}, null, null);
+    for (let i = 0; i < sids.length; i++) {
+      this.#records.delete(sids[i]);
+      this.#emitUpdate(sids[i], null, {}, null, null);
+    }
+  }
+
+  // Which scope each of the live records `sids` is in, read off the record as it is held and past every read hook: one
+  // that hides the field a scope is read from hid the record from a revoke, and it stayed. `[[sid, scope]…]`; one the
+  // scope function throws on is told and left out.
+  async #scopesOf(sids) {
+    const scopes = [];
+    await this.#entries.loadMany(sids);
+    for (let i = 0; i < sids.length; i++) {
+      try {
+        const entry = await this.#core.current(sids[i]);
+        if (entry === null || entry.encrypted || !isAlive(entry)) continue;
+        scopes.push([sids[i], this.#core.scopeOf(sids[i], entry.data)]);
+      } catch (error) {
+        this.#logger.warn({ event: 'sync.revoke.unread', sid: sids[i], err: error });
+      }
+    }
+    return scopes;
   }
 
   /**
@@ -4376,33 +4410,18 @@ class Database extends Emitter {
   }
 
   async #repair(sid) {
-    // The entries applied here, and the first whole-record op among them.
-    const retained = this.#log.entriesOf(sid);
-    const entries = [];
-    let start = -1;
-    for (let i = 0; i < retained.length; i++) {
-      const held = retained[i];
-      if (!isAppliedHere(held, this.#core)) continue;
-      const { type } = held.op;
-      if (start === -1 && (type === 'purge' || (!held.scrubbed && WHOLE.has(type)))) start = entries.length;
-      entries.push(held);
-    }
-    if (start === -1) {
+    // A write made just before is in no fold of the log until it landed.
+    await this.#drained();
+    const folded = foldedFromLog(this.#core, sid);
+    if (folded === null) {
       const message = `Record ${sid} cannot be rebuilt: the log holds no whole-record op for it`;
       throw new SyncomError(message, { code: 'ALX_ERR_UNRECOVERABLE', sid });
     }
-    let entry = null;
-    for (let i = start; i < entries.length; i++) {
-      this.#clock.observe(entries[i].op.ts);
-      ({ entry } = applyOp(entry, entries[i].op, this.#limits));
-    }
+    const { entry, from, to, ops } = folded;
     this.#entries.forget(sid);
     // Through the landing chain, like every file write: never beside a deferred flush of the same record.
-    const from = entries[start].seq;
-    const to = entries[entries.length - 1].seq;
     await this.#landing(() => this.#persistBatch(new Map([[sid, entry]]), from, to));
     this.#flushCatalog();
-    const ops = entries.length - start;
     const isLiveRecord = isAlive(entry);
     this.#logger.info({ event: 'record.repaired', sid, ops, alive: isLiveRecord });
     this.#emitUpdate(sid, isLiveRecord ? entry.data : null, isLiveRecord ? { ...entry.data } : {}, null, entry);
@@ -4615,81 +4634,73 @@ class Database extends Emitter {
    * the log: live records AND tombstones, with their metadata, in sid order.
    * `cursor` is the last sid of the previous page; `null` back means done.
    */
-  // The seam's `revert` (src/sync/manager.js): the patches from the record as it reads here — flat, every path a
-  // field, as `compact` reads it — to the same with the fields named read as `target` has them (gone where it
-  // lacks them), realized as ops of this node's own under `actor`. `kinds` says what the target's fields are
-  // where they are no registers (the host's word, read by own keys): a reading alone does not tell a counter's
-  // sum from a number, and a field left a counter here over the host's register — or a register here over its
-  // set — takes none of what the host's kind makes next.
-  async #revert(sid, target, fields, { actor = 'revert', kinds = {} } = {}) {
-    if (target === null || target === undefined) return this.forget(sid);
-    const entry = await this.#entries.load(sid);
-    const plugins = this.#plugins;
-    const isLiveRecord = entry !== null && !entry.encrypted && isAlive(entry);
-    const fromKinds = isLiveRecord ? kindsOf(entry, plugins) : {};
-    const from = isLiveRecord ? decompose(await this.#view(sid, entry), entry, plugins) : null;
-    // A field under a member that is not shown is unreachable (as `compact` reads it): not this revert's.
-    if (from !== null) {
-      for (const field of Object.keys(fromKinds)) {
-        if (!Object.hasOwn(from, field)) delete fromKinds[field];
-      }
+  // The seam's `undo` (src/sync/manager.js `#refused`): the refused ops withheld in the log first — a crash between
+  // leaves them applied here and told to nobody as this node's — then the record laid without them, in one turn of the
+  // queue. No op says it, so the turn's `transaction` event has none: its changes alone, for whoever follows a record
+  // by them (`observe`, a connector, a pipeline).
+  #undo(sid, refs, { record, fields = null, via = null } = {}) {
+    return this.#run(async () => {
+      const core = this.#core;
+      const out = new Map();
+      for (let i = 0; i < refs.length; i++) out.set(refOf(refs[i].stream, refs[i].seq), refs[i].reason ?? 'rule');
+      // A write made just before is in no fold of the log until it landed, and would land under this one.
+      await this.#drained();
+      let mine = await core.current(sid);
+      if (mine?.encrypted) return false;
+      const theirs = record === undefined ? undefined : entryOfRecord(core, record);
+      const vector = isPlainObject(record?.seen) ? record.seen : {};
+      const remake = () => remade(core, sid, { out, record: theirs, vector, fields, mine: this.#isMany ? mine : null });
+      let entry = remake();
+      if (entry === undefined) return false;
+      // The record as it is already, the ops said to be undone: heard again.
+      if (isSameEntry(mine, entry) && this.#isAllUndone(refs)) return true;
+      await this.#log.withhold(sid, out);
+      // Through the landing chain, behind a deferred flush of the same record, whose slot goes with it.
+      await this.#landing(async () => {
+        this.#window.settle(sid, Infinity);
+        const at = this.#log.entriesOf(sid).at(-1)?.seq ?? this.#log.floor;
+        for (let tries = 1; ; tries++) {
+          if (entry === null) return this.#entries.remove(sid);
+          keepRev(entry, mine);
+          try {
+            return await this.#persistOnce(new Map([[sid, entry]]), at, at);
+          } catch (error) {
+            // Several writers: another moved the record meanwhile. Made again over what it is now.
+            if (!this.#isMany || error?.code !== 'ALX_ERR_WRITE_CONFLICT' || tries >= this.#retries) throw error;
+            this.#entries.forget(sid);
+            mine = await this.#entries.load(sid);
+            entry = remake();
+            await conflictPause(tries, this.#settings.writers.backoff);
+          }
+        }
+      });
+      this.#flushCatalog();
+      this.#log.tellUndone(sid, out);
+      this.#toldUndone(sid, mine, entry, via);
+      return true;
+    });
+  }
+
+  #isAllUndone(refs) {
+    for (let i = 0; i < refs.length; i++) {
+      const held = this.#log.entryOf(refs[i].stream, refs[i].seq);
+      if (held !== undefined && held.undone === undefined) return false;
     }
-    const kindThere = (field) => (Object.hasOwn(kinds, field) ? kinds[field] : 'register');
-    const to = {};
-    const toKinds = {};
-    // What the reading is diffed FROM: this node's, but for what a revert makes again above a floor it lays.
-    let before = from;
-    let beforeKinds = fromKinds;
-    if (fields === null || from === null) {
-      for (const field of Object.keys(target)) {
-        to[field] = target[field];
-        toKinds[field] = kindThere(field);
-      }
-    } else {
-      before = {};
-      beforeKinds = {};
-      // A touched field stands for itself AND every path under it. A write of `profile` whole pruned `profile/city`
-      // here, and the host may hold `profile/city` and `profile/zip` apart: taken alone, the field read as gone on
-      // the host and its unset — the floor of every path under it — went there too and took the host's paths away.
-      // So the field itself is the host's, and under it lies what the host holds and what this node holds — the
-      // latter written after the refused op, which pruned whatever was under the field before it, and kept.
-      const touched = new Set(fields);
-      // The field first, from the host: in the reading before every path under it, so its op — diffViews makes
-      // patches in the reading's order, its removals first — is stamped below theirs. A field that gets an op here
-      // — an unset, a register written, another kind made — lays a floor under which every path is gone on both
-      // nodes: those are made again above it (left out of the reading this one is diffed from), or what the host
-      // accepted under the field since would go with the floor. Where it gets none, the paths under it are diffed
-      // as they are: made again on top, a counter would count twice.
-      const floors = new Set();
-      for (const field of touched) {
-        if (Object.hasOwn(target, field)) {
-          to[field] = target[field];
-          toKinds[field] = kindThere(field);
-        }
-        const isSame =
-          fromKinds[field] === toKinds[field] && (toKinds[field] !== 'register' || deepEqual(from[field], to[field]));
-        if (!isSame) floors.add(field);
-      }
-      for (const field of Object.keys(from)) {
-        if (!isUnder(field, floors)) {
-          before[field] = from[field];
-          beforeKinds[field] = fromKinds[field];
-        }
-        if (touched.has(field)) continue;
-        to[field] = from[field];
-        toKinds[field] = fromKinds[field];
-      }
-      for (const field of Object.keys(target)) {
-        if (!Object.hasOwn(to, field) && isUnder(field, touched)) {
-          to[field] = target[field];
-          toKinds[field] = kindThere(field);
-        }
-      }
-    }
-    const context = { from: { entry }, to: { entry } };
-    const patches = diffViews(before, beforeKinds, to, toKinds, { plugins, context });
-    if (patches.length === 0) return 0;
-    return patchMethods.applyPatches(this.#core, sid, patches, { actor });
+    return true;
+  }
+
+  #toldUndone(sid, mine, entry, via) {
+    const { delta, changes } = toldOver(this.#core, sid, mine, entry);
+    this.#emitUpdate(sid, isAlive(entry) ? entry.data : null, delta, null, entry);
+    if (entry === null) this.#records.delete(sid);
+    // The handles open on the record read it as it is now (src/text/handle.js).
+    if (this.#following !== null) this.#followed({ ops: [], repaired: sid, entry });
+    if (changes.length === 0 || this.listenerCount('transaction') === 0) return;
+    const event = { local: false, via, source: null, message: null, ops: [], changes };
+    event.ts = this.#clock.now();
+    event.eventId = this.#log.lastEventId;
+    event[ENTRIES] = new Map([[sid, entry]]);
+    notify(this, this.#logger, 'transaction', event);
   }
 
   snapshot(options = {}) {

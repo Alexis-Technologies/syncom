@@ -109,8 +109,9 @@ describe('Named locks', () => {
     };
     runLockTests(async () => {
       const connected = await connect();
-      const database = connected.db(name);
-      return { engine: mongoEngine({ client: connected, name }), path: `d-${++n}`, steal: stealMongo(database) };
+      const steal = stealMongo(connected.db(name));
+      // A third of a lease is what the server has for a take: 50 ms of one of 150 were not enough for a loaded one.
+      return { engine: mongoEngine({ client: connected, name }), path: `d-${++n}`, steal, lease: 3000 };
     }, deps);
     it('should drop what it made', async () => {
       if (client === null) return;

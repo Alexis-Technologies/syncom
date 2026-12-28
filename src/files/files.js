@@ -181,6 +181,8 @@ const named = (value, what) => {
   return value;
 };
 
+const NOOP = () => {};
+
 const unreadable = (sid, cause) => unreadableRecord(SyncomError, sid, cause);
 
 // A directory under `path`, each name of the namespace laid down as a file name is: the path itself for the root.
@@ -317,20 +319,40 @@ const openDb = (fsi, path, capabilities, logger) => {
     kv.create = async (ns, key, value) => fsi.create(where(ns, key), fileName(key), value);
   }
 
+  // The record files being written, by sid: each a write in place (src/fsi.js), cut short for whoever reads it meanwhile.
+  const landing = new Map();
+  const landFile = async (sid, text) => {
+    const written = fsi.write(data, recordFile(sid), text);
+    landing.set(sid, written);
+    try {
+      await written;
+    } finally {
+      if (landing.get(sid) === written) landing.delete(sid);
+    }
+  };
+
   const records = {
     /** The stored record — `{ data, meta, encrypted, timestamp, block, gen?, type?, _id }` — or null; a file that does not parse is ALX_ERR_INTEGRITY. */
     async get(sid) {
-      const text = await readOrNull(fsi, data, recordFile(sid));
-      if (text === null) return null;
-      let stored = null;
-      try {
-        stored = JSON.parse(text);
-      } catch (cause) {
-        throw unreadable(sid, cause);
+      let last = null;
+      for (;;) {
+        const text = await readOrNull(fsi, data, recordFile(sid));
+        if (text === null) return null;
+        let cause = null;
+        try {
+          const stored = JSON.parse(text);
+          // A file that parses to anything but an object is as unreadable as one that does not parse.
+          if (stored !== null && typeof stored === 'object' && !Array.isArray(stored)) return stored;
+        } catch (error) {
+          cause = error;
+        }
+        // Read in the middle of its write, it is read again once it is written: no record is lost, and a page landing
+        // from a peer had `get()` say so. One nobody writes, that reads the same twice, is.
+        const written = landing.get(sid);
+        if (written !== undefined) await written.catch(NOOP);
+        else if (text === last) throw unreadable(sid, cause);
+        last = written === undefined ? text : null;
       }
-      // A file that parses to anything but an object is as unreadable as one that does not parse.
-      if (stored === null || typeof stored !== 'object' || Array.isArray(stored)) throw unreadable(sid, null);
-      return stored;
     },
     /** The record's text as it was handed in — the file's, its `_id` taken out — or null. */
     async raw(sid) {
@@ -622,7 +644,7 @@ const openDb = (fsi, path, capabilities, logger) => {
         if (made !== undefined) {
           for (let k = 0; k < made.length; k++) await fsi.write(data, pieceFile(made[k][0]), made[k][1]);
         }
-        await fsi.write(data, recordFile(row.sid), text);
+        await landFile(row.sid, text);
         const dropped = row.pieces?.remove;
         if (dropped !== undefined) {
           for (let k = 0; k < dropped.length; k++) await fsi.remove(data, pieceFile(dropped[k]));

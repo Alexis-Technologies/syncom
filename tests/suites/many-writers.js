@@ -21,6 +21,7 @@ const { branch } = require('../../src/branch/branch.js');
 const { openShared } = require('../../src/shared/shared.js');
 const { exportJSON, importJSON } = require('../../src/dump/dump.js');
 const { attachments } = require('../../src/attachments/attachments.js');
+const { createServer } = require('../../src/testing/mesh.js');
 const { waitUntil } = require('../utils/mesh.js');
 const { turn } = require('../utils/clock.js');
 const { MemoryLink } = require('../utils/memory-link.js');
@@ -29,6 +30,7 @@ const { createMemorySharedLog } = require('../utils/shared-log.js');
 const { SOURCE } = require('../../src/symbols.js');
 const { copyEngine } = require('../../src/engines/copy.js');
 const { acquireNamed } = require('../../src/named-lock.js');
+const { isRefusal } = require('../utils/refusal.js');
 
 let n = 0;
 
@@ -86,6 +88,81 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     await assert.rejects(open({ writers: { mode: 'many', slots: 1 } }), { code: 'ALX_ERR_LOCKED' });
   });
 
+  it('should keep the scope of a tombstone where every instance reads it: heard, and at the next open', async (t) => {
+    const scope = (id, data) => data.tenant ?? '*';
+    const { open } = cluster(t, { defer: 0, lock: { poll: 20 }, sync: { scope } });
+    const a = await open();
+    const b = await open();
+    const ours = await a.insert({ tenant: 'A', n: 1 });
+    const theirs = await a.insert({ tenant: 'B', n: 1 });
+    await a.delete(ours);
+    await a.delete(theirs);
+    await waitUntil(async () => (await b.snapshot()).records.length === 2 && (await b.list()).length === 0);
+    const third = await open();
+    for (const db of [a, b, third]) {
+      const { records } = await db.snapshot({ scopes: ['B'] });
+      assert.deepStrictEqual(
+        records.map((record) => [record.sid, record.scope]),
+        [[theirs, 'B']],
+      );
+    }
+  });
+
+  it('should give a node to one user of two that greet two instances as it at once', async (t) => {
+    const log = createMemorySharedLog();
+    const { open } = cluster(t, { lock: { poll: 20 }, sync: { sharedLog: log } });
+    const units = [];
+    for (let i = 0; i < 2; i++) units.push((await open()).sync.unit({ access: 'public' }));
+    const greet = (unit, id) =>
+      new MemoryLink(unit, { principal: { id } }).call('syncom/hello', { node: 'phone', version: 1 });
+    const answers = await Promise.allSettled([greet(units[0], 'ann'), greet(units[1], 'eve'), greet(units[1], 'bob')]);
+    const statuses = answers.map(({ status, reason }) => (status === 'fulfilled' ? status : reason.details.check));
+    assert.deepStrictEqual(statuses.toSorted(), ['NODE_CLAIMED', 'NODE_CLAIMED', 'fulfilled']);
+    // The same user at the other instance, at once: nothing is told between them, the medium is one.
+    const owner = ['ann', 'eve', 'bob'][statuses.indexOf('fulfilled')];
+    for (const unit of units) await greet(unit, owner);
+  });
+
+  it('should undo a refused write in the record several instances share, and keep what another of them wrote of it', async (t) => {
+    const host = await createDatabase({ engine: memoryEngine(), path: 'center', logger: false, defer: 0 });
+    t.after(() => host.close());
+    const unit = host.sync.unit({ access: 'public', authorizeWrite: ({ op }) => op.actor !== 'no' });
+    const { open } = cluster(t, {
+      defer: 0,
+      lock: { poll: 20 },
+      sync: { autoStart: false, connect: async () => new MemoryLink(unit) },
+    });
+    const a = await open();
+    const b = await open();
+    const refused = [];
+    a.sync.on('error', (error) => refused.push(error));
+    await a.set('k', { title: 'T', n: 1 });
+    await a.inc('k', 'hits', 5);
+    await a.add('k', 'tags', ['x']);
+    await a.sync.addNode({ url: 'mem://center' });
+    await a.sync.start();
+    await a.sync.awaitInSync();
+    // B's are in the shared record and in no log of A's; nobody pushed them yet.
+    await waitUntil(async () => (await b.get('k'))?.hits === 5);
+    await b.inc('k', 'hits', 10);
+    await b.add('k', 'tags', ['y']);
+    await b.update('k', { by: 'b' });
+    await waitUntil(async () => (await a.get('k')).by === 'b');
+    await a.transact(
+      async (tx) => {
+        await tx.inc('k', 'hits', 1);
+        await tx.update('k', { title: 'X' });
+        await tx.add('k', 'tags', ['z']);
+      },
+      { actor: 'no' },
+    );
+    await waitUntil(() => refused.length === 3);
+    const kept = { title: 'T', n: 1, hits: 15, tags: ['x', 'y'], by: 'b' };
+    assert.deepStrictEqual(await a.get('k'), kept);
+    await waitUntil(async () => (await b.get('k')).title === 'T');
+    assert.deepStrictEqual(await b.get('k'), kept);
+  });
+
   it('should refuse a push on a hub that follows several writers: no instance of them reads the inbox', async (t) => {
     const log = createMemorySharedLog();
     const { open } = cluster(t, { defer: 0, lock: { poll: 20 }, sync: { sharedLog: log } });
@@ -100,7 +177,7 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
         link.call('syncom/push', {
           ops: packOps([{ origin: 'probe', seq: 1, ts: Date.now(), type: 'write', sid: 'x', data: {} }]),
         }),
-      (error) => error.code === 503 && error.reason === 'READ_ONLY',
+      (error) => isRefusal(error, 503, 'READ_ONLY'),
     );
   });
 
@@ -178,6 +255,8 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     // `api-1` again (a pod back under another name, a pool that shrank).
     log.fail('syncom', 50);
     const sid = await a.insert({ by: 'a', n: 1 });
+    // And what it had to say beside its ops.
+    await a.sync.revoke('phone', ['x']);
     await waitUntil(async () => (await b.get(sid)) !== null);
     await a.close().catch(() => {});
     // The broker is back: the countdown spent by one append that fails and lays nothing.
@@ -186,12 +265,47 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     // B leads the maintenance now: it takes api-1's slot for the while, appends its tail, lets the slot go.
     await waitUntil(async () => (await client.get(sid))?.n === 1);
     assert.deepStrictEqual(await client.get(sid), { by: 'a', n: 1 });
+    await waitUntil(() => log.entries('syncom').some((entry) => entry.value.includes('"revoked"')));
     // The slot's watermark moved: a hub opened under api-1 later appends nothing of it again.
     const relayed = log.entries('syncom').length;
-    const again = await open(writers('api-1'));
+    // The leader lets go of the slot a moment after the last entry it appends.
+    const again = await open({ ...writers('api-1'), lock: { mode: 'wait', poll: 20, timeout: 10_000 } });
     again.on('error', () => {});
     await turn(100);
     assert.strictEqual(log.entries('syncom').length, relayed, 'nothing of the tail twice');
+  });
+
+  it('should keep one row of what was taken from a node and given back, whichever instance says it, and tell the peers of each', async (t) => {
+    const log = createMemorySharedLog();
+    const { open } = cluster(t, { defer: 0, lock: { poll: 20 }, sync: { sharedLog: log, scope: () => 'x' } });
+    const hubs = [];
+    for (const instance of ['api-1', 'api-2']) {
+      hubs.push(await open({ writers: { mode: 'many', instance } }));
+      hubs.at(-1).on('error', () => {});
+    }
+    const greet = async (hub) => {
+      const link = new MemoryLink(hub.sync.unit({ access: 'public', scopes: '*' }), { server: createServer() });
+      const told = [];
+      for (const name of ['revoke', 'greet']) link.on(`syncom/${name}`, () => told.push(name));
+      const hello = { node: 'phone', version: 1, scopes: ['x', 'y'], scoped: true };
+      const { revoked } = await link.call('syncom/hello', hello);
+      return { revoked, told };
+    };
+    const peers = await Promise.all(hubs.map(greet));
+    await hubs[0].sync.revoke('phone', ['x']);
+    assert.deepStrictEqual((await greet(hubs[1])).revoked, ['x'], 'by the medium, whatever it heard');
+    await waitUntil(() => peers.every(({ told }) => told.join() === 'revoke'));
+    assert.deepStrictEqual(await hubs[1].sync.unrevoke('phone', ['x']), ['x']);
+    assert.strictEqual((await greet(hubs[0])).revoked, undefined);
+    await waitUntil(() => peers.every(({ told }) => told.join() === 'revoke,greet'));
+    // At once on both: a revoke is there before its instance says so, and what it did not hear of nobody gives back.
+    for (let i = 0; i < 5; i++) {
+      await Promise.all([hubs[i % 2].sync.unrevoke('phone', ['*']), hubs[(i + 1) % 2].sync.revoke('phone', ['y'])]);
+      const [one, two] = await Promise.all(hubs.map(greet));
+      assert.deepStrictEqual(one.revoked, two.revoked);
+    }
+    await hubs[0].sync.revoke('phone', ['y']);
+    assert.deepStrictEqual((await greet(hubs[1])).revoked, ['y']);
   });
 
   it('should hear another instance’s records without reading their chain blocks: a record read cold is checked', async (t) => {
@@ -965,13 +1079,84 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     await pipe.start();
     await waitUntil(() => rebuilds.length === 1);
     const live = [];
-    for (let i = 0; i < 1500; i++) live.push(await writer.insert({ $type: 'Task', i: 100 + i }));
+    const { topic } = lead.sync.shared();
+    for (let i = 0; i < 1500; i++) {
+      live.push(await writer.insert({ $type: 'Task', i: 100 + i }));
+      // No faster than the hub reads: one that falls behind the fifty the topic keeps has lost its place, and so has
+      // the pipeline — another rebuild, and rightly.
+      if (i % 20 === 19) await waitUntil(() => lead.sync.shared().cursor.topic === log.entries(topic).at(-1).id);
+    }
     held.resolve();
-    await waitUntil(() => live.every((sid) => handled.has(sid)), { timeout: 15_000 });
+    await waitUntil(() => live.every((sid) => handled.has(sid)), { timeout: 60_000 });
     await pipe.awaitIdle();
     // One rebuild: its position fell out of the topic while it drained, and it began again, and again.
     assert.strictEqual(rebuilds.length, 1);
     assert.strictEqual(handled.size, 1520);
+  });
+
+  it('should rebuild a pipeline once from a position of its own, however far the hub is behind the topic', async (t) => {
+    const schema = { entities: { Task: {} } };
+    const { open } = cluster(t, { schema, lock: { poll: 20 } });
+    const log = createMemorySharedLog();
+    const first = await open({ sync: { sharedLog: log } });
+    const other = await open({ sync: { sharedLog: log } });
+    const sids = [await first.insert({ $type: 'Task', i: 0 })];
+    const { topic } = first.sync.shared();
+    const last = () => log.entries(topic).at(-1).id;
+    const isRead = (db) => db.sync.shared().cursor.topic === last();
+    const relayed = async (db, sid) => {
+      await waitUntil(() => log.entries(topic).some(({ value }) => value.includes(sid)) && isRead(db));
+    };
+    await relayed(first, sids[0]);
+    await first.close();
+    // The hub opens on the position it saved, which the topic has no more, and its broker does not answer it yet.
+    for (let i = 1; i < 4; i++) sids.push(await other.insert({ $type: 'Task', i }));
+    await relayed(other, sids.at(-1));
+    await other.close();
+    log.trim(topic, 1);
+    const held = Promise.withResolvers();
+    t.after(() => held.resolve());
+    let reads = 0;
+    const slow = {
+      ...log,
+      read(name, options) {
+        const inner = log.read(name, options);
+        const isHub = reads++ === 0;
+        const entries = async function* () {
+          if (isHub) await held.promise;
+          yield* inner;
+        };
+        return { ready: inner.ready, [Symbol.asyncIterator]: entries };
+      },
+    };
+    const lead = await open({ sync: { sharedLog: slow } });
+    lead.on('error', () => {});
+    lead.sync.on('error', () => {});
+    await waitUntil(() => reads === 1 && lead.maintenance.isLeader());
+    const { cursor } = lead.sync.shared();
+    assert.ok(cursor.topic !== null && cursor.topic !== last(), 'on a position the topic does not have');
+    const handled = [];
+    let rebuilds = 0;
+    const pipe = createPipeline(lead, {
+      name: 'audit',
+      source: 'Task',
+      handler: (batch) => {
+        if (batch.rebuilt) rebuilds++;
+        // On a hot loop nothing else has a turn: stopped here, or the test would never end.
+        if (rebuilds > 5) throw new Error('rebuilt again and again');
+        handled.push(...batch.sids);
+      },
+      leader: lead.maintenance,
+    });
+    t.after(() => pipe.stop());
+    await pipe.start();
+    await waitUntil(() => handled.length >= sids.length);
+    const live = await lead.insert({ $type: 'Task', i: 4 });
+    await waitUntil(() => handled.includes(live));
+    await pipe.awaitIdle();
+    assert.strictEqual(rebuilds, 1);
+    assert.deepStrictEqual([...new Set(handled)].toSorted(), [...sids, live].toSorted());
+    assert.strictEqual(typeof pipe.checkpoint, 'string', 'a position of the topic');
   });
 
   it('should hand a pipeline every record once where the shared log no longer has its position', async (t) => {
@@ -986,7 +1171,8 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
       const pipe = createPipeline(db, { name: 'audit', source: 'Task', handler, leader: db.maintenance });
       t.after(() => pipe.stop());
       await pipe.start();
-      await waitUntil(() => db.maintenance.isLeader());
+      // With no position to read from it hands over what there is first: a record written meanwhile is of that.
+      await waitUntil(() => pipe.rebuilt);
       return pipe;
     };
     const db = await open({ sync: { sharedLog: log } });
@@ -1594,18 +1780,20 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     };
     // Every pause the most the backoff allows: 150 ms.
     t.mock.method(Math, 'random', () => 1);
-    const writers = { mode: 'many', retries: 8, backoff: { step: 150, max: 150 } };
+    const writers = { mode: 'many', retries: 40, backoff: { step: 150, max: 150 } };
     const db = await createDatabase({ engine, path: `hot-${++n}`, logger: false, writers });
     t.after(() => db.close());
     await db.set('hot', { n: 0 });
-    left = 4;
-    const startedMs = Date.now();
-    const hot = db.set('hot', { n: 1 });
-    // While the hot record's write waits out four pauses (600 ms), the other records' land.
+    left = Infinity;
+    let isHotOver = false;
+    const hot = db.set('hot', { n: 1 }).finally(() => (isHotOver = true));
+    hot.catch(() => {});
+    // While the hot record's write waits out its pauses — six seconds of them before it gives up —, the other records'
+    // land: told by which was over first, not by how long they took.
     for (let i = 0; i < 5; i++) await db.set(`cold-${i}`, { i });
-    const coldMs = Date.now() - startedMs;
+    assert.strictEqual(isHotOver, false, "the other records landed behind the hot one's pauses");
+    left = 0;
     await hot;
-    assert.ok(coldMs < 300, `the other records landed in ${coldMs} ms, behind the hot one's pauses`);
     assert.deepStrictEqual(await db.get('hot'), { n: 1 });
     // Two writes of the record asked one after the other: the second waits for the first, made again or not.
     left = 2;

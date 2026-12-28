@@ -10,9 +10,11 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const syncom = require('../src/all/all.js');
 const { packOps } = require('../src/ops.js');
+const { TOPIC: HUB } = require('../src/symbols.js');
 const { createMesh, settle, waitUntil } = require('./utils/mesh.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { createMemorySharedLog } = require('./utils/shared-log.js');
+const { isRefusal } = require('./utils/refusal.js');
 
 const TOPIC = 'syncom';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -49,9 +51,13 @@ describe('Hubs over a shared log', () => {
     };
     const shared = createMemorySharedLog();
     const hub = await createStorage(t2, 'H', { engine: counted, sync: { sharedLog: shared } });
+    const startedAt = performance.now();
     for (let i = 0; i < 50; i++) await hub.insert({ i });
-    await waitUntil(() => shared.entries(TOPIC).length >= 50);
-    assert.ok(saves <= 2, `${saves} saves of 50 entries`);
+    // Its own, and what a hub new to the topic asks — read too: one that stops with no place there asks again.
+    await waitUntil(() => shared.entries(TOPIC).length >= 51);
+    await waitUntil(() => hub.sync.shared().cursor.topic === shared.entries(TOPIC).at(-1).id);
+    const most = 2 + Math.floor((performance.now() - startedAt) / 1000);
+    assert.ok(saves <= most, `${saves} saves of 50 entries, ${most} at most in that time`);
     await hub.close();
     const atClose = saves;
     assert.ok(atClose >= 1, 'a stop saves what waited');
@@ -166,7 +172,7 @@ describe('Hubs over a shared log', () => {
     await waitUntil(() => h1.sync.shared().relayed >= 3);
     shared.trim(TOPIC, 0);
     const errors = [];
-    const h1unit = h1.sync.unit({ access: 'public' });
+    const h1unit = h1.sync.unit({ access: 'public', scopes: '*' });
     const h3again = await createStorage(t2, 'H3', {
       sync: { sharedLog: shared, connect: () => new MemoryLink(h1unit) },
     });
@@ -223,6 +229,8 @@ describe('Hubs over a shared log', () => {
     const h2 = await createStorage(t2, 'H2', { sync: { sharedLog: shared } });
     const errors = [];
     h1.sync.on('error', (error) => errors.push(error));
+    // What two hubs new to the topic ask each other, and answer, is said first.
+    await waitUntil(() => shared.entries(TOPIC).length === 4);
     shared.fail(TOPIC, 2);
     const a = await h1.insert({ n: 1 });
     await waitUntil(() => h1.sync.shared().behind === true);
@@ -359,7 +367,7 @@ describe('Hubs over a shared log', () => {
     assert.ok(!texts.some((text) => text.includes(ids[0])), 'what fell below the floor is not');
     assert.strictEqual(h5.sync.shared().appended, h5.log.lastEventId, 'the watermark is at the last op');
     // Another hub reads them as a gap of the stream (nothing of it before them) until a bootstrap from H5 fills it.
-    const h5unit = h5.sync.unit({ access: 'public' });
+    const h5unit = h5.sync.unit({ access: 'public', scopes: '*' });
     const h2 = await createStorage(t2, 'H2', { sync: { sharedLog: shared, connect: () => new MemoryLink(h5unit) } });
     await waitUntil(() => h2.sync.shared().entries >= 1);
     assert.strictEqual(h2.hasRecord(ids[11]), false, 'a gap of the stream until the hole is filled');
@@ -430,7 +438,7 @@ describe('Hubs over a shared log', () => {
     await sleep(20);
     assert.strictEqual(h.hasRecord('b'), false, 'not landed');
     assert.ok(h.log.vector[h.nodeId] > (h.sync.shared().appended === null ? 0 : 1), 'reserved in the log');
-    const unit = h.sync.unit({ access: 'public' });
+    const unit = h.sync.unit({ access: 'public', scopes: '*' });
     const c = await createStorage(t2, 'C', { sync: { connect: () => new MemoryLink(unit) } });
     await c.sync.addNode({ url: 'mem://H' });
     await waitUntil(() => c.hasRecord(a), { timeout: 5000 });
@@ -450,11 +458,11 @@ describe('Hubs over a shared log', () => {
     shared.fail(TOPIC, 1);
     const a = await h.insert({ n: 1 });
     await waitUntil(() => h.sync.shared().behind === true);
-    const link = new MemoryLink(h.sync.unit({ access: 'public' }));
+    const link = new MemoryLink(h.sync.unit({ access: 'public', scopes: '*' }));
     await link.call('syncom/hello', { node: 'probe', version: 1 });
     await assert.rejects(
       () => link.call('syncom/snapshot', { cursor: null }),
-      (error) => error.code === 503 && error.reason === 'SHARED_LOG' && error.detail === 'behind',
+      (error) => isRefusal(error, 503, 'SHARED_LOG') && error.details.detail === 'behind',
     );
     assert.ok(!shared.entries(TOPIC).some((entry) => JSON.parse(entry.value).mark === true), 'no marker');
     // Recovered: the snapshot is positioned behind every op the hub offered.
@@ -471,6 +479,57 @@ describe('Hubs over a shared log', () => {
     assert.deepStrictEqual(page.vector[h.nodeId], h.vector[h.nodeId]);
   });
 
+  it('should tell a feed that its position is gone where the hub fell behind what the topic keeps, never go on past the hole', async (t2) => {
+    const shared = createMemorySharedLog({ maxEntries: 5 });
+    // The hub's read of the topic stands while `held` does; a feed's own read is never held.
+    let held = null;
+    let reads = 0;
+    const slow = {
+      ...shared,
+      read(topic, options) {
+        const inner = shared.read(topic, options);
+        const isHub = reads++ === 0 || options.from === 'earliest';
+        const entries = async function* () {
+          for await (const entry of inner) {
+            yield entry;
+            if (isHub) await held?.promise;
+          }
+        };
+        return { ready: inner.ready, [Symbol.asyncIterator]: entries };
+      },
+    };
+    const hub = await createStorage(t2, 'H', { sync: { sharedLog: slow } });
+    const lost = [];
+    hub.sync.on('error', (error) => lost.push(error.reason));
+    const appendAs = (n) => shared.append(TOPIC, JSON.stringify({ v: 1, node: 'other', ops: [], n }));
+    const last = () => shared.entries(TOPIC).at(-1).id;
+    await waitUntil(() => hub.sync.shared().cursor.topic !== null);
+    held = Promise.withResolvers();
+    await appendAs(0);
+    const at = last();
+    await waitUntil(() => hub.sync.shared().cursor.topic === at);
+    // A feed at the hub's own position waits for what the hub passes next.
+    const cut = new AbortController();
+    t2.after(() => cut.abort());
+    const seen = [];
+    const following = (async () => {
+      for await (const turn of hub.sync[HUB]().turns(at, cut.signal)) seen.push(turn.id);
+    })();
+    for (let i = 1; i <= 20; i++) await appendAs(i);
+    held.resolve();
+    held = null;
+    const ended = following.then(
+      () => 'ended',
+      (error) => error.reason,
+    );
+    const wentOn = waitUntil(() => seen.length > 0).then(() => 'went on past the hole');
+    wentOn.catch(() => {});
+    assert.strictEqual(await Promise.race([ended, wentOn]), 'gone');
+    assert.deepStrictEqual(seen, [], 'nothing from behind the hole');
+    await waitUntil(() => hub.sync.shared().cursor.topic === last());
+    assert.deepStrictEqual(lost, ['gone'], 'and the hub said that it lost its place');
+  });
+
   it('should share one read of the topic among the feeds of a hub: many subscribers, one reader; a cursor behind the ring reads its own way until it catches up', async (t2) => {
     const shared = createMemorySharedLog();
     let reads = 0;
@@ -484,7 +543,7 @@ describe('Hubs over a shared log', () => {
     const hub = await createStorage(t2, 'H', { sync: { sharedLog: counted } });
     await waitUntil(() => reads >= 1);
     const consumer = reads;
-    const unit = hub.sync.unit({ access: 'public' });
+    const unit = hub.sync.unit({ access: 'public', scopes: '*' });
     // Five subscribers positioned at a marker: none reads the log itself.
     const feeds = [];
     for (let i = 0; i < 5; i++) {
@@ -546,8 +605,8 @@ describe('Hubs over a shared log', () => {
     await waitUntil(() => revokes.length === 1, { timeout: 5000 });
     assert.deepStrictEqual(revokes, [{ node: 'c', scopes: ['B'], via: 'shared' }]);
     const hello = async (hub) => {
-      const probe = new MemoryLink(hub.sync.unit({ access: 'public' }));
-      return probe.call('syncom/hello', { node: 'c', version: 1, scopes: ['A', 'B'] });
+      const probe = new MemoryLink(hub.sync.unit({ access: 'public', scopes: '*' }));
+      return probe.call('syncom/hello', { node: 'c', version: 1, scopes: ['A', 'B'], scoped: true });
     };
     assert.deepStrictEqual((await hello(h2)).revoked, ['B']);
     assert.deepStrictEqual((await hello(h1)).revoked, ['B']);
@@ -632,9 +691,9 @@ describe('Hubs over a shared log', () => {
     const shared = createMemorySharedLog();
     const scope = (id, data) => data.$type ?? '*';
     const hub = await createStorage(t2, 'H', { sync: { sharedLog: shared, scope } });
-    const unit = hub.sync.unit({ access: 'public' });
+    const unit = hub.sync.unit({ access: 'public', scopes: '*' });
     const link = new MemoryLink(unit);
-    await link.call('syncom/hello', { node: 'tenant-a', version: 1, scopes: ['A'] });
+    await link.call('syncom/hello', { node: 'tenant-a', version: 1, scopes: ['A'], scoped: true });
     const pages = [];
     const fresh = link.subscribe('syncom/changes', { scopes: ['A'] }, { onData: (value) => pages.push(value) });
     await waitUntil(() => pages.length === 1);

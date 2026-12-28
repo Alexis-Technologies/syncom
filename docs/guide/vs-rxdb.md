@@ -78,7 +78,7 @@ other libraries, and [Benchmarks](/guide/benchmarks) measures them on the same s
   seals the database whole into another path or engine under the new key, never in place.
 - **Where syncom's checks stop.** A host's `authorizeWrite` refuses a peer's op before it spreads:
   the op goes on as a scrubbed header — a no-op everywhere behind the host, no gap in its origin's
-  stream — and the pusher is told (`ALX_ERR_WRITE_REFUSED`) and reverts to what the host holds. What a
+  stream — and the pusher is told (`ALX_ERR_WRITE_REFUSED`) and undoes it. What a
   validator or `beforeApply` skips is still relayed whole, so the peers behind decide for
   themselves; what stops at the host is an op outside the peer's scopes (by the scope it declares
   or by its record's), a malformed or skewed one, a refused signature, and every call of a peer
@@ -160,7 +160,7 @@ The closest syncom counterpart of each RxDB building block. Where there is none,
 | RxServer, or your own endpoints | `storage.sync.unit()`, mounted on a wrpc server by any node |
 | `conflictHandler` | native sync: none, fixed per-field rules and `beforeApply` can skip a peer's op; a [connector](./connectors): `resolve` |
 | `pull.modifier` / `push.modifier` | a connector's `modifier`; native sync: `beforeApply` (a verdict, no rewrite) / `beforeSend` and scopes decide what leaves |
-| RxServer `authHandler`, `queryModifier`, `changeValidator` | `unit({ authorize })`, scopes, the entity validators and `beforeApply` |
+| RxServer `authHandler`, `queryModifier`, `changeValidator` | wrpc's `auth`, `unit({ scopes, authorizeWrite })`, the entity validators and `beforeApply` |
 | schema `encrypted: ['field']` + `password` | `{ encrypted: true }` per record: sealed for this node, never synced |
 | `multiInstance` + `leader-election` | `openShared()` and `elect()` from `@alexify/syncom/shared`: one leader, the other tabs follow; one instance per directory otherwise (`lock`) |
 | `RxError` with a `code` (messages in dev-mode) | `SyncomError` with a `code` (messages always) |
@@ -660,7 +660,7 @@ in code. Pages marked *Not in syncom* explain why the feature is missing and wha
 <tr class="sc-matrix-group"><td colspan="3"><strong>Partial replication</strong></td></tr>
 <tr><td>Partial replication</td><td>✅ per-record scopes; the host bounds a peer's reads and writes by the record's scope</td><td>⚠️ one replication per scope, filtered by your backend; RxServer <code>queryModifier</code></td></tr>
 <tr><td>Scoped realtime stream</td><td>✅ one subscription serves the granted scopes; other scopes' ops are skipped</td><td>⚠️ one stream per replication, scoped by your backend</td></tr>
-<tr><td>Access lost after sync</td><td>✅ <code>sync.revoke(node, scopes)</code>: the peer's live feeds end, <code>syncom/revoke</code> reaches it, its next hello grants less; the peer forgets the records of those scopes (<code>forget(sid)</code>, no op) unless <code>onRevoke</code> decides otherwise. Revocations are durable (<code>revoked.json</code>) and shared (appended to the shared log, folded by every hub); a session goes with its socket, so every live one is one a revoke reaches (<code>sync.sessions()</code>)</td><td>❌ no signal: the client keeps its copy; RxServer then refuses its pushes</td></tr>
+<tr><td>Access lost after sync</td><td>✅ <code>sync.revoke(node, scopes)</code>: the peer's live feeds end, <code>syncom/revoke</code> reaches it, its next hello grants less; the peer forgets the records of those scopes (<code>forget(sid)</code>, no op) unless <code>onRevoke</code> decides otherwise. Revocations are durable (on the medium once the promise resolves) and shared (said to every hub of a shared log until it is heard), and stand until <code>sync.unrevoke(node, scopes)</code>; a session goes with its socket, so every live one is one a revoke reaches (<code>sync.sessions()</code>)</td><td>❌ no signal: the client keeps its copy; RxServer then refuses its pushes</td></tr>
 <tr><td>Pull-only or push-only</td><td>✅ <code>addNode({ direction: 'pull' | 'push' | 'both' })</code>: a pull-only link subscribes alone (nothing of the node goes out, retention does not wait for the peer), a push-only link pushes alone; the host's <code>unit({ allow })</code> serves push, snapshot and changes each on or off</td><td>✅ omit <code>push</code> or <code>pull</code>; pull-only stores no per-document meta</td></tr>
 <tr class="sc-matrix-group"><td colspan="3"><strong>Deletes and attachments</strong></td></tr>
 <tr><td>Deletes over replication</td><td>✅ a <code>delete</code> op leaves a tombstone on every node; a <code>purge</code> op erases</td><td>✅ <code>_deleted: true</code> with the whole document; the backend must keep it</td></tr>
@@ -711,12 +711,12 @@ in code. Pages marked *Not in syncom* explain why the feature is missing and wha
 <tr><td>Node identity</td><td>✅ the node id is its Ed25519 public key; a swapped key is <code>ALX_ERR_IDENTITY_MISMATCH</code></td><td>⚠️ random tokens (<code>storageToken</code>, instance token); a key only through the Nostr handler</td></tr>
 <tr><td>Tamper-evident history</td><td>✅ hash-linked chain of what this node applied, unsigned (optional)<sup>50</sup></td><td>❌ none; <code>_rev</code> is a height plus the writer's instance token</td></tr>
 <tr class="sc-matrix-group"><td colspan="3"><strong>Access control on the serving side</strong></td></tr>
-<tr><td>Authentication where data is served</td><td>✅ <code>unit({ authorize })</code> gates <code>hello</code>; <code>access: 'session'</code> refuses everyone by default<sup>51</sup></td><td>✅ RxServer <code>authHandler(headers)</code>, re-run before each streamed event<sup>52</sup></td></tr>
-<tr><td>Peer validation (P2P)</td><td>✅ host <code>authorize</code>, <code>unit({ prove })</code> — a challenge at hello signed under the key that is the peer's id, 403 <code>UNPROVEN</code> until then; dialer <code>beforeConnect</code>, <code>beforeBootstrap</code></td><td>✅ <code>isPeerValid(peer)</code>; the Nostr handler verifies each peer's public key<sup>53</sup></td></tr>
+<tr><td>Authentication where data is served</td><td>✅ wrpc's <code>auth</code> knows the caller at every call, <code>unit({ scopes })</code> says what they may have, a node is its first user's (<code>unit({ nodes })</code>); <code>access: 'session'</code> refuses everyone by default<sup>51</sup></td><td>✅ RxServer <code>authHandler(headers)</code>, re-run before each streamed event<sup>52</sup></td></tr>
+<tr><td>Peer validation (P2P)</td><td>✅ host <code>scopes(principal, hello)</code>, <code>unit({ prove })</code> — a challenge at hello signed under the key that is the peer's id, 403 <code>UNPROVEN</code> until then; dialer <code>beforeConnect</code>, <code>beforeBootstrap</code></td><td>✅ <code>isPeerValid(peer)</code>; the Nostr handler verifies each peer's public key<sup>53</sup></td></tr>
 <tr><td>Per-client read filtering</td><td>✅ per-record scopes (<code>sync.scope</code>); a peer reads only the scopes <code>hello</code> granted<sup>54</sup></td><td>✅ RxServer <code>queryModifier(authData, query)</code>; <code>serverOnlyFields</code> hidden from clients</td></tr>
 <tr><td>Per-client write rules</td><td>✅ <code>unit({ authorizeWrite({ op, peer, current, after }) })</code> — or <code>createDatabase({ sync: { authorizeWrite } })</code>, every unit's rule and the writer's over a shared log's inbox: a refused op is scrubbed (a no-op everywhere behind the host, no gap), named in the push's answer with the fields it touched, and the pusher brings those fields back through the kinds' patches (<code>ALX_ERR_WRITE_REFUSED</code>), so what the host accepted since stands; scopes bound what a peer writes beside it</td><td>✅ RxServer <code>changeValidator(authData, change)</code>: one refused row is 403 for the push</td></tr>
 <tr><td>Server re-validates a client's write</td><td>✅ the host runs the entity validators on every peer op (<code>ALX_ERR_OP_INVALID</code>)</td><td>⚠️ only if the server's storage is wrapped in a <code>validate-*</code> plugin<sup>55</sup></td></tr>
-<tr><td>A server can reject a write before it spreads</td><td>✅ a refused op reaches no node behind the host as a write: it goes on as a scrubbed header (no-op), the pusher is told and reverts; an op on a record outside the pusher's scopes goes on as a header that applies nowhere (no gap); unsigned and malformed ops stop at the host<sup>56</sup></td><td>✅ RxServer is the master: a refused push reaches no client<sup>57</sup></td></tr>
+<tr><td>A server can reject a write before it spreads</td><td>✅ a refused op reaches no node behind the host as a write: it goes on as a scrubbed header (no-op), the pusher is told and undoes it; an op on a record outside the pusher's scopes goes on as a header that applies nowhere (no gap); unsigned and malformed ops stop at the host<sup>56</sup></td><td>✅ RxServer is the master: a refused push reaches no client<sup>57</sup></td></tr>
 <tr><td>Rate and size limits</td><td>✅ <code>unit({ limits })</code>: <code>opsPerPush</code>, <code>bytesPerPush</code> (413), <code>opsPerSecond</code> (429)</td><td>❌ none in RxServer; <code>$regex</code> queries refused against ReDoS</td></tr>
 <tr class="sc-matrix-group"><td colspan="3"><strong>Erasure, history and audit</strong></td></tr>
 <tr><td>Purge: the payload leaves history</td><td>✅ <code>purge(sid)</code>: a <code>purge</code> op that wins at any stamp, then a scrub of the op log<sup>58</sup></td><td>⚠️ <code>cleanup</code> plugin drops tombstones after <code>minimumDeletedTime</code> (31 days)<sup>59</sup></td></tr>
@@ -862,10 +862,10 @@ in code. Pages marked *Not in syncom* explain why the feature is missing and wha
 48. One paragraph, with no example or test in the repository; a sealed field cannot be indexed, queried, counted or kept unique.
 49. The default <code>'verify'</code> takes an unsigned op, so a relay can strip signatures; only <code>sync.signatures: 'require'</code> refuses them.
 50. Whoever can write the directory can rebuild it: a read checks a record against the block its file names, not that the block is on the chain, so a planted block passes and <code>validate()</code> still answers true (checked). The ops in the log are what is signed.
-51. <code>hello</code> does not prove the peer holds its key, and the dialer's <code>token</code> sits in plain text in <code>&lt;path&gt;/remote/</code>.
+51. <code>hello</code> alone does not prove the peer holds its key: that is <code>unit({ prove })</code>. The credential is the transport's; syncom neither sends nor stores one.
 52. Defaults are open: with no <code>authHandler</code> every request is admitted, and the Express adapter's default CORS reflects any request origin with credentials. The documented <code>validUntil</code> is never read. The server listens on localhost unless told otherwise. The <code>replication-websocket</code> server has no auth at all.
 53. Once valid, a peer reads and writes every document of the collection.
-54. The peer names its scopes, and naming none means everything: <code>authorize</code> must check <code>hello.scopes</code>.
+54. The peer names its scopes and is granted those its user may have (<code>unit({ scopes })</code>); a database with scopes is not hosted without that rule.
 55. Collection hooks do not run on replicated writes, and a 422 throws after the valid rows of the batch were written.
 56. A node's <code>beforeApply</code> skip is still local (the op is logged and relayed); <code>authorizeWrite</code> is the rule that binds everyone behind the host.
 57. Over WebRTC there is no master: each peer's storage decides alone.
@@ -873,7 +873,7 @@ in code. Pages marked *Not in syncom* explain why the feature is missing and wha
 59. A removed document keeps all its data in the tombstone until then, and forever without the plugin; <code>cleanup(0)</code> forces it once replications are in sync.
 60. A peer that never comes back keeps what it had.
 61. Op compaction is not implemented, so a <code>crdt</code> document carries every past value, in its tombstone too.
-62. <code>actor</code> is the writer's signed claim; a host holds it to what <code>authorize</code> established in <code>beforeApply</code>.
+62. <code>actor</code> is the writer's signed claim; a host holds it to <code>peer.principal</code> in <code>authorizeWrite</code>.
 63. Without a wrapper a pulled document with wrong types and extra fields is stored as sent (checked by running).
 64. An <code>afterRead</code> redaction does not reach <code>select()</code> rows, so it is not a read access control.
 65. Plugins are process-wide and cannot be removed.

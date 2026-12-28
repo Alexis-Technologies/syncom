@@ -1019,6 +1019,7 @@ export type SyncomErrorCode =
   | 'ALX_ERR_UNSIGNED'
   | 'ALX_ERR_EQUIVOCATION'
   | 'ALX_ERR_GAP'
+  | 'ALX_ERR_NOT_RELAYED'
   | 'ALX_ERR_WORD_UNPROVEN'
   | 'ALX_ERR_BAD_ENVELOPE'
   | 'ALX_ERR_BLOCK_NOT_FOUND'
@@ -1179,6 +1180,11 @@ export interface LogEntry {
   held?: number;
   /** The payload was scrubbed (a purge): `data`, `meta`, `key` and `value` are gone. */
   scrubbed?: true;
+  /**
+   * Refused: by a host after it was applied here, and undone, `at` the log's position then — or by this node as
+   * `pushedBy` pushed it.
+   */
+  undone?: [at: number, reason: string, pushedBy?: string | null];
   /** The op's fingerprint — SHA-256 of its header, hex — as the append was handed it; what its stream's next op names as `prev`. */
   fp?: string;
 }
@@ -1208,6 +1214,11 @@ export interface OpLog {
   readonly vector: VersionVector;
   readonly length: number;
   readonly lastEventId: string;
+  /**
+   * Where whoever read the records goes on from: the newest position every entry up to which is in the records, and the
+   * vector as of there. `lastEventId` and `vector` run ahead: a seq is taken before its record is there.
+   */
+  landed(): { eventId: string; vector: VersionVector };
   formatId(seq: number): string;
   append(
     ops: readonly SyncOp[],
@@ -1693,10 +1704,12 @@ export interface SchemaStatus extends SchemaInfo {
   readonly waiting: { ops: number; records: number; versions: { [version: number]: number }; since: number } | null;
 }
 
-/** The peer whose whole state is about to be joined. */
+/** The peer whose state is about to be joined. */
 export interface BootstrapContext {
   url: string;
   node: string;
+  /** The scopes granted since that are joined alone, the feed going on for the rest; null for the whole state. */
+  scopes: string[] | null;
 }
 
 /**
@@ -1730,7 +1743,8 @@ export interface SyncHooks {
    * again under the new grant after this. Without the hook every record of those scopes is forgotten here
    * (`forget(sid)`: no op — the host would refuse one).
    */
-  onRevoke?: (context: { url: string; node: string | null; scopes: string[] }) => void | Promise<void>;
+  /** `durable`: the host took them back from this node for good; false, its user may have them no more for now. */
+  onRevoke?: (context: { url: string; node: string | null; scopes: string[]; durable: boolean }) => void | Promise<void>;
 }
 
 export interface SyncOptions {
@@ -2111,10 +2125,18 @@ export interface ApplyContext {
   current: Record<string, unknown> | null;
 }
 
+/** Who calls, as the transport that authenticates says it (wrpc's principal: a session's state, what an `authenticate` function answered). */
+export interface Principal {
+  id?: string;
+  [key: string]: any;
+}
+
 /** A peer, by url (null on the hosting side) and node id (null until its hello answered). */
 export interface PeerRef {
   url: string | null;
   node: string | null;
+  /** On the hosting side, who is behind the node where the transport knows its callers (wrpc's `context.principal`): never sent to a peer. */
+  principal?: Principal;
   /** The op came from the shared log: `node` is the hub that appended it. */
   shared?: true;
   /** The op came from the shared log's inbox — a read-only hub forwarded a client's push: `node` is that client. */
@@ -2651,8 +2673,12 @@ export interface StorageEntry {
 
 export interface Node {
   url: string;
-  token?: string;
+  /** What it asks the host for. */
   scopes: string[];
+  /** What the last hello granted of it, where that is less: what this node has of the host until the next one. */
+  granted?: string[];
+  /** The scopes it has there whose records are still to be fetched, `true` for all of them: a bootstrap the link did not survive. */
+  unjoined?: true | string[];
   /** What the link carries: pushes and subscribes (`'both'`), subscribes alone (`'pull'`), pushes alone (`'push'`). */
   direction?: 'both' | 'pull' | 'push';
   enabled: boolean;
@@ -2763,13 +2789,16 @@ export interface SyncLink {
   createStream?(name: string, size: number): SyncLinkWritable;
   /** A fire-and-forget event to the host — what presence travels as; a link without it carries the ops alone. */
   send?(event: 'syncom/presence', data: unknown): void;
-  /** The link's own events, and the host's: `syncom/presence` (a presence update), `syncom/revoke` (`{ scopes }` taken back). */
+  /**
+   * The link's own events, and the host's: `syncom/presence` (a presence update), `syncom/revoke` (`{ scopes }` taken
+   * back), `syncom/greet` (this node may have more than it was granted: a hello brings it).
+   */
   on(event: SyncLinkEvent, listener: (...args: unknown[]) => void): void;
   off(event: SyncLinkEvent, listener: (...args: unknown[]) => void): void;
   close(): void;
 }
 
-export type SyncLinkEvent = 'open' | 'close' | 'reconnect' | 'syncom/presence' | 'syncom/revoke';
+export type SyncLinkEvent = 'open' | 'close' | 'reconnect' | 'syncom/presence' | 'syncom/revoke' | 'syncom/greet';
 
 /** What the engine hands a link's `call` beside the arguments — a wrpc `CallOptions` shape; a link may ignore it. */
 export interface SyncCallOptions {
@@ -2792,8 +2821,14 @@ export interface SyncLinkWritable {
   terminate(): void;
 }
 
+/** A record of a snapshot page; a tombstone's `scope` is the one the record was in (its data is empty). */
+export interface SnapshotRecord extends Entry {
+  sid: string;
+  scope?: string;
+}
+
 export interface SnapshotPage {
-  records: Array<Entry & { sid: string }>;
+  records: SnapshotRecord[];
   cursor: string | null;
   eventId: string;
   vector: VersionVector;
@@ -2835,19 +2870,28 @@ export interface ApplyRemoteResult {
    * logged nor relayed.
    */
   equivocations: number;
-  /** Ops a host's `authorizeWrite` refused — scrubbed and skipped here, named for the pusher with the record as it is; there only when something was. */
+  /** Ops refused — scrubbed and skipped here, named for the pusher; there only when something was. */
   refused?: Array<{
+    /** The vector key `seq` counts in. */
+    stream: string;
     origin: string;
     seq: number;
     scope: string | null;
     sid: string;
-    actor: string | null;
-    /** `authorizeWrite` said no, the record is outside the pusher's scopes, or the op's schema version too far ahead (`schema.aheadMax`). */
-    reason: 'rule' | 'scope' | 'ahead';
-    /** The record as it is here (`null` for none), and its fields that are no registers: for `'rule'` alone. */
-    current?: RecordData | null;
-    kinds?: Record<string, string>;
+    /**
+     * `authorizeWrite` said no, the op names another author than its user, the record is outside the pusher's scopes or
+     * in another than the op says, or the op's schema version is too far ahead (`schema.aheadMax`).
+     */
+    reason: 'rule' | 'actor' | 'scope' | 'ahead';
   }>;
+  /**
+   * The records of the `refused` the pusher may read, each once, as they are with the page landed: what it undoes the
+   * refused ops by. `data` and `meta` null for one this node holds nothing of; `seen` names the newest op of each stream
+   * that is in the record.
+   */
+  records?: Array<(SnapshotRecord | { sid: string; data: null; meta: null }) & { seen: VersionVector }>;
+  /** The sids of such records `records` had no room for (`unit({ pageBytes })` at a host): they come down its feed. */
+  left?: string[];
   /** The streams of the `gaps`, by key: what this node holds of each and the first seq that came past it; there only when something was. */
   gapped?: Record<string, { held: number; offered: number }>;
   /** The streams moved by the word of `adoptFrom` on what a state it joined covers, by key; there only when something was. */
@@ -3521,6 +3565,8 @@ export interface Database {
       peer?: PeerRef | null;
       adoptFrom?: string | null;
       bound?: readonly string[] | null;
+      /** The peer's node and the only `actor` an op of its may name, on a host that knows its users. */
+      author?: { origin: string; actor: string | null };
       /** A host's rule on what the peer may write (see `SyncUnitOptions.authorizeWrite`). */
       authorize?: (context: {
         op: SyncOp;
@@ -3539,9 +3585,11 @@ export interface Database {
     cursor?: string | null;
     limit?: number;
     scopes?: readonly string[] | null;
+    /** False: without the global records, for a peer that has them and asks for a scope more. */
+    global?: boolean;
   }): Promise<SnapshotPage>;
   mergeSnapshot(
-    records: readonly (Entry & { sid: string })[],
+    records: readonly SnapshotRecord[],
     options?: { via?: PeerRef | null; from?: string },
   ): Promise<void>;
   close(): Promise<void>;

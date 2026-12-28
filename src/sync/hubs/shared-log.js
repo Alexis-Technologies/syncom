@@ -1,7 +1,7 @@
 'use strict';
 
 // The contract of a log shared by several hub processes (`createDatabase({
-// sync: { sharedLog } })`, src/sync/shared.js): every hub appends the ops it
+// sync: { sharedLog } })`, src/sync/hubs/shared.js): every hub appends the ops it
 // accepts to one stream and serves `changes` from it, so a peer can resume on
 // any hub. It is structurally wrpc's `BrokerLog` (`append`, `read`, `parseId`),
 // so a broker's `.log` — memory, Redis, NATS, Kafka — fits with no adapter. A

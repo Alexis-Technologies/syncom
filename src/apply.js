@@ -10,16 +10,17 @@
 // what Storage lends its write paths — see Storage#open.
 
 const { assignData } = require('./lazy.js');
-const { applyOp, isAlive, latestClock, settleMeta, kindsOf } = require('./ops.js');
+const { applyOp, isAlive, keepScope, latestClock, settleMeta } = require('./ops.js');
 const { keepRev } = require('./local-id.js');
 const { versionOf, isNewer, isHeld, isTooNew, heldOver } = require('./hold.js');
 const { opKey } = require('./vector.js');
 const { sayingOf, takenOf, tellWords } = require('./word.js');
 const { headerText, scrubOp, withholdOp } = require('./header.js');
 const { hashText } = require('./crypto/digest.js');
-const { link } = require('./commit.js');
+const { link, scopeData } = require('./commit.js');
+const { recordsOf } = require('./bootstrap.js');
 const { ENTRIES } = require('./symbols.js');
-const { isInScope } = require('./scope.js');
+const { GLOBAL_SCOPE, isInScope } = require('./scope.js');
 const { traced, now } = require('./telemetry/writer.js');
 const { isPlainObject, VALIDATED, isWellFormed, VERDICT } = require('./shape.js');
 const { SyncomError } = require('./errors.js');
@@ -52,7 +53,10 @@ const VERIFY_CHUNK = 64;
 // of the peer that pushed the page, on a host: the records it may write.
 // `authorize`, on a host: `({ op, peer, current, after }) => boolean`, asked
 // of every op before it is applied — false refuses it (logged skipped and
-// withheld, relayed as a no-op, named in `refused` for the pusher).
+// withheld, relayed as a no-op, named in `refused` for the pusher). `author`,
+// on a host that knows its users: `{ origin, actor }`, the pusher's node and
+// the only name its ops may carry. `recordBytes`: how many bytes of the
+// records of refused ops the answer has (`recordsOf`, src/bootstrap.js).
 const openBatch = (core, options = {}) => {
   const via = options.via ?? null;
   const scopes = options.scopes ?? null;
@@ -60,6 +64,8 @@ const openBatch = (core, options = {}) => {
   const adoptFrom = options.adoptFrom ?? null;
   const bound = options.bound ?? null;
   const authorize = options.authorize ?? null;
+  const author = options.author ?? null;
+  const recordBytes = options.recordBytes ?? Infinity;
   const at = Date.now();
   return {
     core,
@@ -69,7 +75,14 @@ const openBatch = (core, options = {}) => {
     adoptFrom,
     bound,
     authorize,
+    author,
+    recordBytes,
     refused: null,
+    shown: null,
+    undone: null,
+    // The scopes its records were in, by sid: the batch's own ops, and the log's (`wasIn`).
+    filed: null,
+    logged: new Map(),
     // The seqs this batch moved, by stream; every other is the log's, read
     // one key at a time (`seqIn`) — a hub's vector, thousands of streams,
     // was copied whole for every page.
@@ -461,32 +474,82 @@ const currentOf = async (batch, op) => {
   }
 };
 
-// The record as the op leaves it, as far as its scope goes: a write's or a
-// merge's own data, a set's on top of the record's, the record's for the rest.
-const dataAfter = (op, current) => {
-  const data = current?.data ?? {};
-  if (!isPlainObject(op.data)) return data;
-  if (op.type === 'write' || op.type === 'merge') return op.data;
-  if (op.type === 'set' || op.type === 'version') return { ...data, ...op.data };
-  return data;
+// An op scrubbed before it came — withheld by its sender's `beforeSend`, refused by a host (its rule, a record
+// outside the pusher's scopes), landed on a purged record — is a header alone. A purge carries nothing a scrub could
+// take: its own scrub applies as it is; a withheld one (refused, or said no to) purges nothing either.
+const isHeaderAlone = (op) => op.scrubbed === true && (op.type !== 'purge' || op.withheld === true);
+
+// Whether an op leaves nothing of a record to read a scope from: a delete, a purge, the merge of a tombstone.
+const isBurial = (op) =>
+  op.type === 'delete' || op.type === 'purge' || (op.type === 'merge' && !isAlive({ meta: op.meta ?? {} }));
+
+// The scopes the record `sid` was in here, by the ops of it this node applied: the log's, read once a batch, and the
+// batch's own, which the log does not hold yet — indexed at the first op that asks, and kept from there (`file`).
+const file = (batch, op) => {
+  let scopes = batch.filed.get(op.sid);
+  if (scopes === undefined) batch.filed.set(op.sid, (scopes = new Set()));
+  scopes.add(op.scope ?? GLOBAL_SCOPE);
+};
+const wasIn = (batch, sid, scope) => {
+  if (batch.filed === null) {
+    batch.filed = new Map();
+    for (const op of batch.accepted) if (batch.skipped?.has(op) !== true) file(batch, op);
+  }
+  let logged = batch.logged.get(sid);
+  if (logged === undefined) {
+    batch.logged.set(sid, (logged = new Set()));
+    for (const { op, skipped } of batch.core.log.entriesOf(sid)) if (!skipped) logged.add(op.scope ?? GLOBAL_SCOPE);
+  }
+  return logged.has(scope) || batch.filed.get(sid)?.has(scope) === true;
 };
 
-// A peer pushing to a host writes only records it may read: the scope the
-// op declares is the peer's claim (src/sync/hosting.js holds it to the grant);
-// the record's own, before the op and after it, is what this node's
-// `sync.scope` makes of the data. Outside the grant — or a scope function
-// that throws on it — the op is refused as a rule refuses one: logged and
-// relayed withheld (`refuse`), never with its payload, which would hand the
-// write to every peer of the declared scope — and no gap in its stream.
-const outOfBounds = (batch, op, current) => {
+// Whether the op says a scope its record is in: the one what it leaves of the record reads as (`left`: `scopeData`, as
+// its writer read it), or what this node makes of it (a path pruned under the field written). Or, for an op that moves
+// the record nowhere, one the record WAS in here: somebody moved it, or deleted it, while the op was on its way — its
+// writer saw it where it was, and so did every peer of that scope. Refused, such an op would part the nodes that heard
+// of the move first from the ones that had not: a counter is a sum of every op of it. `held` is the scope before the
+// op, null where this node holds no such record. What an op over a tombstone leaves is only its own data: enough to
+// name a scope, not to say the record is everyone's.
+const saysItsScope = (batch, op, current, { held, left }) => {
+  const { core } = batch;
+  const said = op.scope ?? GLOBAL_SCOPE;
+  if (isBurial(op)) return held === null || said === held || wasIn(batch, op.sid, said);
+  const isWhole = op.type === 'write' || op.type === 'merge';
+  const isOverTombstone = current?.scope !== undefined && !isWhole;
+  if (left === said && !(isOverTombstone && said === GLOBAL_SCOPE)) return true;
+  if (!current?.encrypted) {
+    const after = applyOp(current, op, core.limits).entry;
+    if (isAlive(after) && core.scopeOf(op.sid, after.data) === said) return true;
+  }
+  const isMoving = isWhole || (!isOverTombstone && left !== held);
+  return !isMoving && (said === held || wasIn(batch, op.sid, said));
+};
+
+// A peer pushing to a host writes only records it may read, and says the scope
+// they are in. The scope the op declares is the peer's claim — held to the
+// grant in src/sync/hosting.js — and what every relay sends it by: the record's
+// own, before the op and after it, is what this node's `sync.scope` makes of
+// the data. OUTSIDE the grant, or MISPLACED — an op on a record of one scope
+// said to be of another, or of none, from whomever: a client without a scope
+// function told every peer of everything — or a scope function that throws on
+// it: the op is refused as a rule refuses one, logged and relayed withheld
+// (`refuse`), never with its payload — and no gap in its stream. Null for an op
+// in its place, and on a node without a scope function: every record is global
+// there. A header alone says nothing of its record to hold it to.
+const OUTSIDE = 'outside';
+const MISPLACED = 'misplaced';
+const strayOf = (batch, op, current) => {
   const { core, bound } = batch;
-  if (bound === null) return false;
+  if (!core.scoped) return null;
   try {
-    if (current && !isInScope(core.scopeOf(op.sid, current.data), bound)) return true;
-    return !isInScope(core.scopeOf(op.sid, dataAfter(op, current)), bound);
+    const held = current === null ? null : (current.scope ?? core.scopeOf(op.sid, current.data));
+    if (held !== null && !isInScope(held, bound)) return OUTSIDE;
+    const left = core.scopeOf(op.sid, scopeData(op.type, op, current));
+    if (!isInScope(left, bound)) return OUTSIDE;
+    return isHeaderAlone(op) || saysItsScope(batch, op, current, { held, left }) ? null : MISPLACED;
   } catch (error) {
     core.logger.warn({ event: 'sync.op.scope', sid: op.sid, err: error });
-    return true;
+    return OUTSIDE;
   }
 };
 
@@ -533,31 +596,27 @@ const reportLost = (batch, op, entry, lost) => {
 // What a record reads as for a hook: its data while alive, else null.
 const visibleOf = (entry) => (entry && isAlive(entry) ? entry.data : null);
 
-// Refused on a host — by its rule (`reason: 'rule'`), as outside the pusher's scopes (`'scope'`) or of a schema version
-// too far ahead of the host's (`'ahead'`): the op logged as
-// a withheld scrub — skipped, its payload gone, applied nowhere it is relayed, a purge included — so its stream goes
-// on, and named in the answer for the pusher. The actor rides along: a revert the rule refuses too is told by it,
-// never reverted again (the pusher's log may have compacted the op by then). `current` — the record as it is here —
-// for a rule's refusal alone: a record outside the grant is one the pusher may not read. With it `kinds`, its
-// fields that are no registers: a reading does not tell a counter's sum from a number, and the pusher's revert
-// makes each field what it is here.
-const refuse = (batch, op, reason, current) => {
+// Refused on a host — by its rule (`reason: 'rule'`), as by another author than its user (`'actor'`), as outside the
+// pusher's scopes or misplaced (`'scope'`), or of a schema version too far ahead of the host's (`'ahead'`): the op
+// logged as a withheld scrub — skipped, its payload gone, applied nowhere it is relayed, a purge included — so its
+// stream goes on, and named in the answer for the pusher, who takes it out of what it holds. `isReadable`: its
+// record goes with the answer, as it is once the whole page has landed — a rule's refusal, and an op misplaced; a
+// record outside the grant is one the pusher may not read.
+const refuse = (batch, op, reason, isReadable = false) => {
   withholdOp(op);
   (batch.stripped ??= new Set()).add(op);
   skip(batch, op);
-  const actor = typeof op.actor === 'string' ? op.actor : null;
-  const refusal = { origin: op.origin, seq: op.seq, scope: op.scope ?? null, sid: op.sid, actor, reason };
-  if (current !== undefined) {
-    refusal.current = visibleOf(current);
-    if (refusal.current !== null) {
-      const kinds = kindsOf(current, batch.core.plugins);
-      for (const field of Object.keys(kinds)) {
-        if (kinds[field] !== 'register') (refusal.kinds ??= {})[field] = kinds[field];
-      }
-    }
-  }
-  (batch.refused ??= []).push(refusal);
+  const { origin, seq, sid } = op;
+  (batch.refused ??= []).push({ stream: opKey(op), origin, seq, scope: op.scope ?? null, sid, reason });
+  // Said in the log too, with whose push it was: its answer may be lost with the link, and the feed tells it then.
+  if (batch.peer !== null) (batch.undone ??= new Map()).set(op, [reason, batch.peer.node]);
+  if (isReadable) (batch.shown ??= new Set()).add(sid);
 };
+
+// Whether an op of the pusher's own (`author.origin`) names another author than the user behind it. One that names
+// nobody says nothing wrong; the ops of others a relay hands on carry claims this host cannot check.
+const isMisattributed = ({ author }, op) =>
+  author !== null && op.origin === author.origin && op.actor !== undefined && op.actor !== author.actor;
 
 // `authorizeWrite` said no: refused, reported with the record as it is here.
 const refused = async (batch, op, current) => {
@@ -566,7 +625,7 @@ const refused = async (batch, op, current) => {
   const verdict = await batch.authorize({ op, peer: batch.peer, current: visibleOf(current), after: visibleOf(after) });
   if (verdict !== false) return false;
   core.otel.recordRejected('rule');
-  refuse(batch, op, 'rule', current);
+  refuse(batch, op, 'rule', true);
   return true;
 };
 
@@ -587,8 +646,9 @@ const judgedOf = (batch, op, current) => {
 
 // The state an op of the batch leaves what it is judged by in, where anything was judged.
 const moved = (batch, op) => {
-  const state = batch.states?.get(op.sid);
-  if (state !== undefined) batch.states.set(op.sid, applyOp(state, op, batch.core.limits).entry);
+  const { core, states } = batch;
+  const state = states?.get(op.sid);
+  if (state !== undefined) states.set(op.sid, keepScope(core, applyOp(state, op, core.limits).entry, state, op));
 };
 
 // Logged and relayed, flagged with the version it waits for, applied nowhere until then.
@@ -616,16 +676,18 @@ const applyOne = async (batch, op) => {
   if (batch.bound !== null) {
     const current = await currentOf(batch, op);
     if (current === undefined) return;
-    if (outOfBounds(batch, op, judgedOf(batch, op, current))) {
+    const judged = judgedOf(batch, op, current);
+    const stray = strayOf(batch, op, judged);
+    if (stray !== null) {
       batch.outOfScope++;
-      return void refuse(batch, op, 'scope');
+      // One the pusher may read is named with the record as it is here, for it to come back to; nothing is told of one
+      // outside its grant, and a record this host does not hold is no reason for the pusher to forget its own.
+      const isShown = stray === MISPLACED && isAlive(judged) && !judged.encrypted;
+      return void refuse(batch, op, 'scope', isShown);
     }
   }
-  // An op scrubbed before it came — withheld by its sender's `beforeSend`, refused by a host (its rule, a record
-  // outside the pusher's scopes), landed on a purged record — is a header alone: logged and relayed as one
-  // (skipped, scrubbed), applied nowhere, a gap for no one. A purge carries nothing a scrub could take: its own
-  // scrub applies as it is; a withheld one (refused, or said no to) purges nothing either.
-  if (op.scrubbed === true && (op.type !== 'purge' || op.withheld === true)) {
+  // A header alone is logged and relayed as one (skipped, scrubbed), applied nowhere, a gap for no one.
+  if (isHeaderAlone(op)) {
     // The flag is the peer's word; the payload goes all the same — never logged or relayed with one.
     scrubOp(op);
     (batch.stripped ??= new Set()).add(op);
@@ -660,6 +722,11 @@ const applyOne = async (batch, op) => {
   // logged as a scrub leaves it — skipped and scrubbed, a no-op for every node behind this one, no gap in its
   // stream — and named in the answer, with the record as it stands here, for the pusher to set itself straight.
   if (batch.authorize !== null && (await refused(batch, op, judgedOf(batch, op, current)))) return;
+  // Last, that it is by whom it says: a name another user's work would pass under.
+  if (isMisattributed(batch, op)) {
+    core.otel.recordRejected('actor');
+    return void refuse(batch, op, 'actor', true);
+  }
   if (isAhead && core.ahead === 'hold') return hold(batch, op);
   // A `false` from beforeApply skips the op HERE only. A throw aborts the
   // batch — nothing is durable yet, so the peer sees a failed push and
@@ -672,7 +739,7 @@ const applyOne = async (batch, op) => {
   // something listens (the local path never loses — a write is stamped above what the node holds).
   const lost = core.listening('conflict') ? [] : null;
   const { entry, changed, delta, rejected, changes } = applyOp(current, op, core.limits, lost);
-  keepRev(entry, current);
+  keepScope(core, keepRev(entry, current), current, op);
   if (lost !== null && lost.length > 0) reportLost(batch, op, entry, lost);
   if (rejected.length > 0) {
     if (onlyKinds(rejected)) refuseKind(batch, op, rejected);
@@ -691,6 +758,7 @@ const applyOne = async (batch, op) => {
   }
   if (isAhead) core.emit('schema', { kind: 'ahead', op, held: false });
   accept(batch, op);
+  if (batch.filed !== null) file(batch, op);
   moved(batch, op);
   core.otel.recordLag(op.ts);
   // A purge, and anything that lands on a purged record, is scrubbed from
@@ -717,6 +785,7 @@ const persist = async (batch) => {
   const ticket = core.log.enqueue(accepted, {
     skipped: batch.skipped,
     held: batch.held,
+    undone: batch.undone,
     fps: batch.fps,
     headers,
     scrubbed: batch.stripped ?? null,
@@ -840,6 +909,12 @@ const applyRemote = async (core, ops, options) => {
   // The streams moved by the word of the one this node reads: there only where any was.
   if (batch.adopted !== null) result.adopted = batch.adopted;
   await persist(batch);
+  // And the records as the page left them, for the pusher to stand on without what was refused (src/remake.js).
+  if (batch.shown !== null) {
+    const { records, left } = await recordsOf(core, batch.shown, batch.bound, batch.recordBytes);
+    result.records = records;
+    if (left.size > 0) result.left = [...left];
+  }
   await announce(batch, result);
   return result;
 };

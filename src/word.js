@@ -3,7 +3,7 @@
 // A WORD: what an `advance` op says, and a snapshot's vector — that the state a node joined covers the ops of other
 // streams up to a seq. Whoever takes one counts those ops as here and drops them as duplicates when they come, so what
 // is taken of it, and on what proof, is one rule for everybody: a page (src/apply.js), a snapshot (src/bootstrap.js), a
-// hub that forwards a push or shadows its topic (src/sync/shared.js, through the seam). The PROOF of a stream is the
+// hub that forwards a push or shadows its topic (src/sync/hubs/shared.js, through the seam). The PROOF of a stream is the
 // header and the signature of an op of it at the seq the word names or past it (src/header.js `proofOf`): its origin
 // made that many, whoever says so. Without one a word was believed on its speaker's name, and said again by everybody
 // that took it: one host that lied, or was restored wrong, silenced a writer at every node behind it. Requires

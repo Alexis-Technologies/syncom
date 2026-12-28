@@ -16,11 +16,12 @@ import type {
   VersionVector,
   SyncOp,
   PeerRef,
+  Principal,
   RecordData,
   AttachmentPublicQuery,
 } from '../../index.js';
 
-export type { Plugin, Database, SyncOptions, SyncLink, Node, SchemaInfo, VersionVector };
+export type { Plugin, Database, SyncOptions, SyncLink, Node, Principal, SchemaInfo, VersionVector };
 
 /** What the plugin adds to a storage: the manager at `storage.sync`. */
 export interface SyncApi {
@@ -35,7 +36,7 @@ export { isSyncLink } from '../../index.js';
 /** Hosting side: a peer with a live `changes` feed on this node. */
 export interface HostedPeer {
   node: string;
-  /** The scopes the feed serves; `null` for every scope. */
+  /** The scopes the feed serves; `null` for every scope, `['*', '@a']` for every one but `a`. */
   scopes: string[] | null;
   since: number;
   cursor: string | null;
@@ -92,6 +93,11 @@ export interface PeerView {
     push: Record<string, { held: number; offered: number }>;
   };
   direction: 'both' | 'pull' | 'push';
+  /**
+   * The scopes its last hello granted, where they are less than this node asks for (`['*', '@a']`: every one but `a`,
+   * which the host took back); null where it has them all.
+   */
+  granted: string[] | null;
   /** The host's feed read to its end since the last page with ops (its idle page) — what `awaitInSync()` waits for. */
   caughtUp: boolean;
   /**
@@ -101,27 +107,39 @@ export interface PeerView {
   bootstrapping: boolean;
 }
 
+/** What a node says of itself at hello, as `unit({ scopes })` is handed it: everything but its vector. */
+export interface PeerHello {
+  node: string;
+  version?: number;
+  scopes?: string[];
+  schema?: SchemaInfo | null;
+  kinds?: string[];
+  /** Whether the caller has a `sync.scope` of its own: without one a host that scopes its records refuses it (400 `UNSCOPED`), but for a reader. */
+  scoped?: boolean;
+  /** What its link carries (`addNode({ direction })`); under `'pull'` its pushes and its uploads are refused. */
+  direction?: 'both' | 'pull' | 'push';
+}
+
+/** The scopes a user may have; what is no list allows nothing. */
+export type ScopesAllowed = readonly string[] | null | undefined | false;
+
 export interface SyncUnitOptions {
   /** wrpc's access level for the four procedures (default `'session'`). */
   access?: string;
   /** Presence on this host: how long a state is kept for newcomers (`timeout`, 30 000 ms), updates per second per peer (`rate`, 20), states per scope (`max`, 1 024). */
   presence?: { timeout?: number; rate?: number; max?: number };
   /**
-   * Gates a peer by whatever the transport presented, and by what hello says.
-   * The `scopes` hello carries are what the peer may then write (`push`) and
-   * read (`snapshot`, `changes`) here.
+   * What a user may have here: the scopes it may read and write, `'*'` among them for every one, and `[]` for the
+   * global records alone. `principal` is who calls as the transport knows it (wrpc's `context.principal` under `auth`;
+   * null where nobody signs in), `hello` what its node said of itself. A node is granted what it asked for of the list,
+   * all of the list where it asked for everything. Asked again while the session lasts (`revalidate`); what is no list
+   * is 403, a function that throws takes nothing away and lets nothing through until it answers (503 `UNDECIDED`), one
+   * that throws an error with a status of its own (`code` 400 to 599) has answered. `'*'` in place of the function:
+   * everybody may have everything. Required where the database scopes its records (`sync.scope`).
    */
-  authorize?: (
-    context: unknown,
-    hello: {
-      node: string;
-      version?: number;
-      vector?: VersionVector;
-      scopes?: string[];
-      token?: string;
-      schema?: SchemaInfo | null;
-    },
-  ) => boolean | Promise<boolean>;
+  scopes?: '*' | ((principal: Principal | null, hello: PeerHello) => ScopesAllowed | Promise<ScopesAllowed>);
+  /** How long an answer of `scopes` stands at most, in ms (up to a tenth less, at random), before it is asked again ahead of the next thing taken or sent: 60 000; 0 for never. */
+  revalidate?: number;
   /** How a `changes` value is labelled with its position (wrpc's tracked shape by default). */
   tracked?: (id: string, data: unknown) => unknown;
   pageSize?: number;
@@ -130,6 +148,19 @@ export interface SyncUnitOptions {
   limits?: SyncLimits;
   /** Copied onto every procedure of the unit — what a wrpc `onRequest` hook reads as `context.procedure.meta`. */
   meta?: Record<string, unknown>;
+  /**
+   * Whose a node is, where the transport knows its callers: the first user's that greets as it (`'bind'`, the default),
+   * the holder's of its key (`'prove'`: turns `prove` on), or the application's to say (`'app'`).
+   */
+  nodes?: 'bind' | 'prove' | 'app';
+  /** The only name an op of a user's node may carry as its author: the principal's `id` by default; false holds it to nobody. */
+  actor?: false | ((principal: Principal) => string);
+  /**
+   * On a hub that cannot write: what of the user goes with a push to the hub that lands it, beside its `id` — the fields
+   * that one's `authorizeWrite` reads of `peer.principal` (`({ roles }) => ({ roles })`). They are written to the shared
+   * log as they are: never a token. Nothing but the id by default.
+   */
+  forward?: (principal: Principal) => Record<string, unknown> | null | undefined;
   /**
    * Which procedures this unit serves (every one by default): a peer asking for `push` where it is off is refused
    * with 403 `READ_ONLY`, for `snapshot` or `changes` with 403 `NOT_SERVED`. `blob` is `'named'` (`true`; the
@@ -141,8 +172,9 @@ export interface SyncUnitOptions {
    * The host's rule on what a peer may write, asked of every pushed op before it is applied, with the record as it
    * is here (`current`, null for none) and as the op would leave it (`after`): `false` refuses the op — logged as a
    * withheld scrub (skipped, scrubbed, `withheld`), relayed as a no-op that applies nowhere, a purge included, no gap
-   * in its stream — and names it in the push's answer (`refused`, `reason: 'rule'`), with `current` and the kinds of
-   * its fields that are no registers, for the pusher to set itself straight (`ALX_ERR_WRITE_REFUSED`, a revert of its own). A throw fails the page: the pusher offers it again.
+   * in its stream — and names it in the push's answer (`refused`, `reason: 'rule'`), with the
+   * record as it is once the page has landed (`records`), for the pusher to undo it by (`ALX_ERR_WRITE_REFUSED`). A
+   * throw fails the page: the pusher offers it again.
    */
   authorizeWrite?: (context: {
     op: SyncOp;
@@ -204,6 +236,12 @@ export interface SyncLimits {
   blobsAtOnce?: number;
   /** The same for one node: how many of those transfers a single peer may hold at once. No default. */
   blobsPerPeer?: number;
+  /**
+   * How many nodes one user may have (`nodes: 'bind'`): greeting as the next is 429 `NODES_PER_USER` until one is
+   * released (`sync.release(node)`). Counted by each instance: several over one database may let a few more through. No
+   * default. A whole number, or `Infinity`.
+   */
+  nodesPerUser?: number;
 }
 
 export interface UnitDirectOptions {
@@ -280,7 +318,8 @@ export interface SyncEvents {
     outOfScope?: number;
     equivocations?: number;
   }) => void;
-  bootstrap: (event: { url: string; records: number }) => void;
+  /** A host's state was joined: of the scopes granted since alone, or whole (`scopes` null). */
+  bootstrap: (event: { url: string; records: number; scopes: string[] | null }) => void;
   /**
    * A blob's bytes on their way to a peer (`upload`) or from one (`download`: a `fetchBlob` into this node's store,
    * a `fetchBytes`), from its start to its end: `phase` is `'start'`, then `'progress'` once a mebibyte at most,
@@ -307,6 +346,7 @@ export interface SyncEvents {
     reason:
       | 'scope'
       | 'rule'
+      | 'actor'
       | 'forged'
       | 'unsigned'
       | 'equivocation'
@@ -316,8 +356,11 @@ export interface SyncEvents {
       | 'PRESENCE_SCOPE'
       | 'PRESENCE_FORGED'
       | 'PRESENCE_UNSIGNED'
-      | 'PRESENCE_UNPROVEN';
+      | 'PRESENCE_UNPROVEN'
+      | 'PRESENCE_UNDECIDED';
     count: number;
+    /** Who was behind the node, where the transport knows its callers. */
+    principal?: Principal;
   }) => void;
   /**
    * A failure on the way to a peer; `url` names it. A page of the feed that
@@ -333,15 +376,27 @@ export interface SyncEvents {
   node: (event: { url: string; action: 'add' | 'remove' | 'enable' | 'disable' }) => void;
   /** A link was accepted, before hello. */
   connect: (event: { url: string }) => void;
-  /** Hosting side: a peer greeted this node and was authorized. */
-  hello: (event: { node: string; scopes: string[]; schema: SchemaInfo | null }) => void;
-  /** Hosting side: `revoke(node, scopes)` took scopes back from a peer. */
-  revoke: (event: { node: string; scopes: string[] }) => void;
+  /** Hosting side: a peer greeted this node: what it was granted, and who is behind it where the transport knows. */
+  hello: (event: { node: string; scopes: string[]; schema: SchemaInfo | null; principal?: Principal }) => void;
+  /**
+   * Hosting side: a session cut short — its user may have less (`'narrowed'`: `scopes` are what went) or nothing here
+   * (`'refused'`), signed out or gave way to another on the connection (`'identity'`), or the node is another user's
+   * (`'claimed'`). A socket that closes is none of these.
+   */
+  session: (event: {
+    node: string;
+    reason: 'narrowed' | 'refused' | 'identity' | 'claimed';
+    scopes: string[];
+    principal?: Principal;
+  }) => void;
+  /** Hosting side: `revoke(node, scopes)` took scopes back from a peer; `via` where another hub of a shared log did. */
+  revoke: (event: { node: string; scopes: string[]; via?: 'shared' }) => void;
+  /** Hosting side: `unrevoke(node, scopes)` gave scopes back to a peer; `via` where another hub of a shared log did. */
+  unrevoke: (event: { node: string; scopes: string[]; via?: 'shared' }) => void;
 }
 
 export interface NodeData {
   url: string;
-  token?: string;
   scopes?: string[];
   /**
    * What the link carries. `'both'` (the default) pushes and subscribes; `'pull'` only subscribes — nothing of this
@@ -386,8 +441,8 @@ export interface SyncManager {
   peers(): PeerView[];
   /** Hosting side: every peer with a live `changes` feed here. */
   hosted(): HostedPeer[];
-  /** Hosting side: every peer greeted here with a live session, and how many connections hold one — what a `revoke` reaches. */
-  sessions(): Array<{ node: string; connections: number }>;
+  /** Hosting side: every peer greeted here with a live session, how many connections hold one — what a `revoke` reaches — and the ids of the users behind them, where the transport knows. */
+  sessions(): Array<{ node: string; connections: number; principals?: string[]; undecided?: number }>;
   /**
    * Resolves once every enabled node is in sync with this one: each link up and greeted, nothing left to push to it
    * and its feed read to its end (the host's idle page); `signal` cuts the wait short.
@@ -400,9 +455,33 @@ export interface SyncManager {
   /**
    * Hosting side: takes `scopes` back from the peer `node` on every unit of this manager — its live feeds end, it
    * is told at once (`syncom/revoke`), its grant is narrower from here on and its next hello says so (`revoked`).
-   * A grant of everything (`'*'`) is not narrowed by a scope: revoke what hello granted.
+   * `['*']` takes every scope, by whatever name it was granted: the global records alone are left. Of a grant of
+   * everything the rest is left (`['*', '@a']`: every scope but `a`). All of that at the call. Resolves once it is on
+   * the medium, so that a restart grants the scopes no more; rejects with `ALX_ERR_UNPERSISTED` where it is not (held
+   * back for as long as this process lasts: say it again), and with `ALX_ERR_READ_ONLY` on a hub that cannot write.
    */
-  revoke(node: string, scopes: string[]): void;
+  revoke(node: string, scopes: string[]): Promise<void>;
+  /**
+   * Hosting side: gives `scopes` back to the node `node` that `revoke()` took, every one it lacks for `['*']`: what its
+   * user may have of them it is granted again. A node that is connected hears of it at once (`syncom/greet`) and fetches
+   * their records anew; one that is away is granted them at its next hello. While `'*'` is held back a scope by its name
+   * is not given back. Over a shared log every hub gives them back, but for a revocation of another hub this one has
+   * not heard of yet: that one stands. Resolves to the scopes the node lacks no more, once that is on the medium;
+   * rejects with `ALX_ERR_UNPERSISTED` where it is not or what was taken does not read — nothing was given back — and
+   * with `ALX_ERR_READ_ONLY` on a hub that cannot write.
+   */
+  unrevoke(node: string, scopes: string[]): Promise<string[]>;
+  /**
+   * Hosting side: what users may have changed: the unit's `scopes` is asked again now for the sessions `where` picks
+   * (every one without it), and nothing more goes by the answer before. Answers how many were asked. On this hub: the
+   * servers of an application hear of a user by wrpc's `server.rpc.recheck({ subject })`.
+   */
+  reauthorize(where?: (session: { node: string; principal: Principal | null }) => boolean): number;
+  /**
+   * Hosting side: a node nobody's again (`unit({ nodes: 'bind' })`): the next user that greets as it has it. Resolves to
+   * whether it was somebody's.
+   */
+  release(node: string): Promise<boolean>;
   /**
    * A blob fetched from the connected peers INTO this node's blobs store, by digest (`syncom/blob`): over a binary
    * stream its pieces are counted, hashed and written into a session of the store as they come — neither end holds
@@ -475,6 +554,10 @@ export interface SharedStats {
   covered: number;
   /** An append failed: nothing more goes out until the recovery appends what the log holds above `appended`. */
   behind: boolean;
+  /** What this hub has to say to the others beside its ops — scopes taken back, whose a node is, what a host refused — and the topic did not take yet: on disk, said again until it does. */
+  words: number;
+  /** This hub has no place in the topic, asked the others what they keep of the nodes, and has no answer yet (until 3 s after it read the topic up to its question): it may grant what another took back. Send it clients once it is false. */
+  asking: boolean;
   /** A topic whose entry a rule refused three times (a hook that throws, a bug): nothing past it is taken until `stop()` and `start()`. */
   stuck: { topic: boolean; inbox: boolean };
   /** A topic whose entry the engine refused: tried again, backed off, until it lands (`ALX_ERR_SHARED_LOG_FAILED` `apply`, once per run). */

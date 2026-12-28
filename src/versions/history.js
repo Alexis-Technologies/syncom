@@ -16,7 +16,7 @@
 // still shows it. Pure over log entries; the storage runs the lens and the
 // hooks.
 
-const { applyOp } = require('../ops.js');
+const { applyOp, keepScope } = require('../ops.js');
 const { parseEventId, hasInVector } = require('../vector.js');
 const { SyncomError, DataError } = require('../errors.js');
 
@@ -92,14 +92,15 @@ const exactStart = (entries, droppedTs) => {
 };
 
 // The fold of `entries` from `start`: one step per entry — the entry of the
-// log, the record after it, what the op changed. `limits` are the node's
+// log, the record after it, what the op changed. `core.limits` are the node's
 // (`sync.pendingMax`): what it applied under them folds back under them.
-const fold = (entries, start, limits = null) => {
+const fold = (entries, start, core) => {
   const steps = [];
   let entry = null;
   for (let i = start; i < entries.length; i++) {
-    const applied = applyOp(entry, entries[i].op, limits);
-    entry = applied.entry;
+    const { op } = entries[i];
+    const applied = applyOp(entry, op, core.limits);
+    entry = keepScope(core, applied.entry, entry, op);
     steps.push({ logged: entries[i], entry, delta: applied.delta });
   }
   return steps;

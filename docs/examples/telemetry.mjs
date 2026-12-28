@@ -35,7 +35,10 @@ await http.listen();
 const laptop = await createDatabase({
   engine: memoryEngine(),
   telemetry,
-  sync: { connect: async (node) => createWrpcLink(await WrpcClient.connect(node.url, { telemetry })) },
+  sync: {
+    connect: async (node) =>
+      createWrpcLink(await WrpcClient.connect(node.url, { telemetry, retry: { attempts: Infinity } })),
+  },
 });
 await laptop.sync.addNode({ url: 'ws://127.0.0.1:8902/api' });
 await laptop.sync.awaitInSync();

@@ -18,36 +18,59 @@ Credit is given unless you ask otherwise.
 Three parties, three levels of trust:
 
 - **The local process** owns everything under `<path>`: the records, the log,
-  the private key, the tokens. Nothing protects the storage from the process
+  the private key. Nothing protects the storage from the process
   that opened it; the chain (the `chain` plugin) makes tampering *evident*,
   not impossible.
-- **An authorized peer** — one that passed the unit's `access`, your
-  `authorize(context, hello)` and the transport's own authentication — may
-  write and read every record **in the scopes its hello named**, and nothing
+- **An authorized peer** — one that passed the transport's own authentication
+  (wrpc's `auth`) and the unit's `access` — may write and read every record
+  **in the scopes its hello named and its user may have** (your
+  `scopes(principal, hello)`, asked again while it is connected), and nothing
   outside them. With the `signing` plugin every op is signed by its origin's
   Ed25519 key, and a node's id is that key, so an op's header (`actor` among
   it) and content are bound to the key that made them through any relay; a
-  node without the plugin signs nothing and checks nothing, and its id is
-  what `getSid` mints. What is still a claim: that
-  `actor` names a user (hold it to what `authorize` established, in
-  `beforeApply`); that the node greeting is the holder of the key it names
-  (unless the host asks for proof with `sync.unit({ prove: true })`, on by default under
-  `signatures: 'require'`: the hello then carries a challenge the node signs before anything is handed
-  to it; without it a node that is not the key's holder sees its pushes fail as `forged`);
-  and, under the default `sync.signatures: 'verify'`, that an unsigned op
-  came from a node that does not sign — only `'require'` refuses unsigned
-  ops, and so resists a relay stripping signatures: `'require'` with the
-  `signing` plugin on every node is the configuration that resists it. It cannot move another node's
-  version vector: an `advance`, the word that a state a node joined covers the
-  ops of others, is taken only from the host a subscription is read from, and
-  only that host's own — or, from a push, of a node the unit names in `relays`
-  whose key is proved. It cannot move another node's clock more
-  than `sync.maxSkew` ahead, cannot make a dialer step over a page it could
-  not apply (the page is retried from the saved cursor, then the peer is
-  `stuck`), cannot grow a dialer's memory through the outbox
-  (`sync.maxOutbox`), and cannot reach a property name, a file name or a type
-  the engine does not index records by. What events and hooks say about a
-  peer is `{ url, node }` — never the link, the client or the token.
+  node without the plugin signs nothing and checks nothing, and its id is what
+  `getSid` mints. Where the transport signs its callers in, a node is its
+  first user's (`unit({ nodes: 'bind' })`, until `sync.release(node)`), pushes
+  its own ops alone unless the unit names it in `relays`, and an op of its
+  that names an `actor` names that user. What is still a claim: all of that
+  where nobody signs in; the `actor` of an op a relay handed over; that the
+  node greeting is the holder of the key it names (unless the host asks for
+  proof with `sync.unit({ prove: true })`, on by default under `signatures:
+  'require'`: the hello then carries a challenge the node signs before
+  anything is handed to it; without it a node that is not the key's holder
+  sees its pushes fail as `forged`); and, under the default `sync.signatures:
+  'verify'`, that an unsigned op came from a node that does not sign — only
+  `'require'` refuses unsigned ops, and so resists a relay stripping
+  signatures: `'require'` with the `signing` plugin on every node is the
+  configuration that resists it. It cannot move another node's version vector:
+  an `advance`, the word that a state a node joined covers the ops of others,
+  is taken only from the host a subscription is read from, and only that
+  host's own — or, from a push, of a node the unit names in `relays` whose key
+  is proved. It cannot move another node's clock more than `sync.maxSkew`
+  ahead, cannot make a dialer step over a page it could not apply (the page is
+  retried from the saved cursor, then the peer is `stuck`), cannot grow a
+  dialer's memory through the outbox (`sync.maxOutbox`), and cannot reach a
+  property name, a file name or a type the engine does not index records by.
+  What events, hooks and logs say about a peer is `{ url, node }`, and at a host
+  that signs its callers in the `principal` as the transport knows it (the logs:
+  its `id` alone) — never the link, the client or a credential. The principal
+  crosses no wire to a peer; to the hub that lands a forwarded push go its `id`
+  and the fields `unit({ forward })` picks, in the shared log.
+- **Access taken back** is over at the call: `sync.revoke()`, a narrower answer
+  of `scopes()` at `sync.reauthorize()` or wrpc's `recheck`, a user signed out.
+  Every feed and room of the node on that host ends with it, on whatever hello
+  it was opened, a hello still being answered among them; a page being read, a
+  query and a blob on its way go no further (a URL signed before is good until
+  it ends). A revocation outlives a restart once its promise resolved, and
+  reaches the other hubs of a shared log as soon as the log takes it: until
+  then, and at a hub that has just joined (`sync.shared().asking`), another hub
+  may still grant what one took back. A hub whose question nobody answered says
+  so (`ALX_ERR_SHARED_LOG_FAILED` `unanswered`), and one whose word the log does
+  not take keeps saying it (`word`, `words.revoked`): act on both. `sync.unrevoke()` gives back only what its
+  hub has heard was taken: a revocation made meanwhile on another hub stands. A
+  revocation is of a node, which is a local database: whoever deletes it has a
+  new node, so what a person may have is for `scopes()` to say. What a node was sent before is on that
+  node: a client is asked to forget it, and cannot be made to.
 - **A host this node reads** — one you dial, or name in `unit({ relays })` — is
   trusted with what its state covers, and so is every node behind it: whoever
   takes its word says it again. A word is checked by the signature of the last
@@ -56,7 +79,15 @@ Three parties, three levels of trust:
   `'verify'` only a false one is, and with no proof the word is believed: a host
   that lies, or was restored wrong, can have another node's later writes dropped
   as duplicates here and at every node that reads this one. It can withhold
-  ops under either.
+  ops under either. It can also say of any op this node holds that it was
+  refused, and hand over the record without it: this node takes the op back and
+  says so to whoever reads it, whoever wrote the op and whatever signed it. With
+  one center that is what makes its rule hold; a node that reads two hosts takes
+  the word of either.
+- **The broker of a shared log**, and whoever may append to its topics, is one of
+  the hubs as far as they can tell: an entry there takes scopes back, says whose
+  a node is, and carries ops as a push does. Give its credentials to the hubs
+  alone. It holds the ops, records and user ids that go through it in the clear.
 - **Anyone else** — a peer that fails `hello` — gets nothing but the refusal.
 
 ## Scope
@@ -79,8 +110,8 @@ These are the areas where a report matters most, roughly in order:
 - **Replication** (`src/sync/`, `src/apply.js`, `src/word.js`, `src/ops.js`,
   `src/log.js`). A peer is
   trusted with everything its scopes cover: anything that passes `hello`
-  (the unit's `access`, your `authorize(context, hello)`, the transport's own
-  authentication) can write any record in those scopes. The host holds it to
+  (the transport's own authentication, the unit's `access`, your
+  `scopes(principal, hello)`) can write any record in those scopes. The host holds it to
   them — in `push`, `snapshot` and `changes` — and checks every op's shape
   (`origin`, `seq`, `ts`, `type`, `scope`, the record's sid, the signature
   fields) before reading it, then its signature (`src/signing/sign.js`: the header
@@ -100,8 +131,10 @@ These are the areas where a report matters most, roughly in order:
   `sync.maxSkew`, prototype pollution through op payloads or merge metadata,
   or a malformed op that crashes a node rather than being counted and
   skipped, or one op that makes a host keep its log for good (under
-  `schema.ahead: 'hold'` a version past `aheadMax`, unless it is `Infinity`). The token in `addNode({ token })` and `hello` is stored and sent as
-  given; use `wss://`.
+  `schema.ahead: 'hold'` a version past `aheadMax`, unless it is `Infinity`),
+  or a feed, a room or a session that goes on after the access it stood on was
+  taken back. syncom sends no credential of its own: who calls is the
+  transport's to know. Use `wss://`.
 - **Crypto** (`src/encryption/rsa.js`, `src/signing/ed25519.js` and their `*.browser.js` halves). RSA-2048 key
   generation, PEM handling, and the hybrid envelope (AES-256-GCM under an
   RSA-OAEP/SHA-256 wrapped key) records stored with `{ encrypted: true }` use,
@@ -195,12 +228,12 @@ These are the areas where a report matters most, roughly in order:
 - The transport itself. wrpc (or whatever `connect(node)` returns) owns the
   connection, its authentication and its encryption in transit; report those
   to the transport's maintainers.
-- Node URLs and tokens are stored as given, in plaintext, under
+- Node URLs are stored as given, in plaintext, under
   `<path>/remote/`; the RSA private key sits unprotected in `<path>/keys/`.
   Both are documented behaviour, not findings.
 - Denial of service by a peer that is allowed to sync below the host's own
   `unit({ limits })` (ops and bytes per push, ops per second, the bytes of a
-  blob, the transfers of blobs carried at once), or through a huge snapshot:
+  blob, the transfers of blobs carried at once, the nodes of one user), or through a huge snapshot:
   those limits are the transport's and the operator's. `limits.blobsAtOnce`
   and `limits.blobsPerPeer` have NO default — a unit that names neither takes
   as many uploads at once as its peers start, each holding a part's buffers

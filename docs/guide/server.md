@@ -21,17 +21,19 @@ run every plugin its peers write with (see [Limitations](#limitations)).
 
 <<< @/examples/server.mjs#open
 
-### Decide who may connect
+### Know who connects
 
-`authorize(context, hello)` runs every time a dialing node says hello, which it does on every
-connection and after every reconnect. `hello.token`
-is the token the dialer registered with `addNode({ url, token })`, and `hello.scopes` the
-[scopes](./partial-sync) it asks to be held to. Return `false` and the hello is refused with 403.
+Who a caller is, and whether it may call at all, is wrpc's to decide. Give its server your session store and
+how a request carries its token; your sign-in writes a session per device.
 
-<<< @/examples/server.mjs#authorize
+<<< @/examples/server.mjs#sessions
 
-`context` is wrpc's: if you keep wrpc's default access level (`'session'`) and sign clients in through
-wrpc's own authentication, `context.session` is available here too, and the token becomes optional.
+If your tokens are JWTs, wrpc judges them with a function of yours instead of a store (its
+[authentication guide](https://wrpc.vercel.app/guide/auth) shows both). When a session ends, because the user
+signed out or the token ran out, the node's feed ends with it.
+
+Every signed-in user of this host may have every record. To give each user only some of them, scope the
+records and pass `scopes` to the unit: [Partial sync](./partial-sync) shows how.
 
 ### Decide what a peer may write
 
@@ -66,13 +68,13 @@ default), so keep `opsPerPush` at or above it, or no page ever gets through.
 
 <<< @/examples/server.mjs#mount
 
-`access: 'public'` lets any connection reach the procedures and leaves the gate to `authorize`.
-`query: true` adds the reads of the last section.
+`auth: true` has wrpc check every call against the caller's session. `query: true` adds the reads of the
+last section.
 
 ### Dial it
 
-A client registers the host once, with its token. The registry is kept on disk, so the next start
-dials it again by itself.
+A client registers the host once. The registry is kept on disk, so the next start dials it again by itself.
+The token goes with the wrpc client, and `retry` has the client ask again while the host cannot answer.
 
 <<< @/examples/server.mjs#dial
 
@@ -81,15 +83,15 @@ dials it again by itself.
 ## Watch who is connected
 
 The host's manager reports the hosting side through events and two views: `hello` when a peer was
-authorized, `refused` when a push carried ops it would not take (`reason` is `'scope'`, `'rule'`,
+greeted, `refused` when a push carried ops it would not take (`reason` is `'scope'`, `'rule'`,
 `'forged'`, `'unsigned'` or `'equivocation'`).
 
 <<< @/examples/server.mjs#observe
 
 `server.sync.hosted()` lists every peer with a live feed, with its scopes and cursor, and
 `server.sync.sessions()` every greeted peer and how many connections it holds. To take scopes back from
-a peer that is connected, call `server.sync.revoke(node, scopes)`: [Partial sync](./partial-sync)
-shows the whole flow.
+a peer that is connected, call `server.sync.revoke(node, scopes)`, and `unrevoke()` to give them back:
+[Partial sync](./partial-sync) shows the whole flow.
 
 ## What a refused write looks like
 
@@ -99,22 +101,26 @@ delete, and the task returns on the laptop.
 
 <<< @/examples/server.mjs#refused
 
-The revert is made of new ops stamped after the refused one, through each field's own kind (a counter
-by an increment, a set by adds and removes), so whatever the host accepted from others in the meantime
-stays. The host tells the kind of each field with the record, so a field the refused write turned into
-another kind (a counter unset and written as a plain value) is that kind again on the client, and what
-the host's own kind does next still lands there. A field written whole over parts the host keeps apart (`profile`
-over `profile/city` and `profile/zip`, or `_attachments` over its entries) gets every part back, on the
-client and on the host, with any part the host accepted under it since. The error carries `sid`, `current` (the record as the host holds it) and `touched` (the fields
-put back, or `null` for the whole record). A revert that the host refuses again is reported and left
-alone.
+The refused write is undone as if it had never been made. The server hands the client the record as it holds it, and
+the client puts back on top only what it wrote and the server has not seen yet. So everything the server accepted
+from others in the meantime stays, and so do the client's own later writes, whatever kind of field they touch. The
+write leaves no trace on the server or on any other node.
+
+That holds along a chain, too. A hub may have passed the write on to its other clients before the server refused it.
+The hub undoes it as a client would, and tells the nodes that follow it, at once or when they come back. If the
+write was made by one of the hub's clients, that client gets the same error as if it had dialed the server itself.
+
+The error carries `sid`, `op` (the refused write as it was, so your app can show the user what was lost), `current`
+(the record as the host holds it), `touched` (the fields the write changed, or `null` for the whole record) and
+`undone`. The last one is `false` in the rare case where the client cannot undo: a refused `purge()`, whose data is
+gone, or a record outside its scopes. The write then stands on the client alone.
 
 ## Serve reads to thin clients
 
 A client that keeps no database, such as a report script, a server-rendered page or a service in
 another language, can read the host through `syncom/query` and `syncom/count` once the unit serves
 them (`query: true`). Over plain HTTP every request is its own wrpc client, so no hello can come
-first: the call carries it, and the host checks it as it checks any hello, with `authorize` and the
+first: the call carries it, and the host checks it as it checks any hello, with the user's
 scopes, and keeps nothing of it.
 
 <<< @/examples/server.mjs#thin
@@ -150,8 +156,11 @@ hook reads as `context.procedure.meta`.
 <<< @/examples/server.mjs#hook
 
 The hook runs before access checks and the handler, on every transport the router serves, with a
-bucket per procedure, so `hello` and `changes` keep their own budgets. A push refused with 429 reaches
-the dialer as an error with that code; it keeps its cursor and pushes the rest later. The `Server`'s
+window per procedure, so `hello` and `changes` keep their own budgets. Count by the user, or by the
+address where nobody signed in, and never by `context.client`: over plain HTTP every request is a client
+of its own, and a socket empties its count by reconnecting. Behind a proxy the address is the proxy's.
+The counts are one process's. A push refused with 429 reaches the dialer as an error with that code; it
+keeps its cursor and pushes the rest later. The `Server`'s
 own options (`maxCalls`, `maxSubscriptions`, `maxBatch`, `maxMessage`) bound the wire below all of this.
 
 ## Ask peers to prove their key
@@ -159,7 +168,8 @@ own options (`maxCalls`, `maxSubscriptions`, `maxBatch`, `maxMessage`) bound the
 With the [signing plugin](./signing), a node's id is its public key. `unit({ prove: true })` (the
 default when the host runs `sync: { signatures: 'require' }`) hands every peer a random challenge at
 hello and refuses everything else with 403 `UNPROVEN` until the peer signs it. A dialing syncom node
-answers the challenge by itself; you only turn it on.
+answers the challenge by itself; you only turn it on. Without it a node id is what the node says it is, held to the
+user who first greeted as it ([Know the user behind a node](./replication-server#know-the-user-behind-a-node)).
 
 ## Host from a browser
 
@@ -173,6 +183,8 @@ P2P](./replication-webrtc) shows the setup.
   field on a core-only host) is still logged and relayed, so the host carries it between peers, but
   its own copy of that field stays empty, and a dialer that runs more kinds than the host will not
   bootstrap from it (`ALX_ERR_KINDS_MISMATCH`).
+- **A refusal is one server's.** If a client dials two servers and one refuses what the other accepted, the client
+  undoes the write and the second server keeps it. Give both the same rule.
 - **Rules are per op and per record, not per field of a query.** There is no field that exists only
   on the server. Keep server-only data in records of a scope that clients are not granted, or in
   [local documents](./local), which never replicate.
@@ -188,7 +200,7 @@ refusal codes are in [Wire format](../reference/wire#the-procedures).
 
 RxServer adds an endpoint per collection to a server you start separately; syncom mounts one unit per
 database on a router you already have, and the same unit serves replication, thin-client reads and
-attachments. RxDB's auth handler maps to `authorize`, its query modifier to [scopes](./partial-sync),
+attachments. RxDB's auth handler maps to wrpc's `auth`, its query modifier to [scopes](./partial-sync),
 its change validator to `authorizeWrite`, and its REST query endpoint to `syncom/query`. Both refuse
 `$regex` from clients by default. RxServer can hide server-only fields from clients; syncom has no
 field-level equivalent. The syncom server code is part of the MIT package.

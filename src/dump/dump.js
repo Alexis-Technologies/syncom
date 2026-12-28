@@ -98,6 +98,8 @@ const exportPages = async function* (db, { collections, scopes = null, meta = tr
  */
 const exportJSON = async (db, options = {}) => {
   if (!isDatabase(db)) throw new ArgumentError('exportJSON() takes a database');
+  // Of before the pages: what lands while they are read is past it.
+  const { eventId, vector } = db.log.landed();
   const records = [];
   for await (const page of exportPages(db, options)) {
     for (let i = 0; i < page.length; i++) records.push(page[i]);
@@ -108,8 +110,8 @@ const exportJSON = async (db, options = {}) => {
     node: db.nodeId,
     schema: info === null ? null : { version: info.version, hash: info.hash },
     kinds: db.kinds.slice(),
-    eventId: db.log.lastEventId,
-    vector: JSON.parse(JSON.stringify(db.vector)),
+    eventId,
+    vector,
     meta: options.meta !== false,
     records,
   };

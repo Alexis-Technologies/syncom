@@ -23,7 +23,7 @@ on a given link that is the only difference.
 
 The dialer's first call is `hello`. It says who it is (its node id), which protocol version it speaks,
 what it has (its whole [version vector](./operation-log#what-a-node-has-seen-version-vectors)), which
-[scopes](./partial-sync) it asks for, the token it registered, its [schema](./schema) version and hash,
+[scopes](./partial-sync) it asks for, its [schema](./schema) version and hash,
 and the field kinds it runs (the plugins such as `text` and `tree`). The host checks the hello and
 answers with the same about itself, plus its log's epoch.
 
@@ -34,9 +34,9 @@ answers with the same about itself, plus its log's epoch.
 The host refuses a hello in a few cases, each with a code the dialer reports through its `error`
 event and keeps as `peers()[i].lastError`: another protocol version (400), the host's own node id,
 which means a copied data directory (409), a node id that is not a signing key on a host that requires
-signatures (403), and `authorize` saying no (403). A refused hello is tried again when the link
-reconnects. What the host grants is the scopes the dialer asked for, less any it [revoked](./partial-sync)
-from that node; those scopes bound everything the peer reads and writes on this link.
+signatures (403), and a user who may have nothing (403). A refused hello is tried again when the link
+reconnects. What the host grants is the scopes the dialer asked for, less those its user may not have and any
+it [revoked](./partial-sync) from that node; those scopes bound everything the peer reads and writes on this link.
 
 The answer can carry two more things. A host that runs `unit({ prove: true })` adds a random
 challenge, and the dialer signs it with its key before anything else happens (see [Hosting a
@@ -98,18 +98,17 @@ is skipped and reported as `ALX_ERR_OP_UNREADABLE`, and the rest of the page lan
 
 ## Pick up after a reconnect
 
-Reconnecting is the link's job, and wrpc already does it: it backs off, reconnects, and reopens the
-subscription from the last event id it delivered, so the feed replays exactly what was missed. syncom
-runs no reconnect loop or timer of its own. What a transport cannot know is the outbound half, so
-after a reconnect the dialer only repeats hello and the push:
+Reconnecting is the link's job, and wrpc already does it: it backs off and dials again. syncom runs no
+reconnect loop or timer of its own. It lets go of its feed as the connection closes; once the link is
+back it says hello again, pushes what the host lacks, and opens the feed from the last position it
+saved, so the feed replays exactly what was missed:
 
 <<< @/examples/sync-protocol.mjs#resume
 
 <LiveReplication />
 
-wrpc gives a reconnected client a new server-side identity, so the reopened subscription can reach
-the host before the new hello does; the host answers it with 428 ("say hello first") and the dialer
-greets again. A host that answers 428 to five fresh hellos in a row is reported once as
+A host that has forgotten the dialer while the connection stands answers its next call or feed with 428
+("say hello first"), and the dialer greets again. A host that answers 428 to five fresh hellos in a row is reported once as
 `ALX_ERR_HANDSHAKE_LOOP` and not greeted again until the link reconnects. Timeouts on a call are the link's
 too: give the wrpc client a `timeout`.
 

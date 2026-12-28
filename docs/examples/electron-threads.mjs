@@ -18,11 +18,13 @@ if (isMainThread) {
   // The "window": it gets the other end, as webContents.postMessage(channel, null, [port2]) hands it over.
   const renderer = new Worker(new URL(import.meta.url), { workerData: { port: port2 }, transferList: [port2] });
   // #endregion main
+  // Listened for from the start: the window may be gone before its message is read here.
+  const exited = new Promise((resolve) => renderer.once('exit', resolve));
   const [id] = await new Promise((resolve, reject) => {
     renderer.once('message', resolve);
     renderer.once('error', reject);
   });
-  await new Promise((resolve) => renderer.once('exit', resolve));
+  await exited;
   // The window is gone; what it wrote is the main process's.
   await served.close();
   const kept = await createDatabase({ path: 'board', engine, logger: false });

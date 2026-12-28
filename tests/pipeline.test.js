@@ -469,12 +469,13 @@ describe('pipelines', () => {
       (await inner.Order.insert({ customer: 'b', amount: 2 })).sid,
     ];
     // The topic, scripted: each read of it is the next step — a failure, a run of turns that then ends, or (none
-    // left) a tail that waits. `cursor` is what the hub's consumer passed: where a rebuild reads on from.
+    // left) a tail that waits. `position()` is a marker of the hub's: where a rebuild reads on from.
     const script = [];
     const reads = [];
+    let marks = 0;
     const topic = {
       topic: 'bus',
-      cursor: null,
+      position: async () => `m.${++marks}`,
       async *turns(after, signal) {
         reads.push(after);
         const step = script.shift();
@@ -506,7 +507,7 @@ describe('pipelines', () => {
     t2.after(() => pipe.stop());
     const saved = async () => JSON.parse(await inner[DB].kv.get('pipeline', 'audit'));
 
-    // No position: every record once, then the topic from where the hub stood — whose first read fails.
+    // No position: every record once, then the topic from a marker made before they were read — whose first read fails.
     const third = (await inner.Order.insert({ customer: 'c', amount: 3 })).sid;
     const other = (await inner.Total.insert({ customer: 'c', sum: 3 })).sid;
     const passed = [];
@@ -527,12 +528,12 @@ describe('pipelines', () => {
     assert.deepStrictEqual(batches[0], { sids: [...first, third].sort(), replay: true, rebuilt: true });
     // Saved once the page landed: the position the rebuild was taken at.
     await waitUntil(async () => (await saved()) !== null);
-    assert.deepStrictEqual(await saved(), { topic: 'bus', at: null });
+    assert.deepStrictEqual(await saved(), { topic: 'bus', at: 'm.1' });
     // The read that failed is read again from the same position; the turn of the source is handed over, and the
     // turns that name another collection — or a record that is nowhere — move the position alone.
     await waitUntil(() => batches.length >= 2, { timeout: 5000 });
     assert.deepStrictEqual(batches[1], { sids: [third], replay: false, rebuilt: false });
-    assert.deepStrictEqual(reads.slice(0, 2), [null, null]);
+    assert.deepStrictEqual(reads.slice(0, 2), ['m.1', 'm.1']);
     assert.strictEqual(events.filter((event) => event === 'pipeline.read.failed').length, 1);
     // Sixty-four turns passed with nothing handed over: the position saved (turns that joined one batch save its last).
     await waitUntil(async () => Number(((await saved()).at ?? 'e.0').slice(2)) >= 65, { timeout: 5000 });

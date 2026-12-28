@@ -94,9 +94,9 @@ On the server, mount the database's sync unit on a wrpc router and start the ser
 
 The router key `syncom` matters: it is the name the other side calls (`syncom/hello`, `syncom/push`…). The server
 speaks plain HTTP and accepts WebSocket connections on the same port, under wrpc's default base path `/api`, so
-other devices reach it at `ws://<server address>:8000/api`. `access: 'public'` lets any connection greet the unit,
-and `authorize` decides which nodes are admitted, here by a shared token. Without `authorize` anyone who can
-reach the port can read and write your data; [Hosting a node](./server) covers sessions, write rules and limits.
+other devices reach it at `ws://<server address>:8000/api`. `sessions` and `auth` are wrpc's: a device shows the
+token your sign-in gave it, and a call without one is refused before syncom sees it. Without them anyone who can
+reach the port can read and write your data; [Hosting a node](./server) covers users, write rules and limits.
 
 On the laptop, open a database with the same collections, tell it how to connect, and register the server:
 

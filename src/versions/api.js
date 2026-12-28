@@ -123,7 +123,7 @@ const past = async (core, sid, version) => {
   if (droppedTs > 0) {
     // The whole retained past must read as the present does, or the cut
     // cannot be trusted either.
-    const all = fold(entries, exactStart(entries, droppedTs).start, core.limits);
+    const all = fold(entries, exactStart(entries, droppedTs).start, core);
     const last = all.length > 0 ? all[all.length - 1].entry : null;
     if (current === null || !(await present(core, sid, last))) throw gone(sid, 'compacted');
   }
@@ -138,7 +138,7 @@ const versionEntry = async (core, sid, version) => {
   const read = async () => {
     const was = await past(core, sid, version);
     if (was === null) return { entry: null, folded: 0 };
-    const steps = fold(was.entries, was.start, core.limits);
+    const steps = fold(was.entries, was.start, core);
     return { entry: steps.length > 0 ? steps[steps.length - 1].entry : null, folded: was.entries.length };
   };
   const { otel } = core;
@@ -322,13 +322,13 @@ const at = (core, name) => {
       return tags.catalogOf(name);
     },
     log: {
-      lastEventId: info.eventId,
-      get vector() {
-        return { ...info.vector };
+      landed() {
+        return { eventId: info.eventId, vector: { ...info.vector } };
       },
     },
     entries: { load: (sid) => entryAt(core, name, sid) },
     scopeOf: core.scopeOf,
+    scoped: core.scoped,
     logger: core.logger,
     otel: core.otel,
   };
@@ -444,9 +444,10 @@ const atVersion = (core, given) => {
   const entries = { load };
   const paging = {
     catalog: { all: () => sids, row: () => null },
-    log: { lastEventId: eventId, vector },
+    log: { landed: () => ({ eventId, vector }) },
     entries,
     scopeOf: core.scopeOf,
+    scoped: core.scoped,
     logger: core.logger,
     otel: core.otel,
   };
@@ -478,7 +479,7 @@ const versions = async (core, sid, limit, cut) => {
   const { entries, purged } = await applied(core, sid);
   const droppedTs = core.log.droppedTs;
   const { start, exact: fromReset } = exactStart(entries, droppedTs);
-  const steps = fold(entries, start, core.limits);
+  const steps = fold(entries, start, core);
   // The fold is whole — each version is the record after its op — but the
   // lens and afterRead run for the versions handed out alone.
   let cutAt = steps.length;

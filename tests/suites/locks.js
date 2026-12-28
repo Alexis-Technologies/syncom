@@ -24,10 +24,12 @@ const until = async (check, what, ms = 3000) => {
 
 // `deps`: `{ createDatabase, locks }`, read when a test runs (a browser twin has them only once its halves are primed).
 const runLockTests = (make, deps) => {
-  // The database with the plugin, and another store over a handle of its own; all closed after the test.
+  // The database with the plugin, and another store over a handle of its own; all closed after the test. `lock`: its
+  // options, or a function of the shortest lease the medium answers within (`lease`, ms: a server's is longer).
   const open = async (t, lock = undefined) => {
-    const { engine, path, steal, browser = false } = await make();
-    const db = await deps.createDatabase({ engine, path, plugins: [deps.locks], logger: false, defer: 0, lock });
+    const { engine, path, steal, browser = false, lease = 150 } = await make();
+    const options = { engine, path, plugins: [deps.locks], logger: false, defer: 0 };
+    const db = await deps.createDatabase({ ...options, lock: typeof lock === 'function' ? lock(lease) : lock });
     const raw = await engine.open(path, { logger: null });
     const other = db.locks[OVER](raw);
     t.after(async () => {
@@ -257,7 +259,7 @@ const runLockTests = (make, deps) => {
   });
 
   it('should abort a held lock and reject LOCK_LOST once another instance took it, whatever fn answered', async (t) => {
-    const { mine, other, raw, steal, db } = await open(t, { staleAfter: 150 });
+    const { mine, other, raw, steal, db } = await open(t, (staleAfter) => ({ staleAfter }));
     const taken = Promise.withResolvers();
     const holding = mine.request('migration', async (lock) => {
       await steal(raw, 'migration', other);

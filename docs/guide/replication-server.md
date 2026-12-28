@@ -1,6 +1,6 @@
 ---
 title: syncom server replication
-description: Replicate with another syncom node acting as the server. Mount its sync unit on a wrpc router, dial it with a token, set write rules, and let any node host.
+description: Replicate with another syncom node acting as the server. Mount its sync unit on a wrpc router, sign its users in, set write rules, and let any node host.
 ---
 
 # syncom server replication
@@ -16,7 +16,7 @@ record, enforces [scopes](./partial-sync) and write rules, and relays between th
 
 ### Install wrpc next to syncom
 
-syncom has no network code of its own. Both the server and the clients use wrpc, version 2:
+syncom has no network code of its own. Both the server and the clients use wrpc, version 4.2 or later:
 
 ```bash
 npm install @alexify/syncom @alexify/wrpc
@@ -28,9 +28,8 @@ Open a database, mount `db.sync.unit()` under `syncom` on a wrpc router, and lis
 
 <<< @/examples/replication-server.mjs#host
 
-`access: 'public'` lets any connection reach the unit, and `authorize` then admits a node by the token it
-presents in its hello. `authorizeWrite` is the server's rule on what a node may write; both are covered
-below.
+`sessions` and `auth` are wrpc's: each device presents the token of a session, and a call without one is refused.
+`authorizeWrite` is the server's rule on what a node may write. Both are covered below.
 
 ### Dial it from a client
 
@@ -54,24 +53,79 @@ the server, whoever wrote it.
 
 ## Decide who may connect
 
-`authorize(context, hello)` runs on every hello. Return `true` to admit the node or `false` to refuse it.
-`hello` carries the node's id, its `token` (what it passed to `addNode()`), the `scopes` it asks for and
-its schema version. A refused node gets a `403` on its `error` event and receives nothing:
+Two questions come before any record moves, and each has its place. Who is calling, and may they call at all,
+is wrpc's: its [authentication](https://wrpc.vercel.app/guide/auth) reads the session or the JWT a device
+presents and checks it at every call, not only at the first. A caller it does not know gets a `401` on its
+`error` event and receives nothing:
 
 <<< @/examples/replication-server.mjs#refused
 
-A token in the hello is the simplest gate. To use your login sessions instead, keep the unit at wrpc's
-default `access: 'session'`, sign clients in through wrpc's
-[authenticate hook](https://wrpc.vercel.app/guide/client#authenticating), and read `context.session` in
-`authorize`. Use `wss://` in production, so tokens and data are encrypted on the way.
+When the user signs out, or the token runs out and is not renewed, the node's feed ends and nothing written
+afterwards reaches it. Use `wss://` in production, so tokens and data are encrypted on the way.
 
-A node's id can also be checked. With the [signing](./signing) plugin, a node's id is its public key, and
-`unit({ prove: true })` (on by default under `sync: { signatures: 'require' }`) makes every node sign a
-challenge with that key before the server takes or hands it anything; until then its calls are refused
-with 403.
+Which records the user may have is syncom's: the unit's `scopes(principal, hello)` answers with a list, and is
+asked again while the node stays connected. [Partial sync](./partial-sync#let-the-host-decide-what-a-user-may-have)
+shows it. A server whose records have no scopes, like this one, gives every signed-in user everything.
 
-`authorize` is also where the server decides which scopes a credential may claim, as
-[Partial sync](./partial-sync#let-the-host-decide-what-a-node-may-claim) shows.
+If your wrpc server already has an `auth: { authorize }` function that reads a call's arguments, take the sync unit
+out of it. It would judge a whole hello by one scope, and a user who lost one team of three would lose the
+connection. Leave "may this user sync at all" to `preAuthorize`, and the rest to `scopes`:
+
+```js
+const router = defineRouter({ syncom: { ...db.sync.unit({ scopes }), auth: { authorize: false } } });
+```
+
+## Know the user behind a node
+
+A node's id is only what the node says it is. On a server that signs its users in, syncom holds it to the user: the
+first user a node greets the server as has that node, and another user who greets as it is refused with
+`NODE_CLAIMED`. Nobody can write in the name of a colleague's phone, nor lock its owner out.
+
+<<< @/examples/replication-server-users.mjs#users
+
+Two more things follow from it, with nothing to configure. A user's node pushes its own ops alone, so it cannot hand
+the server something "another node wrote". And an op that names its author (`actor`) has to name the signed-in user;
+any other is refused, and the writer is told with `reason: 'actor'`. The server compares it with the principal's `id`.
+Pass `unit({ actor: (principal) => principal.email })` if your ops name something else, or `actor: false` to leave
+authors alone.
+
+The same check speaks up when a second user signs in on a device that holds the first one's database:
+
+<<< @/examples/replication-server-users.mjs#claimed
+
+Open one database, and one connection, per account, as wrpc's
+[Accounts and tenants](https://wrpc.vercel.app/guide/accounts) describes; two people on one laptop then never meet in
+one database. If the device really changes hands, database included, release the node:
+
+<<< @/examples/replication-server-users.mjs#release
+
+`unit({ nodes })` chooses how the server decides whose a node is:
+
+| `nodes` | Whose a node is |
+| --- | --- |
+| `'bind'` (default) | The first user's who greets as it. Every server over the database sees the same answer, and so does every hub of a [shared log](./server-scaling#serve-every-hub-from-one-log) |
+| `'prove'` | Whoever holds its key. With the [signing](./signing) plugin a node's id is its public key, and each node signs a challenge with it before the server takes or hands it anything |
+| `'app'` | Yours to decide, in `scopes(principal, hello)`: `hello.node` is the id |
+
+A user has as many nodes as they greet as: a browser whose data was cleared is a new one. To stop one account from
+filling your database, say how many with `unit({ limits: { nodesPerUser: 256 } })`; the next hello is refused with 429
+until you release one.
+
+`prove: true` adds the key to `'bind'` as well, and is on by itself under `sync: { signatures: 'require' }`. None of
+this applies where nobody signs in: a server with no `auth` knows no user, and takes a node at its word.
+
+## Put a hub between your users and the center
+
+An office, a region or a shop can have a hub of its own: the browsers sign in to the hub, and the hub dials the
+center. Each server checks what it knows. The hub knows the users, so it decides what each may read and write. The
+center knows the hub alone, which signs in as a service:
+
+<<< @/examples/replication-server-users.mjs#center
+
+`relays` is what lets the hub pass on what its users wrote. A node the center does not name there may push its own
+ops only; a hub left out of the list keeps its users' work and reports `ALX_ERR_NOT_RELAYED`. The center trusts a
+relay with what it says of others, the names in `actor` among them, so name only hubs you run, and turn on `prove`:
+an id alone would let anyone claim to be one.
 
 ## Decide what a node may write
 
@@ -84,9 +138,8 @@ holds:
 <<< @/examples/replication-server.mjs#write-rule
 
 Pass the rule as `createDatabase({ sync: { authorizeWrite } })` to apply it to every unit of the database.
-A rule that throws fails the whole push, and the client offers it again. `op.actor` says who made the op
-(the `actor` option of the client's database or write) but is the writer's own claim, so check it against
-what `authorize` established.
+A rule that throws fails the whole push, and the client offers it again. `peer.principal` is the signed-in user
+behind the node, as wrpc knows it, and `op.actor` the author the op names, which the server has held to that user.
 
 ## Let any node host
 
@@ -129,6 +182,8 @@ The unit takes the rest of its options as `db.sync.unit({ … })`:
 | --- | --- |
 | `limits` | Per-node push limits: `opsPerPush` (10 000 by default), `bytesPerPush` and `opsPerSecond`. A page over a limit is refused with 413 or 429; the client marks the server `behind` and pushes the rest later |
 | `allow` | Which procedures this unit serves: `{ push: false }` makes a read-only mirror, `{ changes: false, snapshot: false }` a write-only sink |
+| `nodes`, `actor`, `relays`, `prove` | Whose a node is, whose name an op may carry, and who may hand over the ops of others ([above](#know-the-user-behind-a-node)) |
+| `revalidate` | How old an answer of `scopes` may be before it is asked again (60 000 ms) |
 | `query` | Serve one-off queries to [thin clients over HTTP](./replication-websocket#read-from-a-script-over-http) |
 | `pageSize`, `pageBytes` | Records per snapshot page and ops per feed page (500), and the size above which a snapshot page is sent inline instead of streamed (4 MiB) |
 | `presence` | How the unit relays [presence](./presence) |
@@ -154,7 +209,7 @@ procedures themselves in the [wire format](../reference/wire#the-procedures).
 RxDB's server replication talks to an RxServer, a separate server that exposes a collection's
 replication endpoints, and reports problems on streams such as `unauthorized$` and `outdatedClient$`. In
 syncom the server is another syncom node, the same code as the client, and the same refusals arrive as
-codes on the client's `error` event: 403 for a node `authorize` refused, 400 for a client of another
+codes on the client's `error` event: 401 for a caller nobody knows, 403 for one who may have nothing, 400 for a client of another
 protocol version. RxServer's change validator corresponds to `authorizeWrite`, and its query modifier to
 [scopes](./partial-sync).
 

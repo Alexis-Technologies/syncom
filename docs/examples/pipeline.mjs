@@ -38,9 +38,11 @@ await pipeline.awaitIdle(); // the handler has caught up with every write so far
 console.log(await board.Activity.select({}).fetch());
 // [ { $type: 'Activity', task: '…', title: 'Write the docs', sid: 'done.…' } ]
 // #endregion write
-assert.deepEqual(await board.Activity.select({}).fetch(), [
-  { sid: `done.${task.sid}`, task: task.sid, title: 'Write the docs', $type: 'Activity' },
-]);
+// A row has its storage's `_id` as well once the record landed (`defer`, 16 ms): here on a slow machine, not on a fast one.
+assert.deepEqual(
+  (await board.Activity.select({}).fetch()).map(({ _id, ...row }) => row),
+  [{ sid: `done.${task.sid}`, task: task.sid, title: 'Write the docs', $type: 'Activity' }],
+);
 
 // #region batch
 const seen = [];

@@ -2,7 +2,7 @@
 // The NATS and brokers page (docs/guide/replication-nats.md) shows the regions of this file. It is only parsed by
 // tests/package/docs-examples.test.js.
 
-const authorize = (context) => context.session !== null; // the app's own rule
+import { sessions } from './sessions.mjs'; // the app's own: { store, transport }, a store every hub shares
 
 // #region jetstream
 // hub.mjs: every hub process runs this, behind one load balancer
@@ -20,7 +20,8 @@ const hub = await createDatabase({
   schema: { entities: { Task: {} } },
   sync: { sharedLog: { log: broker.log, topic: 'board' } },
 });
-const router = defineRouter({ syncom: hub.sync.unit({ access: 'session', authorize }) });
-const server = new Server({ router, port: 8000, backplane: broker.backplane });
+const router = defineRouter({ syncom: hub.sync.unit() });
+// `sessions` is your app's session store, shared by the hubs: a user signed in at one is known at all of them.
+const server = new Server({ router, port: 8000, backplane: broker.backplane, sessions, auth: true });
 await server.listen();
 // #endregion jetstream

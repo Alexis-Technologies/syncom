@@ -1,4 +1,4 @@
-import { expectType } from 'tsd';
+import { expectError, expectType } from 'tsd';
 import {
   createMesh,
   settle,
@@ -53,6 +53,9 @@ await link.reconnect({ freshClient: false });
 expectType<string[]>(link.calls);
 expectType<boolean>(link.down);
 expectType<unknown>(await link.call('syncom/hello', {}));
+expectType<void>(link.identify({ id: 'ann' }));
+expectType<void>(link.identify(null, { reason: 'expired' }));
+expectError(link.identify({ name: 'ann' }));
 const count = await withDatabase(
   () => createDatabase({ engine, path: 'solo', lock: false }),
   async (db) => (await db.list()).length,

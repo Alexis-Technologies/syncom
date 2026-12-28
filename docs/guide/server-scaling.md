@@ -37,7 +37,8 @@ A hub in the middle, one that dials two others, carries the ops of each to the o
 of them from a snapshot, the other hub has to take its word for what that snapshot covered before it accepts the
 writes that follow. Name the middle hub on both: `sync.unit({ prove: true, relays: [middleHubId] })`. Without it the
 middle hub's sync `error` event reports `ALX_ERR_GAP`. Name only hubs you run, because a node on that list can make a
-hub skip another node's writes.
+hub skip another node's writes. Where the hubs [sign their callers in](./replication-server#know-the-user-behind-a-node)
+the list does more: a hub that another one does not name there passes on none of its clients' writes.
 
 ## Serve every hub from one log
 
@@ -64,11 +65,17 @@ A new client still starts with a snapshot. The hub first appends a marker to the
 its consumer has passed it, and takes the first page there, so nothing lands between the pages and the
 cursor the client resumes from. How long the topic keeps entries is the broker's retention (or
 `trim()`); a client whose cursor was trimmed away bootstraps again. A [revocation](./partial-sync) made
-on one hub goes into the topic too, so no hub grants those scopes again.
+on one hub goes into the topic too, and every hub stops granting those scopes as it reads it. A hub that joins later, or
+was away for longer than the topic keeps its entries, reads the topic first and asks the others for what they hold back
+and whose each device is. Until one of them answers it may grant what another took back, so let your load balancer send it
+clients once `hub.sync.shared().asking` is `false`. It stops waiting 3 seconds after it has read the topic up to its own
+question. When other hubs wrote to the topic and none of them answered, it reports `unanswered` with their ids in `hubs`:
+revoke again whatever only they knew. An answer that comes later still counts.
 
 When the broker fails, the hub reports `ALX_ERR_SHARED_LOG_FAILED` on its manager's `error` event with a
 `reason`, and recovers by itself: an append that failed (`append`) is retried with everything its log
-holds above the last position it knows reached the topic, a cursor the broker trimmed (`gone`) is read
+holds above the last position it knows reached the topic, a revocation or another word to the other hubs (`word`) waits
+on disk and is said again until the topic takes it (`words` on the error counts what waits, by kind), a cursor the broker trimmed (`gone`) is read
 from the oldest entry, an entry that could not be applied (`apply`) is retried with backoff. An entry
 that a hook refuses three times leaves the topic `stuck` until you stop and start the manager.
 `hub.sync.shared()` shows the cursors, those positions and the counts.
@@ -93,20 +100,46 @@ newest so many a topic, checked every 64th append) or trim it with `trimBefore`,
 be away — a client behind what the topic keeps bootstraps. A follower answers hello with the vector as the log moved it and serves
 its clients' feeds from the log. A push it receives is checked as a writer would check it (forged or
 unsigned ops stop there) and forwarded to an inbox topic; the writer lands it under its
-`authorizeWrite` rule and appends it to the topic, where the follower sees it come back. The bytes of
+`authorizeWrite` rule and appends it to the topic, where the follower sees it come back. Of the user behind the client
+the writer is told the `id` alone. If its rule reads more, name it on the follower:
+`unit({ forward: ({ roles }) => ({ roles }) })`; what you name is written to the inbox topic, so never a token. The bytes of
 an [attachment](./attachments#limits) go to the follower as well: once the writer has landed the
 record, the follower stores them in the database's blob store, which the writer and every other
 follower read.
 
 A follower serves no snapshot, because its view can run ahead of what its engine has read, so a
 fresh client must bootstrap from a hub that writes (403 `READ_ONLY` otherwise). That is the load
-balancer's rule here: a client with no cursor goes to the writer, and follows on any hub after.
+balancer's rule here: a client with no cursor goes to the writer, and follows on any hub after. Where users sign
+in, that first hello is also what makes the [node its user's](./replication-server#know-the-user-behind-a-node), which
+only a writer can save, so a follower answers a node it has never heard of with the same `READ_ONLY`.
 Without an inbox (`sharedLog: { log, inbox: false }`) a follower refuses pushes with 503. A writer
 whose lease is lost becomes read-only and hosts the same way, except that it takes no attachment
 bytes: it is fenced from the database, so it refuses them for good. `docs/examples/server-scaling.mjs`
 runs this arrangement over the memory engine, which is shared within one process. Where every hub should write, open
 them all with `writers: 'many'` over SQLite, MongoDB or IndexedDB instead: [several writers](./several-writers) host
 over a shared log the same way, and any of them takes a fresh client.
+
+## Run a hub in every thread
+
+One Node.js process can serve on several threads. wrpc's
+[`createWorkers`](https://wrpc.vercel.app/guide/workers) starts a server in each and gives them one session store and
+one backplane. To syncom a thread is an instance like any other: open the database in every thread with
+`writers: 'many'` and the same shared log, and mount its unit on that thread's server. Pass wrpc's `host.shared` on to
+the server:
+
+```js
+// hub.js, the file createWorkers() runs in every thread
+module.exports = serveWorker(async (host) => {
+  const hub = await createDatabase({ path, engine, writers: 'many', sync: { sharedLog, scope } });
+  const router = defineRouter({ syncom: hub.sync.unit({ scopes }) });
+  return new Server({ router, ...host.listen, ...host.shared, sessions: { ...host.shared.sessions, transport }, auth: true });
+});
+```
+
+A user signed out or asked about again (`recheck`, `revoke`) in one thread is so in all of them, and presence reaches
+the clients of every thread. Do not give syncom's procedures wrpc's `worker` option, which runs one procedure in
+another thread: they work with the database open in their own thread and with the hello said on their own connection,
+and neither is there.
 
 ## Split the data into buckets
 

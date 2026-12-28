@@ -686,12 +686,12 @@ const runSchemaTests = (assert, createStorage) => {
         local: b.schemaInfo.hash,
       },
     ]);
-    // The hosting side sees it in hello, and `authorize` may act on it.
+    // The hosting side sees it in hello, and `scopes` may act on it.
     const hellos = [];
     b.sync.on('hello', (event) => hellos.push(event));
     const strict = b.sync.unit({
       access: 'public',
-      authorize: (context, hello) => hello.schema?.version === 2,
+      scopes: (principal, hello) => (hello.schema?.version === 2 ? ['*'] : null),
     });
     await new MemoryLink(strict).call('syncom/hello', { node: 'x', version: 1, schema: { version: 2, hash: null } });
     assert.deepStrictEqual(hellos, [{ node: 'x', scopes: ['*'], schema: { version: 2, hash: null }, kinds: [] }]);
@@ -1708,6 +1708,7 @@ const runSchemaTests = (assert, createStorage) => {
       const host = await createStorage(t2, 'H', { schema: holding, sync: { scope } });
       const unit = host.sync.unit({
         access: 'public',
+        scopes: '*',
         authorizeWrite: ({ op, peer, current, after }) => {
           asked.push([op.seq, current?.owner ?? null, after?.owner ?? null]);
           return (current?.owner ?? peer.node) === peer.node;
@@ -1715,9 +1716,12 @@ const runSchemaTests = (assert, createStorage) => {
       });
       const pusher = (node, scopes) => {
         const link = new MemoryLink(unit);
-        const op = (seq, type, sid, data) => ({ origin: node, seq, ts: Date.now() + seq, type, sid, v: 2, data });
+        const op = (seq, type, sid, data, team) => ({
+          ...{ origin: node, seq, ts: Date.now() + seq, type, sid, v: 2, data },
+          ...(team === undefined ? {} : { scope: team }),
+        });
         return {
-          greet: () => link.call('syncom/hello', { node, version: 1, scopes }),
+          greet: () => link.call('syncom/hello', { node, version: 1, scopes, scoped: true }),
           push: (...args) => link.call('syncom/push', { ops: packOps([op(...args)]) }),
         };
       };
@@ -1738,7 +1742,7 @@ const runSchemaTests = (assert, createStorage) => {
       ]);
       assert.strictEqual(host.log.held().length, 1, 'a refused op is held for no one');
       // A record held here and nowhere read still has a scope: a peer granted another may not write it.
-      await ann.push(2, 'write', 'r2', { owner: 'ann', team: 'red', $type: 'Post' });
+      await ann.push(1, 'write', 'r2', { owner: 'ann', team: 'red', $type: 'Post' }, 'red');
       const blue = pusher('blue', ['blue']);
       await blue.greet();
       assert.strictEqual((await blue.push(1, 'set', 'r2', { team: 'blue' })).outOfScope, 1);

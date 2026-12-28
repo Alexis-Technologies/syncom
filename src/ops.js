@@ -113,6 +113,7 @@
 // hold one meta.
 
 const { compareClock, maxClock, floorOf, opKey } = require('./vector.js');
+const { GLOBAL_SCOPE } = require('./scope.js');
 const { deepEqual, OP_TYPES, asJson, isPlainObject, own, hasAny } = require('./shape.js');
 // The wire's packing is src/sync/wire.js's; re-exported for the readers of this module.
 const { packOps, unpackOps } = require('./sync/wire.js');
@@ -1260,6 +1261,24 @@ const changesOf = (entry, delta, changes, plugins) => {
   return changes;
 };
 
+/**
+ * What `entry` reads otherwise than `previous` (null for no record) — `{ delta, changes }`, in the terms of a joined
+ * state: a field that reads another way as a `reset` with its value or an `unset`, a record gone as one `delete`.
+ */
+const changesOver = (previous, entry, plugins) => {
+  const delta = {};
+  if (!isAlive(entry)) return { delta, changes: previous === null ? [] : [{ action: 'delete' }] };
+  joinedDelta(previous, entry, delta);
+  for (const field of Object.keys(delta)) {
+    if (previous !== null && Object.hasOwn(previous.data, field) && deepEqual(previous.data[field], delta[field])) {
+      delete delta[field];
+    }
+  }
+  const changes = [];
+  changes.covered = new Set();
+  return { delta, changes: changesOf(entry, delta, changes, plugins) };
+};
+
 // Alive unless purged or deleted. Delete wins: a tombstone stands until a
 // whole-record write stamped above it lifts it (the `write` path) — a field
 // op above it lands in the meta and keeps nothing alive, so whether a record
@@ -1268,6 +1287,17 @@ const isAlive = (entry) => {
   if (!entry) return false;
   const { meta } = entry;
   return !meta.purged && !meta.deleted;
+};
+
+/**
+ * The scope of a tombstone, kept on its entry (`scope`). Its data is empty, so no scope function can read where the
+ * record was: the op that buried it says, and an op of a record already dead moves it nowhere. Beside `data` and
+ * `meta`, never in them — under which scope a node files a tombstone is no part of what converges — and gone with the
+ * write that revives the record. `base` is the entry `op` was applied to, `entry` what came of it, handed back.
+ */
+const keepScope = (core, entry, base, op) => {
+  if (core.scoped && !isAlive(entry)) entry.scope = base?.scope ?? op.scope ?? GLOBAL_SCOPE;
+  return entry;
 };
 
 // The other side's slots of one set element joined into `slots`: per origin, the higher of each count.
@@ -1483,7 +1513,9 @@ module.exports = {
   latestClock,
   latestHeld,
   applyOp,
+  changesOver,
   isAlive,
+  keepScope,
   mergeEntry,
   observedTags,
   kindOf,

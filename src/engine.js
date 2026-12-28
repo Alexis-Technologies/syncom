@@ -10,7 +10,7 @@
 // `EngineDb`, `engine.remove(path)` takes every store of that database away.
 // A database is a set of stores over one `path`:
 //
-//   kv       small named texts beside the records — node.json, schema.json, revoked.json,
+//   kv       small named texts beside the records — node.json, schema.json,
 //            tags.json, the keys, the lock, the registry, the chain's blocks —
 //            `get/has/list/put/remove` by namespace and key; `create` where the
 //            medium can make a key exclusively (the lock needs it); `list(ns, { prefix })`
@@ -262,6 +262,8 @@ const KV_NAMESPACES = Object.freeze([
   'connector',
   'uploads',
   'proofs',
+  'nodes',
+  'revoked',
   'locks',
   'waits',
   'uniques',

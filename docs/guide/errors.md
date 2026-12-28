@@ -94,7 +94,7 @@ receives a text edit from a laptop:
 The sync manager's `error` event reports a failure on the way to a peer, with `url` naming the peer: a dial that
 failed (the error your `connect` threw), a push that did not go through, a page that could not be applied. A host
 that refuses a peer answers with a number rather than a `SyncomError`: the HTTP-style status the transport carries
-(`400`, `403`, `409`, `413`, `428` or `429`) and the name of the check in `reason`.
+(`400`, `403`, `409`, `413`, `428`, `429` or `503`) and the name of the check in `details.check`.
 
 <<< @/examples/errors.mjs#sync-error
 

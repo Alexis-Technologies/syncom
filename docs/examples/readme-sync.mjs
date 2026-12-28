@@ -23,7 +23,9 @@ import { createWrpcLink } from '@alexify/syncom/wrpc';
 const node = await createDatabase({
   path: 'data',
   plugins: [sync],
-  sync: { connect: async (peer) => createWrpcLink(await WrpcClient.connect(peer.url)) },
+  sync: {
+    connect: async (peer) => createWrpcLink(await WrpcClient.connect(peer.url, { retry: { attempts: Infinity } })),
+  },
 });
 await node.sync.addNode({ url: 'ws://127.0.0.1:8010/api' });
 // #endregion node

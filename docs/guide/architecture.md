@@ -149,7 +149,7 @@ enforces scopes and rules; every op's signature is verified against its origin, 
 the key. Reconnecting belongs to the link: syncom runs no reconnect loop or timer, and a failed push
 marks the peer as behind until the next sign of life on the link. The dialing side is
 `src/sync/manager.js`, the hosting side `src/sync/hosting.js`, the reads a thin client makes
-`src/sync/reads.js`, and the hubs' shared log `src/sync/shared.js`. See [The sync
+`src/sync/reads.js`, and the hubs' shared log `src/sync/hubs/shared.js`. See [The sync
 protocol](./sync-protocol) and [Scaling](./server-scaling).
 
 ## Convergence

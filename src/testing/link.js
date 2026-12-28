@@ -22,9 +22,25 @@ let nextClientId = 1;
 // What a writable holds unread before `write` answers false, in chunks: small, so every write of a few chunks waits
 // for a `drain` at least once.
 const HIGH = 4;
+// The watches one connection holds at most: wrpc's `maxSubscriptions`.
+const MAX_WATCHES = 256;
 // What wrpc's `writeAll` writes at a time.
 const CHUNK = 64 * 1024;
 const closedError = () => Object.assign(new Error('Connection closed'), { code: 503 });
+
+// What a server says of an error whose words are its own: the status line.
+const STATUS = { 500: 'Internal Server Error', 501: 'Not Implemented', 502: 'Bad Gateway', 503: 'Service Unavailable' };
+// A handler's error as the caller reads it off wrpc's wire: a numeric `code` of 400 to 599, 500 for any other; the
+// message and `details` of a 4xx, or of a 5xx that says `expose`; and no other field of it. A test that read more
+// here held for no transport there is.
+const wireError = (error) => {
+  const code = Number.isInteger(error?.code) && error.code >= 400 && error.code <= 599 ? error.code : 500;
+  const isSaid = error !== null && error !== undefined && (code < 500 || error.expose === true);
+  const wire = new Error(isSaid ? error.message : (STATUS[code] ?? 'Unknown error'));
+  wire.code = code;
+  if (isSaid && error.details !== undefined) wire.details = clone(error.details);
+  return wire;
+};
 
 // wrpc's pair of one binary stream, in process: what `write` takes — a copy — the readable's iteration hands on. A
 // writable is an emitter (`drain`, `close`) with `closed`, `error`, `write`, `writeAll`, `end()` and `terminate()`;
@@ -161,6 +177,11 @@ class MemoryLink extends Emitter {
   #streams = new Map();
   #pipes = new Set();
   #nextStream = 1;
+  // Whose connection it is: what `context.principal` is, or null for nobody's. What follows it — the watches held, the
+  // rooms joined through a call's context — ends with it (`identify`).
+  #principal = null;
+  #watches = new Set();
+  #followed = new Set();
   /** The methods called, in order. */
   calls = [];
   /** The events sent, in order. */
@@ -177,11 +198,19 @@ class MemoryLink extends Emitter {
       data: {},
       binary: false,
       rooms: new Set(),
-      join: (room) => void this.client.rooms.add(room),
+      join: (room) => {
+        this.#followed.delete(room);
+        return this.#enter(room);
+      },
+      leave: (room) => {
+        this.#followed.delete(room);
+        return this.client.rooms.delete(room);
+      },
     });
     // The host's server (mesh.js): rooms and `sendTo` over the links of one host, so a handler's relay reaches the
     // other links.
     this.context = { client: this.client, server: options.server ?? null };
+    this.#principal = options.principal ?? null;
     options.server?.links.add(this);
     if (options.streams !== true) return;
     // A binary transport: what wrpc's `client.createStream`/`getStream` are on either end.
@@ -190,6 +219,60 @@ class MemoryLink extends Emitter {
     this.client.getStream = (id) => this.#take(this.#up, id);
     this.stream = (id) => this.#take(this.#streams, id);
     this.createStream = (_name, size) => this.#announce(this.#up, size);
+  }
+
+  #enter(room) {
+    const isNew = !this.client.rooms.has(room);
+    this.client.rooms.add(room);
+    return isNew;
+  }
+
+  // What a handler is called with, as wrpc makes one a call: who the call runs as, and what is kept for as long as
+  // that lasts — `watch(onAdmitted)` and `join(room)`; for good where it is nobody's.
+  #contextOf() {
+    const watch = (onAdmitted = null) => {
+      if (this.#watches.size >= MAX_WATCHES) {
+        throw Object.assign(new Error('Too many watches'), { code: 429, expose: true });
+      }
+      const controller = new AbortController();
+      const held = { controller, onAdmitted };
+      this.#watches.add(held);
+      return { signal: controller.signal, release: () => void this.#watches.delete(held) };
+    };
+    const join = (room) => {
+      if (this.#principal !== null && !this.client.rooms.has(room)) this.#followed.add(room);
+      return this.#enter(room);
+    };
+    return { ...this.context, principal: this.#principal, watch, join };
+  }
+
+  /**
+   * Whose connection it is from here on, as a server that authenticates tells it: `principal` (`{ id }`), or null once
+   * nobody's. The same `id` is the same user, its rights looked at anew (`watch`'s listener hears it); another, or
+   * null, ends what was given to the one before — its watches, its rooms (`rooms-left`), its feeds — with 401 and
+   * `reason` (`'revoked'`, `'expired'`).
+   */
+  identify(principal, { reason = 'revoked' } = {}) {
+    const before = this.#principal;
+    this.#principal = principal;
+    if (before === null || before.id === principal?.id) {
+      for (const held of this.#watches) held.onAdmitted?.(principal);
+      return;
+    }
+    const over = Object.assign(new Error('Unauthorized'), { code: 401, details: { reason }, expose: true });
+    const rooms = [...this.#followed];
+    this.#followed.clear();
+    for (const room of rooms) this.client.rooms.delete(room);
+    const watches = [...this.#watches];
+    this.#watches.clear();
+    for (const held of watches) held.controller.abort(over);
+    if (rooms.length > 0) this.deliver('rooms-left', { rooms, code: 401, reason });
+    const records = [...this.#subscriptions];
+    this.#subscriptions.clear();
+    for (const record of records) {
+      record.controller?.abort(over);
+      record.handlers.onError?.(wireError(over));
+    }
   }
 
   // A stream announced on one end, with the size it will be where one is said: its writable handed back, its
@@ -220,6 +303,9 @@ class MemoryLink extends Emitter {
 
   // The streams go with the socket: every writer told (`close`), every reader's iteration ended.
   #cut() {
+    const gone = new Error('Client disconnected');
+    for (const held of this.#watches) held.controller.abort(gone);
+    this.#watches.clear();
     for (const writable of this.#pipes) writable.close();
     this.#pipes.clear();
     this.#up.clear();
@@ -240,7 +326,7 @@ class MemoryLink extends Emitter {
     this.sent.push(event);
     const delay = this.#options.latency ? sleep(this.#options.latency) : null;
     Promise.resolve(delay)
-      .then(() => handler(this.context, clone(data)))
+      .then(() => handler(this.#contextOf(), clone(data)))
       .catch(() => {});
   }
 
@@ -261,10 +347,10 @@ class MemoryLink extends Emitter {
     if (this.#options.latency) await sleep(this.#options.latency);
     let answer = undefined;
     try {
-      answer = clone(await procedure.handler(this.context, clone(args)));
+      answer = clone(await procedure.handler(this.#contextOf(), clone(args)));
     } catch (error) {
       // The socket went while the host worked: its refusal has nowhere to go, as its answer has not.
-      throw this.#isDown ? closedError() : error;
+      throw this.#isDown ? closedError() : wireError(error);
     }
     if (this.#isDown) throw closedError();
     return answer;
@@ -273,7 +359,8 @@ class MemoryLink extends Emitter {
   subscribe(method, args, handlers) {
     const record = { method, args: clone(args), handlers, lastEventId: handlers.lastEventId, controller: null };
     this.#subscriptions.add(record);
-    this.#open(record);
+    // Over a connection that is down nothing goes out: opened as it comes back, and never where it was closed.
+    if (!this.#isDown) this.#open(record);
     return {
       get lastEventId() {
         return record.lastEventId;
@@ -292,7 +379,7 @@ class MemoryLink extends Emitter {
     const procedure = this.#unit[name];
     const { onData, onError, onEnd } = record.handlers;
     const run = async () => {
-      const iterator = procedure.handler(this.context, clone(record.args), {
+      const iterator = procedure.handler(this.#contextOf(), clone(record.args), {
         lastEventId: record.lastEventId,
         signal: controller.signal,
       });
@@ -317,7 +404,7 @@ class MemoryLink extends Emitter {
     run().catch((error) => {
       if (controller.signal.aborted) return;
       this.#subscriptions.delete(record);
-      onError?.(error);
+      onError?.(wireError(error));
     });
   }
 
@@ -338,7 +425,11 @@ class MemoryLink extends Emitter {
    */
   async reconnect({ freshClient = true } = {}) {
     this.#isDown = false;
-    if (freshClient) this.client.data = {};
+    if (freshClient) {
+      this.client.data = {};
+      this.client.rooms.clear();
+      this.#followed.clear();
+    }
     const records = [];
     for (const record of this.#subscriptions) records.push(record);
     for (let i = 0; i < records.length; i++) this.#open(records[i]);

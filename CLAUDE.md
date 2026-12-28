@@ -23,6 +23,7 @@ rule lives in ONE file: the folder of the module it is about, or the nearest fol
 | [src/tree/CLAUDE.md](./src/tree/CLAUDE.md) | The tree kind: the movable tree and its kept fold |
 | [src/sync/CLAUDE.md](./src/sync/CLAUDE.md) | Replication: the dialing side and the host: scopes, the feed's cursor, failed pages, reconnects, the registry |
 | [src/sync/blobs/CLAUDE.md](./src/sync/blobs/CLAUDE.md) | A blob's bytes between two nodes: the one door of `blob` and `blobPut`, the upload chain and its queue on disk, a stream held whole by neither end, a URL in place of the bytes |
+| [src/sync/hubs/CLAUDE.md](./src/sync/hubs/CLAUDE.md) | The hubs of a shared log: the relay and its watermark, the consumer, a hub that cannot write, what the hubs say to each other |
 | [src/versions/CLAUDE.md](./src/versions/CLAUDE.md) | Versions and tags: the past folded out of the log, tags copy-on-write, patches |
 | [src/editor/CLAUDE.md](./src/editor/CLAUDE.md) | The editor binding: over a text handle, what the adapters share and never do |
 | [src/prosemirror/CLAUDE.md](./src/prosemirror/CLAUDE.md) | The ProseMirror adapter: the document as one text with block markers |
@@ -111,8 +112,8 @@ them all, coverage included; `pnpm docs:build` is the one gate it leaves to CI a
   status is `statusCode`. `ErrorCode` is the union of all three, and the table of `docs/reference/api.md` has one row
   per code (who raises it, which fields ride on it); `tests/package/consistency.test.js` reads every code off the
   `code:` of `src/`'s constructions and holds both unions and the table to it. **The wire is the exception:** a host's
-  refusal (`coded` in `src/sync/rules.js`) keeps the numeric code wrpc carries and names the check in `reason` (`403`
-  `READ_ONLY`, `404` `BLOB_NOT_FOUND`): that constant is the protocol's, not an error code, and keeps its name. Never `new Error(...)` for something a caller
+  refusal (`coded` in `src/sync/rules.js`) keeps the numeric code and names the check in `details.check`, what wrpc
+  carries of an error beside its message (`403` `READ_ONLY`, `404` `BLOB_NOT_FOUND`): that constant is the protocol's, not an error code, and keeps its name. Never `new Error(...)` for something a caller
   may handle, never invent a code without its row in the table and its union.
 - **A `.d.ts` change and its `tsd` test land together** (`tests/*.test-d.ts`).
 - **Record types are phantom.** `Schema<Shapes>` (`shapes?`) and a Standard Schema's `~standard.types` are read by
@@ -214,7 +215,7 @@ Where syncom keeps a way of its own, on purpose:
   condition would never see the browser typings); `layered().close()` closes the layers it was handed (the composite
   owns them, as layered.js documents); `new Function` in `src/contracts/contracts.js` (a contract of the node's own
   chain alone, SECURITY.md); no `Symbol.asyncDispose` until the first release settles the API.
-- **`max-lines-per-function` warns 57 times in `src/`**: the sequential protocols (the open sequence, the write paths,
+- **`max-lines-per-function` warns 56 times in `src/`**: the sequential protocols (the open sequence, the write paths,
   the hosting procedures) stay long, as `js-conventions` allows; a new warning is a reason to look, not a failure.
 
 ## Release process
@@ -242,8 +243,7 @@ are CONTRIBUTING.md's "Release checklist". What syncom adds to the steps of the 
 
 ## Skills
 
-The skills are [alexiskills](https://alexiskills.vercel.app), `@alexify/metaskills` 1.2, a devDependency: its 37 skills,
+The skills are [alexiskills](https://alexiskills.vercel.app), `@alexify/metaskills` 1.5, a devDependency: its 37 skills,
 `.claude/skills` one symlink to `node_modules/@alexify/metaskills/skills` the `prepare` script (`alexiskills claude`)
 makes on every `pnpm install` and `.gitignore` leaves out. They are not edited here: a change goes to
-`Alexis-Technologies/metaskills` and comes back with a release. What the six metarhia 1.0.5 skills kept here until
-2026-11-25 said of syncom alone is in "Conventions" and "Release process". **This file wins** where a skill disagrees.
+`Alexis-Technologies/metaskills` and comes back with a release. **This file wins** where a skill disagrees.

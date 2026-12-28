@@ -26,7 +26,9 @@ console.log(open.length, first.title, count); // 3 'Answer issues' 3
 console.log(first); // { title: 'Answer issues', done: false, priority: 0, $type: 'Task', sid: 't4' }
 // #endregion find
 assert.equal(open.length, 3);
-assert.deepEqual(first, { title: 'Answer issues', done: false, priority: 0, $type: 'Task', sid: 't4' });
+// A row has its storage's `_id` as well once the record landed (`defer`, 16 ms): here on a slow machine, not on a fast one.
+const { _id, ...fields } = first;
+assert.deepEqual(fields, { title: 'Answer issues', done: false, priority: 0, $type: 'Task', sid: 't4' });
 assert.equal(count, 3);
 
 // #region sort

@@ -15,7 +15,7 @@ const { attachments } = require('../src/attachments/attachments.js');
 const { blobsEngine } = require('../src/blobs/blobs.js');
 const { MAX_BLOB_BYTES } = require('../src/blobs/door.js');
 const { MemoryLink } = require('./utils/memory-link.js');
-const { waitUntil } = require('./utils/mesh.js');
+const { untilAttached, waitUntil } = require('./utils/mesh.js');
 const { BLOCK, film, hollowStore } = require('./utils/hollow-store.js');
 
 const MIB = 1024 * 1024;
@@ -98,7 +98,7 @@ describe('a large attachment across a chain of nodes', () => {
     assert.deepStrictEqual([A.stats.read, H1.stats.written, H1.stats.read, H2.stats.written], [SIZE, SIZE, SIZE, SIZE]);
 
     // And down to B when it reads: fetched into its store, then read from it — what comes out is what went in.
-    await waitUntil(() => B.db.hasRecord(id), { timeout: 60_000 });
+    await untilAttached(B.db, id, 'film.bin', { timeout: 60_000 });
     assert.strictEqual(await B.db.attachments.has(id, 'film.bin'), false, 'nothing comes down ahead of a read');
     const reading = await B.db.attachments.stream(id, 'film.bin');
     assert.strictEqual(reading.length, SIZE);

@@ -57,6 +57,65 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed (breaking)
 
+- **A node goes on asking for what was taken back from it.** After a `sync.revoke()` the registry entry of a node keeps
+  the `scopes` it was registered with and has what is left as `granted` (it took the scope out of `scopes`, and nobody
+  could give it back): read `granted ?? scopes` for what a node has of a host. SYNC-41.
+
+- **`sync.revoke()` returns a promise, and what it takes back stays taken.** Access ends at the call, as before; the
+  promise resolves once the revocation is on the medium and rejects with `ALX_ERR_UNPERSISTED` where it is not — a write
+  that failed was a line of the log, and a restart granted the scopes again. On a hub that cannot write it is
+  `ALX_ERR_READ_ONLY`, as `release()` is: it went no further than that process. A node granted everything (`'*'`) keeps
+  the rest, `['*', '@a']`: it forgot what it had of `a` and was sent every new record of it. What was taken back is a
+  row a node (`revoked/<hash>` of the kv, in place of `revoked.json`), read at every hello, so every instance over one
+  database goes by it; a row that does not read makes that node's hello 503 `UNDECIDED`, where a torn `revoked.json`
+  granted every node everything. SYNC-52. Budgets raised by measure: the main entry 114.15 (114.119 KB, 232 B of it),
+  `/branch` 8.4 (8.356 KB, 296 B of it), `/presence` 5.15 (5.121 KB, 26 B of it), `/all` 271.7 (271.679 KB, 735 B of
+  it), `/sync` 61.5 (61.450 KB, 786 B of it), `/versions` 48.6 (48.589 KB, 186 B of it), `/dump` 15.95 (15.903 KB, 9 B
+  of it).
+
+- **No credential goes through syncom: `token` is gone from `addNode()`, from `hello` and from the registry on disk.** It
+  was sent for `authorize()` to read and lay in `remote/<url>.json` as plain text. Who calls is the transport's to know:
+  give wrpc's client `headers` or `bearerAuth` (`@alexify/wrpc/auth`) in `sync.connect`.
+
+- **On a host that knows its users a node is somebody's, and so is an op.** A node id was whatever its caller said,
+  and `op.actor` whatever the writer wrote: a signed-in user could greet as another's phone, push ops in its name and
+  sign an edit with a colleague's. The first user a node greets as has it now (`unit({ nodes: 'bind' })`, the default;
+  kept in the `nodes` namespace of the database, told between the hubs of a shared log), and another's hello as it is
+  403 `NODE_CLAIMED` until `sync.release(node)`; `'prove'` leaves it to the holder of its key, `'app'` to the
+  application. A user's node pushes its own ops alone, unless `unit({ relays })` names it: a hub that dials another as
+  a user has to be named, and is told what stays with it (`ALX_ERR_NOT_RELAYED`). An op that names an author names the
+  user behind the node, or is refused (`reason: 'actor'`; `unit({ actor })` reads another field, `false` holds it to
+  nobody). Without a principal — no `auth` on the server, another transport — nothing of this is asked. SYNC-42 to
+  SYNC-44. Budgets raised by measure: the main entry 112.4 (112.389 KB, 196 B of it), `/branch` 8.1 (8.067 KB, 47 B),
+  `/all` 267.65 (267.643 KB, 2384 B), `/chain` 4.55 (4.502 KB, 4 B), `/sync` 58.9 (58.869 KB, 3369 B).
+
+- **A host asks what the USER may have: `unit({ scopes })` in place of `unit({ authorize })`.** `authorize(context,
+  hello)` said yes or no to a node once, at hello, and the scopes were whatever the node had named. `scopes(principal,
+  hello)` answers with the scopes the user behind the node may have — `principal` as the transport knows its caller,
+  wrpc's `auth` — and the node is granted what it asked for of them (`granted` in hello's answer, in `peers()` and
+  `listNodes()`). It is asked again before the next thing is taken or sent once the answer is `revalidate` ms old (60
+  000) or wrpc looked at the user anew, `recheck()` among it; what the user lost goes at once, and comes back with the
+  next hello that grants it. While the function throws nothing goes either way and nothing is lost (503 `UNDECIDED`).
+  Whether a caller may call at all is wrpc's `auth` to say. A database with a `sync.scope` is not hosted without
+  `scopes`; `scopes: '*'` says that everybody may have everything. `unit()` refuses an option it does not know, so an
+  `authorize` left behind is an error and no open door. `peer.principal` names the user in `authorizeWrite`,
+  `beforeSend`, the `hello` and `refused` events; `ALX_ERR_REVOKED` and `onRevoke` say `durable`. SYNC-38 to SYNC-41.
+  Budgets raised by measure: `/all` 265.35 (265.314 KB, 2077 B of it), `/sync` 55.6 (55.579 KB, 1961 B).
+
+- **A host's refusal names its check in `details.check`, not in `reason`.** The dialer never saw `reason`: wrpc carries
+  an error's code, message and `details` alone. `error.details.check` is what an application reads where it read
+  `error.reason` (over the in-process link, the one place it was there), `error.details.detail` what a snapshot refused
+  503 `SHARED_LOG` had as `detail`. A 403 has `details.reason: 'forbidden'` beside it, wrpc's own word. The host's log
+  lines, metrics and the `refused` event keep `reason`. `MemoryLink` hands an error over as wrpc does: a failure of the
+  host's own — a hook that threw — is a 500 without its words.
+
+- **A host that scopes its records refuses a client that does not.** A node without `sync.scope` mints every op a global
+  one, so what it wrote went to every peer of its host, whatever board or tenant the record named — the WebRTC hub
+  example did just that. Its hello says so now (`scoped`, and the link's `direction`), and a host with a scope function
+  answers 400 `UNSCOPED`, the peer `terminal`. Give the client the host's scope function, or register the host with
+  `direction: 'pull'`: such a node reads, and its pushes and uploads are 403 `READ_ONLY`. A thin client that greets over a
+  socket and only queries says `direction: 'pull'` too. SYNC-35.
+
 - **`syncom.lock.wait` is `syncom.open.lock.wait` (code review №12, cluster 9; the owner's decision 11).** What
   `createDatabase()` spent taking its lock or slot had a name one letter from the named locks' `syncom.locks.wait`;
   renamed, no alias.
@@ -293,6 +352,33 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   files that were never written.
 
 ### Added
+
+- **`sync.unrevoke(node, scopes)`** gives back to a node what `sync.revoke()` took from it, every scope for `['*']`: a
+  phone that was found, a tablet handed on. The node has again what its user may have, at once where it is connected,
+  and fetches the records anew. It resolves to the scopes the node lacks no more, with an `unrevoke` event, a
+  `sync.unrevoke` line and the `syncom.unrevoke` counter. Over a shared log a revocation another hub made meanwhile
+  stands: the row of a node keeps a mark a scope and a hub (`revoked/<hash>`: `{ v, node, marks }`, no list of scopes),
+  and the entry of the topic is `revoked`. SYNC-57.
+  Budgets raised by measure: `/all` 278.3 (278.257 KB, 1606 B of it), `/sync` 66.5 (66.497 KB, 1216 B of it),
+  `/telemetry` 6.4 (6.371 KB, 48 B of it).
+
+- **A host says what becomes of its sessions.** A user's rights narrowed or ended left no trace at the host: no line, no
+  event, no count. The manager's `session` event tells one cut short (`reason`: `'narrowed'`, `'refused'`,
+  `'identity'`, `'claimed'`), the log a line with the user's id (`sync.session.cut`), and `syncom.session.changes` counts
+  them. `syncom.scopes.duration` times the unit's `scopes`; `syncom.sessions.undecided`, and `undecided` in
+  `sync.sessions()`, are the sessions nobody can tell the rights of; `syncom.shared.words` is what a hub could not say
+  to the others yet. A function that fails is one line in ten seconds (`failures`), not one a session. The lines of a
+  node bound or released name its user. SYNC-55.
+  Budgets raised by measure: the main entry 114.65 (114.605 KB, 19 B of it), `/all` 275.9 (275.894 KB, 639 B of it),
+  `/sync` 64.75 (64.721 KB, 357 B of it), `/telemetry` 6.35 (6.324 KB, 297 B of it), `/versions` 49 (48.970 KB, 22 B
+  of it).
+
+- **`sync.reauthorize(where)`: rights that changed, said at once.** The unit's `scopes` is asked again after
+  `revalidate` ms, a minute; an application that takes a role away says so now, and from there on nothing goes to the
+  sessions `where({ node, principal })` picks by the answer before: a feed at rest ends, the rooms are left, the node
+  forgets what its user may have no more. A hello under way is asked anew. On this hub; for every server and thread of
+  an application say it by wrpc's `server.rpc.recheck({ subject })`, which each hub hears. SYNC-45. Budgets raised by
+  measure: `/all` 267.9 (267.883 KB, 246 B of it), `/sync` 59.15 (59.120 KB, 257 B).
 
 - **A follower of a database several instances write (code review №12, cluster 12; the owner's decisions 14 and
   17).** `createDatabase({ readOnly: true })` over a database marked several instances' — or beside `writers: 'many'` —
@@ -1960,6 +2046,13 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed
 
+- **The options of `sync.unit()` are checked in a module of their own** (`src/sync/options.js`); nothing of them
+  changed. Budgets raised by measure: `/all` 281.3 (281.269 KB, 110 B of it), `/sync` 69.4 (69.384 KB, 157 B of it).
+
+- **The sync manager is the dialing side again.** What a host keeps of the nodes that greeted it, and the undoing of what
+  a host refused, are modules of their own (src/sync/hosted.js, src/sync/undoing.js); nothing else changes.
+  Budgets raised by measure: `/all` 276.05 (276.040 KB, 150 B of it), `/sync` 64.9 (64.865 KB, 148 B of it).
+
 - **One rule in one place (code review №12, cluster 14).** A pause a signal cuts short was written seven times and a
   timer's period checked four times by three rules — `staleAfter: 1000.5` passed the open and was refused at a served
   MongoDB's door: `src/sleep.js` (`sleep`, `idle` — a loop's pause that keeps no process alive — `MAX_TIMER`,
@@ -2775,6 +2868,272 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   `examples/` covers the same ground.
 
 ### Fixed
+
+- **A revoke could reach the other hubs of a shared log a minute late.** What a hub has to say to the others is tried
+  again after a pause where the topic refuses it, and every word that came in that pause was a try of its own that made
+  it twice as long: some revokes in a row while the broker was away for a moment had it at a minute, and the other hubs
+  granted what was taken back until then. The pause grows only where it went by and the try after it failed. Found by
+  running the suite ten times slower. SYNC-60.
+
+- **A pipeline of several writers could pass over records in silence.** A hub that fell behind what the topic keeps reads
+  it again from the oldest entry, and laid that entry behind the last one it had passed: a pipeline that waited there
+  went on over the hole, what fell between was never handed to its handler, and nothing said so (a client took the ops
+  after it for a gap). Such a feed hears that its position is gone now: the pipeline hands every record over again, a
+  client bootstraps. SYNC-61.
+- **A pipeline's rebuild could begin again without end.** It read on from where the hub had read to, which a hub behind
+  the topic, or one just opened on a position trimmed meanwhile, has no more: gone at once, every record was handed over
+  again, and again. It reads on from a marker of its own, appended before the records are read; with the broker away the
+  rebuild waits for it. MANY-20.
+- **`awaitInSync()` could wait for the next write.** An op that waited behind a push as the link went down stayed
+  counted as pending (`peers()[i].pending`) after the next hello had pushed it. SYNC-62. All three found by running the
+  suite over a slow link and a slow broker. Budget raised by measure: `/pipeline` 5.9 (5.891 KB, 49 B of it).
+
+- **`get()` could call a record unreadable while its file was being written.** The files engine writes a record's file
+  in place, and one that came from a peer is in no cache until it is written: a read in the middle of it found the text
+  cut short and was refused with `ALX_ERR_INTEGRITY`, though nothing was lost. It is read again once it is written.
+  ENG-19. Budgets raised by measure, for this and the pause above: the main entry 114.95 (114.934 KB, 128 B of it),
+  `/all` 281.5 (281.452 KB, 187 B of it).
+
+- **A word that rights changed could be missed by a peer that calls nobody.** `sync.reauthorize()` said a step of the
+  loop after an answer of the unit's `scopes` joined the ask that was already over: the peer was asked about at its
+  next call or page, so nothing went by the old answer, but a quiet one that might have more was never told, and one
+  that might have less stayed in its presence rooms. The word asks again at once now. Found by a walk at random over 2
+  400 seeds, which looks at the hubs that join and leave a shared log too. SYNC-45.
+
+- **A feed remembered every refused op it had told of for as long as it was open.** A hundred feeds held 90 MB for 20
+  000 refusals of the host a hub dials. The log keeps the order it told of them in, and hands a feed each of them once
+  by that. SYNC-54.
+
+- **A scope more had a node fetch everything it may have again.** Ten nodes of 5 000 records each fetched 50 010 for
+  one record of a new scope, and all of them at the moment the host said so. A node fetches the records of the scopes
+  it was granted alone now, without the global ones (`snapshot({ global: false })`), and its feed goes on for the rest
+  from where it was; `unjoined` in `listNodes()` names the scopes still to be fetched (`true`: all of it), and
+  `beforeBootstrap` and the `bootstrap` event say `scopes`, null for a whole state. A host with more than 32 nodes
+  tells each of them within 5 ms a node, 10 s at most. A node disabled while its hello was answered opened its feed on
+  the link it had let go of. SYNC-59. Budgets raised by measure: `/branch` 8.45 (8.414 KB, 37 B of it), `/all` 281.25
+  (281.200 KB, 433 B of it), `/sync` 69.3 (69.264 KB, 392 B of it), `/versions` 49.2 (49.152 KB, 37 B of it).
+
+- **A node went on hearing who is in its presence rooms while nobody could tell what its user may have.** With the
+  unit's `scopes` failing nothing is taken from such a node and nothing is sent to it, but a room relayed every update
+  to it all the same. It is out of its rooms until there is an answer, or once one is a second on its way, with nobody
+  told that it left; then it is back in those it may have, and is sent who is there. PRES-3. Budgets raised by
+  measure: `/all` 280.8 (280.777 KB, 114 B of it), `/sync` 68.9 (68.881 KB, 163 B of it).
+
+- **`limits.nodesPerUser` held one hello after another alone.** As many as came at once each found the same place
+  free: with a limit of 2, 500 hellos bound 500 nodes. The place is taken as it is looked for, and given back where
+  the medium did not take the row. The rows are counted as the unit is made, 32 read at a time, and no more one by one
+  behind the first hello. SYNC-42. Budgets raised by measure: `/all` 280.7 (280.666 KB, 569 B of it), `/sync` 68.75
+  (68.723 KB, 475 B of it), `/telemetry` 6.5 (6.479 KB, 52 B of it).
+
+- **A store of rights that hung kept every hello waiting, and was then asked about whoever had gone.** At most 64
+  answers of the unit's `scopes` are waited for at once, and the 30 s of each began with its turn: behind 20 000
+  hellos of connections long closed, 135 MB of them, a live one waited for as long as they all took, and each was
+  asked about once the store was well again. The 30 s begin with the asking now, the turn included (503 `UNDECIDED`
+  past them), and a connection that is gone gives its turn up. `syncom.scopes.waiting` is a gauge of those that wait.
+  A user that signed out and in on one connection left a listener on it each time. SYNC-54, SYNC-37.
+
+- **A client whose ops are refused filled the shared log with records.** Beside every refused op of a push a follower
+  had forwarded, of a few bytes, the writer put the record as it is into the topic, up to 512 KB each. What was
+  refused is one entry four times a second at most now, each record in it once and as it is when it is said. The error
+  `word` and its log line say how many words of each kind wait (`words`), a kind is told of once a run of failures of
+  its own, and `syncom.shared.asking` is a gauge. A queue whose keys could not be read at the start wrote new words
+  over those a run before had left; it reads them before it writes any. SHARED-7.
+
+- **A revoke could stay unknown to the other hubs of a shared log for good.** In two ways. A hub new to the topic
+  asked the others what they hold back, and dropped the answer where it came more than 3 s after its start — a topic
+  of a few seconds' reading is enough — so it granted what had been taken. It takes an answer whenever it comes now,
+  waits 3 s from its own question in the topic on, and reports `ALX_ERR_SHARED_LOG_FAILED` `unanswered` (`hubs`) where
+  others wrote there and none told it. And three words the broker takes at no try stood at the head of the hub's queue
+  in every round, with everything behind them unsaid: a client made them with three refused ops on records larger than
+  the broker's entries. A word that failed goes behind those that did not, what was refused goes last, and without its
+  records where the topic takes none of their size (`shared.word.lean`). SHARED-7. Budgets raised by measure: `/all`
+  280.15 (280.110 KB, 1158 B of it), `/sync` 68.3 (68.259 KB, 1078 B of it), `/telemetry` 6.45 (6.429 KB, 59 B of it).
+
+- **What was on its way as access was taken back still arrived.** A page of a snapshot, the rows of a query and a
+  count that were being read, the records beside a push's refusals, and a blob already going out were handed over
+  whole after `sync.revoke()` had said that they were not the node's: of an 8 MB attachment 8 060 928 bytes went after
+  it. The host looks at the grant again as the last thing before an answer goes, and refuses with 428 `HELLO_FIRST`
+  what is the peer's no more (a read of scopes that are left is answered as before); a blob's stream is let go of as
+  its record leaves the peer's scopes, and its answer is 404 where that was before the first byte. SYNC-58. Budgets
+  raised by measure: `/all` 279 (278.979 KB, 606 B of it), `/sync` 67.25 (67.206 KB, 545 B of it).
+
+- **A revoke that came as a hello was answered could be lost, its promise resolved.** `sync.revoke()` reached the
+  sessions there were, and a hello had read what was taken back before and made its session after: fifty hellos at
+  once left 150 of 2 000 nodes reading on. So could `sync.reauthorize()` and a node another hub had bound to somebody
+  else. A hello is found by all three until its session stands, with nothing awaited in between, and is met anew; its
+  user is asked about again only where rights changed. A read that carries its hello (`query`, `count` over plain
+  HTTP) is made again too. SYNC-52. Budgets raised by measure: `/all` 278.4 (278.388 KB, 134 B of it), `/sync` 66.7
+  (66.674 KB, 181 B of it).
+
+- **A node that bootstrapped while its host was written to could lack a record for good.** The position a bootstrap goes
+  on from, and the vector that says what it has seen, were the log's own as the first page was done: a record logged and
+  not landed yet, or landed behind the page, was on no page and before the position. They are those of the last entry
+  the records hold now (`OpLog.landed()`), taken before the first page and waiting for no write. A branch forked while
+  its parent was written to lost such a record too, a merge that had to join its source as state could, and a dump named
+  what it did not hold. SYNC-56.
+
+- **A scope lost or granted again could leave the wrong records at a node.** A page of the old feed that was landing as a
+  scope was taken back brought its records after they were forgotten, and one landing as everything was lost was not
+  among what went: the feed is cut first, and what had begun to land is waited for. A node dialed again fetched a scope
+  it was granted anew while the connection before was still forgetting it: what a host takes and gives runs one at a time
+  for a node, whichever connection it came by. A scope granted again whose bootstrap the link did not survive was never
+  fetched: the need of it is in the registry now (`unjoined`) until a bootstrap went through. And a user who lost a scope
+  during a handshake and had it again by the next hello left its node without what lay between: the host served it the
+  rest without a word. A `snapshot` or a `changes` that names a scope the hello granted and the user may have no more is
+  428 `HELLO_FIRST` now (it was the rest, or 403 `SCOPES`, which a dialer took for final). SYNC-41, SYNC-52. Found by a
+  walk at random over rights, hellos, links and a broker that fails (tests/sync.walk.test.js).
+  Budgets raised by measure: the main entry 114.85 (114.809 KB, 208 B of it), `/all` 276.7 (276.666 KB, 641 B of
+  it), `/sync` 65.3 (65.295 KB, 440 B of it), `/versions` 49.15 (49.105 KB, 139 B of it).
+
+- **What a user may have more of reaches a node that stays connected.** `sync.reauthorize()`, wrpc's `recheck` and
+  `revalidate` took from a session what its user lost, and what the user gained waited for the next hello: a node
+  connected for days never heard of it. The host tells it to greet again now, once a hello (`syncom/greet`, an event a
+  link of your own has to deliver). SYNC-57.
+
+- **`sync.revoke(node, ['*'])` takes everything back.** From a node granted scopes by their names it took nothing, and
+  said it had; a node that had been granted `'*'` was sent no more and yet forgot none of it. Every scope goes now,
+  whatever it was granted by, and the node keeps the global records alone. SYNC-52.
+  Budgets raised by measure: `/sync` 65.35 (65.310 KB, 15 B of it).
+
+- **SECURITY.md speaks of what the code does.** It told of a `token` in `addNode()` that is gone, and of events that say
+  no more of a peer than its node; it says now what access taken back ends and when, what a host that says "refused" is
+  trusted with, and that whoever may append to a shared log is one of the hubs. `bench/sync.js` ran no more on a host
+  with scopes, and times a push there.
+
+- **A change of rights cost a host the square of its sessions.** Each session narrowed or ended woke every feed there
+  was: 2 000 sessions narrowed by one `reauthorize()` read the log 2 million times. A session's end is its own feeds'
+  now, and the unit's `scopes` is asked for 64 sessions at once, for 30 s each. While the function failed every call of a
+  peer asked it again, 97 000 times a second in a test: a peer is asked about after 1 to 30 s, or at `reauthorize()`. A
+  hello was asked about anew at a word about anybody and, on a host that said one often, never answered: at one that
+  picks it alone, five times at most. The answers given together run out up to a tenth of `revalidate` apart. And a feed
+  went through every refused op of the log at every page — a client whose pushes were refused slowed every other's feed
+  tenfold: it looks at what is new to it. SYNC-54.
+  Budgets raised by measure: the main entry 114.6 (114.587 KB, 230 B of it), `/all` 275.3 (275.270 KB, 710 B of it),
+  `/sync` 64.4 (64.372 KB, 462 B of it), `/versions` 48.95 (48.948 KB, 275 B of it).
+
+- **A refusal handed over records without a bound, and to whom it should not.** A push of 12 KB whose ops a rule refused
+  was answered with 20 MB of the records they named: `unit({ pageBytes })` bounds an answer and a page of a feed, and the
+  records of the others follow on the feed (`left` names them). A unit that serves neither `snapshot` nor `changes` — a
+  write-only sink — handed the records over all the same: it answers `records: null`, and the pusher takes its op back
+  by its own log. SYNC-49.
+
+- **A node could keep the records of a scope it lost.** It read each through its own read hooks, and one that hides the
+  field the scope is read from hid the record from the revoke: the record as it is held says it now. They are read and
+  forgotten 500 at a time, the log's files rewritten once a page and not once a record. SYNC-41.
+  Budgets raised by measure: the main entry 114.4 (114.362 KB, 249 B of it), `/all` 274.6 (274.588 KB, 763 B of it),
+  `/sync` 63.95 (63.930 KB, 475 B of it), `/versions` 48.7 (48.680 KB, 93 B of it).
+
+- **A host let out more than its peers were to have.** A hub that cannot write put the whole principal of a user — a
+  session's own state under wrpc, tokens and all — into the shared log's inbox: it is `{ id }` now, and what
+  `unit({ forward })` picks beside it. A `query` or `count` that failed at the host answered 400 with the medium's own
+  words, a file's path among them: 500 `READ_FAILED`, and the words in its log (`sync.read.failed`). A session kept
+  whatever a hello had in it, of any size. `limits.nodesPerUser` bounds how many nodes one user may have (429
+  `NODES_PER_USER`; no default). A `unit({ actor })` that throws is 500 `UNIT_FAILED`, said in the log by its name.
+  SYNC-53.
+  Budgets raised by measure: `/all` 273.85 (273.843 KB, 596 B of it), `/sync` 63.5 (63.466 KB, 596 B of it).
+
+- **What the hubs of a shared log say to each other could be lost for good.** Scopes taken back, whose a node is and what
+  a host refused were appended once: where the broker did not answer, a counter stayed 16 on one hub and 15 on the
+  others, a node released on one was refused on another, and a second `release()` said nothing. Each waits on disk now
+  until the topic took it, behind the ops and holding up none; a hub whose medium failed takes it again. A hub that joined
+  after the topic was trimmed granted what the others had taken back: it asks them now (`sync.shared().asking`, 3 s at
+  most). `sync.shared().words` is what waits; `ALX_ERR_SHARED_LOG_FAILED` has the reason `word`. And a refused op a
+  medium failed to undo stood at the node for good: its page comes again. SHARED-6, SYNC-49.
+  Budgets raised by measure: `/all` 273.3 (273.261 KB, 1619 B of it), `/sync` 62.9 (62.884 KB, 1468 B of it).
+
+- **A feed could outlive the access it was opened under.** A second `hello` of a node on its connection left the feed of
+  the first with no session behind it, so `sync.revoke()` and `sync.reauthorize()` never reached it and it went on with
+  the scopes taken back; and with `unit({ query: true })` a feed opened while a read that carried its hello was running
+  took that hello for its own, with the same end. One hello stands on a connection now: the next ends the feeds of the
+  one before (428 `HELLO_FIRST`; a dialer greets again), and a read's hello is the read's alone. A socket that closed
+  while its hello was answered left a session in `sync.sessions()` for as long as the database was open. SYNC-51.
+  Budgets raised by measure: `/all` 271 (270.961 KB, 71 B of it), `/sync` 60.7 (60.683 KB, 129 B of it).
+
+- **What a host refused stayed at every node that had it from the pusher.** A hub hands a write on to its clients
+  before the center it dials says no; the clients kept it, and so did the client that wrote it where the hub had
+  relayed it — the hub was told, and nobody else. A client of a hub that cannot write never heard that the writer
+  refused its push, and neither did a pusher whose answer was lost with the link. The hub undoes the op now and says
+  so on its feeds, to a client that comes back later too, and over a shared log by an entry of the topic; a host tells
+  the pusher on its feed as well. Everybody undoes it, and the one who wrote it gets `ALX_ERR_WRITE_REFUSED`, once.
+  SYNC-49. Budgets raised by measure: the main entry 113.9 (113.893 KB, 597 B of it), `/all` 270.9 (270.892 KB, 1652
+  B), `/sync` 60.6 (60.557 KB, 1043 B), `/versions` 48.45 (48.407 KB, 386 B).
+
+- **A feed could sleep through an op that landed while its idle page went out**, until the next write woke it: it looks
+  once more before it waits. SYNC-50.
+
+- **`repair()` and a reader at once could leave the record as it was before in the cache.** The record is written with
+  nothing of it cached, and a read that began before the write put its older copy there after it. A write still landing
+  was missed by the fold, too; `repair()` waits for it now. LOG-15.
+
+
+- **A write a host refused parted the nodes for good, and could double a text on all of them.** The dialer took a
+  refused op back with ops of its own — an `inc` of the other sign, a cut text typed anew — and the host applied those
+  too, to a record that never had what they undid: a counter of 5 read 4 at the host and 5 at the client, a refused
+  `set()` left every text and list of the record twice on every node, and what a client pushed to a list after a
+  refused `push` never showed at the host. The op is undone now, not answered: the push's answer hands over the record
+  as the host holds it (`records`), the client applies over it what it wrote and the host has not seen, and its log
+  keeps the refused op as the host's does, the header alone. Every kind of field comes out the same on every node,
+  metadata too. `ALX_ERR_WRITE_REFUSED` carries the `op` as it was and whether it was `undone`; `refused[]` names the
+  `stream` and carries no `current`, `kinds` or `actor`. SYNC-48. Budgets raised by measure: the main entry 113.35
+  (113.310 KB, 943 B of it), `/all` 269.3 (269.278 KB, 1317 B), `/sync` 59.55 (59.538 KB, 297 B), `/versions` 48.05
+  (48.030 KB, 470 B).
+
+- **A host that refuses for a while, and a client that retries.** wrpc's `retry` asks a feed again since 4.2, and
+  syncom's calls went through it as they were. A push refused with 503 for good was asked for ever and nobody told; a
+  write a tab forwarded to its leader went to the next one word for word, and an `inc` counted twice. `push`, `blob`,
+  `blobPut` and the calls of `createSharedChannel()` are left out of the client's `retry` now: syncom asks them again
+  itself. The hello, the feed and the snapshot are the client's, and every recipe sets `retry: { attempts: Infinity
+  }`. Without it a feed refused once stayed closed until a reconnect: `sync.sync(url)` greets the host and opens it. A
+  401 the client could not renew leaves the peer `terminal` instead of a line in the log, and a node that only pushes
+  greets again once its hello is over (428), where every later push failed. SYNC-46, SYNC-47. Budgets raised by
+  measure: `/all` 268 (267.992 KB, 112 B of it), `/sync` 59.25 (59.248 KB, 131 B).
+
+- **A peer leaves a scope's presence room with the scope, and with the user behind it.** `sync.revoke()` narrowed what
+  a node may read and left its connection in the room `syncom:<scope>`: it went on hearing who was there, and the
+  others went on seeing it. So did a user who had signed out, and after another had signed in on the same connection
+  the host still answered by the hello of the first. A host joins the rooms and keeps a hello for as long as the
+  identity that said it lasts now (wrpc's `context.join` and `context.watch`), takes a node that may not be in a room
+  out of it and says so to the others (`gone` of a presence update, a host's word alone), and a dialer lets go of the
+  states of a room it is out of. `MemoryLink` has an identity to test it with: `principal`, `identify()`. PRES-3,
+  SYNC-37. Budgets raised by measure: `/presence` 5.1 (5.096 KB, 93 B of it), `/all` 263.3 (263.286 KB, 1027 B),
+  `/sync` 53.7 (53.664 KB, 1068 B), `/testing` 11.95 (11.901 KB, 399 B).
+
+- **An upload a full host puts off is sent again, over wrpc too.** A host that takes so many blobs at once
+  (`limits.blobsAtOnce`, `blobsPerPeer`) answers 503 `BUSY`, and the dialer goes on one at a time. It told `BUSY` from
+  any other 503 by `error.reason`, which no wire carries: over a real wrpc three of six attachments sent to a host
+  that takes one at a time were failures, and a download waited on nobody. It reads `details.check` now, and a syncom
+  403 no longer makes `bearerAuth` renew a credential that is good. Budgets raised by measure: `/all` 262.3 (262.283
+  KB, 41 B of it), `/sync` 52.65 (52.621 KB, 31 B), `/testing` 11.55 (11.512 KB, 161 B).
+
+- **A reconnect leaves one feed at the host, not one more each time.** As its connection closed the dialer forgot the
+  subscription without letting go of it, and opened a new one behind the next hello; the link restored the old one as
+  well. With wrpc's `retry` for subscriptions a restored feed that was refused (428, a 503) came back however often:
+  after three reconnects a host served one dialer four feeds, and sent it every record four times. The feed is let go
+  of at `close` and opened once, behind the hello, from the cursor saved. SYNC-6.
+
+- **An op goes to the peers of a scope its record is in, whatever it says.** A host held the RECORD a pushed op wrote to
+  the pusher's grant, and sent the op on by the scope the OP declared, which it never compared with the record's: a
+  record of `A` written as a global one, or by a peer granted everything as one of `B`, was relayed with its payload to
+  peers of neither. The declared scope must be one the record is in (`saysItsScope`, src/apply.js), on a push from any
+  peer and in a shared log's inbox; else the op is refused as one outside the grant is, and named with the record as
+  the host holds it where the pusher may read it, for the pusher to come back to it. An edit made while somebody else
+  moved or deleted the record still lands: the scope the record was in, by the host's log, is taken too. Plain equality
+  parted the nodes that heard of the move first from the others, a counter for good. SYNC-35. Budgets raised by
+  measure: the main entry 112.2 (112.197 KB, 450 B of it), `/all` 262.25 (262.240 KB, 684 B), `/sync` 52.6 (52.586 KB,
+  237 B).
+
+- **A snapshot tells a peer of its own scopes' tombstones alone.** A tombstone's data is empty, so the scope function
+  read every one as global: a client of scope `B` was handed the sid, the stamps and the author of every record deleted
+  in `A`, and a hub that joined the page said them again as global `merge` ops, to all of its peers. The entry of a
+  tombstone keeps the scope of the op that buried it (`keepScope`, src/ops.js; `scope` of the stored record, beside its
+  `type`), a page names it, a dump carries it, and a purge of a deleted record goes where the record was. SYNC-34.
+  Budgets raised by measure: the main entry 111.8 (111.758 KB, 345 B of it), `/all` 261.6 (261.572 KB, 353 B),
+  `/versions` 47.6 (47.553 KB, 262 B).
+
+- **The rate-limit recipe of the server guide counts over plain HTTP too.** It kept its counts by
+  `context.client`, and over HTTP every request is a client of its own: of 20 calls under a limit of 5 a WebSocket
+  had 15 refused and HTTP none, where the guide said "on every transport". It counts by the session's user now, or by
+  the address where nobody signed in, in a window per procedure whose table goes with it (`docs/examples/server.mjs`).
 
 - **A follower of several writers opens with a schema (code review №12, cluster 16, found in a real browser).** Each
   instance of `writers: 'many'` keeps its schema's version file (`schema.json`) under its slot, so a follower — which
@@ -4911,6 +5270,12 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Documentation
 
+- **Users, not only nodes.** [syncom server replication](docs/guide/replication-server.md) says whose a node is and
+  whose name an op carries, and puts a hub that signs its users in between them and a center that knows the hub alone;
+  [Scaling](docs/guide/server-scaling.md) runs a hub in every thread of a process; the
+  [wrpc transport](docs/guide/replication-websocket.md) page says what goes on by itself after a server that refuses for
+  a while, and how a user signs in again; SECURITY.md, what is still a node's own claim.
+
 - **The README runs as written, and the references say what the code keeps (code review №12, cluster 15; the owner's
   decision 12).** The README's first two examples threw as written — `@alexify/syncom` alone has no chain and no
   schema plugin: `ALX_ERR_NO_CHAIN`, `ALX_ERR_PLUGIN_MISSING`. Every block of the README is a region of a file of
@@ -5142,7 +5507,11 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   pinned, over a directory) for it in the `test` job: an S3 API that checks signatures. MinIO was the plan; its
   image was refused by Docker Hub and by Quay. The thresholds are met without the service: the store's own tests
   run over the SDK in memory.
-- **The suite and the examples run on wrpc 3.1.** The devDependency is `@alexify/wrpc ^3.1.0` (it was `^2.2.0`): the
+- **The suite and the examples run on wrpc 4.2.** The devDependency is `@alexify/wrpc ^4.2.0`; both wrpc test files and
+  every example pass unchanged, and the guide asks for 4.2 or later on both ends: the server's `auth` gate, the rooms
+  and the watch that end with the caller's identity, `details` on a refusal and `retry` for subscriptions are what the
+  authorization of a user stands on.
+- **The suite and the examples ran on wrpc 3.1 before that.** The devDependency is `@alexify/wrpc ^3.1.0` (it was `^2.2.0`): the
   two wrpc test files and every example of `docs/examples/` pass unchanged — the adapter requires nothing of wrpc,
   and nothing here read an error's `name`, a 2.x string code or an async `verifyClient`, which 3.0 changed. What the
   guide and the reference ask of a wrpc install is 3.1 or later on both ends: from it a stream's writer is held back
@@ -5199,13 +5568,14 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   driver refuses an operation on a closed one, the fake did not); and the three examples that elect through
   `navigator.locks` — which 24.0.0 lacks — say so on their first line (`// docs-examples: web-locks (…)`) and are
   parsed alone where the running Node has no Web Locks.
-- **The skills are alexiskills 1.2.0** (`@alexify/metaskills` ^1.2.0, a devDependency), linked into `.claude/skills`
+- **The skills are alexiskills 1.5.0** (`@alexify/metaskills` ^1.5.0, a devDependency), linked into `.claude/skills`
   by the `prepare` script in place of the six metarhia 1.0.5 skills the repository kept; what they said of syncom
   alone is in CLAUDE.md ("Conventions", "Release process"). 1.1.2 allows `for...of` and `for...in` in library `src/`:
   the `Object.keys` loops stay, and the `for...in` of `hasAny` in `src/ops.js` is no longer an exception. Its rule
   that a loop replacing an array method skips the holes of a caller's array as the method did is followed where the
   lean-core release made those loops (see Fixed). 1.2.0 makes every error class `(message, options = {})` (see
-  Changed (breaking)).
+  Changed (breaking)). 1.3 to 1.5 are about wrpc 4, Kerberos 5, migronaut 3 and worker threads: the rules `src/` was
+  reviewed against did not change, and the rate-limit recipe of the server guide is theirs (see Fixed).
 - **The lint is alexiskills' reference**: `correctness` and `suspicious` as errors, `eqeqeq` with `null` included,
   `func-style`, `max-depth` 4, `no-nested-ternary`, `no-console`, the unicorn rules and `max-lines-per-function` in
   `src/`; an unused disable comment is an error. `no-underscore-dangle` and `unicorn/prefer-add-event-listener` are

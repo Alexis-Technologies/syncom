@@ -53,6 +53,8 @@ export interface MeshServer {
 export interface MemoryLinkOptions {
   /** Milliseconds every call and every event waits. */
   latency?: number;
+  /** Whose connection it is, as a server that authenticates would say: every call's `context.principal` (`identify()` changes it). */
+  principal?: { id: string; [key: string]: unknown } | null;
   /**
    * A page of a subscription lost on the way: answer true to drop it — the link goes down with it, as a socket that
    * died (`disconnect()`), and `reconnect()` resumes after the last page delivered, so the lost page comes again.
@@ -124,6 +126,13 @@ export declare class MemoryLink implements SyncLink {
   disconnect(): void;
   /** wrpc's reconnect: a new server-side client unless `freshClient: false`, every subscription re-opened, `reconnect` announced. */
   reconnect(options?: { freshClient?: boolean }): Promise<void>;
+  /**
+   * Whose connection it is from here on, as a server that authenticates tells it: `context.principal` of every call
+   * after, null for nobody's. The same `id` is the same user, its rights looked at anew; another, or null, ends what
+   * was given to the one before — its rooms, its feeds, what the host kept of its hello — with 401 and `reason`
+   * (`'revoked'` by default).
+   */
+  identify(principal: { id: string; [key: string]: unknown } | null, options?: { reason?: string }): void;
   close(): void;
   on(event: string, listener: (...args: any[]) => void): void;
   once(event: string, listener: (...args: any[]) => void): void;
