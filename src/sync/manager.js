@@ -33,6 +33,7 @@ const {
   PROTOCOL,
   DEFAULT_PAGE_SIZE,
   scopedVector,
+  withoutGlobal,
   schemaOf,
   kindsOf,
   proveMessage,
@@ -1141,12 +1142,14 @@ class SyncManager extends Emitter {
         // the recovery pushes at.
         this.#fallBehind(peer, null);
         if (shouldPull && resubscribe && !rewound && !peer.subscription && !peer.closed) {
-          if (node.unjoined !== true) this.#subscribe(peer);
+          if (node.unjoined === undefined) this.#subscribe(peer);
           else this.#bootstrap(peer).catch((failure) => this.#fail(peer, failure));
         }
         throw error;
       }
     }
+    // Let go of meanwhile: a feed opened here would be one nobody closes.
+    if (peer.closed) return pushed;
     if (!shouldPull) {
       // Pushed once: a push-only link has been in sync.
       peer.initial = true;
@@ -1154,10 +1157,10 @@ class SyncManager extends Emitter {
       return pushed;
     }
     // The state the lost ops made is in the host's: joined back, and the
-    // bootstrap subscribes from where its first page was taken. So does a scope this node had not: the feed goes on from
-    // the cursor, and what the scope held before is behind it.
-    if (node.unjoined === true && !(await this.#bootstrap(peer))) return pushed;
-    if (resubscribe && !peer.subscription) this.#subscribe(peer);
+    // bootstrap subscribes from where its first page was taken. So is what a scope this node had not holds: the feed goes
+    // on from the cursor, and that is behind it.
+    if (node.unjoined !== undefined && !(await this.#bootstrap(peer))) return pushed;
+    if (resubscribe && !peer.subscription && !peer.closed) this.#subscribe(peer);
     return pushed;
   }
 
@@ -1166,13 +1169,18 @@ class SyncManager extends Emitter {
     if (peer.closed) return false;
     // Scopes the host took back since this node last greeted it.
     if (Array.isArray(answer.revoked) && answer.revoked.length > 0) await this.#revoked(peer, answer.revoked);
-    const isWider = await this.#granted(peer, answer.granted, isKnown);
+    const added = await this.#granted(peer, answer.granted, isKnown);
     // Before anything is pushed: a rewound node moves its streams past what
     // the host holds, then takes the host's state back in a bootstrap.
     const rewound = await this.#rewind(peer, answer);
     // Kept with the registry entry until a bootstrap went through: the grant is, and a link that dropped before one
     // left the next hello nothing to tell the new scope by — its records never came.
-    if (rewound || isWider) peer.node.unjoined = true;
+    const { node } = peer;
+    // Without a cursor there is no feed to go on with: all of it is fetched.
+    if (rewound || added === true || (added !== null && node.cursor === null)) node.unjoined = true;
+    else if (added !== null && node.unjoined !== true) {
+      node.unjoined = [...new Set([...(node.unjoined ?? []), ...added])];
+    }
     return rewound;
   }
 
@@ -1262,7 +1270,8 @@ class SyncManager extends Emitter {
 
   // What a hello granted (`answer.granted`: less than was asked, else nothing) against what this node had: what it has
   // no more goes as it does with a revoke, but for the registry — the scopes stay asked for. A node its host greets for
-  // the first time loses nothing: what it wrote before is its own. True where it has a scope it had not.
+  // the first time loses nothing: what it wrote before is its own. Answers the scopes it has and had not, true for every
+  // one there is but those it had, null for none.
   async #granted(peer, granted, isKnown) {
     const { node } = peer;
     const had = scopesOf(node);
@@ -1271,7 +1280,7 @@ class SyncManager extends Emitter {
       node.granted = [];
       for (let i = 0; i < granted.length; i++) if (typeof granted[i] === 'string') node.granted.push(granted[i]);
     }
-    if (!isKnown) return false;
+    if (!isKnown) return null;
     const has = scopesOf(node);
     const lost = new Set();
     // Of everything, a list is left: which scopes those were is what the records held here say, once what had begun to
@@ -1287,11 +1296,12 @@ class SyncManager extends Emitter {
     // Of everything, all but some.
     for (const scope of exceptionsOf(has)) if (isInScope(scope, had)) lost.add(scope);
     if (lost.size > 0) await this.#lose(peer, lost, { durable: false, held });
-    for (let i = 0; i < has.length; i++) if (!isException(has[i]) && !isInScope(has[i], had)) return true;
     if (!isList && !had.includes(GLOBAL_SCOPE)) return true;
+    const added = [];
+    for (let i = 0; i < has.length; i++) if (!isException(has[i]) && !isInScope(has[i], had)) added.push(has[i]);
     // What was left out of everything, and is no more.
-    for (const scope of exceptionsOf(had)) if (isInScope(scope, has)) return true;
-    return false;
+    for (const scope of exceptionsOf(had)) if (!added.includes(scope) && isInScope(scope, has)) added.push(scope);
+    return added.length === 0 ? null : added;
   }
 
   // The host took scopes back (`syncom/revoke`, or hello's `revoked`): the registry entry narrows and is saved,
@@ -1805,7 +1815,7 @@ class SyncManager extends Emitter {
       // Not a page: a bootstrap the hook refused or that failed is reported
       // as it is, and asked again at the next handshake — the feed has ended.
       try {
-        await this.#bootstrap(peer);
+        await this.#bootstrap(peer, true);
       } catch (error) {
         this.#fail(peer, error);
         // Refused by code (a read-only hub's snapshot, ALX_ERR_UNPROVEN, SCOPES): nothing more comes until the next
@@ -1885,10 +1895,12 @@ class SyncManager extends Emitter {
   // Bootstrap: page through the host's whole state, joining each page, then
   // subscribe from the position the FIRST page was taken at — anything that
   // landed while paging is replayed and folds in as a no-op.
+  // Of the scopes granted since alone, where the feed goes on for the rest (`node.unjoined` names them); of everything
+  // where the host said that it cannot (`isWhole`).
   // False where the hello it was asked under is over: it is asked again behind the next one.
-  async #bootstrap(peer) {
+  async #bootstrap(peer, isWhole = false) {
     if (peer.joining !== null) return true;
-    const run = Promise.resolve().then(() => this.#joinState(peer));
+    const run = Promise.resolve().then(() => this.#joinState(peer, isWhole));
     peer.joining = run.then(noop, noop);
     try {
       await run;
@@ -1907,12 +1919,23 @@ class SyncManager extends Emitter {
     await peer.joining;
   }
 
-  async #joinState(peer) {
+  // The scopes a bootstrap is to bring, null for every one the node may have: those it was granted since it had its feed,
+  // less what it may have no more.
+  #joinedBy(node, isWhole) {
+    if (isWhole || !Array.isArray(node.unjoined)) return null;
+    const has = scopesOf(node);
+    const scopes = [];
+    for (let i = 0; i < node.unjoined.length; i++) if (isInScope(node.unjoined[i], has)) scopes.push(node.unjoined[i]);
+    return scopes;
+  }
+
+  async #joinState(peer, isWhole) {
     // A bootstrap replaces this node's view of the peer's scopes wholesale;
     // beforeBootstrap may refuse it. The feed has ended by now, so a
     // refused peer stays connected for pushes but receives nothing until
     // the next handshake asks again.
-    const verdict = await runHook(this.#hooks, 'beforeBootstrap', { url: peer.node.url, node: peer.remote.id });
+    const joining = { url: peer.node.url, node: peer.remote.id, scopes: this.#joinedBy(peer.node, isWhole) };
+    const verdict = await runHook(this.#hooks, 'beforeBootstrap', joining);
     if (verdict === false) return;
     // A host that holds fewer kinds than this node would hand over a
     // snapshot without those fields, and the joined vector would say the
@@ -1926,7 +1949,7 @@ class SyncManager extends Emitter {
       return void this.#terminal(peer);
     }
     const otel = this.#otel;
-    if (!otel.enabled) return void (await this.#join(peer));
+    if (!otel.enabled) return void (await this.#join(peer, isWhole));
     const attributes = { 'syncom.peer.url': peer.node.url, 'syncom.peer.node': peer.remote.id };
     let result = 'error';
     try {
@@ -1934,7 +1957,7 @@ class SyncManager extends Emitter {
         otel,
         'syncom.bootstrap',
         attributes,
-        () => this.#join(peer),
+        () => this.#join(peer, isWhole),
         (stats) => ({
           'syncom.pages': stats.pages,
           'syncom.records': stats.records,
@@ -1946,9 +1969,13 @@ class SyncManager extends Emitter {
     }
   }
 
-  async #join(peer) {
+  async #join(peer, isWhole) {
     const { node, link } = peer;
-    const asked = `${scopesOf(node)}`;
+    const had = `${scopesOf(node)}`;
+    const { unjoined } = node;
+    const added = this.#joinedBy(node, isWhole);
+    // The global records are the feed's already.
+    const asked = added === null ? {} : { scopes: added, global: false };
     peer.subscription?.unsubscribe?.();
     peer.subscription = null;
     let cursor = null;
@@ -1961,8 +1988,10 @@ class SyncManager extends Emitter {
     // pass the last one (record sids, in order) would page for ever.
     const bad = (reason, message) =>
       new SyncomError(`${node.url}: ${message}`, { code: 'ALX_ERR_BAD_PAGE', url: node.url, reason });
-    do {
-      const page = await link.call('syncom/snapshot', { cursor, scopes: scopesOf(node) });
+    // Nothing of what was added is its to have any more: the feed alone goes on.
+    let isMore = added === null || added.length > 0;
+    while (isMore) {
+      const page = await link.call('syncom/snapshot', { cursor, scopes: scopesOf(node), ...asked });
       pages++;
       if (peer.closed) return { pages, records: total };
       if (page === null || typeof page !== 'object') throw bad('shape', 'a snapshot page that is no object');
@@ -1978,22 +2007,25 @@ class SyncManager extends Emitter {
       await this.#storage.mergeSnapshot(records, { via: peer.ref, from: peer.remote.id });
       total += records.length;
       cursor = next;
-    } while (cursor !== null);
+      isMore = cursor !== null;
+    }
     // Everything up to the host's vector at the FIRST page is inside what
     // was joined; adopting it (for the scopes asked for) means nobody
     // offers those ops again. Later ops replay from the cursor.
     if (startVector) {
       const options = { via: peer.ref, from: peer.remote.id, proofs };
-      await this.#storage[SOURCE].adoptWord(scopedVector(startVector, scopesOf(node)), options);
+      const joined = scopedVector(startVector, added ?? scopesOf(node));
+      await this.#storage[SOURCE].adoptWord(added === null ? joined : withoutGlobal(joined), options);
     }
     if (peer.closed) return { pages, records: total };
     // Another grant since the first page was asked for: what it has more of was on none of the pages before.
-    if (`${scopesOf(node)}` !== asked) return this.#join(peer);
-    node.cursor = startEventId;
+    if (`${scopesOf(node)}` !== had || node.unjoined !== unjoined) return this.#join(peer, isWhole);
+    // The feed goes on from where it was, and what came of the scopes added since is a duplicate of what was joined.
+    if (added === null) node.cursor = startEventId;
     node.unjoined = undefined;
     node.lastSync = Date.now();
     await this.#saveNode(node);
-    notify(this, this.#storage.logger, 'bootstrap', { url: node.url, records: total });
+    notify(this, this.#storage.logger, 'bootstrap', { url: node.url, records: total, scopes: added });
     if (!peer.closed) this.#subscribe(peer);
     this.#settle();
     return { pages, records: total };

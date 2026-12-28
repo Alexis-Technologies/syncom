@@ -19,6 +19,11 @@ const { ArgumentError } = require('../argument-errors.js');
 const { notify } = require('../hooks.js');
 
 const PRESENCE = 'syncom/presence';
+// The peers told that they may have more all greet and fetch: past a few, each is told at random within this many ms a
+// session of the host's, and MAX_SPREAD at most.
+const AT_ONCE = 32;
+const SPREAD = 5;
+const MAX_SPREAD = 10_000;
 const roomOf = (scope) => `syncom:${scope}`;
 
 const leaveRooms = (client, scopes) => {
@@ -399,7 +404,14 @@ class Session {
     const { client, server, state } = this;
     if (state.isToldMore || state.isOver) return;
     state.isToldMore = true;
-    if (typeof server?.sendTo === 'function' && client.id !== undefined) server.sendTo(client.id, 'syncom/greet', {});
+    if (typeof server?.sendTo !== 'function' || client.id === undefined) return;
+    const { size } = this.#host.sessions;
+    const tell = () => {
+      if (!state.isOver && !state.asker.isGone) server.sendTo(client.id, 'syncom/greet', {});
+    };
+    if (size <= AT_ONCE) return void tell();
+    const timer = setTimeout(tell, Math.random() * Math.min(size * SPREAD, MAX_SPREAD));
+    timer.unref?.();
   }
 
   /**

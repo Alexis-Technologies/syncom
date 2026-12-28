@@ -2866,6 +2866,15 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A scope more had a node fetch everything it may have again.** Ten nodes of 5 000 records each fetched 50 010 for
+  one record of a new scope, and all of them at the moment the host said so. A node fetches the records of the scopes
+  it was granted alone now, without the global ones (`snapshot({ global: false })`), and its feed goes on for the rest
+  from where it was; `unjoined` in `listNodes()` names the scopes still to be fetched (`true`: all of it), and
+  `beforeBootstrap` and the `bootstrap` event say `scopes`, null for a whole state. A host with more than 32 nodes
+  tells each of them within 5 ms a node, 10 s at most. A node disabled while its hello was answered opened its feed on
+  the link it had let go of. SYNC-59. Budgets raised by measure: `/branch` 8.45 (8.414 KB, 37 B of it), `/all` 281.25
+  (281.200 KB, 433 B of it), `/sync` 69.3 (69.264 KB, 392 B of it), `/versions` 49.2 (49.152 KB, 37 B of it).
+
 - **A node went on hearing who is in its presence rooms while nobody could tell what its user may have.** With the
   unit's `scopes` failing nothing is taken from such a node and nothing is sent to it, but a room relayed every update
   to it all the same. It is out of its rooms until there is an answer, or once one is a second on its way, with nobody

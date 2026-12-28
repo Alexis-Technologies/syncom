@@ -148,6 +148,13 @@ describe('A walk at random', () => {
         const others = kept.filter(([, { data }]) => data.by !== id);
         assert.deepStrictEqual(others, [], `seed ${seed}, phone ${i}: taken back at ${[...taken]}`);
       }
+      // One feed a node, whatever became of the links and the hellos before.
+      const fed = host.sync.hosted().map(({ node }) => node);
+      assert.strictEqual(
+        new Set(fed).size,
+        fed.length,
+        `seed ${seed}: ${fed.length} feeds of ${new Set(fed).size} nodes`,
+      );
       await Promise.all([host, ...phones.map(({ db }) => db)].map((db) => db.close()));
     };
     await walked([1, 2, 3, 4, 5, 6, 7, 8], walk);

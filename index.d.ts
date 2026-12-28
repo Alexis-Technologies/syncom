@@ -1704,10 +1704,12 @@ export interface SchemaStatus extends SchemaInfo {
   readonly waiting: { ops: number; records: number; versions: { [version: number]: number }; since: number } | null;
 }
 
-/** The peer whose whole state is about to be joined. */
+/** The peer whose state is about to be joined. */
 export interface BootstrapContext {
   url: string;
   node: string;
+  /** The scopes granted since that are joined alone, the feed going on for the rest; null for the whole state. */
+  scopes: string[] | null;
 }
 
 /**
@@ -2675,8 +2677,8 @@ export interface Node {
   scopes: string[];
   /** What the last hello granted of it, where that is less: what this node has of the host until the next one. */
   granted?: string[];
-  /** Of the scopes it has there, some whose records are still to be fetched: a bootstrap the link did not survive. */
-  unjoined?: boolean;
+  /** The scopes it has there whose records are still to be fetched, `true` for all of them: a bootstrap the link did not survive. */
+  unjoined?: true | string[];
   /** What the link carries: pushes and subscribes (`'both'`), subscribes alone (`'pull'`), pushes alone (`'push'`). */
   direction?: 'both' | 'pull' | 'push';
   enabled: boolean;
@@ -3583,6 +3585,8 @@ export interface Database {
     cursor?: string | null;
     limit?: number;
     scopes?: readonly string[] | null;
+    /** False: without the global records, for a peer that has them and asks for a scope more. */
+    global?: boolean;
   }): Promise<SnapshotPage>;
   mergeSnapshot(
     records: readonly SnapshotRecord[],

@@ -359,7 +359,8 @@ class MemoryLink extends Emitter {
   subscribe(method, args, handlers) {
     const record = { method, args: clone(args), handlers, lastEventId: handlers.lastEventId, controller: null };
     this.#subscriptions.add(record);
-    this.#open(record);
+    // Over a connection that is down nothing goes out: opened as it comes back, and never where it was closed.
+    if (!this.#isDown) this.#open(record);
     return {
       get lastEventId() {
         return record.lastEventId;

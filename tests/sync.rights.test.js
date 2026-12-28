@@ -500,6 +500,41 @@ describe('What a user may have', () => {
     assert.strictEqual(rights.asked, 4);
   });
 
+  it('should tell the peers that may have more so a few at a time, however many there are', async (t) => {
+    t.mock.timers.enable(APIS);
+    let answer = ['a'];
+    const host = await open(t);
+    const unit = host.sync.unit({ access: 'public', scopes: () => answer });
+    const server = createServer();
+    let told = 0;
+    const greet = async (i) => {
+      const link = new MemoryLink(unit, { server, principal: { id: `u${i}` } });
+      link.on('syncom/greet', () => told++);
+      await link.call('syncom/hello', { node: `n${i}`, version: 1, scopes: ['a', 'b'], scoped: true });
+      return link;
+    };
+    const first = [];
+    for (let i = 0; i < 20; i++) first.push(await greet(i));
+    answer = ['a', 'b'];
+    host.sync.reauthorize();
+    await turns();
+    assert.strictEqual(told, 20, 'a few hear at once');
+    for (const link of first) link.close();
+    answer = ['a'];
+    told = 0;
+    const links = [];
+    for (let i = 100; i < 300; i++) links.push(await greet(i));
+    answer = ['a', 'b'];
+    host.sync.reauthorize();
+    await turns();
+    // Two hundred sessions, a second of them.
+    t.mock.timers.tick(500);
+    assert.ok(told > 50 && told < 150, `${told} of 200 halfway`);
+    links.at(-1).disconnect();
+    t.mock.timers.tick(500);
+    assert.ok(told >= 199, `${told}`);
+  });
+
   it('should hold up no hello by a word about others, and answer one whose rights do not come to rest 503', async (t) => {
     const host = await open(t);
     let word = null;

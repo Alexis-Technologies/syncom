@@ -116,7 +116,10 @@ src/sync/outbound.js      outbound(log, { exclude, vector, scopes, own }) — th
   hello's answer or a revoke changes runs one at a time for a NODE (`#inTurn`), never for a peer: the connection before
   was still forgetting what this one had fetched. A bootstrap a hello asks for (a scope granted again, a rewound node)
   is `node.unjoined` in the registry until `#join` went through: the grant is saved at the hello, so a link that dropped
-  before left the next one nothing to tell by. The host never serves less than a dialer names in silence: a scope its
+  before left the next one nothing to tell by. Scopes alone (a list, `#joinedBy`) are fetched alone, without the global
+  records, and the cursor stays: ten nodes of 5 000 records fetched 50 010 for one record of a scope more. What the feed
+  brings of them from there on is a duplicate as far as the pages went, since their streams' vector is adopted with them;
+  the global streams' never is, their records being on no page. The host never serves less than a dialer names in silence: a scope its
   hello granted and its user may have no more is 428 (`scopesFor`), or a right lost and had again within a handshake
   left a hole no hello tells of. tests/sync.walk.test.js finds such things: extend it with whatever new may happen to a
   session.

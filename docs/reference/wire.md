@@ -1048,6 +1048,8 @@ or `stopped`. On a binary-capable transport a page under
 stream to read. `scopes` narrows what hello granted (403 `SCOPES` when it
 names scopes none of which was granted; an empty list asks for no scope —
 the global records alone, whatever the grant — and no list for the whole grant).
+`global: false` leaves the global records out of the pages and their streams out
+of the `vector`: what a peer that has them asks for a scope more with.
 A scope the hello granted and the user behind the session may have no more is 428 `HELLO_FIRST` where
 it is named, on a page as on a feed: the rest served without a word would move the
 dialer on past what it asked for.
@@ -1061,7 +1063,13 @@ joins each page as one batch — one log append, one chain block, every
 record a `merge` op of its own, in the `@~` stream of that host and the record's scope — adopts the host's
 `vector` as of the first page (its own streams' keys left out), and
 subscribes again from that page's `eventId`; whatever landed while it paged
-replays and folds in as a no-op. A record the dialer keeps sealed is left as
+replays and folds in as a no-op. Of scopes a hello granted it since it had its
+feed it pages those alone, with `global: false`, adopts the `vector` of their
+streams alone and subscribes from the cursor it HAD: the feed goes on for the
+rest, and what it brings of the new scopes is a duplicate as far as the pages
+went. A grant of `'*'` to a node of a list, a rewound node, one without a cursor
+and one whose cursor the host's log no longer has (`{ bootstrap: true }`) fetch
+everything. A record the dialer keeps sealed is left as
 it is; a record stamped beyond `sync.maxSkew`, under a sid that is no
 record sid, or nesting past 80 levels is left out (`sync.record.malformed`);
 a peer's meta is rebuilt into the trusted shape before it is joined, and a
@@ -1199,8 +1207,10 @@ The peer may have more than its last hello was granted: scopes were given back t
 its node (`sync.unrevoke`), or its user may have more (its `scopes` function,
 asked again). A session is never widened — a feed that took a scope up halfway
 would begin its streams in the middle — so the host says this, once a hello, and
-the dialer lets its feed go, greets again and [bootstraps](#snapshot) what the
-answer grants anew. A peer that does not listen hears of it at its next hello.
+the dialer lets its feed go, greets again and [fetches](#snapshot) the records
+of the scopes it had not. A host with more than 32 nodes greeted says it to each
+at random within 5 ms a node, 10 s at most, so they do not all fetch at once. A
+peer that does not listen hears of it at its next hello.
 
 ### The presence event
 
@@ -1306,7 +1316,7 @@ What the dialing side does around the procedures (`src/sync/manager.js`).
 holding `{ url, scopes, granted?, direction, enabled, lastSync, cursor, remote:
 { id, epoch, schema }, acked, gaps?, unjoined? }` (`granted` what its last hello has of the
 scopes, where that is less than it asks for; `gaps` the streams it was sent ops
-past; `unjoined` that a bootstrap a hello asked for is still to go through). The cursor and the remote node's identity
+past; `unjoined` the scopes a hello granted whose records are still to be fetched, `true` for all of them). The cursor and the remote node's identity
 are kept there, which is why a restart resumes instead of bootstrapping, and
 why a node is registered once (`addNode()` of a url already there is
 `ALX_ERR_NODE_EXISTS`). `url` is whatever `connect(node)` understands; syncom never

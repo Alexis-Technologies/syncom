@@ -327,6 +327,7 @@ expectType<Promise<void>>(storage.flush());
 expectType<number>(storage.stats().inflight);
 expectType<Promise<syncom.ApplyRemoteResult>>(storage.applyRemote([], { via: { url: 'ws://x', node: 'n' } }));
 expectType<Promise<syncom.SnapshotPage>>(storage.snapshot({ cursor: null, limit: 10 }));
+expectType<Promise<syncom.SnapshotPage>>(storage.snapshot({ scopes: ['a'], global: false }));
 expectType<string | undefined>({} as syncom.SnapshotPage['records'][number]['scope']);
 expectType<Promise<void>>(storage.mergeSnapshot({} as syncom.SnapshotRecord[], { from: 'n' }));
 storage.on('change', (op, via) => {
@@ -551,9 +552,10 @@ expectAssignable<StorageOptions>({
         expectType<Node>(node);
         return false;
       },
-      beforeBootstrap: ({ url, node }) => {
+      beforeBootstrap: ({ url, node, scopes }) => {
         expectType<string>(url);
         expectType<string>(node);
+        expectType<string[] | null>(scopes);
       },
     },
   },

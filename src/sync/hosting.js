@@ -67,7 +67,15 @@ const {
 const { normalizeQuery, query, count } = require('./reads.js');
 const { namedBlobs, blob, blobPut } = require('./blobs/host.js');
 const { isUpdate: isPresenceUpdate, isEntry: isPresenceEntry, sized } = require('../presence/presence.js');
-const { PROTOCOL, DEFAULT_PAGE_SIZE, scopedVector, schemaOf, kindsOf, refusedFor } = require('./protocol.js');
+const {
+  PROTOCOL,
+  DEFAULT_PAGE_SIZE,
+  scopedVector,
+  withoutGlobal,
+  schemaOf,
+  kindsOf,
+  refusedFor,
+} = require('./protocol.js');
 const { parseEntry } = require('./hubs/shared.js');
 const { idle } = require('../sleep.js');
 
@@ -600,7 +608,9 @@ const snapshot = (host) => async (context, args) => {
   const position = host.shared !== null && cursor === null ? await positioned(host, state.node) : null;
   const { standing } = state;
   const scopes = scopesFor(host, state, args?.scopes);
-  const page = await host.storage.snapshot({ cursor, limit: host.pageSize, scopes });
+  // `global: false`: of the scopes alone, for a peer that has the global records.
+  const global = args?.global !== false;
+  const page = await host.storage.snapshot({ cursor, limit: host.pageSize, scopes, global });
   if (position !== null) {
     page.eventId = position;
     page.vector = host.shared.vector();
@@ -610,6 +620,7 @@ const snapshot = (host) => async (context, args) => {
   if (cursor !== null) page.vector = undefined;
   else {
     page.vector = scopedVector(page.vector, scopes);
+    if (!global) page.vector = withoutGlobal(page.vector);
     page.proofs = await host.storage[SOURCE].proofsOf(page.vector);
   }
   checkStanding(host, state, standing, scopes);

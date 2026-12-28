@@ -605,7 +605,7 @@ const runHooksTests = (assert, createStorage) => {
     await dialer.sync.start();
     await waitUntil(() => seen.length > 0);
     await new Promise((resolve) => setTimeout(resolve, 30));
-    assert.deepStrictEqual(seen, [{ url: 'mem://host', node: host.nodeId }]);
+    assert.deepStrictEqual(seen, [{ url: 'mem://host', node: host.nodeId, scopes: null }]);
     assert.deepStrictEqual(bootstraps, []);
     assert.deepStrictEqual(await dialer.list(), [], 'nothing was joined');
     const [peer] = dialer.sync.peers();

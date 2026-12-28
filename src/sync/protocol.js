@@ -13,7 +13,7 @@ const { keyScope } = require('../vector.js');
 // every packOps slot added before it (the per-stream chain's `prev` among
 // them) is pre-release and bumps nothing. After publication a new type, or a
 // slot an older reader cannot take as null, bumps this number (see
-// src/CLAUDE.md, "packOps is 19 positional slots").
+// src/CLAUDE.md, "packOps is 21 positional slots").
 const PROTOCOL = 1;
 const DEFAULT_PAGE_SIZE = 500;
 
@@ -86,4 +86,22 @@ const scopedVector = (vector, scopes, node = null) => {
   return out;
 };
 
-module.exports = { PROTOCOL, DEFAULT_PAGE_SIZE, kindsOf, schemaOf, proveMessage, untoldOf, refusedFor, scopedVector };
+/** The part of a vector that is of scopes alone: what a snapshot without the global records says. */
+const withoutGlobal = (vector) => {
+  const out = {};
+  const keys = Object.keys(vector);
+  for (let i = 0; i < keys.length; i++) if (keyScope(keys[i]) !== null) out[keys[i]] = vector[keys[i]];
+  return out;
+};
+
+module.exports = {
+  PROTOCOL,
+  DEFAULT_PAGE_SIZE,
+  kindsOf,
+  schemaOf,
+  proveMessage,
+  untoldOf,
+  refusedFor,
+  scopedVector,
+  withoutGlobal,
+};

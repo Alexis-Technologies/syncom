@@ -141,6 +141,11 @@ expectError(sync.unit({ scopes: () => true }));
 expectError(sync.unit({ authorize: () => true }));
 expectType<string[] | null>(sync.peers()[0].granted);
 expectType<string[] | undefined>(sync.listNodes()[0].granted);
+expectType<true | string[] | undefined>(sync.listNodes()[0].unjoined);
+sync.on('bootstrap', ({ records, scopes }) => {
+  expectType<number>(records);
+  expectType<string[] | null>(scopes);
+});
 expectType<string[] | undefined>(sync.sessions()[0].principals);
 expectType<string>(sync.unit().hello.access);
 expectType<SyncUnit>(

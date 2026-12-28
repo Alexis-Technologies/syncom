@@ -52,13 +52,13 @@ const upperBound = (sorted, value) => {
 // empty — by the scope it was buried in (src/ops.js `keepScope`), and one nothing says a scope of (made before this
 // database had a scope function) on a page for every scope alone. A scope function that throws on a record leaves
 // that record out — never the page, which would fail every snapshot of this node while the record is there.
-const isOnPage = (core, sid, entry, scopes) => {
-  if (scopes === null) return true;
-  if (core.scoped && !isAlive(entry)) {
-    return entry.scope === undefined ? isEverything(scopes) : isInScope(entry.scope, scopes);
-  }
+// `hasGlobal` false leaves the global records out: a peer that has them asks for a scope more.
+const isOnPage = (core, sid, entry, scopes, hasGlobal = true) => {
+  if (scopes === null && hasGlobal) return true;
+  const isIn = (scope) => isInScope(scope, scopes) && (hasGlobal || scope !== GLOBAL_SCOPE);
+  if (core.scoped && !isAlive(entry)) return entry.scope === undefined ? isEverything(scopes) : isIn(entry.scope);
   try {
-    return isInScope(core.scopeOf(sid, entry.data), scopes);
+    return isIn(core.scopeOf(sid, entry.data));
   } catch (error) {
     core.logger.warn({ event: 'snapshot.skipped', sid, reason: 'scope', err: error });
     return false;
@@ -139,7 +139,7 @@ const readableOf = (core, records, scopes) => {
 // something is held of for a newer schema version (src/hold.js), sorted: such
 // a record goes out as it will be, whether or not anything of it reads here
 // — the vector beside the page says this node has those ops.
-const pageOf = async (core, { cursor = null, limit = DEFAULT_LIMIT, scopes = null } = {}, held = []) => {
+const pageOf = async (core, { cursor = null, limit = DEFAULT_LIMIT, scopes = null, global } = {}, held = []) => {
   const { catalog, log } = core;
   // Before a record is read: what lands while the page is made is past it, and comes by the log.
   const { eventId, vector } = log.landed();
@@ -168,7 +168,7 @@ const pageOf = async (core, { cursor = null, limit = DEFAULT_LIMIT, scopes = nul
     if (entry?.encrypted) continue;
     if (isWaiting) entry = heldOver(core, sid, entry);
     if (!entry) continue;
-    if (!isOnPage(core, sid, entry, scopes)) continue;
+    if (!isOnPage(core, sid, entry, scopes, global !== false)) continue;
     records.push(recordFrom(sid, entry));
     if (records.length >= limit) return { records, cursor: last, eventId, vector };
   }

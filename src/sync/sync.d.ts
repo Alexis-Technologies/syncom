@@ -318,7 +318,8 @@ export interface SyncEvents {
     outOfScope?: number;
     equivocations?: number;
   }) => void;
-  bootstrap: (event: { url: string; records: number }) => void;
+  /** A host's state was joined: of the scopes granted since alone, or whole (`scopes` null). */
+  bootstrap: (event: { url: string; records: number; scopes: string[] | null }) => void;
   /**
    * A blob's bytes on their way to a peer (`upload`) or from one (`download`: a `fetchBlob` into this node's store,
    * a `fetchBytes`), from its start to its end: `phase` is `'start'`, then `'progress'` once a mebibyte at most,

@@ -146,7 +146,9 @@ function that picks the sessions, and from then on nothing goes to them by the o
 The laptop's live feed ends at once, it leaves the scope's [presence](./presence) room and the others see it go,
 and the laptop is told. It reports `ALX_ERR_REVOKED` on its `error` event and opens its feed again under the
 narrower grant. If Ada comes back to the team, say so the same way: the laptop is told to greet the server again, is
-granted the scope and fetches the records anew. A laptop that is away hears of it at its next hello.
+granted the scope and fetches that scope's records, while everything else goes on from where it was. When a
+change concerns many devices, the server tells them over a few seconds, so they do not all fetch at once. A laptop that
+is away hears of it at its next hello.
 
 ## What a node forgets
 
@@ -192,7 +194,7 @@ When the phone turns up, or goes to somebody else, lift the revoke:
 
 `unrevoke()` answers the scopes the node lacks no more. It grants nothing by itself: what the phone has from here on is
 what the user on it may have, so hand a device on with `release()` for whose it is and `unrevoke()` for what was taken
-from it. A phone that is connected hears of it at once, and fetches the records again.
+from it. A phone that is connected hears of it at once, and fetches the records of those scopes again.
 
 - **`['*']` lifts everything** that was ever taken from the node. While a revoke of `'*'` stands, a scope by its name is
   not given back, and the answer is an empty list.
