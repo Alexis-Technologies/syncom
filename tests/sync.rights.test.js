@@ -500,6 +500,29 @@ describe('What a user may have', () => {
     assert.strictEqual(rights.asked, 4);
   });
 
+  it('should be asked about again at a word that comes at whatever step of an answer, for a peer that calls nobody', async (t) => {
+    for (let step = 0; step < 16; step++) {
+      const { host, link, rights } = await greeted(t);
+      const asks = [];
+      rights.answer = () => {
+        const { promise, resolve } = Promise.withResolvers();
+        asks.push(resolve);
+        return promise;
+      };
+      host.sync.reauthorize();
+      await turns(2);
+      // The answer of before; the word of what is less comes `step` microtasks behind it.
+      asks[0](['a', 'b']);
+      for (let i = 0; i < step; i++) await null;
+      host.sync.reauthorize();
+      await turns(2);
+      assert.strictEqual(asks.length, 2, `${step} steps on`);
+      asks[1](['b']);
+      await turns(2);
+      assert.deepStrictEqual(link.client.data.syncom.scopes, ['b'], `${step} steps on`);
+    }
+  });
+
   it('should tell the peers that may have more so a few at a time, however many there are', async (t) => {
     t.mock.timers.enable(APIS);
     let answer = ['a'];

@@ -2869,6 +2869,12 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A word that rights changed could be missed by a peer that calls nobody.** `sync.reauthorize()` said a step of the
+  loop after an answer of the unit's `scopes` joined the ask that was already over: the peer was asked about at its
+  next call or page, so nothing went by the old answer, but a quiet one that might have more was never told, and one
+  that might have less stayed in its presence rooms. The word asks again at once now. Found by a walk at random over 2
+  400 seeds, which looks at the hubs that join and leave a shared log too. SYNC-45.
+
 - **A feed remembered every refused op it had told of for as long as it was open.** A hundred feeds held 90 MB for 20
   000 refusals of the host a hub dials. The log keeps the order it told of them in, and hands a feed each of them once
   by that. SYNC-54.

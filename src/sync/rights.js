@@ -189,6 +189,9 @@ const ask = async (host, state) => {
     throw error;
   } finally {
     clearTimeout(slow);
+    // Over with the last look at `isStale`, nothing awaited since: a word that came a step later joined an ask that was
+    // done, and nobody asked again until the peer called — one that called nobody was never told that it may have more.
+    state.asking = null;
   }
   // The feeds that waited for a word look at once.
   for (const waiting of state.waiting) waiting.abort();
@@ -201,11 +204,7 @@ const ask = async (host, state) => {
 const renew = async (host, state) => {
   if (state.asking === null && Date.now() < state.askAfter) throw undecided(host);
   // Asked a turn later: a function of the application's that says `reauthorize()` itself finds the ask under way.
-  state.asking ??= Promise.resolve()
-    .then(() => ask(host, state))
-    .finally(() => {
-      state.asking = null;
-    });
+  state.asking ??= Promise.resolve().then(() => ask(host, state));
   return state.asking;
 };
 

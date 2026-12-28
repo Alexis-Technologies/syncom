@@ -11,6 +11,7 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { createDatabase, memoryEngine } = require('../src/all/all.js');
 const { createWrpcLink } = require('../src/wrpc/wrpc.js');
+const { attachments } = require('../src/attachments/attachments.js');
 const { createPresence } = require('../src/presence/presence.js');
 const { waitUntil } = require('./utils/mesh.js');
 const { refusalOf, isRefusal } = require('./utils/refusal.js');
@@ -337,6 +338,52 @@ describe('A user behind a node, over wrpc', { skip: wrpc ? false : '@alexify/wrp
     await rpc.revoke({ subject: 'ann' });
     await waitUntil(() => his.get(ann.db.nodeId) === undefined);
     await waitUntil(() => hers.get(nodeId) === undefined);
+  });
+
+  it('should hold over a real connection what is taken as a hello is answered, and end a blob on its way', async (t) => {
+    const app = await application(t, ['ann-1']);
+    const hub = await open(t, 'hub', {}, { plugins: [attachments()] });
+    const { url } = await app.serve(hub, { unit: { scopes: async () => ['design', 'ops'] } });
+    const client = await connect(t, url, { token: 'ann-1' });
+    const link = createWrpcLink(client);
+    const hello = (node) => link.call('syncom/hello', { node, version: 1, scopes: ['design', 'ops'], scoped: true });
+    // Fifty hellos and the word about each of them at once: what each has in the end is what is left.
+    const greeting = [];
+    for (let i = 0; i < 50; i++) greeting.push(hello(`phone-${i}`), hub.sync.revoke(`phone-${i}`, ['design']));
+    await Promise.all(greeting);
+    for (let i = 0; i < 50; i++) {
+      const { granted, revoked } = await hello(`phone-${i}`);
+      assert.deepStrictEqual([granted, revoked], [['ops'], ['design']]);
+    }
+    const id = await hub.insert({ team: 'design', secret: true });
+    const bytes = new Uint8Array(24 * 1024 * 1024).fill(7);
+    const { digest } = await hub.attachments.put(id, 'plan', bytes);
+    await hello('tablet');
+    const { records } = await link.call('syncom/snapshot', {});
+    assert.strictEqual(records?.length ?? 1, 1);
+    const { id: stream, size } = await link.call('syncom/blob', { digest, sid: id, name: 'plan' });
+    let read = 0;
+    let revoking = null;
+    const reading = async () => {
+      for await (const chunk of link.stream(stream)) {
+        read += chunk.length;
+        revoking ??= hub.sync.revoke('tablet', ['design']);
+      }
+    };
+    await assert.rejects(reading, (error) => Number.isInteger(error.code));
+    await revoking;
+    assert.ok(read < size / 2, `${read} of ${size} bytes`);
+    await assert.rejects(link.call('syncom/blob', { digest, sid: id, name: 'plan' }), { code: 404 });
+    // Its socket stands, and it reads what it may have still.
+    const kept = await hub.insert({ team: 'ops', n: 1 });
+    const page = await link.call('syncom/snapshot', {});
+    const sids = [];
+    if (page.records === undefined) {
+      let text = '';
+      for await (const chunk of link.stream(page.id)) text += new TextDecoder().decode(chunk);
+      for (const line of text.trim().split('\n')) sids.push(JSON.parse(line).sid);
+    } else for (const { sid } of page.records) sids.push(sid);
+    assert.deepStrictEqual(sids, [kept]);
   });
 
   it('should give a node over a real connection what was taken from it, and what its user may have again, without another', async (t) => {

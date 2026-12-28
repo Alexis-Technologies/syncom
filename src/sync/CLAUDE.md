@@ -220,7 +220,9 @@ src/sync/outbound.js      outbound(log, { exclude, vector, scopes, own }) — th
   take turns (`Asks`: 64 at once; 30 s from the asking, the turn waited for included, and none for a connection that is
   gone (`Asker`) — counted from the turn, a function that hung had a live hello behind 20 000 dead ones, each asked
   about once it was well again) and begin a turn
-  after `renew`, or a function that says `reauthorize()` itself never finds the one under way. An answer narrows a
+  after `renew`, or a function that says `reauthorize()` itself never finds the one under way; an ask is over
+  (`state.asking`) in the turn of its last look at `isStale`, never a promise later: a word in between joined it, and a
+  peer that calls nobody was not told that it may have more (seed 199 of the walk). An answer narrows a
   session, never widens it: a feed that took a scope up halfway would begin its streams in the middle. A peer that may
   have more — by the answer, by an `unrevoke` — is told `syncom/greet` once a hello (`Session.widen`): the next hello
   grants it, and the dialer bootstraps (`#granted`). Unsaid, a node connected for days never heard. `principal` is a

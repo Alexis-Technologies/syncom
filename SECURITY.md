@@ -64,7 +64,9 @@ Three parties, three levels of trust:
   it ends). A revocation outlives a restart once its promise resolved, and
   reaches the other hubs of a shared log as soon as the log takes it: until
   then, and at a hub that has just joined (`sync.shared().asking`), another hub
-  may still grant what one took back. `sync.unrevoke()` gives back only what its
+  may still grant what one took back. A hub whose question nobody answered says
+  so (`ALX_ERR_SHARED_LOG_FAILED` `unanswered`), and one whose word the log does
+  not take keeps saying it (`word`, `words.revoked`): act on both. `sync.unrevoke()` gives back only what its
   hub has heard was taken: a revocation made meanwhile on another hub stands. A
   revocation is of a node, which is a local database: whoever deletes it has a
   new node, so what a person may have is for `scopes()` to say. What a node was sent before is on that

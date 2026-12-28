@@ -209,4 +209,82 @@ describe('A walk at random', () => {
     };
     await walked([1, 2, 3, 4], walk);
   });
+
+  it('should hold every hub to what was taken back, one new to the topic and one away for longer than it keeps among them', async (t) => {
+    const scope = (id, data) => data.team ?? '*';
+    const walk = async (seed) => {
+      const random = prng(seed);
+      const below = (n) => Math.floor(random() * n);
+      const log = createMemorySharedLog();
+      let odds = 5;
+      const shaky = {
+        ...log,
+        append: async (...args) => {
+          if (odds > 0 && below(odds) === 0) throw Object.assign(new Error('down'), { code: 503 });
+          return log.append(...args);
+        },
+      };
+      const sharedLog = { log: shaky, inbox: false };
+      const hubs = [];
+      const engines = [];
+      const join = async (at) => {
+        engines[at] ??= memoryEngine();
+        hubs[at] = await open(t, `hub-${seed}-${at}`, { engine: engines[at], sync: { scope, sharedLog } });
+      };
+      await join(0);
+      await join(1);
+      const nodes = ['p0', 'p1', 'p2'];
+      const heldAt = async (hub, node) => {
+        // A function that takes its time: what is said meanwhile finds the hello.
+        const scopes = async () => {
+          await pause(below(3));
+          return ['*'];
+        };
+        const unit = hub.sync.unit({ access: 'public', scopes });
+        const link = new MemoryLink(unit, { server: createServer() });
+        const answer = await link.call('syncom/hello', { node, version: 1, scopes: TEAMS, scoped: true });
+        link.close();
+        return (answer.revoked ?? []).toSorted();
+      };
+      const settledAt = async (hub) => {
+        const { words, asking } = hub.sync.shared();
+        return words === 0 && !asking;
+      };
+      for (let n = 0; n < 30; n++) {
+        const hub = hubs[below(hubs.length)];
+        const node = nodes[below(3)];
+        const act = below(8);
+        if (act < 4) await hub.sync.revoke(node, [TEAMS[below(3)]]);
+        else if (act === 4) await hub.sync.unrevoke(node, [TEAMS[below(3)]]);
+        else if (act === 5) await hub.set(`r${n}`, { team: TEAMS[below(3)], n });
+        else if (act === 6) await Promise.all([hub.sync.revoke(node, ['a']), heldAt(hub, node)]);
+        else await pause(below(5));
+        // The topic keeps little, and a hub comes that never read it; another is away meanwhile.
+        if (n === 12 || n === 22) {
+          odds = 0;
+          for (const each of hubs) await waitUntil(() => settledAt(each), { timeout: 8000 });
+          if (n === 12) await hubs[1].close();
+          log.trim('syncom', 0);
+          if (n === 12) await hubs[0].sync.revoke('p1', ['b']);
+          if (n === 12) await waitUntil(() => settledAt(hubs[0]));
+          if (n === 12) log.trim('syncom', 0);
+          await join(n === 12 ? 1 : 2);
+          odds = 5;
+        }
+      }
+      odds = 0;
+      const last = hubs[below(3)];
+      await last.sync.revoke('p2', ['c']);
+      const states = () =>
+        Promise.all(hubs.map(async (hub) => JSON.stringify(await Promise.all(nodes.map((node) => heldAt(hub, node))))));
+      const isSame = async () => new Set(await states()).size === 1;
+      for (const each of hubs) await waitUntil(() => settledAt(each), { timeout: 15_000 });
+      await waitUntil(isSame, { timeout: 8000 }).catch(() => {});
+      const [first, ...rest] = await states();
+      for (const state of rest) assert.strictEqual(state, first, `seed ${seed}`);
+      assert.ok(JSON.parse(first)[2].includes('c'), `seed ${seed}: the last word stands`);
+      await Promise.all(hubs.map((db) => db.close()));
+    };
+    await walked([1, 2, 3, 4], walk);
+  });
 });
