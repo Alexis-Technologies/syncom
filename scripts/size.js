@@ -8,6 +8,8 @@
  *   - min:      fully minified (whitespace + identifier mangling + syntax,
  *               comments stripped)
  *   - min+gzip: the number that matters for shipping to browsers
+ *   - with core: what the entry adds to a bundle that has the main entry already — an entry alone brings the core
+ *     modules it stands on, so `/sync` alone weighs the op model and the log of the core too
  *
  * Only the entry that DOES reach a browser carries a `budget` (min+gzip KB),
  * and exceeding it fails the run, which is what keeps CI honest about bundle
@@ -423,12 +425,18 @@ const ENTRIES = [
   // 114.85 with what a walk at random found (2026-12-27) (114.809 KB measured, 208 B of it). 114.85, raised by measure.
   // 114.95 with a record read again once it is written (2026-12-28) (114.934 KB measured, 128 B of it). 114.95, raised by
   // measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 114.95 },
+  // 104.5 with what takes another node's state a block of its own (@alexify/syncom/replication; 2026-12-28): a database
+  // that never syncs carries none of it (104.478 KB measured, 10.4 KB less).
+  // 94.8 with no engine of its own in a browser (@alexify/syncom/fs; 2026-12-28): a page over IndexedDB carried the files
+  // engine and OPFS (94.755 KB measured, 9.7 KB less).
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 94.8 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
   // guards it too.
   { label: 'wrpc adapter — browser (@alexify/syncom/wrpc)', entry: 'src/wrpc/wrpc.js', platform: 'browser', budget: 2 },
+  // The files engine and OPFS, which the browser entry has no more (15.696 KB measured, 2026-12-28).
+  { label: 'fs — browser (@alexify/syncom/fs)', entry: 'src/fs/fs.js', platform: 'browser', budget: 15.7 },
   // Smart contracts: off the main entry on purpose (a `new Function` over
   // chain data), so a node that never imports the subpath never pays for it
   // — in bytes or in attack surface.
@@ -752,7 +760,9 @@ const ENTRIES = [
     // measure.
     // 5.1 with a peer's rooms and its hello ended with its scope and its identity (2026-12-27) (5.096 KB measured, 93 B
     // of it). 5.1, raised by measure.
-    budget: 5.15,
+    // 5.25 with an update's checks in a module of their own (src/presence/update.js), which a client that dials carries
+    // in place of the whole instance (2026-12-28) (5.217 KB measured, 91 B of it). 5.25, raised by measure.
+    budget: 5.25,
   },
   // The editor binding: deltas composed and transformed, the diff between two readings (the text plugin's Myers
   // comes along, and the vector keys), the binding itself, selections and presence cursors. The plan said 4; the
@@ -1345,7 +1355,7 @@ const ENTRIES = [
   // measure.
   // 281.5 with a record read again once it is written and a pause of a hub's words that is one (2026-12-28) (281.452 KB
   // measured, 187 B of it). 281.5, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 281.5 },
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 282.1 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1907,7 +1917,25 @@ const ENTRIES = [
   // by measure.
   // 69.3 with a scope more fetched alone (2026-12-28) (69.264 KB measured, 392 B of it). 69.3, raised by measure.
   // 69.4 with the options of a unit a module (2026-12-28) (69.384 KB measured, 157 B of it). 69.4, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 69.4 },
+  // 35.5 with the hosting side and the hubs of a shared log blocks of their own (2026-12-28): what a node that dials
+  // alone never ran (35.474 KB measured, 33.9 KB less).
+  // 70.7 with the paths of a peer's state, which it brings (src/replication/), and what of the core they stand on: none
+  // of it new to a database that syncs — a client in one bundle weighs what it weighed (70.691 KB measured).
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 70.7 },
+  // What takes another node's state, the core's until 2026-12-28: a peer's page, a joined snapshot, a refused op undone.
+  // Alone it bundles what it folds and writes with — the op model, the log, the commit path — which every database has:
+  // beside the core it is some 10 KB, the main entry's until then (43.251 KB measured).
+  {
+    label: 'replication — browser (@alexify/syncom/replication)',
+    entry: 'src/replication/replication.js',
+    platform: 'browser',
+    budget: 43.3,
+  },
+  // The hosting side: the unit, the sessions, whose a node is and what was taken back from it. A browser that hosts for
+  // its peers over WebRTC carries it (38.379 KB measured, 2026-12-28); most of it is beside `/sync` in one bundle.
+  { label: 'host — browser (@alexify/syncom/host)', entry: 'src/host/host.js', platform: 'browser', budget: 38.4 },
+  // The hubs of a shared log: servers', and self-contained all the same (25.809 KB measured, 2026-12-28).
+  { label: 'hubs — browser (@alexify/syncom/hubs)', entry: 'src/hubs/hubs.js', platform: 'browser', budget: 25.85 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -2145,7 +2173,7 @@ const ENTRIES = [
     // 48.05 with a refused op undone (2026-12-27) (48.030 KB measured, 470 B of it). 48.05, raised by measure.
     // 48.45 with what a host refused, told on (2026-12-27) (48.407 KB measured, 386 B of it). 48.45, raised by measure.
     // 49.2 with a scope more fetched alone (2026-12-28) (49.152 KB measured, 37 B of it). 49.2, raised by measure.
-    budget: 49.2,
+    budget: 41,
   },
   // Local documents: a store over the `local` kv namespace, the plugin — measured with the kv namespace and the
   // contained event it shares with the core (collections plan, C4.1). 2.3 measured; 2.5.
@@ -2752,12 +2780,16 @@ const bundle = async (entry, platform, minify) => {
 // duplicated between a block and the core) would show as the difference.
 const COMPOSITE = [
   'index.js',
+  'src/fs/fs.js',
+  'src/replication/replication.js',
   'src/text/text.js',
   'src/tree/tree.js',
   'src/signing/signing.js',
   'src/chain/chain.js',
   'src/encryption/encryption.js',
   'src/sync/sync.js',
+  'src/host/host.js',
+  'src/hubs/hubs.js',
   'src/schema/schema.js',
   'src/telemetry/telemetry.js',
   'src/query/query.js',
@@ -2775,10 +2807,18 @@ const COMPOSITE = [
 // with it (0.302 KB, measured; held to the bytes `/all` measures, not to its row's rounded figure, which read 321).
 // Raised by measure from 0.3.
 const COMPOSITE_TOLERANCE_KB = 0.35;
-const composite = () => ({
-  contents: COMPOSITE.map((entry, i) => `import * as m${i} from './${entry}'; globalThis.m${i} = m${i};`).join('\n'),
+
+// What a browser app that keeps its records in IndexedDB and dials a host ships, in one bundle: the entries weigh less
+// together than their rows add up to, and code moved from one of them to another changes nothing here — so this row,
+// not theirs, says whether a client got lighter.
+const CLIENT = ['index.js', 'src/idb/idb.js', 'src/sync/sync.js'];
+// 138.95 since the host's side and the files engine left it (138.914 KB measured, 2026-12-28); 181.5 before.
+const CLIENT_BUDGET_KB = 138.95;
+
+const together = (entries) => ({
+  contents: entries.map((entry, i) => `import * as m${i} from './${entry}'; globalThis.m${i} = m${i};`).join('\n'),
   resolveDir: ROOT,
-  sourcefile: 'composite.js',
+  sourcefile: 'together.js',
 });
 
 const kb = (bytes) => {
@@ -2790,6 +2830,9 @@ const main = async () => {
   const over = [];
   // `/all`'s bytes as measured: the composite is held to them, not to the row's figure rounded to a tenth of a KB.
   let allBytes = 0;
+  // The main entry through the same glue as an entry beside it, so that the two differ by the entry alone.
+  const weigh = async (entries) => gzipSync(await bundle(together(entries), 'browser', true), { level: 9 }).length;
+  const coreBytes = await weigh(['index.js']);
   for (const { label, entry, platform, budget } of ENTRIES) {
     // The browser entry is bundled through the self-contained plugin, so an
     // import that does not belong fails the build here rather than inflating a
@@ -2801,18 +2844,22 @@ const main = async () => {
       over.push(`${entry}: ${kb(gzip)} min+gzip is over its ${budget} KB budget`);
     }
     if (label.startsWith('all — browser')) allBytes = gzip;
+    // Of the main entry, and of /all, which is made of it, there is nothing to say beside it.
+    const isBeside = platform === 'browser' && entry !== 'browser.js' && entry !== 'src/all/all.js';
+    const beside = isBeside ? kb((await weigh(['index.js', entry])) - coreBytes) : '—';
     rows.push({
       label,
       raw: kb(raw.length),
       min: kb(min.length),
       gzip: kb(gzip),
+      beside,
       budget: budget === undefined ? '—' : `${budget.toFixed(1)} KB`,
     });
   }
 
   // The composite against `/all`: nothing bundled twice.
   const allRow = rows.find((row) => row.label.startsWith('all — browser'));
-  const whole = gzipSync(await bundle(composite(), 'browser', true), { level: 9 }).length;
+  const whole = gzipSync(await bundle(together(COMPOSITE), 'browser', true), { level: 9 }).length;
   if (Math.abs(whole - allBytes) > COMPOSITE_TOLERANCE_KB * 1024) {
     over.push(
       `the core and every block together weigh ${kb(whole)}, /all ${allRow.gzip}: more than ${COMPOSITE_TOLERANCE_KB} KB apart — something is bundled twice`,
@@ -2823,13 +2870,28 @@ const main = async () => {
     raw: '—',
     min: '—',
     gzip: kb(whole),
+    beside: '—',
     budget: `${allRow.gzip} ± ${COMPOSITE_TOLERANCE_KB}`,
   });
 
-  console.log('| Entry | raw | min | min+gzip | budget |');
-  console.log('| ----- | ---:| ---:| --------:| ------:|');
+  const client = await bundle(together(CLIENT), 'browser', true);
+  const clientGzip = gzipSync(client, { level: 9 }).length;
+  if (clientGzip > CLIENT_BUDGET_KB * 1024) {
+    over.push(`a browser client: ${kb(clientGzip)} min+gzip is over its ${CLIENT_BUDGET_KB} KB budget`);
+  }
+  rows.push({
+    label: 'a browser client: core + idb + sync, in one bundle',
+    raw: '—',
+    min: kb(client.length),
+    gzip: kb(clientGzip),
+    beside: '—',
+    budget: `${CLIENT_BUDGET_KB.toFixed(1)} KB`,
+  });
+
+  console.log('| Entry | raw | min | min+gzip | with core | budget |');
+  console.log('| ----- | ---:| ---:| --------:| ---------:| ------:|');
   for (const row of rows) {
-    console.log(`| ${row.label} | ${row.raw} | ${row.min} | ${row.gzip} | ${row.budget} |`);
+    console.log(`| ${row.label} | ${row.raw} | ${row.min} | ${row.gzip} | ${row.beside} | ${row.budget} |`);
   }
 
   // Reported after the table: seeing every number is what makes a budget

@@ -107,7 +107,7 @@ These are the areas where a report matters most, roughly in order:
   evidence claim rests on blocks hashing to what they are filed under and on
   `validate` walking `prev` honestly. A way to mutate a record or block and
   still pass `validate` is a vulnerability.
-- **Replication** (`src/sync/`, `src/apply.js`, `src/word.js`, `src/ops.js`,
+- **Replication** (`src/sync/`, `src/replication/apply.js`, `src/replication/word.js`, `src/ops.js`,
   `src/log.js`). A peer is
   trusted with everything its scopes cover: anything that passes `hello`
   (the transport's own authentication, the unit's `access`, your

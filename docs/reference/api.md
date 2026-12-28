@@ -47,7 +47,7 @@ opened. The guide is [Database](../guide/database).
 | `path` | `'syncom'` | Directory (or OPFS path) holding the identity, keys, chain, data, log and peers; under another engine, the name the engine keys the database by |
 | `name` | its `path` | What the database is called: in every log record (`db`), the `lease` event and the shared facade's events, the spans and metrics (`syncom.db`), the messages of its errors and `stats().name`; 1 to 128 characters, no control character. Kept with the database at its first open (`name.json` of its root namespace): an open that names another is `ALX_ERR_NAME_MISMATCH`, one that names none takes it, a follower reads its writer's. The `path` when that is absent. A branch is `<parent's name>:<path>` unless named |
 | `closeDuplicates` | `false` | A writer of this process already open at the same `path` over the same engine (or backend) is closed before this one opens — a module a dev server reloads. Without it a second writer is `ALX_ERR_LOCKED` at once under `lock: 'fail'`, before its engine opens, and waits for the first under `'wait'`; a follower and `lock: false` are never counted |
-| `engine` | the files engine over `fsi` | The storage engine every byte goes through — `isEngine`; `filesEngine(fsi)` is what `fsi` builds; an engine and a backend together are a `TypeError` (see [Engines and backends](#engines-and-backends)) |
+| `engine` | the files engine over `fsi`; none in a browser, where the core asks for one (`/all` opens over OPFS) | The storage engine every byte goes through — `isEngine`; `filesEngine(fsi)` is what `fsi` builds; an engine and a backend together are a `TypeError` (see [Engines and backends](#engines-and-backends)) |
 | `fsi` | `node:fs` / OPFS | The backend of the files engine — any object with `read`, `write`, `exists`, `remove`, `list` (see [Engines and backends](#engines-and-backends)) |
 | `durable` | `false` | fsync after every write, where the backend can (`node:fs`); a backend without `sync` logs at debug and is as durable as it is; OPFS and memory are as durable as they are |
 | `defer` | `16` | Record files may lag the log by this many ms (a non-negative integer; `0` lands every write at once) — the writes of one record within the window coalesce into one file and one block, what typing into a text or a list wants; a flush that took longer than the window makes the next window as long as it took; `flush()`, `tag()` and `close()` land them first, and a crash replays the batch at the next open |
@@ -444,9 +444,9 @@ const { sync, SyncManager, isSyncLink } = require('@alexify/syncom/sync');
 
 `sync` is the plugin: `createDatabase({ plugins: [sync] })` gives the storage its
 manager at `storage.sync`, built once the log is open; without it
-`storage.sync` is `ALX_ERR_PLUGIN_MISSING`, and a transport of the application's own
-carries ops with the core's `outbound()` and `applyRemote()` (see
-[Without the plugin](../guide/sync-protocol#sync-without-the-plugin)). The options
+`storage.sync` is `ALX_ERR_PLUGIN_MISSING`. It is the dialing side: the methods marked *`/host`* below are the
+[`host` plugin](#host-subpath)'s and `shared()` the [`hubs`](#hubs-subpath) one's, each `ALX_ERR_PLUGIN_MISSING` without it.
+The plugin brings what [`/replication`](#replication-subpath) does. The options
 (`createDatabase({ sync })`), the hooks, the link contract and the apply path are the
 core's.
 
@@ -468,15 +468,15 @@ Extends `Emitter`. See [Sync](../guide/sync-protocol).
 | `awaitInSync({ signal? }?)` | `Promise<void>` | Resolves once every enabled node is in sync with this one: its link up and greeted, nothing left to push to it (no outbox, no push in flight, not behind, no attachment's bytes going up) and — where it subscribes — its feed read to its end; a node disabled or whose dial failed is not waited for; `signal` cuts the wait short (rejects with its reason) |
 | `awaitInitialReplication({ signal? }?)` | `Promise<void>` | Resolves once every enabled node has been in sync at least once since it was dialed — the first handshake and the first lull of its feed (or its push, for a push-only node) |
 | `awaitDocumentPushed(sid, { signal? }?)` | `Promise<void>` | Resolves once the newest op this node made for the record is acknowledged by every enabled node it goes to (of the op's scope, taking pushes); at once when this node made none |
-| `hosted()` | `Array<{ node, scopes, since, cursor }>` | Hosting side: every peer with a live `changes` feed here (`scopes` null means every scope) |
+| `hosted()` | `Array<{ node, scopes, since, cursor }>` | *`/host`*: every peer with a live `changes` feed here (`scopes` null means every scope) |
 | `transfers()` | `Array<{ direction, url, digest, sid, attachment, via, bytes, size }>` | The transfers of a blob's bytes under way, to and from the peers this node dials — an upload, a `fetchBlob`, a `fetchBytes` — each as the [`transfer`](./events) event tells it, with how far it is now; a copy. Empty where none is in flight |
-| `sessions()` | `Array<{ node, connections, principals?, undecided? }>` | Hosting side: every peer greeted here with a live session, how many connections hold one — what a `revoke` reaches — and the ids of the users behind them where the transport knows its callers; a session goes with its socket, and a read that carried its hello leaves none; `undecided` how many of the connections nobody can tell the rights of now |
-| `revoke(node, scopes)` | `Promise<void>` | Hosting side: takes `scopes` back from the peer `node` on every unit of this manager — its live feeds end, it is told at once (`syncom/revoke`), its grant is narrower from here on and its next hello says so (`revoked`); the `revoke` event. `['*']` takes every scope, by whatever name it was granted, and leaves the global records; of a grant of everything the rest is left: `['*', '@a']` is every scope but `a`. It stands until `unrevoke()`. All of that at the call; it resolves once the row of the node (`revoked/<hash>` of the kv) is on the medium, so a restart grants the scopes no more, and rejects with `ALX_ERR_UNPERSISTED` where the medium refused it: the scopes are held back for as long as the process lasts, and are to be said again. `ALX_ERR_READ_ONLY` on a hub that cannot write. Over a shared log the revocation is appended to the topic for every hub to take back (their `revoke` event says `via: 'shared'`) |
-| `unrevoke(node, scopes)` | `Promise<string[]>` | Hosting side: gives `scopes` back to the node that `revoke()` took, every one it lacks for `['*']`; the `unrevoke` event. What its user may have of them it is granted again: a node that is connected is told to greet again (`syncom/greet`) and fetches their records anew, one that is away is granted them at its next hello. Resolves to the scopes the node lacks no more — none for a scope by its name while `'*'` is held back, or where nothing was — once that is on the medium; `ALX_ERR_UNPERSISTED` where it is not, or where the row of the node does not read (but for `['*']`, which writes it anew): nothing was given back. `ALX_ERR_READ_ONLY` on a hub that cannot write. Over a shared log every hub gives them back, but for a revocation another hub made that this one has not heard of yet: that one stands |
-| `reauthorize(where?)` | `number` | Hosting side: what users may have changed — a role taken, a team left: the unit's `scopes` is asked again now for the sessions `where({ node, principal })` answers `true` for (every session without it), and nothing more goes by the answer before. What a user may have no more is over at once, as after a `revoke` but for as long as the answer says so (`syncom/revoke` with `durable: false`); of what it may have more, its nodes are told to greet again (`syncom/greet`). Answers how many sessions were asked. On this hub alone: every server of an application hears of a user by wrpc's `server.rpc.recheck({ subject })`, and one that heard nothing asks after `unit({ revalidate })` |
-| `release(node)` | `Promise<boolean>` | Hosting side: the node nobody's again (`unit({ nodes: 'bind' })`): the next user that greets as it has it — a device handed on, a database moved to another account. Resolves to whether it was somebody's; told to the other hubs of a shared log; `ALX_ERR_READ_ONLY` on one that cannot write |
-| `shared()` | `SharedStats \| null` | The [shared log](../guide/server-scaling#serve-every-hub-from-one-log) as this hub stands to it: `topic`, `inbox`, `running`, `cursor` (the consumer's, per topic), `appended` (this node's own log position appended through), `behind`, `words` (what it has to say to the others beside its ops and the topic did not take yet), `asking` (new to the topic, it asked the others what they keep of the nodes and has no answer yet), `stuck`, `shadow` (a read-only hub keeps the vector as the log moved it) and the counts `relayed`, `entries`, `applied`, `forwarded`, `malformed`, `appendFailures`; null without one |
-| `unit({ access, scopes, revalidate, nodes, actor, forward, authorizeWrite, prove, relays, query, tracked, pageSize, pageBytes, limits, meta, presence, allow }?)` | router unit | The procedures a host mounts: `hello`, `push`, `snapshot`, `changes`, `prove` (the key's proof), `blob` (an attachment's bytes, as `allow.blob` serves them), `query` and `count` under `{ query }`, and the inbound event `on.presence` — a peer's [presence](../guide/presence) update, checked (its own node, a scope it asked for, `presence.rate` per second — 20 — signed under `'require'`) and relayed to the scope's room but the sender; the host keeps the newest state per node (`presence.max` per scope, 1 024; for `presence.timeout` ms, 30 000) and hands them to a newcomer at hello — see [Hosting](#unit-options) |
+| `sessions()` | `Array<{ node, connections, principals?, undecided? }>` | *`/host`*: every peer greeted here with a live session, how many connections hold one — what a `revoke` reaches — and the ids of the users behind them where the transport knows its callers; a session goes with its socket, and a read that carried its hello leaves none; `undecided` how many of the connections nobody can tell the rights of now |
+| `revoke(node, scopes)` | `Promise<void>` | *`/host`*: takes `scopes` back from the peer `node` on every unit of this manager — its live feeds end, it is told at once (`syncom/revoke`), its grant is narrower from here on and its next hello says so (`revoked`); the `revoke` event. `['*']` takes every scope, by whatever name it was granted, and leaves the global records; of a grant of everything the rest is left: `['*', '@a']` is every scope but `a`. It stands until `unrevoke()`. All of that at the call; it resolves once the row of the node (`revoked/<hash>` of the kv) is on the medium, so a restart grants the scopes no more, and rejects with `ALX_ERR_UNPERSISTED` where the medium refused it: the scopes are held back for as long as the process lasts, and are to be said again. `ALX_ERR_READ_ONLY` on a hub that cannot write. Over a shared log the revocation is appended to the topic for every hub to take back (their `revoke` event says `via: 'shared'`) |
+| `unrevoke(node, scopes)` | `Promise<string[]>` | *`/host`*: gives `scopes` back to the node that `revoke()` took, every one it lacks for `['*']`; the `unrevoke` event. What its user may have of them it is granted again: a node that is connected is told to greet again (`syncom/greet`) and fetches their records anew, one that is away is granted them at its next hello. Resolves to the scopes the node lacks no more — none for a scope by its name while `'*'` is held back, or where nothing was — once that is on the medium; `ALX_ERR_UNPERSISTED` where it is not, or where the row of the node does not read (but for `['*']`, which writes it anew): nothing was given back. `ALX_ERR_READ_ONLY` on a hub that cannot write. Over a shared log every hub gives them back, but for a revocation another hub made that this one has not heard of yet: that one stands |
+| `reauthorize(where?)` | `number` | *`/host`*: what users may have changed — a role taken, a team left: the unit's `scopes` is asked again now for the sessions `where({ node, principal })` answers `true` for (every session without it), and nothing more goes by the answer before. What a user may have no more is over at once, as after a `revoke` but for as long as the answer says so (`syncom/revoke` with `durable: false`); of what it may have more, its nodes are told to greet again (`syncom/greet`). Answers how many sessions were asked. On this hub alone: every server of an application hears of a user by wrpc's `server.rpc.recheck({ subject })`, and one that heard nothing asks after `unit({ revalidate })` |
+| `release(node)` | `Promise<boolean>` | *`/host`*: the node nobody's again (`unit({ nodes: 'bind' })`): the next user that greets as it has it — a device handed on, a database moved to another account. Resolves to whether it was somebody's; told to the other hubs of a shared log; `ALX_ERR_READ_ONLY` on one that cannot write |
+| `shared()` | `SharedStats \| null` | *`/hubs`*: the [shared log](../guide/server-scaling#serve-every-hub-from-one-log) as this hub stands to it: `topic`, `inbox`, `running`, `cursor` (the consumer's, per topic), `appended` (this node's own log position appended through), `behind`, `words` (what it has to say to the others beside its ops and the topic did not take yet), `asking` (new to the topic, it asked the others what they keep of the nodes and has no answer yet), `stuck`, `shadow` (a read-only hub keeps the vector as the log moved it) and the counts `relayed`, `entries`, `applied`, `forwarded`, `malformed`, `appendFailures`; null without one |
+| `unit({ access, scopes, revalidate, nodes, actor, forward, authorizeWrite, prove, relays, query, tracked, pageSize, pageBytes, limits, meta, presence, allow }?)` | router unit | *`/host`*: the procedures a host mounts: `hello`, `push`, `snapshot`, `changes`, `prove` (the key's proof), `blob` (an attachment's bytes, as `allow.blob` serves them), `query` and `count` under `{ query }`, and the inbound event `on.presence` — a peer's [presence](../guide/presence) update, checked (its own node, a scope it asked for, `presence.rate` per second — 20 — signed under `'require'`) and relayed to the scope's room but the sender; the host keeps the newest state per node (`presence.max` per scope, 1 024; for `presence.timeout` ms, 30 000) and hands them to a newcomer at hello — see [Hosting](#unit-options) |
 | `presence(instance)` | `() => void` | Carries a [presence](../guide/presence) instance: its updates go to every connected host as the `syncom/presence` event, a host's come back to it, a host hands its room's at hello; returns the function that stops carrying it |
 
 Properties: `storage`, `started`.
@@ -713,16 +713,9 @@ something of its own. A `SyncomError`; exported from the package root. A
 validator may throw one of its own — `new ValidationError(message, { entity,
 issues })` — and the write rejects with it as it is.
 
-### `isSyncLink(value)` / `outbound(log, { exclude, vector, scopes, own, allStreams })`
+### `isSyncLink(value)`
 
-`isSyncLink` is the structural check for the [link contract](./wire#the-link-contract).
-`outbound` is the selection a push and a branch merge make, as a function:
-what `log` (`storage.log`) has that a receiver (`exclude`, its node id)
-lacks by its version `vector`, in `scopes` (`null`: every scope), as `{ ops,
-first }` — `first` the first seq the log retains per stream of the sender
-(`own`), or of every origin with `allStreams`. With `applyRemote()` on the
-receiving side it is the updates API of a transport of the application's
-own, no `sync` plugin needed (see [Without the plugin](../guide/sync-protocol#sync-without-the-plugin)).
+The structural check for the [link contract](./wire#the-link-contract).
 
 ### `isSharedLog(value)`
 
@@ -732,6 +725,50 @@ so does `mongoSharedLog()` of `@alexify/syncom/mongodb`): what
 `createDatabase({ sync: { sharedLog } })` takes — the log alone, or `{ log, topic,
 inbox }` — for the hubs of a mesh to serve `changes` from one log, so a client
 resumes on any of them; see [Scaling](../guide/server-scaling#serve-every-hub-from-one-log).
+
+## Host (subpath)
+
+```js
+const { host } = require('@alexify/syncom/host');
+```
+
+What a node that is dialed adds to `storage.sync`: `createDatabase({ plugins: [sync, host] })`. The methods marked
+*`/host`* above — `unit()`, `hosted()`, `sessions()`, `revoke()`, `unrevoke()`, `reauthorize()`, `release()` — and the option
+`sync.authorizeWrite`. Without the plugin the methods throw `ALX_ERR_PLUGIN_MISSING` (the ones that answer a promise reject
+with it), and `createDatabase()` refuses the option. It needs `sync` registered before it. A client that only dials leaves
+it out; a node in a browser that hosts for its peers over WebRTC registers it like a server.
+
+## Hubs (subpath)
+
+```js
+const { hubs, isSharedLog } = require('@alexify/syncom/hubs');
+```
+
+Several hosts over one [shared log](../guide/server-scaling#serve-every-hub-from-one-log): `createDatabase({ plugins: [sync,
+host, hubs], sync: { sharedLog } })`, and `sync.shared()`, the log as this hub stands to it — null for a database opened
+without one. Without the plugin both are `ALX_ERR_PLUGIN_MISSING`. It needs `host` registered before it. Several writers
+(`writers: 'many'`) host, and run a [pipeline](../guide/pipeline), over a shared log alone, so they register it.
+
+## Replication (subpath)
+
+```js
+const { replication, outbound } = require('@alexify/syncom/replication');
+```
+
+What takes another node's state, as a plugin: `storage.applyRemote()`, `mergeSnapshot()` and `adoptVector()`, which reject
+with `ALX_ERR_PLUGIN_MISSING` without it. The `sync` plugin brings the same, so a database that syncs does not name it;
+a database that merges a branch (`/branch`) or a dump (`importJSON({ mode: 'merge' })`, `migrateStorage({ mode: 'merge' })`)
+or carries ops over a transport of its own registers `plugins: [replication]`. `storage.snapshot()` is the core's.
+
+### `outbound(log, { exclude, vector, scopes, own, allStreams })`
+
+`outbound` is the selection a push and a branch merge make, as a function:
+what `log` (`storage.log`) has that a receiver (`exclude`, its node id)
+lacks by its version `vector`, in `scopes` (`null`: every scope), as `{ ops,
+first }` — `first` the first seq the log retains per stream of the sender
+(`own`), or of every origin with `allStreams`. With `applyRemote()` on the
+receiving side it is the updates API of a transport of the application's
+own, no `sync` plugin needed (see [Without the plugin](../guide/sync-protocol#sync-without-the-plugin)).
 
 ## Operation log and model
 
@@ -1663,8 +1700,10 @@ A backend — an **fsi** — is five functions over "a directory and a file name
 empty). `write` creates the directory; `remove` is a no-op when the file is
 absent. An optional `sync(dir, file)` is fsync.
 
-The package root exports the platform's own — `node:fs/promises` on the
-server, OPFS in the browser — as those five functions, and:
+`@alexify/syncom/fs` exports the platform's own — `node:fs/promises` on the
+server, OPFS in the browser — as those five functions, with `filesEngine(fsi?)`, over that backend where none is given.
+The package root exports them in Node.js too, and in a browser has neither: `createDatabase()` and `dropDatabase()` ask for
+an `engine` there, `ArgumentError` without one (`@alexify/syncom/all` keeps OPFS by default). And:
 
 | Export | Notes |
 | --- | --- |

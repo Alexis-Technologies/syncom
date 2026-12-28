@@ -12,9 +12,10 @@ which one to choose; this page says what each one does.
 
 Everything a database persists (records, the op log, the chain, the keys, the peer registry, the catalog, the
 tags, local documents, checkpoints, attachments' bytes) goes through its **engine**. `createDatabase({ engine })`
-takes one. Without it the database opens through the **files engine** over a backend, an **fsi**: the
-platform's own (`node:fs/promises` in Node, OPFS in a browser bundle), or the one `createDatabase({ fsi })`
-names.
+takes one. Without it a database opens in Node.js through the **files engine** over a backend, an **fsi**: the
+platform's own (`node:fs/promises`), or the one `createDatabase({ fsi })` names. In a browser the core has no engine of its
+own and refuses a database without one (`ArgumentError`): `filesEngine()` of `@alexify/syncom/fs` is the files engine over
+OPFS, or over a backend given, and what `@alexify/syncom/all` opens with there.
 
 ## Engine
 
@@ -319,7 +320,7 @@ the files engine, the volume (`statfs` of the path in Node, `usage` null; the St
 ### The log medium
 
 `log` is what `OpLog` writes its groups, segments and index through; the core owns the log itself. The files
-engine's is the journal store of `src/files/journal.js`; the memory engine's `logStore` in
+engine's is the journal store of `src/fs/journal.js`; the memory engine's `logStore` in
 `src/memory/engine.js` is the smallest model of the same contract.
 
 | Member | Meaning |
@@ -510,7 +511,7 @@ handed: two databases may share one. `tests/suites/fsi.js` is the contract as a 
 | Backend | Where | Notes |
 | --- | --- | --- |
 | `node:fs/promises` | Node.js, the default | All three optional functions. `append` writes through a descriptor held open, one per directory and 64 at most in the process, the least recently used closed first; `remove` closes its own. The root of the package exports its five functions by name (`read`, `write`, `exists`, `remove`, `list`) and the whole backend, frozen, as `defaultFsi` — with the three optional ones, so a backend built from it (`{ ...defaultFsi, sync: spy }`, `atRest(defaultFsi, …)`, `layered([…, defaultFsi])`) keeps the exclusive `create` for the lock, `sync` for `durable` and `append` for the journal; an object of the five functions alone has none of them (a file per log group, no fsync) |
-| OPFS (`src/fsi.browser.js`) | A browser bundle, the default | Paths resolve against `navigator.storage.getDirectory()`; directory handles are cached and resolved again when stale. Writes go through `createWritable()`, durable when the writable closes. No `sync`, `create` or `append`; the browser root's `defaultFsi` is the five functions |
+| OPFS (`src/fsi.browser.js`) | A browser bundle: `filesEngine()` of `@alexify/syncom/fs`, the default of `/all` | Paths resolve against `navigator.storage.getDirectory()`; directory handles are cached and resolved again when stale. Writes go through `createWritable()`, durable when the writable closes. No `sync`, `create` or `append`; the browser root's `defaultFsi` is the five functions |
 | `createIdbFsi({ name, store, indexedDB })` (`/idb`) | A browser | One IndexedDB database (`'syncom'`), one object store (`'files'`) keyed `[dir, name]` with an index on `dir`, version 1. A transaction per call; a write resolves on the transaction's `complete`. Opened on the first call, reopened after another tab deletes or upgrades it; `close()` is its own |
 | `memory()` (`/memory`) | Anywhere | A `Map` of `dir/name` to text; `create` and `append`; `size` and `dump()`. Nothing survives the process |
 | `layered(layers, options)` (`/layered`) | Anywhere | One backend over several (see [Layers](#layers)) |

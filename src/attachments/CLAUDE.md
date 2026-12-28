@@ -45,7 +45,7 @@ sweep')` first (ALX_ERR_CLOSED, ALX_ERR_READ_ONLY on a follower), then `blobs.li
   while a sweep runs the plugin listens to `change` (`#heard`, syncom's own listener through LISTEN, on only while
   `#sweeps` is not empty) and marks what each op names in every sweep under way (and remembers it as `landed`: its
   published copy is not that sweep's to take back). And what a sync host is ANSWERING for is held as a put is (`#hold`
-  through the plugin's seam, `blobPut` from the record that names the digest to its answer — src/sync/blobs/host.js
+  through the plugin's seam, `blobPut` from the record that names the digest to its answer — src/host/blobs.js
   `held`): a sweep that reaches the digest leaves it, and one that is removing it now is waited for, so the host's
   probe then says the bytes are not here. Do not add a way for a register to land that neither announces an op nor
   holds. What stays this instance's alone: the log is NOT marked (a register restored AFTER its bytes were swept names
@@ -55,7 +55,7 @@ sweep')` first (ALX_ERR_CLOSED, ALX_ERR_READ_ONLY on a follower), then `blobs.li
   never carries bytes.
 - **Bytes are believed by digest alone, and a register only as far as it is one.** A node that reads a register whose
   bytes it lacks asks the connected peers (`sync.fetchBytes(digest, { sid, name })`, `syncom/blob { digest, sid, name }`
-  — a host serves a digest only where a live record in the peer's scopes names it, src/sync/blobs/host.js `blobNamed`;
+  — a host serves a digest only where a live record in the peer's scopes names it, src/host/blobs.js `blobNamed`;
   a digest alone only under `allow.blob: 'any'`), hashes what it got and keeps it only when the hash is the digest
   (`sync.blob.mismatch` otherwise, the next peer asked; where none served them the plugin's ALX_ERR_BLOB_NOT_FOUND
   keeps what the fetch said — `asked`, `busy`, `failed`, `cause`, `#missing` — or a reader cannot tell a blob nobody
@@ -132,7 +132,7 @@ sweep')` first (ALX_ERR_CLOSED, ALX_ERR_READ_ONLY on a follower), then `blobs.li
 expires })` answers `{ url, expires, public }` and moves no byte: signed HERE where the engine's own store signs
   and holds the blob — the seam's `blobStore()?.presign`, past the read-only wrapper, so a follower signs as its
   writer does; `check` first, a URL to nothing is no link — else by a host this node dials
-  (`sync.blobLink` → `syncom/blob { link: true, expires? }` → `linkedBlob` in src/sync/reads.js: through the door
+  (`sync.blobLink` → `syncom/blob { link: true, expires? }` → `linkedBlob` in src/host/reads.js: through the door
   of the bytes (`blobHeld`), only under `unit({ direct })` with `get` (403 `NO_LINKS`), the time asked clamped to
   `direct.maxExpires`, 503 `SIGN_FAILED` where the store cannot sign — there are no bytes to answer instead), and
   in a follower tab by the leader (its `attachment` procedure). Nobody: `ALX_ERR_BLOB_URL_UNAVAILABLE`. What the register does not
@@ -162,7 +162,7 @@ expires })` answers `{ url, expires, public }` and moves no byte: signed HERE wh
   copy, with a URL that does not end, for its own `url()` (and for a tab's, through `attachment`). A unit's rule rules
   that unit ALONE — never the node's own calls — which is why the node's rule is the plugin's option, and a host
   reaches it through the plugin's own seam (`db.attachments[SOURCE]`: `{ rule, shown }`, beside `hold` and a dump's
-  `read` and `take` by digest — `publishingOf` in src/sync/blobs/host.js, null without the plugin; the core lends nothing for it). A rule is asked with the record
+  `read` and `take` by digest — `publishingOf` in src/host/blobs.js, null without the plugin; the core lends nothing for it). A rule is asked with the record
   (`seam.load(sid)`, read only where a rule is), `node` null for the node's own call. In a follower tab a rule of the
   call is a function, which crosses no channel: refused there (src/shared/shared.js `#leaders`), never dropped — the
   leader's rule decides. The copy is laid in four places and they must stay four: at a local put or `publish()`

@@ -12,7 +12,8 @@ const syncom = require('../src/all/all.js');
 const core = require('../index.js');
 const { memory } = require('../src/memory/memory.js');
 const { sync } = require('../src/sync/sync.js');
-const { packOps } = require('../src/ops.js');
+const { host: hosting } = require('../src/host/host.js');
+const { packOps } = require('../src/sync/wire.js');
 const { createTemp, cleanupTemp } = require('./utils/temp.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { waitUntil } = require('./utils/mesh.js');
@@ -168,7 +169,13 @@ describe('A node restored from an older copy of its directory', () => {
   // the application opens it with `sync.rewind: 'adopt'`.
   it('should report REWOUND without signing and move nothing; rewind: adopt moves it', async (t2) => {
     const createDatabase = async (dir, options = {}) => {
-      const storage = await core.createDatabase({ path: dir, logger: false, defer: 0, plugins: [sync], ...options });
+      const storage = await core.createDatabase({
+        path: dir,
+        logger: false,
+        defer: 0,
+        plugins: [sync, hosting],
+        ...options,
+      });
       t2.after(() => storage.close().catch(() => {}));
       return storage;
     };

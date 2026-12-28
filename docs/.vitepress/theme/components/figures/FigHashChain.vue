@@ -4,7 +4,7 @@
 // stream is a chain; a writer that makes two ops under one seq sends one to each hub, each hub takes
 // the first it is handed, and the hub handed the other — or the next op of the other branch — refuses
 // it as EQUIVOCATION (reason seq, then chain), neither logged nor relayed.
-// Depicts: src/header.js (headerOf, fingerprintOf), src/commit.js (link), src/apply.js (admit,
+// Depicts: src/header.js (headerOf, fingerprintOf), src/commit.js (link), src/replication/apply.js (admit,
 // equivocates), src/log.js (fingerprintOf, the heads).
 import SyncFigure from './SyncFigure.vue';
 

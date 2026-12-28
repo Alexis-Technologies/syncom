@@ -1,7 +1,7 @@
 'use strict';
 
 // Whether a regular expression's source is safe to run over a peer's rows, and the bound it then runs under. What a
-// host serving `query` under `regex: 'safe'` asks of a `$regex` before it compiles it (src/sync/reads.js); the rest of
+// host serving `query` under `regex: 'safe'` asks of a `$regex` before it compiles it (src/host/reads.js); the rest of
 // a pattern is the engine's to judge. A scan of the source, never a compile: a character class is skipped whole, an
 // escape with the character it escapes. Refused: a quantified group with a quantifier or an alternation inside it
 // (`(a+)+`, `(a|aa)*`, `(\w+\s?)+`), a backreference (`\1`, `\k<name>`), a lookaround (`(?=`, `(?!`, `(?<=`,

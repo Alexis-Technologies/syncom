@@ -5,7 +5,7 @@
 // seq), persisted, then announced — in that order, for every kind of local
 // write (`write`, `set`, `inc`, `add`, `remove`, `splice`, `assign`, `move`,
 // `mark`, `tree`, `delete`, `purge`; a bootstrap's merges go through
-// src/bootstrap.js). `core` is what Storage lends its write paths:
+// src/replication/join.js). `core` is what Storage lends its write paths:
 // the log, the clock, the chain, the entries, the hook runner and the
 // lensed readers — see Storage#open.
 
@@ -191,7 +191,7 @@ const commitSealed = async (core, type, sid, payload, current, context, source) 
 // for the rest (a delete or a purge empties it, but the op still belongs where
 // the record was). A set's delta alone would name no scope a field-based
 // `sync.scope` reads, and the op would go to every peer. One reading for the
-// writer and for the host that holds a pushed op to it (src/apply.js): `payload`
+// writer and for the host that holds a pushed op to it (src/replication/apply.js): `payload`
 // is a peer's op there, of any shape.
 const scopeData = (type, payload, current) => {
   const data = current?.data ?? {};
@@ -441,7 +441,7 @@ const applyLocal = (core, op, current) => {
  * header, and so the fingerprint, covers the payload — src/header.js), and
  * is fingerprinted. Before the op is signed and appended, at every place
  * that mints one: here, a transaction, a bootstrap's merges and advance
- * (src/bootstrap.js). Returns the fingerprints beside `ops`, what the log keeps.
+ * (src/replication/join.js). Returns the fingerprints beside `ops`, what the log keeps.
  */
 const link = async (ops, held, signs) => {
   const fps = [];
@@ -562,7 +562,7 @@ const announced = (core, op, entry, delta, source, via, committed, changes, refr
     const event = commitEvent(core, op, entry, isAlive(entry), committed, source, changes);
     core.emit('commit', event);
   }
-  // The log position rides on the event: what a relay covers the op by (src/sync/hubs/shared.js).
+  // The log position rides on the event: what a relay covers the op by (src/hubs/shared.js).
   core.emit('change', op, via, { changes, seq: committed === null ? null : committed.seq });
 };
 

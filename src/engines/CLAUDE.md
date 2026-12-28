@@ -26,7 +26,7 @@ src/engines/copy.js       copyEngine(from, to, { path, batch, blobs }): the data
   error back (a `SyncomError` with its code and fields, a `TypeError`, an `EEXIST` — never a file system's `path`,
   `syscall` or `errno`). A callback never crosses — `append`'s `onFail` is the answer `{ landed: false, error }`,
   `scrub`'s `entriesBetween` the scrubbed entries themselves, sent along (the journal rebuilds nothing from less than
-  it held: src/files/CLAUDE.md); `drop(segment)` names the segment by its range, since the proxy's `segments` are
+  it held: src/fs/CLAUDE.md); `drop(segment)` names the segment by its range, since the proxy's `segments` are
   copies, and the OpLog reads `segments` again after every drop. An error crosses with its `cause` one level deep
   (`{ name, message, code }`). `held` (an engine of its own lease) and `sweep` (the served side's, under the lock
   this side holds) are asked over the port; `estimate` and the catalog's store are not, and the proxy says so

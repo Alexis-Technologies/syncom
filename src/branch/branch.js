@@ -6,7 +6,7 @@
 // storage like any other — it dials, hosts, tags, has a history — and it
 // is merged back, or the parent into it, as ops: what one log has that the
 // other lacks, by the other's version vector, handed over through
-// `applyRemote` the way a peer's push lands (src/sync/outbound.js picks them,
+// `applyRemote` the way a peer's push lands (src/replication/outbound.js picks them,
 // as a push does). A source that compacted past what the other holds is
 // joined as state instead — its snapshot pages, then its vector adopted.
 // The bytes of the attachments go with the records that name them, ahead of
@@ -16,7 +16,7 @@
 // Nothing here requires database.js: a branch is opened through the
 // parent's own constructor, so this subpath bundles no engine.
 
-const { outbound, unreachable } = require('../sync/outbound.js');
+const { outbound, unreachable } = require('../replication/outbound.js');
 const { asJson, isPlainObject } = require('../shape.js');
 const { carrying, landBehind, carriedFrom } = require('../blobs/carry.js');
 const { registersOf } = require('../blobs/register.js');

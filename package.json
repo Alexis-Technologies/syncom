@@ -8,6 +8,7 @@
     "./index.js": "./browser.js",
     "./src/index.js": "./src/index.browser.js",
     "./src/fsi.js": "./src/fsi.browser.js",
+    "./src/default-engine.js": "./src/default-engine.browser.js",
     "./src/utils.js": "./src/utils.browser.js",
     "./src/runtime.js": "./src/runtime.browser.js",
     "./src/crypto/digest.js": "./src/crypto/digest.browser.js",
@@ -35,6 +36,14 @@
     "./contracts": {
       "types": "./src/contracts/contracts.d.ts",
       "default": "./src/contracts/contracts.js"
+    },
+    "./fs": {
+      "browser": {
+        "types": "./src/fs/fs.browser.d.ts",
+        "default": "./src/fs/fs.js"
+      },
+      "types": "./src/fs/fs.d.ts",
+      "default": "./src/fs/fs.js"
     },
     "./idb": {
       "types": "./src/idb/idb.d.ts",
@@ -147,6 +156,18 @@
     "./sync": {
       "types": "./src/sync/sync.d.ts",
       "default": "./src/sync/sync.js"
+    },
+    "./replication": {
+      "types": "./src/replication/replication.d.ts",
+      "default": "./src/replication/replication.js"
+    },
+    "./host": {
+      "types": "./src/host/host.d.ts",
+      "default": "./src/host/host.js"
+    },
+    "./hubs": {
+      "types": "./src/hubs/hubs.d.ts",
+      "default": "./src/hubs/hubs.js"
     },
     "./schema": {
       "types": "./src/schema/schema.d.ts",

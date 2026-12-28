@@ -8,6 +8,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const core = require('../index.js');
+const { replication } = require('../src/replication/replication.js');
 const { memory } = require('../src/memory/memory.js');
 const { schema, ValidationError } = require('../src/schema/schema.js');
 const { query } = require('../src/query/query.js');
@@ -64,7 +65,7 @@ describe('schema as a plugin', () => {
       path: 'typed',
       fsi,
       logger: false,
-      plugins: [schema, query],
+      plugins: [schema, query, replication],
       schema: {
         version: 2,
         entities: { Post: { schema: validator, index: ['title'] } },
@@ -73,7 +74,7 @@ describe('schema as a plugin', () => {
     };
     const storage = await core.createDatabase(options);
     t2.after(() => storage.close().catch(() => {}));
-    assert.deepStrictEqual([storage.plugins, storage.kinds], [['schema', 'query'], []]);
+    assert.deepStrictEqual([storage.plugins, storage.kinds], [['schema', 'query', 'replication'], []]);
     assert.deepStrictEqual(storage.schemaInfo, { version: 2, hash: null, previous: null, held: null, waiting: null });
     const { sid: id } = await storage.Post.insert({ title: '  Hello  ' });
     assert.deepStrictEqual(

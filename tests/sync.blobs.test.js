@@ -1,6 +1,6 @@
 'use strict';
 
-// A blob's bytes between a node and its host, as a stream neither end holds whole (src/sync/blobs/host.js `blobPut`,
+// A blob's bytes between a node and its host, as a stream neither end holds whole (src/host/blobs.js `blobPut`,
 // src/sync/blobs/transfers.js #upload): the pieces written into a session of the host's store as they come, the dialer's
 // store read a part at a time — and a stream that broke on its way told apart from bytes that are wrong: the first
 // is tried again, the second refused for good.
@@ -10,7 +10,7 @@ const assert = require('node:assert/strict');
 const syncom = require('../src/all/all.js');
 const { attachments, FIELD } = require('../src/attachments/attachments.js');
 const { blobsEngine, memoryBlobs } = require('../src/blobs/blobs.js');
-const { filesEngine } = require('../src/files/files.js');
+const { filesEngine } = require('../src/fs/files.js');
 const { memory } = require('../src/memory/memory.js');
 const { MAX_BLOB_BYTES } = require('../src/blobs/door.js');
 const { DB } = require('../src/symbols.js');

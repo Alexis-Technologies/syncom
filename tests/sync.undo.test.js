@@ -9,8 +9,9 @@ const assert = require('node:assert/strict');
 const { createDatabase, memoryEngine } = require('../src/all/all.js');
 const lean = require('../src/index.js');
 const { sync } = require('../src/sync/sync.js');
+const { host: hosting } = require('../src/host/host.js');
 const { SOURCE } = require('../src/symbols.js');
-const { packOps } = require('../src/ops.js');
+const { packOps } = require('../src/sync/wire.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { waitUntil, prng } = require('./utils/mesh.js');
 const { createMemorySharedLog } = require('./utils/shared-log.js');
@@ -229,7 +230,12 @@ describe('An op a host refused', () => {
   });
 
   it('should be undone from the log alone at a host that holds fewer kinds, and stand where the log does not reach', async (t) => {
-    const host = await lean.createDatabase({ engine: memoryEngine(), path: 'lean', logger: false, plugins: [sync] });
+    const host = await lean.createDatabase({
+      engine: memoryEngine(),
+      path: 'lean',
+      logger: false,
+      plugins: [sync, hosting],
+    });
     t.after(() => host.close());
     const unit = host.sync.unit({ access: 'public', authorizeWrite });
     const { db, refused } = await dialer(t, 'a', unit);

@@ -132,7 +132,7 @@ content-type }` (the presigner leaves the type unsigned by default), and REFUSES
   check FOUND is remembered (`checked`, the keyspace's Map: `CHECKED_FOR`, `MAX_CHECKED`, as `publication.seen` is) —
   a link asked for was a HEAD every time, a hundred links a hundred — and forgotten with the blob (`remove`,
   `removeMany` in `blobsUnder`); nothing is remembered of an absent blob. Two things keep that honest: `{ fresh: true
-}` asks the service whatever is remembered — src/sync/blobs/host.js `uploaded` does, since a peer's word that its
+}` asks the service whatever is remembered — src/host/blobs.js `uploaded` does, since a peer's word that its
   bytes went to a URL is held to what lies there NOW (a `done` answered `have` from memory would be an upload lost) —
   and what another process removed is taken to be there until the time is up, a link to it the bucket's own 404: say
   so where a link is promised.

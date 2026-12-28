@@ -116,13 +116,15 @@ await server.close();
 
 // #region by-hand
 import * as core from '@alexify/syncom';
+import { outbound, replication } from '@alexify/syncom/replication';
 
-const a = await core.createDatabase({ path: 'a' }); // the core alone: no sync plugin
-const b = await core.createDatabase({ path: 'b' });
+const plugins = [replication]; // no sync plugin: the transport is yours
+const a = await core.createDatabase({ path: 'a', plugins });
+const b = await core.createDatabase({ path: 'b', plugins });
 await a.insert({ title: 'Carried by hand' });
 
 // what `a` has that `b` lacks, by b's vector; then b applies it
-const { ops } = core.outbound(a.log, { exclude: b.nodeId, vector: b.vector, own: a.nodeId });
+const { ops } = outbound(a.log, { exclude: b.nodeId, vector: b.vector, own: a.nodeId });
 const result = await b.applyRemote(ops);
 console.log(result.applied); // 1
 // #endregion by-hand

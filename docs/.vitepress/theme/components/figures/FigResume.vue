@@ -6,7 +6,7 @@
 // on the feed only as a position); a page that fails is a break — the feed reopened from the saved
 // cursor, PAGE_FAILED — and the third failure in a row leaves the peer STUCK.
 // Depicts: src/sync/manager.js (#subscribe, #receive, #pageFailed, MAX_PAGE_RETRIES, the reconnect
-// handler), src/sync/hosting.js (changes), src/wrpc/wrpc.js (lastEventId), src/sync/registry.js.
+// handler), src/host/unit.js (changes), src/wrpc/wrpc.js (lastEventId), src/sync/registry.js.
 import SyncFigure from './SyncFigure.vue';
 
 const steps = [

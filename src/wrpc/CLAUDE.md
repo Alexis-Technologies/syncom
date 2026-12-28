@@ -42,6 +42,6 @@ src/wrpc/wrpc.js          the @alexify/syncom/wrpc subpath
 - **wrpc is injected, never required.** Nothing under `src/` may
   `require('@alexify/wrpc')`; `scripts/size.js` fails on any bare import in a
   browser bundle anyway. `src/wrpc/wrpc.js` duck-types the client it is handed, and
-  `unit()` (`src/sync/hosting.js`) builds plain `{ access, handler }` objects that
+  `unit()` (`src/host/unit.js`) builds plain `{ access, handler }` objects that
   `defineRouter` accepts without wrpc's `procedure()`. The `tracked` shape it emits is
   `Symbol.for('wrpc.tracked')` — part of wrpc's frozen wire protocol.

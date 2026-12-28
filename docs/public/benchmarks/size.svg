@@ -79,24 +79,24 @@ pouchdb-browser carries its HTTP adapter (the CouchDB client) with it</title>
 <path class="bar" d="M372,221H376.18266666666665A4,4 0 0 1 380.18266666666665,225V231A4,4 0 0 1 376.18266666666665,235H372Z"/>
 <text class="value" x="386.18266666666665" y="234">40.4 KB</text>
 </g>
-<g><title>syncom · the core over OPFS + the sync plugin + the wrpc link adapter
-87.2 KB min+gzip
-254.2 KB minified
-@alexify/syncom@0.0.1
-records, counters and sets, the op log and the sync protocol; texts and schemas are plugins of their own</title>
-<text class="label primary" x="20" y="265">syncom</text>
-<text class="sublabel" x="20" y="280">the core over OPFS + the sync plugin + the wrpc link ada…</text>
-<path class="bar primary" d="M372,261H385.6751458333333A4,4 0 0 1 389.6751458333333,265V271A4,4 0 0 1 385.6751458333333,275H372Z"/>
-<text class="value" x="395.6751458333333" y="274">87.2 KB</text>
-</g>
 <g><title>RxDB · rxdb + Dexie storage + replication
 90.1 KB min+gzip
 282.3 KB minified
 rxdb@17.6.0, dexie@4.4.6, rxjs@7.8.2</title>
-<text class="label" x="20" y="305">RxDB</text>
-<text class="sublabel" x="20" y="320">rxdb + Dexie storage + replication</text>
-<path class="bar" d="M372,301H386.2683020833333A4,4 0 0 1 390.2683020833333,305V311A4,4 0 0 1 386.2683020833333,315H372Z"/>
-<text class="value" x="396.2683020833333" y="314">90.1 KB</text>
+<text class="label" x="20" y="265">RxDB</text>
+<text class="sublabel" x="20" y="280">rxdb + Dexie storage + replication</text>
+<path class="bar" d="M372,261H386.2683020833333A4,4 0 0 1 390.2683020833333,265V271A4,4 0 0 1 386.2683020833333,275H372Z"/>
+<text class="value" x="396.2683020833333" y="274">90.1 KB</text>
+</g>
+<g><title>syncom · the core + IndexedDB engine + the sync plugin + the wrpc link adapter
+139.6 KB min+gzip
+404.6 KB minified
+@alexify/syncom@0.0.1
+records, counters and sets, the op log and the sync protocol; texts and schemas are plugins of their own</title>
+<text class="label primary" x="20" y="305">syncom</text>
+<text class="sublabel" x="20" y="320">the core + IndexedDB engine + the sync plugin + the wrpc…</text>
+<path class="bar primary" d="M372,301H396.291A4,4 0 0 1 400.291,305V311A4,4 0 0 1 396.291,315H372Z"/>
+<text class="value" x="406.291" y="314">140 KB</text>
 </g>
 <g><title>Fireproof · @fireproof/core
 204.0 KB min+gzip
@@ -135,5 +135,5 @@ loro-crdt@1.16.4</title>
 <path class="bar" d="M372,461H605.5116770833333A4,4 0 0 1 609.5116770833333,465V471A4,4 0 0 1 605.5116770833333,475H372Z"/>
 <text class="value" x="615.5116770833333" y="474">1172 KB</text>
 </g>
-<text class="caption" x="20" y="529">esbuild 0.28.2 · 2026-11-02</text>
+<text class="caption" x="20" y="529">esbuild 0.28.2 · 2026-12-28</text>
 </svg>

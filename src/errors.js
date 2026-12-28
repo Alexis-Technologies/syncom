@@ -23,7 +23,7 @@
 //     configuration rather than from the code that called: a sid, a `$type`, a
 //     version, a blob past the cap, the chain or a plugin missing. Its code is
 //     one of `DataErrorCode`, its `details` what the code documents.
-//   - a wire refusal (src/sync/hosting.js) is a plain Error with the numeric
+//   - a wire refusal (src/host/unit.js) is a plain Error with the numeric
 //     `code` wrpc transports (400–429) and a `reason` constant beside it: the
 //     protocol's, not an error code of this package.
 //

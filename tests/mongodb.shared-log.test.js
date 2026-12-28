@@ -10,7 +10,7 @@ const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { serviceSkip } = require('./utils/services.js');
 const { mongoSharedLog } = require('../src/mongodb/mongodb.js');
-const { isSharedLog } = require('../src/sync/hubs/shared-log.js');
+const { isSharedLog } = require('../src/hubs/shared-log.js');
 const { createFakeMongo } = require('./utils/fake-mongo.js');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

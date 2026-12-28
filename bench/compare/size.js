@@ -31,10 +31,11 @@ const ENTRIES = [
   {
     id: 'syncom',
     name: 'syncom',
-    entry: 'the core over OPFS + the sync plugin + the wrpc link adapter',
+    entry: 'the core + IndexedDB engine + the sync plugin + the wrpc link adapter',
     packages: ['@alexify/syncom'],
     source: `
-      export { open } from '@alexify/syncom';
+      export { createDatabase } from '@alexify/syncom';
+      export { idbEngine } from '@alexify/syncom/idb';
       export { sync } from '@alexify/syncom/sync';
       export { createWrpcLink } from '@alexify/syncom/wrpc';
     `,

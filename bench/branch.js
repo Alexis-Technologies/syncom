@@ -14,6 +14,7 @@ const path = require('node:path');
 const { bench } = require('./support/harness.js');
 const { createDatabase } = require('../src/database.js');
 const { branch, merge, drop } = require('../src/branch/branch.js');
+const { replication } = require('../src/replication/replication.js');
 
 const RECORDS = 200;
 
@@ -21,7 +22,7 @@ const main = async () => {
   console.log(`Branch benchmark — Node ${process.version}\n`);
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'syncom-bench-branch-'));
   try {
-    const parent = await createDatabase({ path: path.join(root, 'parent'), lock: false });
+    const parent = await createDatabase({ path: path.join(root, 'parent'), lock: false, plugins: [replication] });
     for (let i = 0; i < RECORDS; i++) await parent.insert({ n: i, title: `record ${i}` });
     let forks = 0;
     await bench(

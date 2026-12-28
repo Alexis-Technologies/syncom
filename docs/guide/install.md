@@ -80,6 +80,8 @@ These are the plugins `/all` registers, and what each one adds:
 | `schema` | `@alexify/syncom/schema` | Collections, validation, indexes and schema versions ([Schema](./schema)) |
 | `query` | `@alexify/syncom/query` | `select()`, `count()` and live queries on a collection ([Query](./query)) |
 | `sync` | `@alexify/syncom/sync` | Replication with other nodes ([Sync engine](./replication)); to dial over wrpc, add `createWrpcLink` from `@alexify/syncom/wrpc` ([below](#sync-a-lean-database)) |
+| `host` | `@alexify/syncom/host` | What a node that others dial needs beside `sync`: `db.sync.unit()`, sessions, `revoke()` ([Hosting a node](./server)) |
+| `hubs` | `@alexify/syncom/hubs` | Several hosts over one shared log, beside `host`: `sync.sharedLog` ([Scaling](./server-scaling)) |
 | `text` | `@alexify/syncom/text` | List and text fields ([Lists](./lists), [Text](./text)) |
 | `tree` | `@alexify/syncom/tree` | Tree fields ([Trees](./trees)) |
 | `versions` | `@alexify/syncom/versions` | A record's past, tags, diff and restore ([Versions](./versions)) |
@@ -96,7 +98,11 @@ key pairs on its first open, and with `chain` every write also adds a block. The
 that: its node id is a UUID, and its [ops](./glossary#op) go out unsigned. Leave those plugins out when
 you do not need them, or keep `/all` and pass `chain: false` to skip the chain alone.
 
-The other subpaths are not plugins. Storage engines (`/memory`, `/idb`, `/sqlite`, `/mongodb`) go in the
+One more plugin, `replication` from `@alexify/syncom/replication`, takes another node's state without a sync
+manager: `sync` brings it, and a database that only merges [branches](./branches) or
+[dumps](./import-export) registers it alone.
+
+The other subpaths are not plugins. Storage engines (`/memory`, `/idb`, `/fs`, `/sqlite`, `/mongodb`) go in the
 `engine` option, `/wrpc` makes the link replication runs over, and tools such as `/dump`, `/pipeline`,
 `/connector` or `/undo` are functions you call with a database. [Entry points](../reference/entry-points)
 lists every subpath, and [Plugins](./plugins) explains how a plugin hooks into the core.
@@ -110,7 +116,8 @@ subpath is not a plugin, so it stays out of `plugins`:
 <<< @/examples/install-sync.mjs#sync
 
 The node it dials is a server like the one the [Quickstart](./quickstart#sync-with-another-node) hosts,
-which needs the `sync` plugin too for `db.sync.unit()`. Give every node the plugins of the field kinds
+which registers the `host` plugin beside `sync` for `db.sync.unit()`: a client leaves it out, and carries nothing of a
+host. Give every node the plugins of the field kinds
 your app writes: a node without `text` keeps a peer's list and text ops in its log and passes them on,
 but does not apply them.
 
@@ -129,9 +136,15 @@ import { createDatabase } from '@alexify/syncom';
 
 A bundler that follows `package.json` `exports` (Vite, esbuild, webpack, Rollup) picks the browser build
 through the `browser` condition, with no configuration. The browser build swaps a few modules for their
-browser twins: the file backend becomes OPFS, sids and node ids come from `crypto.randomUUID()`, and hashing, signing
+browser twins: sids and node ids come from `crypto.randomUUID()`, and hashing, signing
 and sealing go through Web Crypto. Everything else, from the operation log to replication, is the same code
 on both platforms.
+
+One default differs. In Node.js a database without an `engine` writes files; in a browser the core has no
+engine of its own, so that a page ships only the one it uses, and you name it: `idbEngine()` from
+`@alexify/syncom/idb` for [IndexedDB](./storage-indexeddb), or `filesEngine()` from `@alexify/syncom/fs` for
+[OPFS](./storage-opfs). Without one `createDatabase()` throws, and the message names both. `/all` keeps OPFS as its
+default.
 
 One consequence of Web Crypto shows in your code: the hashing, signing and encryption functions that
 `@alexify/syncom/signing` and `@alexify/syncom/encryption` export return promises in the browser, where they
@@ -139,8 +152,8 @@ return values in Node.js. Their browser types say so.
 
 Every entry is measured on each CI run against a size budget, and the build fails when one grows past
 it. The [README's size table](https://github.com/Alexis-Technologies/syncom#bundle-size) lists every entry as
-last measured, minified and gzipped; what you import is what you ship, and a block shares the core modules it
-stands on, so the numbers do not add up. The same check
+last measured, minified and gzipped: alone, and as what it adds to a bundle that has the core already. What you import
+is what you ship. The same check
 fails on any bare import that reaches a browser bundle, so syncom cannot pick up a dependency unnoticed.
 
 ## Coming from RxDB

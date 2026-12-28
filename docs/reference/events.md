@@ -5,7 +5,7 @@ description: Every hook syncom runs and every event it emits — when each runs,
 
 # Events and hooks
 
-The specification of the hook and event surface of `src/commit.js`, `src/apply.js`, `src/bootstrap.js`,
+The specification of the hook and event surface of `src/commit.js`, `src/replication/apply.js`, `src/replication/join.js`,
 `src/database.js` and `src/sync/manager.js`. [Hooks and events](../guide/hooks) teaches when to use which;
 this page records what each one is handed and what it may do.
 

@@ -15,7 +15,7 @@
 // sets it) — a hash of the whole stream up to it. Two ops at one seq of one stream have two
 // fingerprints, and an op whose `prev` is not the one a node holds for the
 // seq before it follows another branch: both are equivocation, refused at
-// src/apply.js `admit`.
+// src/replication/apply.js `admit`.
 
 const { hashOf, hashText } = require('./crypto/digest.js');
 const { canonical } = require('./shape.js');
@@ -116,7 +116,7 @@ const opOfProof = (proof) => {
 
 // What a scrub takes from an op, in place: its payload and the nonce that
 // salted its digest. The header, the digest and the signature stay — a
-// scrubbed op still verifies (src/log.js #scrub, and src/apply.js for an op
+// scrubbed op still verifies (src/log.js #scrub, and src/replication/apply.js for an op
 // that lands on a purged record) — and the op says it was scrubbed
 // (`scrubbed`, the 20th slot on the wire, in the log line's rest): a no-op
 // wherever it lands, never malformed, so a withheld or refused op travels

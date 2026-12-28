@@ -57,6 +57,37 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed (breaking)
 
+- **A browser client carries what a client needs.** The core, `/idb` and `/sync` in one bundle are 138.9 KB, 181.5
+  before, and `pnpm size` holds that bundle to 138.95 from now on: what a page never runs is in blocks of its own, the four
+  changes below. `@alexify/syncom/all` registers every one of them and works as it did.
+
+- **`/sync` is the dialing side alone.** What a node that is dialed runs is a plugin of its own, `@alexify/syncom/host`,
+  and the hubs of a shared log another, `@alexify/syncom/hubs`. A server that opens the lean core registers them beside
+  `sync` — `plugins: [sync, host]`, and `[sync, host, hubs]` with `sync.sharedLog` — and calls what it called: without the
+  plugin `db.sync.unit()`, `revoke()`, `unrevoke()`, `reauthorize()`, `release()`, `sessions()`, `hosted()` and `shared()`
+  are `ALX_ERR_PLUGIN_MISSING`, and `sync.authorizeWrite` and `sync.sharedLog` are refused at the open. The types moved with
+  them: `SyncUnit`, `SyncUnitOptions`, `SyncLimits` and `HostedPeer` to `/host`, `SharedStats` to `/hubs`. SYNC-63, SYNC-64.
+
+- **What takes another node's state left the core for `@alexify/syncom/replication`.** `db.applyRemote()`,
+  `mergeSnapshot()` and `adoptVector()` are its methods and `outbound()` its export, no longer the root's. The `sync` plugin
+  brings them, so who syncs names nothing more; a database that merges a branch (`/branch`) or a dump
+  (`importJSON({ mode: 'merge' })`, `migrateStorage({ mode: 'merge' })`), or carries ops over a transport of its own,
+  registers it — `ALX_ERR_PLUGIN_MISSING` otherwise. `snapshot()`, a dump written and one read as inserts stay the core's.
+  SYNC-10.
+
+- **A browser database names its engine.** `createDatabase({ path })` without `engine`, or with `fsi`, is an
+  `ArgumentError` in a browser that names the two it may mean: `idbEngine()` of `@alexify/syncom/idb`, and `filesEngine()`
+  of the new `@alexify/syncom/fs` — the files engine over OPFS, or over a backend given. `defaultFsi`, `read`, `write`,
+  `exists`, `remove`, `list` and `filesEngine` are its exports, and the browser entry's no more. In Node.js
+  `createDatabase({ path })` opens files as it did, and so does `/all` over OPFS in a browser. Two `filesEngine()` over one
+  backend are one medium now: a second open of a path in a process meets the first (`closeDuplicates`, `lock: 'wait'`)
+  whichever way each was opened. ENG-20, ENG-21.
+
+- **Budgets of the lean client, by measure:** the main entry 94.8 (94.755 KB, 20.2 KB less), `/versions` 41 (40.979 KB,
+  8.2 KB less); `/sync` 70.7 (70.691 KB) and `/replication` 43.3 (43.251 KB), each bundled alone with the op model, the log
+  and the commit path of the core; `/fs` 15.7 (15.696 KB), `/host` 38.4 (38.399 KB), `/hubs` 25.85 (25.819 KB),
+  `/presence` 5.25 (5.217 KB, 91 B more), `/all` 282.1 (282.064 KB, 1.4 KB more).
+
 - **A node goes on asking for what was taken back from it.** After a `sync.revoke()` the registry entry of a node keeps
   the `scopes` it was registered with and has what is left as `granted` (it took the scope out of `scopes`, and nobody
   could give it back): read `granted ?? scopes` for what a node has of a host. SYNC-41.

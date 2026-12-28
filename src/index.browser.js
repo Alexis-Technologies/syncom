@@ -14,37 +14,24 @@
 // out by name, and the root keeps one `verify`, synchronous in Node.js and a
 // promise in the browser.
 //
-// The platform's backend: its five functions by name, and `defaultFsi`, the whole of it — OPFS has no `sync`, `create`
-// or `append`.
-const fsi = require('./fsi.browser.js');
+// No engine and no backend: the files engine over OPFS is @alexify/syncom/fs's, IndexedDB's @alexify/syncom/idb's, and a
+// database names the one it stores through (src/default-engine.browser.js). `isFsi` is the check alone.
 
 const { isFsi } = require('./backend.js');
 const { isEngine } = require('./engine.js');
-const { filesEngine } = require('./files/files.js');
 const { applyOp, mergeEntry, isAlive } = require('./ops.js');
 const { HookError } = require('./hooks.js');
-const { isSharedLog } = require('./sync/hubs/shared-log.js');
+const { isSharedLog } = require('./hubs/shared-log.js');
 const { isSyncLink } = require('./sync/link.js');
 const { OpLog } = require('./log.js');
-const { outbound } = require('./sync/outbound.js');
 const { compareVectors } = require('./vector.js');
 const { SyncomError, ArgumentError, ArgumentRangeError, DataError, ValidationError } = require('./errors.js');
 const { createPlugins } = require('./plugin.js');
 
-const { read, write, exists, remove, list } = fsi;
-const defaultFsi = Object.freeze({ ...fsi });
-
 module.exports = {
   ...require('./crdt.js'),
-  read,
-  write,
-  exists,
-  remove,
-  list,
-  defaultFsi,
   isFsi,
   isEngine,
-  filesEngine,
   ...require('./database.js'),
   OpLog,
   applyOp,
@@ -54,7 +41,6 @@ module.exports = {
   ValidationError,
   isSharedLog,
   isSyncLink,
-  outbound,
   compareVectors,
   SyncomError,
   ArgumentError,

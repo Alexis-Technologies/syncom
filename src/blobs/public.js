@@ -2,7 +2,7 @@
 
 // Whether an attachment is public, and its published copy: the one rule of whoever publishes. The attachments
 // plugin goes by it for this node's own application (`put`, `publish`, `url`, `sweep`) and a sync host for a peer
-// (src/sync/blobs/host.js: a link asked for, an upload it took) — two callers that once decided each for itself,
+// (src/host/blobs.js: a link asked for, an upload it took) — two callers that once decided each for itself,
 // so a host whose unit published nothing still laid a copy for its own `url()`. Who is asked comes first to last: a
 // rule of the call, the node's (`attachments({ isPublic })`; a unit's `direct.isPublic` in its place for a peer),
 // the store's own. A copy is named by its blob AND by what it says (`variantOf` of response.js): the copy asked

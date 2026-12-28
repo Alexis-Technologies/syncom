@@ -37,9 +37,9 @@ src/signing/sign.js       canonical form, signOp, verifyOp — what a signature 
   — `prev` minted by the core for every op, the digest where the node signs
   (`link`), at the four sites that make an op of this node's own: `issue` and
   `transact` in src/commit.js (after `validateLocal` rewrote `op.data`),
-  `mergeBatch` (after the seq is assigned) and `adopt` in src/bootstrap.js —
+  `mergeBatch` (after the seq is assigned) and `adopt` in src/replication/join.js —
   then `core.sign`, all before the append. A peer's
-  page is verified in `checkPage` (src/apply.js) BEFORE the sequential
+  page is verified in `checkPage` (src/replication/apply.js) BEFORE the sequential
   `admit`, sixty-four at a time through `verifyAsync` (the thread pool in
   Node.js — a synchronous verify there would hold a page to one check at a
   time); it never throws (a throw there would be `ALX_ERR_PAGE_FAILED`, a

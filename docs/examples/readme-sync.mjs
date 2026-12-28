@@ -8,8 +8,9 @@ import { settle } from '@alexify/syncom/testing';
 import { Server, defineRouter } from '@alexify/wrpc';
 import { createDatabase } from '@alexify/syncom';
 import { sync } from '@alexify/syncom/sync';
+import { host } from '@alexify/syncom/host';
 
-const hub = await createDatabase({ path: 'hub', plugins: [sync] });
+const hub = await createDatabase({ path: 'hub', plugins: [sync, host] });
 const router = defineRouter({ syncom: hub.sync.unit({ access: 'public' }) });
 const server = new Server({ router, host: '127.0.0.1', port: 8010, protocol: 'http' });
 await server.listen();

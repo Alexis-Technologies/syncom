@@ -1,6 +1,6 @@
 'use strict';
 
-// What a dialer reads of a host's refusal (src/sync/rules.js `coded`), as wrpc carries it: the numeric code, and
+// What a dialer reads of a host's refusal (src/host/rules.js `coded`), as wrpc carries it: the numeric code, and
 // `details` — the constant naming the check, and wrpc's word where the caller lacks a right.
 
 /** What `assert.rejects` holds a refusal to: its code, its check, and what `more` adds. */

@@ -10,6 +10,9 @@ src/<name>/<name>.js      every subpath is a folder under src/ with its entry an
                           src/sync/wire.js, src/schema/entity.js), and the root holds the core alone; src/crypto/ is a zone with no subpath
 src/all/all.js            @alexify/syncom/all — the core with every shipped plugin registered (text, tree, signing, chain, encryption,
                           sync, schema, telemetry, query, versions, local, locks, mql): the API as it was before the blocks
+src/replication/replication.js @alexify/syncom/replication — the replication plugin: applyRemote, mergeSnapshot, adoptVector and outbound (its own CLAUDE.md); `sync` brings it
+src/host/host.js          @alexify/syncom/host — the host plugin: what a node that is dialed adds to `db.sync` (its own CLAUDE.md)
+src/hubs/hubs.js          @alexify/syncom/hubs — the hubs plugin: several hosts over one shared log (its own CLAUDE.md)
 src/chain/chain.js        @alexify/syncom/chain — the chain plugin and Blockchain; SHA-256 through src/crypto/digest.js
 src/plugin.js             createPlugins — the registry one createDatabase() builds: kind modules (ranks, block codes, op types, apply/join/prune/render/resolve/diff/realize/migrate/compact/methods) and API modules; ALX_ERR_PLUGIN_MISSING; PENDING_MAX — requires shape.js, errors.js
 src/contracts/contracts.js the @alexify/syncom/contracts subpath — never back in the barrel
@@ -43,8 +46,7 @@ src/layered/layered.js    @alexify/syncom/layered — layered([top, …, bottom]
 src/emitter.js            the Emitter both halves extend; LISTEN, syncom's own listeners a bare `off()` leaves — requires argument-errors.js only
 src/logger.js             createLogger, the duck-typed logger writer; withFields, a logger whose every record carries `{ db }` — no requires
 src/crypto/digest.js      sha256, hashOf — SHA-256 of a value's JSON as hex: the chain's, the schema hash's, an op's digest and fingerprint;
-                          node:crypto here, src/crypto/digest.browser.js in the browser; `sha256` async on both, `hashText` (what the write
-                          path names every op by) at once on both, `hashOf` at once but a promise in the browser past 64 KiB
+                          node:crypto here, src/crypto/digest.browser.js in the browser; `sha256` async on both, `hashText` (what the write path names every op by) at once on both, `hashOf` at once but a promise in the browser past 64 KiB
 src/crypto/sha256.js      sha256Now — SHA-256 in JavaScript, at once: the browser half's `hashText` (Web Crypto answers with a promise only) — no requires
 src/crypto/hasher.js      createHasher — SHA-256 of bytes that come in pieces, as hex: a blob named as its stream goes by; node:crypto here, src/crypto/hasher.browser.js
                           (JavaScript, rounds of its own — sha256.js is the op path's — the event loop let run every 8 ms, by `scheduler.yield()` or a message and never a timer: `update` awaited in shared code) in the browser
@@ -77,8 +79,7 @@ src/registry.js           openAt, openingAt, hold, forget — the writers of thi
                           backend) and path: a duplicate met before its engine opens — judged once the open it meets is done (`openingAt`) —, `closeDuplicates` — no requires
 src/lock.js               exclusive open: Web Locks or the root namespace's lock.json, a lease beaten under lock.<id>.beat, stale by process
                           (pid, host, start) or by its beat; acquireKey, the lease over any key, its waiters in a line of tickets (`Line`, the `waits` namespace); peekLock/peekKey, a lock read and never taken; isLockKey — requires errors.js, engine.js, random.js, runtime.js, sleep.js only
-src/slot.js               slotView, acquireSlot — several writers: a slot (`@slot.<name>`, a named lock) an instance's node,
-                          its kv namespaces of a node under `~<slot>` (the chain's index too, its blocks shared); heldSlots, refuseHeldSlots — the slots held now, read, and the refusal of a database several write taken as one writer's while one is (asked BEFORE any lock: an open, a drop); slotFile, readOrigins, slotNames — a slot's node said in the root (`slot.<name>.json`) — requires named-lock.js, lock.js, concurrent.js, errors.js, sleep.js only
+src/slot.js               slotView, acquireSlot — several writers: a slot (`@slot.<name>`, a named lock) an instance's node, its kv namespaces of a node under `~<slot>` (the chain's index too, its blocks shared); heldSlots, refuseHeldSlots — the slots held now, read, and the refusal of a database several write taken as one writer's while one is (asked BEFORE any lock: an open, a drop); slotFile, readOrigins, slotNames — a slot's node said in the root (`slot.<name>.json`) — requires named-lock.js, lock.js, concurrent.js, errors.js, sleep.js only
 src/maintenance.js        Maintenance — `db.maintenance`: where what writes for the whole database runs (the `@maintenance` lock with several writers, the writer with one), a leader's shape (`db`, `isLeader`, `live`) — no requires
 src/named-lock.js         acquireNamed, isLockName — one named lock of a database: Web Locks, the engine's `mutex`, or acquireKey over the
                           `locks` kv namespace, a fencing token at every grant; heldNames, the names held now, read; sweepCounts, the counts of names long unused taken out — requires lock.js, engine.js, errors.js, sleep.js and sid.js only
@@ -87,7 +88,8 @@ src/catalog.js            the record catalog: live sids, collections, indexed va
 src/sorted.js             SortedIndex — a sorted (keys, sid) index over chunked sorted arrays: seek, insert, remove, build, iterate (forward, or backward by group of equal keys), ordinal; compare/rankOf, the one order of values — requires argument-errors.js only
 src/database.js           Database — the facade: open sequence, the mutation queue, the public API, the `core` it lends; `createDatabase()`
 src/writes.js             the facade's write helpers: checkOrm (an entity's methods/statics against what a Document and a Collection answer to), withCollectionMethods (a plugin's `collection` hook checked into the table), tombstone (a delete's payload), operate (an operator delta as the calls over a transaction's api), modifyIn (`modify(sid, fn)` as the difference) — requires document.js, collection.js, operators.js, plugin.js, shape.js, errors.js only
-src/drop.js               dropDatabase(path, { engine | fsi }) — a closed database taken away under its lock (several instances': while no slot is held); a directory holding no database refused — requires engine.js, files/files.js, backend.js, fsi.js, lock.js, slot.js, concurrent.js and argument-errors.js only
+src/default-engine.js     defaultEngine — the engine of a call that names none: the files engine (src/fs/over.js); src/default-engine.browser.js refuses; ENGINE_OVER (src/engine-over.js), /all's own — requires fs/over.js, engine-over.js only
+src/drop.js               dropDatabase(path, { engine | fsi }) — a closed database taken away under its lock (several instances': while no slot is held); a directory holding no database refused — requires engine.js, default-engine.js, lock.js, slot.js, concurrent.js and argument-errors.js only
 src/defer.js              DeferredWindow — `createDatabase({ defer })`'s slots, timer and landing step — no requires
 src/identity.js           loadIdentity — which node a directory is (the signing key, node.json, getSid); a rotated source's moved.json refused (ALX_ERR_MOVED) — requires errors.js, shape.js only
 src/observe.js            Observers — `observe()`'s registry over the `transaction` event — requires paths.js only
@@ -98,17 +100,14 @@ src/entries.js            EntryStore — record files under data/ (a large block
 src/document.js           Reference, Document — what the application holds of one record; public API + the symbols only
 src/collection.js         Collection — an entity's records, `db.<Entity>`; public API + SOURCE/CURSOR only
 src/commit.js             the one local write path: prepare → validate → issue (in the queue) → land → announce (outside it, in log order) (`storage[COMMIT]`); `commitAtOnce`, the same write made at once on an idle queue (LOG-9), and `transact`
-src/apply.js              a peer's batch: admit → apply one by one → persist → announce (`storage.applyRemote`)
 src/hold.js               what is of a newer schema version and held (`ahead: 'hold'`, the rule in src/schema/CLAUDE.md): versionOf an op, isNewer, isHeld, isWaiting, heldOver (a record as it will be), heldSids — requires ops.js, log.js and shape.js only
-src/bootstrap.js          snapshot pages out, merge pages in, adoptVector — the bootstrap write path; recordsOf, entryOfRecord — a record handed over and taken outside a page; readingOf, a dump's record as it would read here
-src/remake.js             remade, a record as if some ops of it had never been (what a host refused): the host's with this log's ops past its vector over it, or the log alone (foldedFromLog, `repair`'s too) — requires ops.js, log.js, vector.js and shape.js only
+src/snapshot.js           snapshotPage — this node's state a page at a time, for a peer, a dump, a branch, a view of the past; readingOf, a record of one, or of a dump, as it would read here — requires ops.js, hold.js, scope.js, grants.js, shape.js, paths.js, telemetry/writer.js only
+src/refold.js             foldedFromLog — a record as the log makes it (`repair`'s, and what a refused op is undone by); refOf, an op by its stream and seq — requires ops.js, log.js, vector.js only
 src/errors.js             SyncomError (`(message, { code, cause, ...fields })`: a field never its own name, code or stack, never `__proto__`), ValidationError and describeIssues (its message), isQuotaError, the TypeError family re-exported — requires argument-errors.js only
 src/argument-errors.js    ArgumentError, ArgumentRangeError (ALX_ERR_INVALID_ARGUMENT), DataError (`(message, { code, details })`, a DataErrorCode): what a module that throws nothing else requires — no requires
 src/wire-error.js         packError/unpackError — an error as JSON between two sides of this package (the tabs' channel, the remote engine) — requires errors.js only
 src/ops.js                the record-level model: applyOp / mergeEntry / isAlive; keepScope, the scope a tombstone was buried in
 src/vector.js             clocks, version vectors, event ids
-src/word.js               what a peer's word on a state it joined tells and on what proof (the rule in src/sync/CLAUDE.md): newsOf, sayingOf,
-                          takenOf, tellWords — requires vector.js, scope.js, header.js, shape.js, crypto/digest.js, errors.js only
 src/proofs.js             ProofStore — the proofs of the streams the log holds no op of, sharded in the `proofs` kv namespace — requires crc32.js only
 src/log.js                OpLog — the persisted operation log over the store an engine hands it (a journal, rows; it builds none): seqs reserved at append
 src/                      ships as-is — no build step, CommonJS, 'use strict'; the CLAUDE.md files are left out of the package
@@ -141,7 +140,8 @@ src/                      ships as-is — no build step, CommonJS, 'use strict';
   `setup(ctx)` — `{ fsi, db, path, logger, options, settings, storage, slot, hash, catalogOf }`, run in `#open` before the
   log opens, in registration order — and hands back hooks the core takes: `identity` (`{ id,
 sign, verify, signMessage }`, the signing plugin), `seal` (`{ encrypt, decrypt }`, the
-  encryption plugin), `chain` (a Blockchain, the chain plugin), `local`, `attachments` and `locks` (the stores the facade hands out as `db.local`, `db.attachments` and `db.locks`), `collection` (`{ methods, writers }`: bound on every Collection at its making, laid on a SharedCollection through `[COLLECTION_METHODS]`; a name a Collection answers to refused — `withCollectionMethods` in src/writes.js; /mql's) — and `open(ctx)` — `{ storage,
+  encryption plugin), `replication` (the paths another node's state comes by, frozen functions over the lent `core`: the
+  replication plugin's, and the sync one's), `chain` (a Blockchain, the chain plugin), `local`, `attachments` and `locks` (the stores the facade hands out as `db.local`, `db.attachments` and `db.locks`), `collection` (`{ methods, writers }`: bound on every Collection at its making, laid on a SharedCollection through `[COLLECTION_METHODS]`; a name a Collection answers to refused — `withCollectionMethods` in src/writes.js; /mql's) — and `open(ctx)` — `{ storage,
 options, settings, logger }`, run after the replay — hands back `sync` (the SyncManager, the
   sync plugin: `storage.sync` is ALX_ERR_PLUGIN_MISSING without it). The core reads them as
   `core.sign`/`core.verify`, `core.seal`, `core.chain`, and `core.hash` is
@@ -152,7 +152,7 @@ options, settings, logger }`, run after the replay — hands back `sync` (the Sy
   refused in `#open` with `missing()` — `signatures: 'require'`, `chain: true`, `encrypted` —
   never silently downgraded. A new api plugin adds a hook name here and a line in
   `docs/reference/api.md` Plugins; it never reaches the storage's state except through `ctx` and the hooks.
-- **Browser halves are `*.browser.js`** (dot, not dash): `fsi`, `utils`, `runtime`, `crc32`, `crypto/digest` and `crypto/hasher`
+- **Browser halves are `*.browser.js`** (dot, not dash): `fsi`, `default-engine`, `utils`, `runtime`, `crc32`, `crypto/digest` and `crypto/hasher`
   in the core, `signing/ed25519`, `encryption/rsa` and `sync/blobs/direct-body` in their subpaths. Everything else
   (storage, log, ops, the rest of sync, chain, wrpc adapter, and the require-free `emitter`, `logger`, `scope`,
   `crypto/keys`, `crypto/pem`) is shared; the two `utils` halves only re-export `Emitter`/`createLogger`
@@ -164,10 +164,10 @@ options, settings, logger }`, run after the replay — hands back `sync` (the Sy
   suite (a suite's mesh loads `src/utils.js`), and the priming throws if a shared module was loaded before it.
 - **A sid is checked where it enters, nowhere else.** `isRecordSid` in `src/shape.js`
   (`[A-Za-z0-9_@-][A-Za-z0-9._@-]{0,127}`) guards `[COMMIT]` (every local writer), `insert` (what `getSid` minted),
-  `admit` in `src/apply.js` (the malformed check) and `mergeOne` in `src/bootstrap.js`; `EntryStore.load` answers
+  `admit` in `src/replication/apply.js` (the malformed check) and `mergeOne` in `src/replication/join.js`; `EntryStore.load` answers
   `null` for anything else. A sid is a file name on three platforms — do not widen the class, and do not add a writer
   that reaches `EntryStore.write` without passing one of those.
-- **A peer's op is `isWellFormed` or it is nothing.** `admit` (`src/apply.js`) checks
+- **A peer's op is `isWellFormed` or it is nothing.** `admit` (`src/replication/apply.js`) checks
   `origin`/`scope` (no `@`, no control characters), `seq`/`ts` (positive safe
   integers), `type`, `v` and the sid before reading anything else (`actor`
   and `from` are claims, carried as they are), and how deep every field
@@ -200,7 +200,7 @@ options, settings, logger }`, run after the replay — hands back `sync` (the Sy
 - **A purge is a scrub, not a delete.** `purge` wins at any stamp and a purged entry takes nothing but another purge or
   a merge (`applyOp` returns early). The payload leaves the log through `OpLog.scrub(sids)` — one sid or the sids of a
   batch together — which rewrites the files holding what it takes, each once (every file of a sid only after a failed
-  rewrite); `persist` in `src/apply.js` and `mergeBatch` in `src/bootstrap.js` scrub every sid of the batch whose entry
+  rewrite); `persist` in `src/replication/apply.js` and `mergeBatch` in `src/replication/join.js` scrub every sid of the batch whose entry
   the batch purged, after the batch is durable and before the relay, and an op that lands on a record purged BEFORE it
   is stripped (`scrubOp`, src/header.js) and appended `scrubbed` — never logged or relayed with its payload. Never log a
   payload for a purged sid through another path.
@@ -211,7 +211,7 @@ options, settings, logger }`, run after the replay — hands back `sync` (the Sy
   applies nothing, a `purge` excepted — never malformed, so a withheld or refused op travels as a header and leaves
   no gap; `2` on a rule's scrub — `withholdOp`: `withheld: true` beside `scrubbed`, kept in the log line's rest —
   which applies nowhere, a purge included: `beforeSend`, `authorizeWrite`, a record outside the pusher's scopes),
-  `proofs` (21, an `advance`'s: src/word.js; outside the header and the digest) were appended; a reader of fewer slots ignores the rest, a reader of more takes an absent slot as null. Append,
+  `proofs` (21, an `advance`'s: src/replication/word.js; outside the header and the digest) were appended; a reader of fewer slots ignores the rest, a reader of more takes an absent slot as null. Append,
   never reorder — the shape is on the wire between every pair of peers (the log itself stores keyed
   `{ seq, op, fp }` JSON; `packOps` — src/sync/wire.js — is for `push` and `changes` only). An op type is one
   character in `TYPE_CODES`/`CODE_TYPES` (`+`/`-` are the set ops, `v` the `version` op). Once the
@@ -320,7 +320,7 @@ fi }` — what is the op's own origin's named short (a run by its stamp, an elem
   newer one decides) — and marks the field `covered`; `changesOf` completes the rest from `delta` as a `reset` with a
   copy of the value, or an `unset`; `delete` and `purge` are one change each. Never diff two readings on the op path.
   Every announce hands them on: `change(op, via, { changes, seq })` (`seq` the op's log position — a relay's watermark
-  is kept by it, src/sync/hubs/shared.js), `commit.changes` and `commit.txn`, and ONE `transaction` event per turn (a commit,
+  is kept by it, src/hubs/shared.js), `commit.changes` and `commit.txn`, and ONE `transaction` event per turn (a commit,
   a transaction, a peer's page, a joined snapshot) with the changes tagged by sid — built only while something listens.
 - **`observe` is a registry over the `transaction` event, not listeners.** `Observers` (src/observe.js; per sid, `{
 path, listener }`) is fed by ONE `transaction` listener attached at the first `observe()` (the event is built only
@@ -430,21 +430,21 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   stream stays, `ALX_ERR_REWOUND` says `adopted: {}` and `peer.rewound` keeps it from
   that host until the next hello. Never adopt a host's word on own keys.
 - **A log file is whole or it is nothing**: its text has one writer and one reader, both the files engine's
-  ([src/files/CLAUDE.md](./files/CLAUDE.md), the rule of the same name). Here: `retention: 'all'` is `{ ops: Infinity }`
+  ([src/fs/CLAUDE.md](./files/CLAUDE.md), the rule of the same name). Here: `retention: 'all'` is `{ ops: Infinity }`
   (`retainedOps` Infinity), normalized in the OpLog constructor and nowhere else.
-- **Data crosses the boundary as JSON copies.** `src/commit.js` copies `payload.data` and `src/bootstrap.js` a record's
+- **Data crosses the boundary as JSON copies.** `src/commit.js` copies `payload.data` and `src/replication/join.js` a record's
   `data`/`meta` (`asJson`) before anything keeps a reference; `#read` and `Cursor.fetch()` hand out copies.
   `getCachedData()` and `snapshot()` are the raw objects on purpose. Do not return `entry.data` from a public method.
 - **Stamps come from `#clock.now()` after the clock has observed everything
   the node holds for the record.** `prepareOp` in `src/commit.js` does that
-  (`latestClock` over the entry's meta), `mergeOne` in `src/bootstrap.js`
+  (`latestClock` over the entry's meta), `mergeOne` in `src/replication/join.js`
   does it over the entry's meta AND the joined meta, and `Database.#open`
-  seeds the clock from `log.latestTs`; `src/apply.js` observes every peer op.
+  seeds the clock from `log.latestTs`; `src/replication/apply.js` observes every peer op.
   A stamp taken any other way can sort below state the node already has, and
   `applyOp` then drops the write silently (`changed` false, `COMMIT` returns
   null). There are exactly three write paths — `src/commit.js` (a local op,
-  through `[COMMIT]`), `src/apply.js` (a peer's page, through `applyRemote`),
-  `src/bootstrap.js` (a snapshot page, through `mergeSnapshot`) — all inside
+  through `[COMMIT]`), `src/replication/apply.js` (a peer's page, through `applyRemote`),
+  `src/replication/join.js` (a snapshot page, through `mergeSnapshot`) — all inside
   `#run` (or, a local op alone, made at once on an idle queue where a turn of its own would
   change nothing: `commitAtOnce`, LOG-9), all over the `core` Database lends them (`#lend`: frozen, its members listed by
   `tests/package/core-surface.test.js` — a new one changes that list on purpose), all ending in
@@ -471,7 +471,7 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   stream (`opKey`, the `@~` stream too) as `prev`. The log keeps `fp` on every entry it is handed one for (`append({ fps
 })` — every write path hands them), an index stream → seq → fp of what it retains and reserves, and a head per stream
   (`[seq, fp]`, in index.json beside the vector, kept past compaction); both move at the append and go back with the
-  vector in `#fail`. `admit` (src/apply.js) holds a peer's op to them: a duplicate with another fingerprint, and a next
+  vector in `#fail`. `admit` (src/replication/apply.js) holds a peer's op to them: a duplicate with another fingerprint, and a next
   op whose `prev` is not the one held at seq − 1 (or none, signed), are `ALX_ERR_EQUIVOCATION` (`reason`
   `'seq'`/`'chain'`) — not logged, not relayed, a gap, reported once per page, never a throw. Where nothing is held at
   seq − 1 (a stream joined by snapshot, a ALX_ERR_REWOUND stream without its proof op) the op is taken and the chain
@@ -530,9 +530,9 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   database is ALX_ERR_IN_TRANSACTION (`taskScope`, src/utils.js: the frame inactive once `fn` settled). The `[SOURCE]` seam is
   write-capable for the blocks — `foldMany`/`forgetMany` (cleanup), `purgeMany` (a collection's purge), `transact`
   (a cursor's writes), `guard` (a local write), `undo` (the sync manager's: a record without the ops of it a host
-  refused, src/remake.js) — every member a `#run` of the queue or a refusal of it; a new member goes through the queue the
+  refused, src/replication/remake.js) — every member a `#run` of the queue or a refusal of it; a new member goes through the queue the
   same way. `refresh(sids)` reads records again behind what was heard (`#heard`), `topic()` hands the sync plugin's hub (several writers' pipeline). `closing(fn)` is what `close()` awaits AHEAD of the links, the seal and the engine (a connector's cancel: its checkpoint written while there is an engine) — never the `close` event, told last and never waited for. One member is outside it, as a blob is outside every write set: `blobStore()`, the engine's own blobs
-  store a sync host keeps a peer's upload in (src/sync/blobs/host.js `blobPut`) — a follower's too, past the read-only
+  store a sync host keeps a peer's upload in (src/host/blobs.js `blobPut`) — a follower's too, past the read-only
   wrapper, since its engine is `shared` and the store is its writer's; undefined where the engine keeps none, NULL
   once this instance lost its lease, which writes nothing more. `[CURSOR](entity, query, { source, sealed })` leaves sealed records out unless `sealed`: the facade's
   collections ask, a host's query, an agent's tools and a connector read the seam as it is (SEC-7). The seam is held to a list (`tests/package/core-surface.test.js`), as the core is. A transaction's `tx` carries four seams of symbols (src/symbols.js) — `tx[WARM](sids)` (a page's records in one read), `tx[MINT](count)` (sids minted ahead), an update's `{ [VIEW]: reading }` (the record as its caller just read it), `tx[CHANGED](sid)` (what the transaction changed of it) — /mql's, never on the facade's api; a cursor's row view is `ROW_VIEW`, another symbol.
@@ -569,20 +569,20 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   after `sid`, the catalog answers `{ _id }`/`$in` by `sidOf`. It is no FIELD, by one rule (`isField`, src/paths.js: a path that is not `_id` nor under it): locally `localIdRule` (src/commit.js) drops it from a whole record and a tombstone and refuses every other op that names it — a set's fields, an unset's names, the `key` of any kind's op — as `fieldName` (src/args.js) does at the method's door; from a peer src/ops.js admits a field by `isField` alone (a write lands without it, a kind's op on it is malformed, `normalizeMeta` drops it from every map, so a joined record's data never carries it);
   `get()` leaves it out (connectors and attachments read it).
 - **The engine is injected.** `createDatabase({ engine })` is the medium of every byte (src/engine.js: stores `kv`, `records`,
-  `pieces`, `copies`, `log`, `write(batch)`, `uniques` where `capabilities.uniques`); `createDatabase({ fsi })` is `filesEngine(fsi)`. `#init` opens the engine BEFORE
+  `pieces`, `copies`, `log`, `write(batch)`, `uniques` where `capabilities.uniques`); `createDatabase({ fsi })` is `filesEngine(fsi)` (never in a browser, where the core has no engine of its own: src/fs/CLAUDE.md). `#init` opens the engine BEFORE
   the lock — a key of the root namespace, or the engine's own lease where `capabilities.lock` is `'native'` (lost, the
   database is read-only: `ALX_ERR_LEASE_LOST` once, `ALX_ERR_READ_ONLY` after); `#open` hands plugins `ctx.db` beside `ctx.fsi` (`null` under
   a native engine), the log its `store`, `EntryStore` the database, a catalog a `kvNamespace`; the registry and a branch
   reach it through `storage[DB]`. A new `fsi.`/`engine.` call on a module-level default is a bug. A batch of records is
   ONE write set (`EntryStore.writeMany`), atomic where the engine has transactions — the chain's block and tail ride in
   it as kv puts, the pieces a record drops with its row, the tags' copies ahead of the records; a lost lease swaps the stores and the log's medium for the read-only ones
-  (`OpLog.readOnly`) and every landing after it is held; a follower opens only over a `shared` engine, never dials and hosts over a shared log alone (`sync.sharedLog`, src/sync/hubs/shared.js: its feed from the log, its pushes forwarded to the inbox, a peer's upload kept in the engine's blobs store) (`chain.block(data)` → `{ hash, puts }`, then `chain.committed(hash)`); `addBlock` is for a chain of its own.
+  (`OpLog.readOnly`) and every landing after it is held; a follower opens only over a `shared` engine, never dials and hosts over a shared log alone (`sync.sharedLog`, src/hubs/shared.js: its feed from the log, its pushes forwarded to the inbox, a peer's upload kept in the engine's blobs store) (`chain.block(data)` → `{ hash, puts }`, then `chain.committed(hash)`); `addBlock` is for a chain of its own.
 - **Hooks run inside the operation; events never do.** `src/hooks.js` (it
   requires errors.js only — it ships to the browser) is the whole mechanism. Database hooks
   go through `#hook()` inside the mutation queue, and `#run` refuses a write
   while one is running — a write from a hook would wait for the hook that
-  waits for it. Hook calls live in `src/commit.js`, `src/bootstrap.js`
-  (`core.hook`), `get`, `src/apply.js`, `#connect`, `#bootstrap` and `#outgoing` only; the hook on the ops that
+  waits for it. Hook calls live in `src/commit.js`, `src/replication/join.js`
+  (`core.hook`), `get`, `src/replication/apply.js`, `#connect`, `#bootstrap` and `#outgoing` only; the hook on the ops that
   leave for a peer (`beforeSend`, src/sync/manager.js) never withholds one — a missing op is a gap that stops that
   stream — it sends a withheld copy (slot 20 `2`), and the host's `authorizeWrite` refuses the same way; scopes are
   the per-peer filter. Only the hooks that run inside the

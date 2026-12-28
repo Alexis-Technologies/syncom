@@ -3,7 +3,7 @@
 // What both halves of the sync protocol agree on: the version hello carries,
 // the page size a host serves and a dialer pushes by, the shape of a
 // peer's schema in hello, and what of a vector either tells the other (`scopedVector`). The dialing side is
-// src/sync/manager.js, the hosting side src/sync/hosting.js. Requires scope.js, grants.js and vector.js only.
+// src/sync/manager.js, the hosting side src/host/unit.js. Requires scope.js, grants.js and vector.js only.
 
 const { GLOBAL_SCOPE } = require('../scope.js');
 const { isEverything, exceptionsOf } = require('../grants.js');

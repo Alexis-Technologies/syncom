@@ -5,7 +5,7 @@
 // over the fsi given — node:fs by default — under `<dir>/log`.
 
 const { OpLog } = require('../../src/log.js');
-const { createJournalStore } = require('../../src/files/journal.js');
+const { createJournalStore } = require('../../src/fs/journal.js');
 const nodeFsi = require('../../src/fsi.js');
 
 const openLog = (dir, options = {}) => {

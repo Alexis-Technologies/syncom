@@ -11,7 +11,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { packOps } = require('../src/ops.js');
+const { packOps } = require('../src/sync/wire.js');
 const { generateSigningKeys } = require('../src/signing/ed25519.js');
 const { signOp } = require('../src/signing/sign.js');
 const { runKey } = require('../src/text/sequence.js');

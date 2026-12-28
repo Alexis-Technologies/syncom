@@ -4,7 +4,8 @@
 // or a browser's harness call these alike.
 
 import type { Database, Node, StorageOptions, SyncLink, SyncLinkWritable, SyncOptions } from '../../index.js';
-import type { SyncApi, SyncUnit, SyncUnitOptions } from '../sync/sync.js';
+import type { SyncApi } from '../sync/sync.js';
+import type { HostApi, SyncUnit, SyncUnitOptions } from '../host/host.js';
 import type { MemoryEngine } from '../memory/memory.js';
 
 export type { SyncLink, SyncUnit, SyncUnitOptions, MemoryEngine };
@@ -12,7 +13,7 @@ export type { SyncLink, SyncUnit, SyncUnitOptions, MemoryEngine };
 export { memoryEngine } from '../memory/memory.js';
 
 /** A database with the sync plugin: what a node of the mesh is. */
-export type SyncedDatabase = Database & SyncApi;
+export type SyncedDatabase = Database & SyncApi & HostApi;
 
 /** What wrpc's `context.client` looks like to a handler of the unit. */
 export interface MemoryClient {

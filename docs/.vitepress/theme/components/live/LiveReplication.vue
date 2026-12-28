@@ -3,7 +3,7 @@
 // it — over @alexify/syncom/testing's in-process link with a latency you can see. The reader edits the
 // task on any node, takes the laptop or the phone offline, writes there, and brings it back. Everything
 // shown is read from public API and events: `change (op, via, { changes })`, `vector`, `nodeId`,
-// `sync.peers()`. Depicts: src/sync/manager.js, src/sync/hosting.js, src/ops.js, src/testing/link.js.
+// `sync.peers()`. Depicts: src/sync/manager.js, src/host/unit.js, src/ops.js, src/testing/link.js.
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 
 type Name = 'laptop' | 'server' | 'phone';

@@ -11,7 +11,7 @@ rule lives in ONE file: the folder of the module it is about, or the nearest fol
 | File | What it holds |
 | --- | --- |
 | [src/CLAUDE.md](./src/CLAUDE.md) | The core: every top-level module of `src/` and the rules that span the core: plugins and the seam of the api plugins, sids, a peer's op, own keys, the op model and its kinds, paths, the three write paths, the log, stamps, the hash chain, purge, the catalog, locks, fsi, hooks and events |
-| [src/files/CLAUDE.md](./src/files/CLAUDE.md) | The files engine: today's layout byte for byte, the order of a write set |
+| [src/fs/CLAUDE.md](./src/fs/CLAUDE.md) | The files engine, `/fs`: today's layout byte for byte, the order of a write set, why a browser database names its engine |
 | [src/memory/CLAUDE.md](./src/memory/CLAUDE.md) | The backend and the engine in memory: objects, not texts; a path outlives its instance |
 | [src/idb/CLAUDE.md](./src/idb/CLAUDE.md) | IndexedDB: the file store and the engine over object stores — a key range, a transaction per write set |
 | [src/sqlite/CLAUDE.md](./src/sqlite/CLAUDE.md) | SQLite: the engine over one file, node:sqlite or a driver — one lane, a transaction per write set |
@@ -21,9 +21,11 @@ rule lives in ONE file: the folder of the module it is about, or the nearest fol
 | [src/s3/CLAUDE.md](./src/s3/CLAUDE.md) | The blobs store over S3: the AWS SDK v3 client injected, the layout of the keys, a blob absent against a store's failure |
 | [src/text/CLAUDE.md](./src/text/CLAUDE.md) | The list and text kinds: the sequence engine and its rope, embeds, marks, what an op may never read whole |
 | [src/tree/CLAUDE.md](./src/tree/CLAUDE.md) | The tree kind: the movable tree and its kept fold |
-| [src/sync/CLAUDE.md](./src/sync/CLAUDE.md) | Replication: the dialing side and the host: scopes, the feed's cursor, failed pages, reconnects, the registry |
+| [src/sync/CLAUDE.md](./src/sync/CLAUDE.md) | Replication: the dialing side and what both halves agree on: scopes, the feed's cursor, failed pages, reconnects, the registry |
 | [src/sync/blobs/CLAUDE.md](./src/sync/blobs/CLAUDE.md) | A blob's bytes between two nodes: the one door of `blob` and `blobPut`, the upload chain and its queue on disk, a stream held whole by neither end, a URL in place of the bytes |
-| [src/sync/hubs/CLAUDE.md](./src/sync/hubs/CLAUDE.md) | The hubs of a shared log: the relay and its watermark, the consumer, a hub that cannot write, what the hubs say to each other |
+| [src/replication/CLAUDE.md](./src/replication/CLAUDE.md) | Another node's state taken, a plugin `sync` brings: a peer's page, a joined snapshot and its word, a refused op undone |
+| [src/host/CLAUDE.md](./src/host/CLAUDE.md) | The hosting side, a plugin of its own: the unit, the sessions, users and their nodes, what is taken back and given back |
+| [src/hubs/CLAUDE.md](./src/hubs/CLAUDE.md) | The hubs of a shared log, a plugin beside the host's: the relay and its watermark, the consumer, a hub that cannot write, what the hubs say to each other |
 | [src/versions/CLAUDE.md](./src/versions/CLAUDE.md) | Versions and tags: the past folded out of the log, tags copy-on-write, patches |
 | [src/editor/CLAUDE.md](./src/editor/CLAUDE.md) | The editor binding: over a text handle, what the adapters share and never do |
 | [src/prosemirror/CLAUDE.md](./src/prosemirror/CLAUDE.md) | The ProseMirror adapter: the document as one text with block markers |
@@ -67,12 +69,10 @@ integration test and is otherwise an object the caller hands in.
 ```
 index.js / browser.js     two-line shims over src/index.js / src/index.browser.js — the ROOT holds these two and their .d.ts, nothing else
 index.d.ts                the Node type surface (hand-written)
-browser.d.ts              re-exports index.d.ts (the files layer differs; the crypto halves' types are the subpaths' *.browser.d.ts)
+browser.d.ts              re-exports index.d.ts (no engine by default; the types of the other halves are the subpaths' *.browser.d.ts)
 THIRD_PARTY_NOTICES.md    the MIT notices of the algorithms adapted (Fugue, Yjs, list-positions…) and the files that carry them
 scripts/size.js           bundle-size report with browser budgets
 ```
-
-The file-by-file layout is in [src/CLAUDE.md](./src/CLAUDE.md) and in each folder's CLAUDE.md.
 
 ## Gates
 
@@ -112,7 +112,7 @@ them all, coverage included; `pnpm docs:build` is the one gate it leaves to CI a
   status is `statusCode`. `ErrorCode` is the union of all three, and the table of `docs/reference/api.md` has one row
   per code (who raises it, which fields ride on it); `tests/package/consistency.test.js` reads every code off the
   `code:` of `src/`'s constructions and holds both unions and the table to it. **The wire is the exception:** a host's
-  refusal (`coded` in `src/sync/rules.js`) keeps the numeric code and names the check in `details.check`, what wrpc
+  refusal (`coded` in `src/host/rules.js`) keeps the numeric code and names the check in `details.check`, what wrpc
   carries of an error beside its message (`403` `READ_ONLY`, `404` `BLOB_NOT_FOUND`): that constant is the protocol's, not an error code, and keeps its name. Never `new Error(...)` for something a caller
   may handle, never invent a code without its row in the table and its union.
 - **A `.d.ts` change and its `tsd` test land together** (`tests/*.test-d.ts`).

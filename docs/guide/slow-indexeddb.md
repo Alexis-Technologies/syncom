@@ -17,8 +17,8 @@ on IndexedDB for each pattern of writes, and what to change when it is still too
 
 ## OPFS first, IndexedDB by choice
 
-In a browser a database opens on [OPFS](./storage-opfs) unless you choose another storage, so an app that never
-picks one never pays IndexedDB's transaction costs. OPFS has costs of its own: each record is a file, and each
+In a browser `@alexify/syncom/all` opens a database on [OPFS](./storage-opfs) unless you choose another storage, so an
+app that never picks one never pays IndexedDB's transaction costs. OPFS has costs of its own: each record is a file, and each
 group of ops in the log is a small file, since OPFS cannot append to one. Choose
 [IndexedDB](./storage-indexeddb) when several tabs open the same database, when a database holds many records,
 or when OPFS is not available. The repository has no browser measurement of the two, so if speed decides,

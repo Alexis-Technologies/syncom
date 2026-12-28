@@ -277,7 +277,7 @@ const normalizeStorageOptions = (options) => {
   }
   const scope = options.sync?.scope;
   // How far ahead of this node's clock a peer's stamp may be before the op
-  // is refused as malformed rather than observed — see src/apply.js.
+  // is refused as malformed rather than observed — see src/replication/apply.js.
   const maxSkew = options.sync?.maxSkew;
   if (maxSkew !== undefined && !(typeof maxSkew === 'number' && maxSkew > 0)) {
     throw new ArgumentError(
@@ -303,7 +303,7 @@ const normalizeStorageOptions = (options) => {
   }
   // Signed ops: 'verify' signs this node's and checks a peer's when it
   // carries a signature; 'require' refuses unsigned ones too; false does
-  // neither. The node id is the signing key in every mode — see src/apply.js.
+  // neither. The node id is the signing key in every mode — see src/replication/apply.js.
   const signatures = options.sync?.signatures;
   if (signatures !== undefined && signatures !== 'verify' && signatures !== 'require' && signatures !== false) {
     throw new ArgumentError("createDatabase({ sync }): signatures must be 'verify', 'require' or false");

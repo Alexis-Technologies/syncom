@@ -6,7 +6,7 @@ description: Store a browser database in IndexedDB with idbEngine(), let other t
 # IndexedDB
 
 The IndexedDB engine keeps a browser database in object stores, lands every write as one transaction, and tells
-other tabs about each write. Pick it over the default [OPFS](./storage-opfs) when several tabs open the same
+other tabs about each write. Pick it over [OPFS](./storage-opfs) when several tabs open the same
 database, when a database holds many records (one row each instead of one file each), when OPFS is unavailable
 in the browsers or contexts you target, or when your app already lives in IndexedDB.
 

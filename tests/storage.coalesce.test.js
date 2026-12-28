@@ -11,11 +11,12 @@ const assert = require('node:assert/strict');
 const { createDatabase } = require('../src/index.js');
 const { text } = require('../src/text/text.js');
 const { sync } = require('../src/sync/sync.js');
+const { host } = require('../src/host/host.js');
 const { memory } = require('../src/memory/memory.js');
 const { createMesh, settle, prng } = require('./utils/mesh.js');
 
 const openMemory = (path, fsi = memory(), options = {}) =>
-  createDatabase({ path, fsi, logger: false, lock: false, plugins: [text, sync], ...options });
+  createDatabase({ path, fsi, logger: false, lock: false, plugins: [text, sync, host], ...options });
 
 describe('coalesced keystrokes', () => {
   it('should make keystrokes sent without waiting one op while they continue each other: typed on, or cut back', async () => {

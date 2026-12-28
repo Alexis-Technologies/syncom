@@ -45,7 +45,8 @@ protocol, and a link for every edge. The edge `['phone', 'server']` means the ph
 
 You write `createStorage(name, options)` and the mesh calls it once per node. The `options` it hands you carry
 the mesh's links (`sync.connect`) and must be spread into your own `createDatabase()` call; the engine, the
-plugins and the schema are yours. Other options of `createMesh()`:
+plugins and the schema are yours. Every node of a mesh hosts, so over the core each one registers `sync` and `host`
+(`/all` has both). Other options of `createMesh()`:
 
 - `nodes` gives one node options of its own, such as an older schema: `nodes: { phone: { schema } }`.
 - `sync` gives every node the same [sync options](./replication), such as `retention`.

@@ -6,7 +6,7 @@
 // Depicts: src/schema/lens.js (the migrations from the record's version, then the validator; nothing
 // written), src/schema/api.js (migrateRecord: the names the lens removed and the registers it wrote, as one
 // `version` op; migrate() per record), src/commit.js (a local field op on an older record migrates it first, in
-// one transaction), src/apply.js (an op from a newer version applied as it is, the `schema` event of kind
+// one transaction), src/replication/apply.js (an op from a newer version applied as it is, the `schema` event of kind
 // `ahead`), src/ops.js (the version a record is of, in its meta).
 import SyncFigure from './SyncFigure.vue';
 

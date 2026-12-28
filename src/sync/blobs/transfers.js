@@ -7,11 +7,11 @@
 // host signed, ./direct.js). What it lacks comes DOWN when it is read: `fetchBlob` into the store in pieces,
 // `fetchBytes` whole, `blobLink` a URL for a reader. The `transfer` event says how far a blob is. The rules are
 // the zone's (the CLAUDE.md beside this file).
-// Requires direct.js, host.js, uploads.js, chunks.js, hooks.js, shape.js, symbols.js, errors.js, digest.js, pem.js,
+// Requires direct.js, named.js, uploads.js, chunks.js, hooks.js, shape.js, symbols.js, errors.js, digest.js, pem.js,
 // door.js, response.js, stream.js, bounds.js and pipe.js only.
 
 const { directFailed, dialerDirect, urlOf, directGet, directPut } = require('./direct.js');
-const { namedBlobs, MAX_INLINE_BLOB } = require('./host.js');
+const { MAX_INLINE_BLOB, namedBlobs } = require('./named.js');
 const { UploadQueue } = require('./uploads.js');
 const { pump, drain, collect } = require('../chunks.js');
 const { notify } = require('../../hooks.js');
@@ -55,7 +55,7 @@ const FETCHES_AT_ONCE = 6;
 // closing, or whose store failed (503): no word on the blob. How often one peer is asked again for one blob.
 const WAIT = new Set([429, HOST_BUSY]);
 // A host that carries as many blobs at once as it may, told from one whose store failed or that is closing: all 503,
-// and what crosses the wire of a refusal beside its code is its `details` (`coded`, src/sync/rules.js).
+// and what crosses the wire of a refusal beside its code is its `details` (`coded`, src/host/rules.js).
 const isFullHost = (error) => error?.code === HOST_BUSY && error.details?.check === 'BUSY';
 const MAX_ASKS = 4;
 // The longest an upload's call may last (12 days): half of what a timer takes, 2^31 − 1 ms. Not the whole of it: a

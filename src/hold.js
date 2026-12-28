@@ -2,8 +2,8 @@
 
 // What comes of a newer schema version than this node runs, under `createDatabase({ schema: { ahead: 'hold' } })`:
 // logged and relayed as any op, flagged with its version, applied to nothing until this node runs that version
-// (src/database.js #replayHeld). One rule for both ways a record comes — an op (src/apply.js) and a snapshot's
-// record (src/bootstrap.js): by the op alone, a bootstrap applied at once what a feed would have held, and so did
+// (src/database.js #replayHeld). One rule for both ways a record comes — an op (src/replication/apply.js) and a snapshot's
+// record (src/replication/join.js): by the op alone, a bootstrap applied at once what a feed would have held, and so did
 // the `merge` a relay had made of one. The log lets go of nothing held (src/database.js pins it) and a snapshot of
 // this node serves it (`heldOver`): this node's vector says those ops are here, so whoever joins through it would
 // otherwise never be offered them. Requires ops.js, log.js and shape.js only.

@@ -68,7 +68,7 @@ features:
     linkText: OpenTelemetry
   - icon: 📦
     title: Zero dependencies, a core and blocks
-    details: "Nothing is installed with it. The same API on Node.js and in the browser, picked by the browser export condition. The core is about 78 KB min+gzip and the rest are blocks you import: lists and text, trees, signing, the audit chain, sync, versions, undo, branches, search. Every entry point is held to a budget in CI (`node scripts/size.js`)."
+    details: "Nothing is installed with it. The same API on Node.js and in the browser, picked by the browser export condition. The core is about 95 KB min+gzip and the rest are blocks you import: lists and text, trees, signing, the audit chain, sync, versions, undo, branches, search. Every entry point is held to a budget in CI (`node scripts/size.js`)."
     link: /guide/install
     linkText: Installation
 ---

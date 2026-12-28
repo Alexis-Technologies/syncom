@@ -23,9 +23,11 @@ import type {
 import type { TextHandleMethods, TextMethods } from '../text/text.js';
 import type { TreeMethods } from '../tree/tree.js';
 import type { SyncApi } from '../sync/sync.js';
+import type { HostApi } from '../host/host.js';
+import type { HubsApi } from '../hubs/hubs.js';
 
 /** The database with every shipped kind and the sync plugin: what the facade's writers are typed after. */
-export type FullDatabase = Database & TextMethods & TextHandleMethods & TreeMethods & SyncApi;
+export type FullDatabase = Database & TextMethods & TextHandleMethods & TreeMethods & SyncApi & HostApi & HubsApi;
 
 /** The channel a follower carries its writes over: anything carrying JSON both ways (`createSharedChannel` of the wrpc subpath). */
 export interface LeaderChannel {

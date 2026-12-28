@@ -3,12 +3,23 @@
 //
 // Everything that is platform-agnostic — CRDT, storage, schema and their
 // types — is re-exported from ./index.js unchanged (smart contracts are the
-// `@alexify/syncom/contracts` subpath). What differs is the files layer:
-// OPFS here, node:fs there, behind the same `Fsi`. The crypto halves — Web
+// `@alexify/syncom/contracts` subpath). What differs is the engine: a browser
+// has none by default, so `createDatabase()` takes one by name — `idbEngine()`
+// of `@alexify/syncom/idb`, `filesEngine()` of `@alexify/syncom/fs` over OPFS —
+// and no backend; the files engine and the platform's backend are `/fs`'s. The crypto halves — Web
 // Crypto async where node:crypto is not — are the `@alexify/syncom/signing`
 // and `@alexify/syncom/encryption` subpaths', under their own browser types.
 
-import type { Fsi } from './index.js';
+import type {
+  Collections,
+  Database as CoreDatabase,
+  DatabaseConstructor as CoreDatabaseConstructor,
+  Engine,
+  Plugin,
+  PluginMethods,
+  Schema,
+  StorageOptions as CoreStorageOptions,
+} from './index.js';
 
 export type {
   JSONSafe,
@@ -49,7 +60,6 @@ export type {
   TextIndex,
   QueryRow,
   Cursor,
-  StorageOptions,
   StorageHooks,
   WriteContext,
   ReadContext,
@@ -134,8 +144,6 @@ export type {
   SyncCallOptions,
   SyncLinkEvent,
   SyncLinkWritable,
-  OutboundOptions,
-  DatabaseConstructor,
   ClockStamp,
   StreamProof,
   VersionVector,
@@ -211,14 +219,8 @@ export type {
 } from './index.js';
 
 export {
-  read,
-  write,
-  exists,
-  remove,
-  list,
   isFsi,
   isEngine,
-  filesEngine,
   applyOp,
   mergeEntry,
   isAlive,
@@ -228,11 +230,7 @@ export {
   merge,
   apply,
   isSyncLink,
-  outbound,
   compareVectors,
-  Database,
-  createDatabase,
-  dropDatabase,
   SyncomError,
   ArgumentError,
   ArgumentRangeError,
@@ -242,5 +240,26 @@ export {
   isSharedLog,
 } from './index.js';
 
-/** The platform's own backend whole — OPFS here: the five functions, no `sync`, `create` or `append`; frozen. */
-export declare const defaultFsi: Readonly<Fsi>;
+/** What a browser database is opened with: its engine by name — there is none by default — and no bare backend (`filesEngine(fsi)` of `@alexify/syncom/fs` makes one of it). */
+export interface StorageOptions<S extends Schema = Schema> extends Omit<CoreStorageOptions<S>, 'engine' | 'fsi'> {
+  /** Where the database keeps its bytes: `idbEngine()` for IndexedDB, `filesEngine()` for OPFS, or any other. */
+  engine: Engine;
+}
+
+export interface DatabaseConstructor extends Omit<CoreDatabaseConstructor, 'prototype' | 'new'> {
+  readonly prototype: CoreDatabase;
+  new <S extends Schema = Schema, const P extends readonly Plugin<any>[] = []>(
+    options: StorageOptions<S> & { plugins?: P },
+  ): Promise<CoreDatabase & Collections<S> & PluginMethods<P>>;
+}
+
+export type Database = CoreDatabase;
+export declare const Database: DatabaseConstructor;
+
+/** Opens a database over the engine given; its type follows the options, as in Node.js. */
+export declare function createDatabase<S extends Schema = Schema, const P extends readonly Plugin<any>[] = []>(
+  options: StorageOptions<S> & { plugins?: P },
+): Promise<CoreDatabase & Collections<S> & PluginMethods<P>>;
+
+/** Drops a closed database: every store of it removed from the engine it was opened over. */
+export declare function dropDatabase(path: string, options: { engine: Engine }): Promise<void>;

@@ -5,7 +5,8 @@ Never logged; what a host relays. The rules of the core — the op model, the wr
 ## Layout
 
 ```
-src/presence/presence.js  the @alexify/syncom/presence subpath — ephemeral state per node, signed through storage[SIGNER]; requires emitter, shape, symbols, argument-errors, scope only
+src/presence/presence.js  the @alexify/syncom/presence subpath — ephemeral state per node, signed through storage[SIGNER]; requires emitter, shape, symbols, argument-errors, scope, update only
+src/presence/update.js    an update's bounds and the checks of its shape (isUpdate, isEntry, sized): the instance's and both halves' of the sync plugin, which never make an instance — requires shape.js only
 ```
 
 ## Rules
@@ -16,7 +17,7 @@ src/presence/presence.js  the @alexify/syncom/presence subpath — ephemeral sta
   `storage[SIGNER]` (`signMessage`/`verifyMessage` of the signing plugin's
   identity; `canonical` lives in src/shape.js). It travels as the
   fire-and-forget event `syncom/presence`: `link.send` on the dialing side,
-  the unit's `on.presence` handler on the host (src/sync/hosting.js), which
+  the unit's `on.presence` handler on the host (src/host/unit.js), which
   refuses — counted, never relayed — an update whose entries are not the
   greeted node's, of a scope not asked for, past `presence.rate`, or unsigned
   under 'require', then relays to `syncom:<scope>` except the sender and

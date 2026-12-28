@@ -4,9 +4,9 @@
 // stream (duplicate, gap), the chain, the scope of the record it writes, the host's authorizeWrite
 // rule and beforeApply, the apply; then the batch made durable log first, and only then announced.
 // One op of the page stops at the scope check — not logged, not relayed — while the others pass.
-// Depicts: src/sync/hosting.js (push: the declared scope, `bound`, `authorize`), src/apply.js
+// Depicts: src/host/unit.js (push: the declared scope, `bound`, `authorize`), src/replication/apply.js
 // (checkPage, admit, applyOne, persist, announce), src/shape.js (isWellFormed), src/signing/sign.js
-// (verify), src/sync/rules.js (refuseOps).
+// (verify), src/host/rules.js (refuseOps).
 import SyncFigure from './SyncFigure.vue';
 
 const steps = [

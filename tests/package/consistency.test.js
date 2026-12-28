@@ -224,6 +224,12 @@ describe('package consistency', () => {
       }
     };
     check('index.js', 'index.d.ts');
+    check('src/index.browser.js', 'browser.d.ts');
+    check('src/fs/fs.js', 'src/fs/fs.d.ts');
+    check('src/fs/fs.js', 'src/fs/fs.browser.d.ts');
+    check('src/host/host.js', 'src/host/host.d.ts');
+    check('src/hubs/hubs.js', 'src/hubs/hubs.d.ts');
+    check('src/replication/replication.js', 'src/replication/replication.d.ts');
     // The subpaths: their runtime surface is small and loads without a browser.
     check('src/wrpc/wrpc.js', 'src/wrpc/wrpc.d.ts');
     check('src/contracts/contracts.js', 'src/contracts/contracts.d.ts');
@@ -287,7 +293,6 @@ describe('package consistency', () => {
     check('src/attachments/attachments.js', 'src/attachments/attachments.d.ts');
     // browser.js is only loadable under OPFS/WebCrypto globals, so compare its
     // barrel's names against the node one instead of requiring it here.
-    check('index.js', 'browser.d.ts');
   });
 
   // The other way: a value a .d.ts declares at its top level (a const, a function, a class) is one the module
@@ -313,7 +318,9 @@ describe('package consistency', () => {
     assert.deepStrictEqual(missing, []);
   });
 
+  // But the files engine and the platform's backend: the browser entry has neither (src/fs/fs.browser.d.ts does).
   it('should export from browser.d.ts every type index.d.ts exports', () => {
+    const files = new Set(['filesEngine', 'read', 'write', 'exists', 'remove', 'list', 'defaultFsi']);
     const declared = (source) =>
       new Set([
         ...[...source.matchAll(/^export (?:declare )?(?:type|interface|class|const|function|enum) (\w+)/gm)].map(
@@ -323,7 +330,7 @@ describe('package consistency', () => {
       ]);
     const node = declared(readFileSync(path.join(ROOT, 'index.d.ts'), 'utf8'));
     const browser = declared(readFileSync(path.join(ROOT, 'browser.d.ts'), 'utf8'));
-    const missing = [...node].filter((name) => !browser.has(name));
+    const missing = [...node].filter((name) => !browser.has(name) && !files.has(name));
     assert.deepStrictEqual(
       missing,
       [],

@@ -9,7 +9,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const syncom = require('../src/all/all.js');
-const { packOps } = require('../src/ops.js');
+const { packOps } = require('../src/sync/wire.js');
 const { mongoEngine, mongoSharedLog } = require('../src/mongodb/mongodb.js');
 const { attachments, FIELD } = require('../src/attachments/attachments.js');
 const { DB } = require('../src/symbols.js');

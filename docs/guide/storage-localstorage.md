@@ -16,12 +16,12 @@ browser.
 localStorage holds a few megabytes of strings per origin and answers synchronously on the main thread. A syncom
 database writes more than documents (its [operation log](./operation-log) first, then the records, the catalog
 and the node's keys), so a small synchronous store fills quickly and blocks the page while it writes. Every
-browser that has localStorage also has the two storages syncom ships: [OPFS](./storage-opfs), the default, which
+browser that has localStorage also has the two storages syncom ships: [OPFS](./storage-opfs), the default of `/all`, which
 needs no setup either, and [IndexedDB](./storage-indexeddb).
 
 ## Get the same result
 
-Open a database with no storage option: in a browser it lands in OPFS. If you need localStorage all the same
+Open a database of `@alexify/syncom/all` with no storage option: in a browser it lands in OPFS. If you need localStorage all the same
 (a tiny prototype, an embedded web view without OPFS or IndexedDB), a backend is five functions over a
 directory and a file name, and this one passes the backend contract's tests. Its sixth, `create`, is an exclusive
 create: where there are no Web Locks (Node.js, an old web view) the directory lock needs one, and opens without it

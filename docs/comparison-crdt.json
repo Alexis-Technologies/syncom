@@ -804,7 +804,7 @@
           "mark": "⚠️",
           "text": "one open per directory (lock); `SELF` and `ALX_ERR_REWOUND` caught at hello",
           "note": "A host refuses a hello from its own id (409 `SELF`), and a node whose stream a host holds more of is told `ALX_ERR_REWOUND` and moves past it. Two live copies writing at once mint the same seqs: whichever op arrives second under a seq is dropped as a duplicate.",
-          "source": "src/sync/hosting.js; src/sync/manager.js; src/apply.js:185-188; src/lock.js:1-20"
+          "source": "src/host/unit.js; src/sync/manager.js; src/replication/apply.js:185-188; src/lock.js:1-20"
         },
         "author": {
           "mark": "✅",
@@ -828,7 +828,7 @@
           "mark": "✅",
           "text": "always: each op's `ts` is milliseconds and the merge order",
           "note": "Skew changes who wins, never whether nodes agree; a stamp more than `sync.maxSkew` (24 h) ahead is refused as malformed.",
-          "source": "src/vector.js:78-95; src/options.js:15; src/apply.js:176-183"
+          "source": "src/vector.js:78-95; src/options.js:15; src/replication/apply.js:176-183"
         },
         "versionRepr": {
           "mark": "",
@@ -1126,7 +1126,7 @@
           "mark": "✅",
           "text": "`beforeApply` returning `false`, or a failing validator, skips it here",
           "note": "A skipped op is still logged and relayed; one a host's rule refuses, or that writes a record outside the pusher's scopes, travels on as a header that applies nowhere. A host refuses outright an op of a scope the pusher was not granted, and what is malformed, skewed, forged, or unsigned under `'require'`.",
-          "source": "index.d.ts:1082-1088; docs/guide/schema.md:136-142; src/apply.js:297-318; docs/guide/replication.md:619-625"
+          "source": "index.d.ts:1082-1088; docs/guide/schema.md:136-142; src/replication/apply.js:297-318; docs/guide/replication.md:619-625"
         },
         "events": {
           "mark": "✅",
@@ -1220,7 +1220,7 @@
           "mark": "✅",
           "text": "`purge(sid)` scrubs the payload from the log here and on every peer it reaches",
           "note": "A purge wins at any stamp; signatures and digests stay so the headers still verify, and the tags drop their copies. Per record, not per field; a peer that never comes back keeps what it had.",
-          "source": "src/log.js:556-620; src/apply.js:320-345; docs/guide/database.md:93-117; INVARIANTS.md:22"
+          "source": "src/log.js:556-620; src/replication/apply.js:320-345; docs/guide/database.md:93-117; INVARIANTS.md:22"
         },
         "fork": {
           "mark": "✅",
@@ -1294,13 +1294,13 @@
           "mark": "✅",
           "text": "`snapshot()` pages records with their merge meta; `mergeSnapshot()` joins them",
           "note": "State without history, tombstones included; `at(tag).snapshot()` pages a past state.",
-          "source": "src/bootstrap.js:64-78; index.d.ts:1740-1741; docs/guide/replication.md:368-390"
+          "source": "src/replication/join.js:64-78; index.d.ts:1740-1741; docs/guide/replication.md:368-390"
         },
         "incremental": {
           "mark": "✅",
           "text": "a push sends ops past the host's vector; `changes` resumes from an event id",
-          "note": "`log.since(eventId)` is the public reader; the selection by vector (`src/sync/outbound.js`) is internal.",
-          "source": "src/sync/outbound.js:1-35; docs/reference/api.md:308-309; docs/guide/replication.md:312-344"
+          "note": "`log.since(eventId)` is the public reader; the selection by vector (`src/replication/outbound.js`) is internal.",
+          "source": "src/replication/outbound.js:1-35; docs/reference/api.md:308-309; docs/guide/replication.md:312-344"
         },
         "mergeUpdates": {
           "mark": "✅",
@@ -1328,24 +1328,24 @@
         "syncProto": {
           "mark": "✅",
           "text": "built in: `hello`, `push`, `changes`, `snapshot` over an injected link",
-          "source": "src/sync/hosting.js; docs/guide/replication.md:306-344"
+          "source": "src/host/unit.js; docs/guide/replication.md:306-344"
         },
         "reconnect": {
           "mark": "",
           "text": "vectors and log epochs at hello, then ops past the vector; the feed resumes",
           "note": "The subscription resumes from the saved last event id; a node below the host's log floor bootstraps from a snapshot. Duplicates are dropped by vector.",
-          "source": "docs/guide/replication.md:306-354; docs/guide/replication.md:368-377; src/sync/hosting.js"
+          "source": "docs/guide/replication.md:306-354; docs/guide/replication.md:368-377; src/host/unit.js"
         },
         "outOfOrder": {
           "mark": "✅",
           "text": "a gap in one origin's stream is dropped and fetched again",
           "note": "Across origins, a list or text op whose anchor has not arrived is held as pending work, 4 096 per field.",
-          "source": "src/apply.js:185-193; docs/guide/replication.md:205-210; src/text/sequence.js"
+          "source": "src/replication/apply.js:185-193; docs/guide/replication.md:205-210; src/text/sequence.js"
         },
         "duplicate": {
           "mark": "✅",
           "text": "idempotent: the vector drops it, counted in `duplicates`; no event",
-          "source": "src/apply.js:185-188; INVARIANTS.md:12"
+          "source": "src/replication/apply.js:185-188; INVARIANTS.md:12"
         },
         "transport": {
           "mark": "✅",
@@ -1357,7 +1357,7 @@
           "mark": "✅",
           "text": "no separate server: any storage hosts with `sync.unit()` on wrpc",
           "note": "The host checks what the user may have (`scopes`), push limits, op shape, skew and signatures, and runs its own validators and hooks.",
-          "source": "src/sync/hosting.js; docs/guide/replication.md:522-567"
+          "source": "src/host/unit.js; docs/guide/replication.md:522-567"
         },
         "storage": {
           "mark": "✅",
@@ -1367,13 +1367,13 @@
         "awareness": {
           "mark": "✅",
           "text": "`/presence`: a state per node, signed, renewed and expired, relayed by a host's rooms, never logged",
-          "source": "src/presence/presence.js:308 (createPresence); src/sync/hosting.js (presence); docs/guide/presence.md"
+          "source": "src/presence/presence.js:308 (createPresence); src/host/unit.js (presence); docs/guide/presence.md"
         },
         "partial": {
           "mark": "✅",
           "text": "scopes: a `scope()` per record, peers granted scopes, the host enforcing",
           "note": "A subset of records, never part of one.",
-          "source": "docs/guide/replication.md:392-445; src/scope.js; src/apply.js:226-246"
+          "source": "docs/guide/replication.md:392-445; src/scope.js; src/replication/apply.js:226-246"
         },
         "hashes": {
           "mark": "⚠️",
@@ -1394,18 +1394,18 @@
           "mark": "✅",
           "text": "dropped and counted, never thrown: not logged, not relayed (a gap)",
           "note": "A payload `applyOp` cannot admit — of any op type — is `ALX_ERR_OP_REFUSED` (malformed) and logged as a no-op; a page that throws is retried from its cursor.",
-          "source": "src/apply.js:169-183; src/ops.js:561-564; docs/guide/replication.md:346-354"
+          "source": "src/replication/apply.js:169-183; src/ops.js:561-564; docs/guide/replication.md:346-354"
         },
         "bounds": {
           "mark": "✅",
           "text": "pending work, run and field slots, tree depth and index, counter range, skew, push limits",
           "note": "`pendingMax` 4 096 per field (snapshot blocks too), a run 2^20 and a field 2^22 slots, trees 512 levels and 1 024-character indexes, an origin's counter sum ±2^53−1, `maxSkew` 24 h, per-peer `opsPerPush`, `bytesPerPush` and `opsPerSecond`. Nothing else caps a set's size or a tree's move count.",
-          "source": "src/text/sequence.js; src/text/rle.js; src/tree/moves.js; src/options.js:15; src/sync/hosting.js"
+          "source": "src/text/sequence.js; src/text/rle.js; src/tree/moves.js; src/options.js:15; src/host/unit.js"
         },
         "remoteValidation": {
           "mark": "✅",
           "text": "the entity validator and `beforeApply` run on every peer's op",
-          "source": "docs/guide/schema.md:136-142; src/apply.js:297-318; index.d.ts:1082-1088"
+          "source": "docs/guide/schema.md:136-142; src/replication/apply.js:297-318; index.d.ts:1082-1088"
         },
         "e2ee": {
           "mark": "❌",

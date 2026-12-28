@@ -9,7 +9,7 @@ const { SyncomError, isQuotaError, ArgumentError } = require('./errors.js');
 // between "logged" and "written to data/" recoverable).
 //
 // The medium is a store (`options.store`): the files engine's journals and
-// segments under `<path>/log/` by default (src/files/journal.js — open files
+// segments under `<path>/log/` by default (src/fs/journal.js — open files
 // a group each or a journal a line per group, sealed segments, `corrupt/`,
 // `index.json`), a native engine's rows otherwise. The log knows seqs, the
 // vector, the streams and what is applied; every file name is the store's.
@@ -28,13 +28,12 @@ const { SyncomError, isQuotaError, ArgumentError } = require('./errors.js');
 // in the index beside the vector, so a stream compacted away still has one.
 // Both move with the vector, at the append, and go back with it when a group
 // fails: what a writer chains its next op to (`prev`), and what a peer's op is
-// held to (src/apply.js).
+// held to (src/replication/apply.js).
 
 const { formatEventId, parseEventId, vectorAdvance, opKey, seqAt } = require('./vector.js');
 const { GLOBAL_SCOPE, isInScope } = require('./scope.js');
 const { writerOf, traced, now } = require('./telemetry/writer.js');
 const { scrubOp, proofOf } = require('./header.js');
-const { fileOf, readFile, segmentOf, readSegment } = require('./files/journal.js');
 const { randomText } = require('./random.js');
 
 const DEFAULT_ROLL_AFTER = 64;
@@ -77,11 +76,14 @@ const takeBack = (vector, entries, from) => {
   }
 };
 
+// Whether this node applied a log entry: not skipped, or held for a newer schema version and landed since —
+// this node runs that version now, or holds nothing any more (`ahead` `'apply'`). `node` is `{ version, ahead }`,
+// what it runs. What a replay, a repair and a version of the past read the log by.
 const isAppliedHere = (entry, { version, ahead }) =>
   !entry.skipped || (entry.held !== undefined && (ahead !== 'hold' || entry.held <= version));
 
 class OpLog {
-  // The medium: the files engine's journals and segments (src/files/journal.js),
+  // The medium: the files engine's journals and segments (src/fs/journal.js),
   // or a native engine's log store — every file name is its, the log knows seqs.
   #store;
   #entries = [];
@@ -1331,7 +1333,7 @@ class OpLog {
     return this.read(eventId, options)?.entries ?? null;
   }
 
-  /** Every retained entry, oldest first, without a copy — for a selection over the whole log (src/sync/outbound.js). */
+  /** Every retained entry, oldest first, without a copy — for a selection over the whole log (src/replication/outbound.js). */
   *scan() {
     yield* this.#entries;
   }
@@ -1388,15 +1390,4 @@ class OpLog {
   }
 }
 
-// Whether this node applied a log entry: not skipped, or held for a newer schema version and landed since —
-// this node runs that version now, or holds nothing any more (`ahead` `'apply'`). `node` is `{ version, ahead }`,
-// what it runs. What a replay, a repair and a version of the past read the log by.
-module.exports = {
-  OpLog,
-  isAppliedHere,
-  // A log file's text, written and read, and a segment's (src/files/journal.js): for the tests that alter one.
-  fileOf,
-  readFile,
-  segmentOf,
-  readSegment,
-};
+module.exports = { isAppliedHere, OpLog };

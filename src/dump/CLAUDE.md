@@ -19,7 +19,7 @@ src/dump/dump.js          @alexify/syncom/dump — exportPages/exportJSON (snaps
   with no meta (another database's). A record is dead by what its meta reads as (`[SOURCE].alive`; the dump says so as
   `deleted`): an insert deletes those alone — a record revived above its tombstone has a `deleted` stamp and is alive.
   A dump of another `format` is refused.
-- **An insert writes what the record READS as, never what it is stored as.** `[SOURCE].reading` (src/bootstrap.js
+- **An insert writes what the record READS as, never what it is stored as.** `[SOURCE].reading` (src/snapshot.js
   `readingOf`) is the record joined with nothing, its paths composed, through the lens from its version: `meta.v`, or
   for a record without a meta the dump's `schema.version` (a `meta: false` export is read out through the exporter's
   lens, whatever its records are stored at), or this database's where nobody says. The raw data was written once: an

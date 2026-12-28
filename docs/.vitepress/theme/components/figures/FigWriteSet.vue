@@ -3,9 +3,9 @@
 // commit point), then, as one write set when the defer window closes, the kv puts (the chain block), the
 // tags' copies, the pieces the record makes, its file, the pieces it drops and the removals — with what a
 // crash at each point leaves on disk and what the next open does about it.
-// Depicts: src/commit.js (the append before the landing: issue, then land), src/files/files.js (`write`:
+// Depicts: src/commit.js (the append before the landing: issue, then land), src/fs/files.js (`write`:
 // kv puts, copies, each record's pieces, file and dropped pieces, then the removals; not atomic),
-// src/files/journal.js (a torn last line of a journal left out at open), src/entries.js (pieces before the
+// src/fs/journal.js (a torn last line of a journal left out at open), src/entries.js (pieces before the
 // file, dropped after it), src/database.js (the unsealed tail replayed at open).
 import SyncFigure from './SyncFigure.vue';
 

@@ -15,7 +15,7 @@ require('./utils/quiet-sqlite.js');
 const all = require('../src/all/all.js');
 const core = require('../index.js');
 const { schema } = require('../src/schema/schema.js');
-const { filesEngine } = require('../src/files/files.js');
+const { filesEngine } = require('../src/fs/files.js');
 const nodeFsi = require('../src/fsi.js');
 const { sqliteEngine } = require('../src/sqlite/sqlite.js');
 const { idbEngine } = require('../src/idb/idb.js');

@@ -115,8 +115,6 @@
 const { compareClock, maxClock, floorOf, opKey } = require('./vector.js');
 const { GLOBAL_SCOPE } = require('./scope.js');
 const { deepEqual, OP_TYPES, asJson, isPlainObject, own, hasAny } = require('./shape.js');
-// The wire's packing is src/sync/wire.js's; re-exported for the readers of this module.
-const { packOps, unpackOps } = require('./sync/wire.js');
 const { lazyField, putLazy, copyData } = require('./lazy.js');
 const { limitsOf, HOME, EMPTY: NO_PLUGINS } = require('./plugin.js');
 const { isField, ancestorsOf, isUnder, MAX_PATHS } = require('./paths.js');
@@ -1498,8 +1496,6 @@ const kindsOf = (entry, plugins = null) => {
 
 module.exports = {
   deepEqual,
-  packOps,
-  unpackOps,
   MAX_PATHS,
   createEntry,
   cloneEntry,

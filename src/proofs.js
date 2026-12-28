@@ -2,7 +2,7 @@
 
 // What proves how far a stream went once the log let go of its ops: the header and the signature of the last of them
 // (src/header.js `proofOf`), by stream, in the `proofs` kv namespace — kept as compaction drops the op, and as a word is
-// taken (src/word.js), whose streams this node never held an op of. Apart from the log's index, which is written whole at
+// taken (src/replication/word.js), whose streams this node never held an op of. Apart from the log's index, which is written whole at
 // every compaction and is one document of a database: a hub's streams are its devices, and a proof is some 400 bytes.
 // So a shard a part of them, by the CRC of the stream's key; a compaction writes the shards it touched, and the streams
 // that went quiet are written once. Requires crc32.js only.

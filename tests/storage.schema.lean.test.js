@@ -13,6 +13,7 @@ const { schema } = require('../src/schema/schema.js');
 const { text } = require('../src/text/text.js');
 const { tree } = require('../src/tree/tree.js');
 const { sync } = require('../src/sync/sync.js');
+const { host } = require('../src/host/host.js');
 const { chain } = require('../src/chain/chain.js');
 const { encryption } = require('../src/encryption/encryption.js');
 const { runSchemaTests } = require('./suites/schema.js');
@@ -24,7 +25,7 @@ describe('Schema (lean core, plugins by hand)', () => {
   runSchemaTests(assert, async (t2, name, options = {}) => {
     const key = `${t2.name}:${name}`;
     if (!paths.has(key)) paths.set(key, `schema-${n++}-${name}`);
-    const plugins = [schema, text, tree, sync, chain, encryption];
+    const plugins = [schema, text, tree, sync, host, chain, encryption];
     const storage = await core.createDatabase({ path: paths.get(key), fsi, logger: false, plugins, ...options });
     t2.after(() => storage.close().catch(() => {}));
     return storage;

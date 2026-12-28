@@ -8,7 +8,8 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { createDatabase, memoryEngine } = require('../src/all/all.js');
 const { DB } = require('../src/symbols.js');
-const { packOps } = require('../src/ops.js');
+const { HOST } = require('../src/sync/halves.js');
+const { packOps } = require('../src/sync/wire.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { createMemorySharedLog } = require('./utils/shared-log.js');
 const { waitUntil } = require('./utils/mesh.js');
@@ -108,7 +109,7 @@ describe('Whose a node is', () => {
   it('should be counted ahead of the first hello, a few rows at a time', async (t) => {
     const host = await open(t);
     for (let i = 0; i < 100; i++) {
-      await host.sync.adoptBinding({ node: `n${i}`, principal: 'ann', at: i + 1, released: 0 });
+      await host.sync[HOST].adoptBinding({ node: `n${i}`, principal: 'ann', at: i + 1, released: 0 });
     }
     const { kv } = host[DB];
     const { get } = kv;
@@ -180,7 +181,8 @@ describe('Whose a node is', () => {
     }
     const { createDatabase: lean } = require('../src/index.js');
     const { sync } = require('../src/sync/sync.js');
-    const plain = await lean({ engine: memoryEngine(), path: 'lean', logger: false, plugins: [sync] });
+    const { host: hostPlugin } = require('../src/host/host.js');
+    const plain = await lean({ engine: memoryEngine(), path: 'lean', logger: false, plugins: [sync, hostPlugin] });
     t.after(() => plain.close());
     assert.throws(() => plain.sync.unit({ nodes: 'prove' }), /signing plugin/);
   });
@@ -262,7 +264,7 @@ describe('Whose a node is', () => {
     ];
     for (const [index, order] of orders.entries()) {
       const hub = await open(t, { path: `hub-${index}` });
-      for (const at of order) await hub.sync.adoptBinding(rows[at]);
+      for (const at of order) await hub.sync[HOST].adoptBinding(rows[at]);
       const [key] = await hub[DB].kv.list('nodes');
       const { principal, at, released } = JSON.parse(await hub[DB].kv.get('nodes', key));
       assert.deepStrictEqual([principal, at, released], ['eve', 20, 10], `order ${order}`);

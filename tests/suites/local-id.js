@@ -16,7 +16,7 @@ const { mongoEngine } = require('../../src/mongodb/mongodb.js');
 const { createMesh, settle } = require('../utils/mesh.js');
 const { IDBFactory, IDBKeyRange } = require('fake-indexeddb');
 const { idbEngine } = require('../../src/idb/idb.js');
-const { filesEngine } = require('../../src/files/files.js');
+const { filesEngine } = require('../../src/fs/files.js');
 const { checkWriteSet } = require('../../src/write-set.js');
 const { isRecordSid } = require('../../src/shape.js');
 

@@ -7,8 +7,7 @@ description: Every subpath of @alexify/syncom, how each is registered or called,
 
 syncom is a core and blocks. The core, `@alexify/syncom`, keeps records with registers, counters and sets
 (fields by path among them), the op log, the three write paths, transactions, the catalog, the present's
-patches and the changes every op reports, and the ops a peer sends or lacks (`applyRemote()`,
-`outbound()`). Everything beyond that is a subpath imported when it is needed, and nothing is registered
+patches and the changes every op reports, and hands out its state a page at a time (`snapshot()`). Everything beyond that is a subpath imported when it is needed, and nothing is registered
 process-wide: a database runs with the plugins its `createDatabase()` was given, and another database in
 the same process may run with others. The guide's [Installation](../guide/install#pick-only-the-plugins-you-need)
 page shows how to choose.
@@ -16,20 +15,24 @@ page shows how to choose.
 Every entry is CommonJS and spells its exports in the shape `cjs-module-lexer` reads, so an ES module
 importer sees the same names (`tests/package/esm.test.js`). Types sit beside every entry (`<name>.d.ts`);
 `@alexify/syncom/signing` and `@alexify/syncom/encryption` carry browser types of their own
-(`*.browser.d.ts`) for the functions that return promises there.
+(`*.browser.d.ts`) for the functions that return promises there, `@alexify/syncom/fs` for a backend without
+the optional functions, and the core's (`browser.d.ts`) ask for an `engine`.
 
 ## The subpaths
 
 | Import | What it is | Registered or called how |
 | --- | --- | --- |
 | `@alexify/syncom` | the core | — |
-| `@alexify/syncom/all` | the core with every shipped plugin registered: `text`, `tree`, `signing`, `chain`, `encryption`, `sync`, `schema`, `telemetry`, `query`, `versions`, `local`, `locks`, `mql`, ahead of the caller's (a plugin given twice is given once) | `createDatabase()` of `/all` |
+| `@alexify/syncom/all` | the core with every shipped plugin registered: `text`, `tree`, `signing`, `chain`, `encryption`, `sync`, `host`, `hubs`, `schema`, `telemetry`, `query`, `versions`, `local`, `locks`, `mql`, ahead of the caller's (a plugin given twice is given once); the files engine by default in a browser too | `createDatabase()` of `/all` |
 | `@alexify/syncom/text` | the `list` and `text` kinds: Fugue runs, marks, cursors, `splice` … `move`, embeds and blocks, `openText()` | `createDatabase({ plugins: [text] })` |
 | `@alexify/syncom/tree` | the `tree` kind: a movable tree per field, `treeMove`, `treeRemove` | `createDatabase({ plugins: [tree] })` |
 | `@alexify/syncom/signing` | the identity as an Ed25519 key, every own op signed, a peer's verified (`sync.signatures`); the key functions | `createDatabase({ plugins: [signing] })` |
 | `@alexify/syncom/chain` | the hash-linked chain: a block per applied batch, the check on a cold read, `validate()`; `Blockchain` | `createDatabase({ plugins: [chain] })` |
 | `@alexify/syncom/encryption` | records sealed for this node (`encrypted: true`); `atRest()`, a backend or engine wrapper that encrypts every byte; `rotateAtRest()` | `createDatabase({ plugins: [encryption] })`; `createDatabase({ fsi: atRest(fsi, …) })` or `({ engine: atRest(engine, …) })` |
-| `@alexify/syncom/sync` | the sync manager: nodes, links, pushes, the feed, the bootstrap, the hosting unit; the core keeps `applyRemote()` and `outbound()` | `createDatabase({ plugins: [sync] })` |
+| `@alexify/syncom/sync` | the sync manager, the dialing side: nodes, links, pushes, the feed, the bootstrap; brings what `/replication` does | `createDatabase({ plugins: [sync] })` |
+| `@alexify/syncom/host` | the hosting side of `db.sync`: `unit()`, the sessions, whose a node is, `revoke()`, `unrevoke()`, `reauthorize()`, `release()`; `sync.authorizeWrite` | `createDatabase({ plugins: [sync, host] })` |
+| `@alexify/syncom/hubs` | several hosts over one shared log: `sync.sharedLog`, `db.sync.shared()` | `createDatabase({ plugins: [sync, host, hubs], sync: { sharedLog } })` |
+| `@alexify/syncom/replication` | what takes another node's state: `applyRemote()`, `mergeSnapshot()`, `adoptVector()`; `outbound()`, what a push picks of a log — for a merged branch or dump, or a transport of your own, without a manager | `createDatabase({ plugins: [replication] })` |
 | `@alexify/syncom/schema` | entity definitions: collections, validation, indexes, migrations and the lens, `migrate()`, `check()` | `createDatabase({ plugins: [schema], schema })` |
 | `@alexify/syncom/query` | the cursor behind `select()`, `count()` and `watch()` on a collection; the catalog stays in the core | `createDatabase({ plugins: [query] })` |
 | `@alexify/syncom/versions` | the past: `get(sid, { at })`, `history()`, `diff()`, `restore()`, the tags; `applyPatches()` and `compact()` stay in the core | `createDatabase({ plugins: [versions] })` |
@@ -56,6 +59,7 @@ importer sees the same names (`tests/package/esm.test.js`). Types sit beside eve
 | `@alexify/syncom/inspect` | a record's anatomy, raw (`inspect`), an anonymized copy for a bug report (`anonymize`), and `indexAdvisor` | functions over a database |
 | `@alexify/syncom/memory` | `memory()`, the backend in memory, and `memoryEngine()`, the engine in memory | `createDatabase({ fsi })`, `createDatabase({ engine })` |
 | `@alexify/syncom/layered` | `layered([top, …, bottom])`, one backend over several as a multi-level cache | `createDatabase({ fsi })` |
+| `@alexify/syncom/fs` | the files engine, `filesEngine()`, over the platform's backend (`defaultFsi`: node:fs, OPFS in a browser) or one given; `read`, `write`, `exists`, `remove`, `list`; the Node.js root exports them too | `createDatabase({ engine: filesEngine() })`; in Node.js the default |
 | `@alexify/syncom/idb` | IndexedDB as a backend (`createIdbFsi`) and as an engine (`idbEngine`); browser only | `createDatabase({ fsi })` or `({ engine })` |
 | `@alexify/syncom/sqlite` | `sqliteEngine()`, the engine over SQLite: `node:sqlite` or a driver; Node only | `createDatabase({ engine })` |
 | `@alexify/syncom/mongodb` | `mongoEngine()`, the engine over MongoDB, the driver's client injected; `mongoSharedLog`; Node only | `createDatabase({ engine })` |
@@ -103,7 +107,8 @@ their twins; everything else is the same code on both platforms:
 
 | Node.js | Browser | Backed by |
 | --- | --- | --- |
-| `src/fsi.js` | `src/fsi.browser.js` | OPFS (`navigator.storage.getDirectory()`) |
+| `src/fsi.js` | `src/fsi.browser.js` | OPFS (`navigator.storage.getDirectory()`), under `@alexify/syncom/fs` |
+| `src/default-engine.js` | `src/default-engine.browser.js` | nothing: a database names its engine, and one that does not is an `ArgumentError` naming `idbEngine()` and `filesEngine()` |
 | `src/utils.js` | `src/utils.browser.js` | `crypto.randomUUID()`, the default `getSid` |
 | `src/crc32.js` | `src/crc32.browser.js` | a CRC-32 table in JavaScript |
 | `src/crypto/digest.js` | `src/crypto/digest.browser.js` | Web Crypto SHA-256 |
@@ -114,7 +119,7 @@ In the browser `calculateHash`, `sign` and `verify` of `/signing` and `encrypt` 
 `/encryption` return promises; the subpaths' browser types declare them so. Keys, ciphertext and
 signatures move between the platforms.
 
-The browser build needs OPFS (or another storage: IndexedDB, the memory engine, an engine over a port) and Web
+The browser build needs a storage (OPFS, IndexedDB, the memory engine, an engine over a port) and Web
 Crypto — SHA-256 for the core, Ed25519 for the `signing` plugin, RSA-OAEP and AES-GCM for `encryption` —
 which current Chrome, Edge, Firefox and Safari have; both APIs need a secure context (HTTPS or `localhost`).
 The repository's suite runs the browser halves under Node.js: `tests/utils/browser-env.js` loads the shared
@@ -124,41 +129,71 @@ run over both halves.
 
 ## Sizes
 
-`pnpm size` (`scripts/size.js`) bundles every entry on its own for the browser, minified and gzipped, and
+`pnpm size` (`scripts/size.js`) bundles every entry for the browser, minified and gzipped, and
 fails when one passes its budget or when a bare import reaches a browser bundle. A block measured alone
-carries the core modules it stands on, so the rows do not add up: in an app bundle those are counted once,
-and the script checks it (the core and every block bundled together weigh what `/all` weighs, within
-0.3 KB). The editor adapters carry the generic binding under them, and none bundles its editor. The
-numbers below were measured on 2026-12-15 (the editors on 2026-12-17, `/locks` and `/mql` on 2026-12-19); `pnpm size`
-prints the current ones with their budgets.
+carries the core modules it stands on — `/sync` the op model and the log — so the rows of the first column do not add
+up. The second is what an entry adds to a bundle that has the core already, which is what it costs an app. The script
+checks that nothing is bundled twice (the core and every block bundled together weigh what `/all` weighs, within
+0.35 KB), and holds a whole browser client to a budget of its own: the core, `/idb` and `/sync` in one bundle are 138.9 KB.
+The editor adapters carry the generic binding under them, and none bundles its editor. The
+numbers below were measured on 2026-12-28; `pnpm size` prints the current ones with their budgets.
 
-| Entry | min+gzip | Entry | min+gzip |
-| --- | ---: | --- | ---: |
-| the core | 82.8 KB | `/all` | 212.8 KB |
-| `/text` | 45.3 KB | `/tree` | 9.2 KB |
-| `/sync` | 51.0 KB | `/versions` | 45.2 KB |
-| `/query` | 18.1 KB | `/schema` | 9.0 KB |
-| `/signing` | 7.3 KB | `/chain` | 4.2 KB |
-| `/encryption` | 14.7 KB | `/telemetry` | 5.4 KB |
-| `/local` | 3.2 KB | `/state` | 3.1 KB |
-| `/memory` | 6.2 KB | `/layered` | 1.7 KB |
-| `/idb` | 7.9 KB | `/engines` | 13.5 KB |
-| `/wrpc` | 1.0 KB | `/contracts` | 1.3 KB |
-| `/search` | 1.3 KB | `/order` | 1.2 KB |
-| `/undo` | 9.3 KB | `/branch` | 7.7 KB |
-| `/presence` | 4.8 KB | `/editor` | 5.4 KB |
-| `/codemirror` | 7.1 KB | `/prosemirror` | 8.4 KB |
-| `/store` | 1.5 KB | `/inspect` | 5.6 KB |
-| `/dump` | 11.8 KB | `/pipeline` | 4.0 KB |
-| `/cleanup` | 3.8 KB | `/connector` | 11.2 KB |
-| `/connector/couchdb` | 1.9 KB | `/connector/graphql` | 1.0 KB |
-| `/connector/mongodb` | 1.6 KB | `/connector/supabase` | 2.0 KB |
-| `/connector/firestore` | 2.2 KB | `/connector/appwrite` | 2.0 KB |
-| `/connector/gdrive` | 2.7 KB | `/connector/onedrive` | 2.3 KB |
-| `/attachments` | 12.1 KB | `/shared` | 9.5 KB |
-| `/testing` | 10.2 KB | `/mcp` | 3.1 KB |
-| `/blobs` | 7.0 KB | `/s3` | 8.0 KB |
-| `/quill` | 13.8 KB | `/locks` | 6.4 KB |
-| `/mql` | 18.4 KB | | |
+| Entry | alone | with the core |
+| --- | ---: | ---: |
+| the core | 94.8 KB | — |
+| `/all` | 282.1 KB | — |
+| `/sync` | 70.7 KB | 35.8 KB |
+| `/host` | 38.4 KB | 29.8 KB |
+| `/hubs` | 25.8 KB | 18.2 KB |
+| `/replication` | 43.3 KB | 10.3 KB |
+| `/idb` | 11.0 KB | 8.5 KB |
+| `/fs` | 15.7 KB | 10.2 KB |
+| `/query` | 18.4 KB | 9.6 KB |
+| `/schema` | 9.3 KB | 5.3 KB |
+| `/text` | 45.6 KB | 38.7 KB |
+| `/tree` | 9.2 KB | 6.1 KB |
+| `/versions` | 41.0 KB | 5.6 KB |
+| `/wrpc` | 1.1 KB | 0.7 KB |
+| `/contracts` | 1.3 KB | 0.5 KB |
+| `/engines` | 19.5 KB | 11.7 KB |
+| `/blobs` | 7.3 KB | 5.3 KB |
+| `/s3` | 8.0 KB | 6.9 KB |
+| `/search` | 1.3 KB | 0.9 KB |
+| `/order` | 1.2 KB | 0.8 KB |
+| `/undo` | 9.5 KB | 2.8 KB |
+| `/branch` | 8.4 KB | 4.5 KB |
+| `/presence` | 5.2 KB | 2.1 KB |
+| `/editor` | 5.4 KB | 4.8 KB |
+| `/codemirror` | 7.1 KB | 6.5 KB |
+| `/quill` | 13.8 KB | 13.2 KB |
+| `/prosemirror` | 8.4 KB | 7.8 KB |
+| `/store` | 1.5 KB | 1.1 KB |
+| `/inspect` | 5.8 KB | 1.6 KB |
+| `/signing` | 7.8 KB | 2.8 KB |
+| `/chain` | 4.5 KB | 1.1 KB |
+| `/encryption` | 19.2 KB | 12.1 KB |
+| `/memory` | 7.2 KB | 4.9 KB |
+| `/layered` | 1.8 KB | 1.0 KB |
+| `/telemetry` | 6.5 KB | 5.2 KB |
+| `/local` | 3.6 KB | 0.8 KB |
+| `/locks` | 10.1 KB | 2.1 KB |
+| `/mql` | 24.5 KB | 17.4 KB |
+| `/state` | 3.3 KB | 0.8 KB |
+| `/dump` | 15.9 KB | 7.5 KB |
+| `/connector` | 11.9 KB | 6.9 KB |
+| `/connector/couchdb` | 2.0 KB | 1.5 KB |
+| `/connector/graphql` | 1.0 KB | 0.6 KB |
+| `/connector/mongodb` | 1.7 KB | 1.3 KB |
+| `/connector/supabase` | 2.0 KB | 1.6 KB |
+| `/connector/firestore` | 2.2 KB | 1.8 KB |
+| `/connector/appwrite` | 2.0 KB | 1.6 KB |
+| `/connector/gdrive` | 2.7 KB | 2.2 KB |
+| `/connector/onedrive` | 2.3 KB | 1.8 KB |
+| `/attachments` | 12.3 KB | 9.0 KB |
+| `/shared` | 10.4 KB | 7.9 KB |
+| `/testing` | 11.9 KB | 8.4 KB |
+| `/mcp` | 3.2 KB | 2.4 KB |
+| `/pipeline` | 5.9 KB | 2.8 KB |
+| `/cleanup` | 3.9 KB | 1.3 KB |
 
-`/sqlite` and `/mongodb` are Node only and carry no browser budget (8.1 KB and 11.7 KB bundled for Node).
+`/sqlite` and `/mongodb` are Node only and carry no browser budget (12.4 KB and 17.5 KB bundled for Node).

@@ -28,11 +28,11 @@ flowchart TB
     direction LR
     commit["commit.js<br/>a local write"]
     apply["apply.js<br/>a peer's batch"]
-    boot["bootstrap.js<br/>a snapshot page"]
+    boot["replication/join.js<br/>a snapshot page"]
   end
   core["core<br/>OpLog · EntryStore · Catalog<br/>Clock · chain · hooks"]
   engine[("engine<br/>files over an fsi · memory<br/>IndexedDB · SQLite · MongoDB")]
-  subgraph sync["db.sync: the sync plugin"]
+  subgraph sync["db.sync: the sync and host plugins"]
     direction LR
     dial["SyncManager<br/>dials"]
     host["unit()<br/>hosts"]
@@ -55,7 +55,7 @@ flowchart TB
 ```
 
 Three ideas hold the design together. **Three write paths, one core**: a local write goes through
-`src/commit.js`, a peer's page through `src/apply.js`, a snapshot page through `src/bootstrap.js`; all
+`src/commit.js`, a peer's page through `src/replication/apply.js`, a snapshot page through `src/replication/join.js`; all
 three run inside the queue and end in the same record store, and there is no fourth, so a `splice()`, a
 `restore()` or an undo is a local write like `update()`. **Log first, then data**: an op is appended to
 the [operation log](./operation-log) before its record is written, so a crash between the two is
@@ -111,7 +111,7 @@ for it.
 
 ## A peer's batch
 
-`applyRemote(ops)` (`src/apply.js`) is the trust boundary: every op of a page has its shape checked,
+`applyRemote(ops)` (`src/replication/apply.js`) is the trust boundary: every op of a page has its shape checked,
 its signature verified and its fingerprint taken first, then each is admitted (inside the skew bound,
 the next of its stream, following the op this node holds before it), applied one by one with
 `applyOp`, and the batch is made durable, log first, then the records, and announced. A host's push
@@ -148,8 +148,8 @@ longer than the host's retention, or a new one on a compacted host, joins a snap
 enforces scopes and rules; every op's signature is verified against its origin, since the node id is
 the key. Reconnecting belongs to the link: syncom runs no reconnect loop or timer, and a failed push
 marks the peer as behind until the next sign of life on the link. The dialing side is
-`src/sync/manager.js`, the hosting side `src/sync/hosting.js`, the reads a thin client makes
-`src/sync/reads.js`, and the hubs' shared log `src/sync/hubs/shared.js`. See [The sync
+`src/sync/manager.js`, the hosting side `src/host/unit.js`, the reads a thin client makes
+`src/host/reads.js`, and the hubs' shared log `src/hubs/shared.js`. See [The sync
 protocol](./sync-protocol) and [Scaling](./server-scaling).
 
 ## Convergence
@@ -198,7 +198,7 @@ subpaths over the public API. See [Versions and history](./versions).
 ## Where the bytes go
 
 A database stores every byte through its engine (`src/engine.js` is the contract). The files engine
-(`src/files/files.js`), the default, writes over an `fsi`, five file functions in `src/backend.js`
+(`src/fs/files.js`), the default in Node.js, writes over an `fsi`, five file functions in `src/backend.js`
 implemented by `node:fs` (`src/fsi.js`) and OPFS (`src/fsi.browser.js`). Under it a database is one
 directory:
 
@@ -245,19 +245,19 @@ for a hook and works without it: no signing plugin, no signatures; no chain plug
 | Area | Files |
 | --- | --- |
 | The facade, its queue, the core it lends | `src/database.js`, `src/collection.js`, `src/document.js` |
-| The three write paths | `src/commit.js`, `src/apply.js`, `src/bootstrap.js` |
+| The three write paths | `src/commit.js`, `src/replication/apply.js`, `src/replication/join.js` |
 | The op model, clocks and vectors | `src/ops.js`, `src/vector.js`, `src/header.js`, `src/shape.js` |
-| The log and the records | `src/log.js`, `src/files/journal.js`, `src/entries.js`, `src/catalog.js` |
-| Replication | `src/sync/manager.js`, `src/sync/hosting.js`, `src/sync/outbound.js`, `src/scope.js`, `src/wrpc/wrpc.js` |
+| The log and the records | `src/log.js`, `src/fs/journal.js`, `src/entries.js`, `src/catalog.js` |
+| Replication | `src/sync/manager.js`, `src/host/hosting.js`, `src/host/unit.js`, `src/hubs/shared.js`, `src/replication/outbound.js`, `src/scope.js`, `src/wrpc/wrpc.js` |
 | Lists, texts and trees | `src/text/sequence.js`, `src/text/rope.js`, `src/tree/moves.js` |
 | Versions, patches, undo | `src/versions/api.js`, `src/patch.js`, `src/patches.js`, `src/undo/undo.js` |
-| Engines | `src/engine.js`, `src/files/files.js`, `src/memory/engine.js`, `src/idb/engine.js`, `src/sqlite/sqlite.js`, `src/mongodb/mongodb.js` |
+| Engines | `src/engine.js`, `src/fs/files.js`, `src/memory/engine.js`, `src/idb/engine.js`, `src/sqlite/sqlite.js`, `src/mongodb/mongodb.js` |
 | Hooks, events, errors | `src/hooks.js`, `src/emitter.js`, `src/errors.js` |
 
 Every subpath is a folder under `src/` with its entry and its types beside it, and a folder is a zone:
 a module of the zone lives there even when the core requires it (`src/sync/wire.js`,
 `src/telemetry/writer.js`). The browser halves are `*.browser.js` files that replace their Node.js
-twin through the `browser` field of `package.json`: `fsi`, `utils`, `crc32` and `crypto/digest` in
+twin through the `browser` field of `package.json`: `fsi`, `default-engine`, `utils`, `crc32` and `crypto/digest` in
 the core, `signing/ed25519` and `encryption/rsa` in their subpaths; everything else is shared. The
 package is CommonJS with no build step and no runtime dependencies.
 

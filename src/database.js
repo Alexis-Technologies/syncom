@@ -3,7 +3,7 @@
 // The engine's front: a Database opens a directory (through an injected
 // backend), owns the mutation queue every write runs in, and lends its
 // collaborators to the three write paths — the local one in src/commit.js,
-// a peer's batch in src/apply.js, a bootstrap page in src/bootstrap.js.
+// a peer's batch in src/replication/apply.js, a bootstrap page in src/replication/join.js.
 // Records live in src/entries.js, what the application holds in
 // src/document.js and src/collection.js, the options in src/options.js. The API of the field kinds
 // beyond registers is src/fields.js and the versions API src/versions/api.js,
@@ -14,7 +14,6 @@ const { sha256, hashText } = require('./crypto/digest.js');
 const { OpLog, isAppliedHere } = require('./log.js');
 const { isWaiting, heldOver, heldSids, waitingOf } = require('./hold.js');
 const { ProofStore } = require('./proofs.js');
-const { takenOf } = require('./word.js');
 const { EntryStore } = require('./entries.js');
 const { Document } = require('./document.js');
 const { Collection } = require('./collection.js');
@@ -33,21 +32,18 @@ const {
 const fieldMethods = require('./fields.js');
 const patchMethods = require('./patches.js');
 const blame = require('./blame.js');
-const { applyBatch, checkPage } = require('./apply.js');
-const { recordsOf, readableOf, snapshotPage, mergeBatch, adopt, readingOf, entryOfRecord } = require('./bootstrap.js');
-const { refOf, foldedFromLog, remade, isSameEntry, toldOver } = require('./remake.js');
+const { snapshotPage, readingOf } = require('./snapshot.js');
+const { foldedFromLog } = require('./refold.js');
 const { applyOp, isAlive, keepScope, kindOf } = require('./ops.js');
 const { keepRev } = require('./local-id.js');
 const { Clock } = require('./vector.js');
 const { notify, runHook, normalizeHooks } = require('./hooks.js');
 const { project, namedSid, sidReason } = require('./schema/entity.js');
-const defaultFsi = require('./fsi.js');
-const { checkFsi } = require('./backend.js');
+const { defaultEngine } = require('./default-engine.js');
 const { checkEngine, checkEngineDb, kvNamespace } = require('./engine.js');
 const { readOnlyDb, leasedDb } = require('./readonly.js');
 const { withFields } = require('./logger.js');
 const registry = require('./registry.js');
-const { filesEngine } = require('./files/files.js');
 const { acquireLock, peekLock } = require('./lock.js');
 const { manyWriters, manyWritersSaying } = require('./many-writers.js');
 const {
@@ -78,7 +74,6 @@ const { fieldName, triesIn } = require('./args.js');
 const { compose, composeData } = require('./compose.js');
 
 const {
-  ENTRIES,
   COMMIT,
   REFRESH,
   SOURCE,
@@ -94,9 +89,9 @@ const {
   CHANGED,
   LISTEN,
   COLLECTION_METHODS,
-  TOPIC,
 } = require('./symbols.js');
 const { missing, HOME } = require('./plugin.js');
+const { HOST } = require('./sync/halves.js');
 const { SyncomError, isQuotaError, ArgumentError, DataError } = require('./errors.js');
 const { loadIdentity } = require('./identity.js');
 
@@ -237,6 +232,8 @@ class Database extends Emitter {
   #refreshed = Promise.resolve();
   #refreshing = 0;
   #sync = null;
+  // The paths another node's state comes by (src/replication/), the replication plugin's, which `sync` brings too.
+  #replication = null;
   #cacheMax;
   #verify;
   // The chain blocks cold reads verified lately, by hash (`{ block, weight }`, the records it names) — each parsed
@@ -506,9 +503,9 @@ class Database extends Emitter {
     return this.#init();
   }
 
-  // The engine: the one given, or the files engine over the backend —
-  // node:fs or OPFS by default, anything with the five functions when
-  // injected. `durable` is the engine's to honour at `open()` (the files
+  // The engine: the one given, or — in Node.js — the files engine over the backend,
+  // node:fs by default, anything with the five functions when
+  // injected; a browser has none by default (src/default-engine.js). `durable` is the engine's to honour at `open()` (the files
   // engine wraps every write with the adapter's fsync, where it has one —
   // the same for a files engine built by hand). An engine and a backend
   // together make no sense: refused.
@@ -517,12 +514,14 @@ class Database extends Emitter {
       if (options.fsi !== undefined) {
         throw new ArgumentError('createDatabase({ engine, fsi }): an engine or a backend, not both');
       }
-      this.#medium = options.engine;
-      return checkEngine(options.engine, 'createDatabase({ engine })');
+      const given = checkEngine(options.engine, 'createDatabase({ engine })');
+      // A files engine is made anew by whoever names one: its backend is the medium two of them share.
+      this.#medium = given.fsi ?? given;
+      return given;
     }
-    const fsi = checkFsi(options.fsi === undefined ? defaultFsi : options.fsi, 'createDatabase({ fsi })');
-    this.#medium = fsi;
-    return filesEngine(fsi);
+    const engine = defaultEngine(options, 'createDatabase()');
+    this.#medium = engine.fsi;
+    return engine;
   }
 
   // Where this database is, for a message: its path, and its name where that is another.
@@ -575,7 +574,7 @@ class Database extends Emitter {
   }
 
   // Several writers: this slot's node said in the root (`slot.<name>.json`), and every slot's origin read — a
-  // sibling's op is the database's own (src/apply.js `admit`).
+  // sibling's op is the database's own (src/replication/apply.js `admit`).
   async #joinSlots() {
     const store = kvNamespace(this.#slotHandle.kv, '');
     const text = JSON.stringify({ origin: this.#nodeId });
@@ -1014,7 +1013,7 @@ class Database extends Emitter {
   // back under the SAME slot's name, and a pool that shrank, or a name gone for good, kept the tail out for good.
   #relayStranded() {
     if (!this.#isMany || this.#isReadOnly) return;
-    const hub = this.#sync?.[TOPIC]?.() ?? null;
+    const hub = this.#sync?.[HOST]?.hub ?? null;
     if (hub === null) return;
     this.#maintenance.live(() => {
       if (!this.#maintenance.isLeader()) return null;
@@ -1253,6 +1252,7 @@ class Database extends Emitter {
         this.#queryStats = hooks.query.stats ?? null;
       }
       if (hooks.versions) this.#tags = hooks.versions.tags;
+      if (hooks.replication) this.#replication = hooks.replication;
       if (hooks.local) this.#local = hooks.local;
       if (hooks.attachments) this.#attachments = hooks.attachments;
       if (hooks.locks) this.#locks = hooks.locks;
@@ -1406,7 +1406,7 @@ class Database extends Emitter {
     }));
   }
 
-  // What the write paths (src/commit.js, src/apply.js, src/bootstrap.js)
+  // What the write paths (src/commit.js, src/replication/apply.js, src/replication/join.js)
   // reach of this storage: its collaborators, and the private readers they
   // share. Built once the log, the identity and the catalog are loaded;
   // every member is fixed from then on.
@@ -1526,6 +1526,10 @@ class Database extends Emitter {
       conflicts: (sid, entry) => this.#conflicts(sid, entry),
       invalid: (op, entry) => this.#invalid(op, entry),
       persist: (touched, from, to) => this.#landing(() => this.#land(touched, from, to)),
+      // A record laid as another entry by no op of the log's (a host's refusal undone, src/replication/undo.js), and
+      // the open handles of a record told that it reads as `entry` now.
+      lay: (sid, laid, remake) => this.#lay(sid, laid, remake),
+      relaid: (sid, entry) => this.#relaid(sid, entry),
       unpersisted: (touched, error) => this.#unpersisted(touched, error),
       // The catalog saved off the queue (one save in flight at a time).
       saveCatalog: () => this.#flushCatalog(),
@@ -2671,9 +2675,9 @@ class Database extends Emitter {
       // Folded tombstones taken away with their rows (`cleanup({ drop: true })`): the catalog forgets the sids.
       forgetMany: (sids) => this.#run(() => this.#landing(() => this.#entries.dropMany(sids))),
       nodes: () => (this.#sync === null ? [] : this.#sync.listNodes()),
-      // The hubs' shared log (the sync plugin's SharedHub: `topic`, `cursor`, `turns()`), or null without one — what
+      // The hubs' shared log (the hubs plugin's SharedHub: `topic`, `position()`, `turns()`), or null without one — what
       // a pipeline of several writers follows, since no one instance's log holds every instance's ops.
-      topic: () => (this.#sync === null ? null : this.#sync[TOPIC]()),
+      topic: () => this.#sync?.[HOST]?.hub ?? null,
       // Records another instance may have moved, read again from the engine behind what was heard before — every
       // record for `null` (several writers: what the topic names is in the records before this instance hears of it).
       // A page of sids (a pipeline's turn) is read STRICTLY: a record not read rejects, and the turn is read again —
@@ -2709,7 +2713,7 @@ class Database extends Emitter {
         return out;
       },
       // A record that is not this database's — a dump's — as it would read here, through the lens from its meta's
-      // version, or from `version` where it has no meta (src/bootstrap.js readingOf): what an insert writes.
+      // version, or from `version` where it has no meta (src/snapshot.js readingOf): what an insert writes.
       reading: (record, version) => readingOf(this.#core, record, version),
       // The records something is held of for a newer schema version (src/hold.js), and one of them as a reader of that
       // version will read it — null where nothing is held of it, or where it is gone: whose attachments' bytes are
@@ -2727,22 +2731,22 @@ class Database extends Emitter {
       // A page of a peer's ops checked as a push checks them — well-formed, signed as `sync.signatures` asks, under the
       // key that is the origin — without applying one: `{ verdicts }` by position (VERDICT.OK, UNSIGNED, FORGED). What
       // a hub that cannot write asks before it forwards a page to the inbox.
-      checkOps: (ops) => checkPage({ core: this.#core, signatures: this.#signatures }, ops),
-      // What this node takes of a peer's word (src/word.js `takenOf`) past what `heldOf` says is held, in `scopes`:
+      checkOps: (ops) => this.#paths('checkOps()').checkPage({ core: this.#core, signatures: this.#signatures }, ops),
+      // What this node takes of a peer's word (src/replication/word.js `takenOf`) past what `heldOf` says is held, in `scopes`:
       // what a hub that cannot write asks of one it forwards, or reads from its topic, as its writer does.
-      wordOf: (op, heldOf, scopes) => takenOf(this.#core, op, heldOf, scopes),
+      wordOf: (op, heldOf, scopes) => this.#paths('wordOf()').takenOf(this.#core, op, heldOf, scopes),
       // The proofs of the streams of `vector`, as far as it goes, for whoever is told of it: the log's, else what was
       // kept of them. A stream nobody signed, or that was taken without one, has none.
-      proofsOf: (vector) => this.#proofsOf(vector),
+      proofsOf: (vector) => this.#paths('proofsOf()').proofsOf(this.#core, vector),
       // A peer's vector adopted as its word, with the proofs that came with it: `adoptVector` is the caller's own.
-      adoptWord: (vector, options) => this.#run(() => adopt(this.#core, vector, { ...options, isChecked: true })),
-      // A record without the ops of it a host refused, `refs` by stream and seq (src/remake.js): the host's own as its
+      adoptWord: (vector, options) => this.#adopt('adoptWord()', vector, { ...options, isChecked: true }),
+      // A record without the ops of it a host refused, `refs` by stream and seq (src/replication/undo.js): the host's own as its
       // answer gives it (`record`, undefined where it cannot stand for this node's) with what this node's log has past
       // the ops that are in it (`record.seen`). No op is made of it. Answers whether it was: false where nothing says what the record is without them.
-      undo: (sid, refs, options) => this.#undo(sid, refs, options),
+      undo: (sid, refs, options) => this.#paths('undo()').undo(this.#core, sid, refs, options),
       // The records `sids` as a peer of `scopes` is handed them beside a refusal, and which of a hub's such a peer reads.
-      recordsOf: (sids, scopes, bytes) => recordsOf(this.#core, sids, scopes, bytes),
-      readableOf: (records, scopes) => readableOf(this.#core, records, scopes),
+      recordsOf: (sids, scopes, bytes) => this.#paths('recordsOf()').recordsOf(this.#core, sids, scopes, bytes),
+      readableOf: (records, scopes) => this.#paths('readableOf()').readableOf(this.#core, records, scopes),
       // Which scope each of the records is in, and records forgotten together: what a scope taken back takes with it.
       scopesOf: (sids) => this.#scopesOf(sids),
       forget: (sids) => this.#forget(sids),
@@ -4425,9 +4429,41 @@ class Database extends Emitter {
     const isLiveRecord = isAlive(entry);
     this.#logger.info({ event: 'record.repaired', sid, ops, alive: isLiveRecord });
     this.#emitUpdate(sid, isLiveRecord ? entry.data : null, isLiveRecord ? { ...entry.data } : {}, null, entry);
-    // The handles open on the record read it as it is now (src/text/handle.js).
-    if (this.#following !== null) this.#followed({ ops: [], repaired: sid, entry });
+    this.#relaid(sid, entry);
     return { ops, alive: isLiveRecord };
+  }
+
+  // The handles open on a record laid by no op read it as it is now (src/text/handle.js).
+  #relaid(sid, entry) {
+    if (this.#following !== null) this.#followed({ ops: [], repaired: sid, entry });
+  }
+
+  // A record written as `laid.entry` in place of `laid.mine`, a removal for null: through the landing chain, behind a
+  // deferred flush of it, whose slot goes with it. Where several write, another may have moved it meanwhile: made
+  // again by `remake(mine)` over what it is now. Resolves to the two as they were landed.
+  #lay(sid, laid, remake) {
+    return this.#landing(async () => {
+      this.#window.settle(sid, Infinity);
+      const at = this.#log.entriesOf(sid).at(-1)?.seq ?? this.#log.floor;
+      let { mine, entry } = laid;
+      for (let tries = 1; ; tries++) {
+        if (entry === null) {
+          await this.#entries.remove(sid);
+          return { mine, entry };
+        }
+        keepRev(entry, mine);
+        try {
+          await this.#persistOnce(new Map([[sid, entry]]), at, at);
+          return { mine, entry };
+        } catch (error) {
+          if (!this.#isMany || error?.code !== 'ALX_ERR_WRITE_CONFLICT' || tries >= this.#retries) throw error;
+          this.#entries.forget(sid);
+          mine = await this.#entries.load(sid);
+          entry = remake(mine);
+          await conflictPause(tries, this.#settings.writers.backoff);
+        }
+      }
+    });
   }
 
   /**
@@ -4614,7 +4650,22 @@ class Database extends Emitter {
     return isAlive(entry) ? entry.data : null;
   }
 
-  // Replication — src/apply.js and src/bootstrap.js, inside the queue.
+  // Replication — the replication plugin's paths (src/replication/), inside the queue.
+
+  #paths(what) {
+    if (this.#replication === null) throw missing(what, 'replication');
+    return this.#replication;
+  }
+
+  // A path in one turn of the queue: a promise either way, rejected without the plugin.
+  #replicate(what, run) {
+    if (this.#replication === null) return Promise.reject(missing(what, 'replication'));
+    return this.#run(() => run(this.#replication));
+  }
+
+  #adopt(what, vector, options) {
+    return this.#replicate(what, ({ adopt }) => adopt(this.#core, vector, options));
+  }
 
   /**
    * Applies ops received from a peer. Each origin's ops must arrive in seq
@@ -4626,7 +4677,7 @@ class Database extends Emitter {
    * not echo them straight back.
    */
   applyRemote(ops, options = {}) {
-    return this.#run(() => applyBatch(this.#core, ops, options));
+    return this.#replicate('applyRemote()', ({ applyBatch }) => applyBatch(this.#core, ops, options));
   }
 
   /**
@@ -4634,75 +4685,6 @@ class Database extends Emitter {
    * the log: live records AND tombstones, with their metadata, in sid order.
    * `cursor` is the last sid of the previous page; `null` back means done.
    */
-  // The seam's `undo` (src/sync/manager.js `#refused`): the refused ops withheld in the log first — a crash between
-  // leaves them applied here and told to nobody as this node's — then the record laid without them, in one turn of the
-  // queue. No op says it, so the turn's `transaction` event has none: its changes alone, for whoever follows a record
-  // by them (`observe`, a connector, a pipeline).
-  #undo(sid, refs, { record, fields = null, via = null } = {}) {
-    return this.#run(async () => {
-      const core = this.#core;
-      const out = new Map();
-      for (let i = 0; i < refs.length; i++) out.set(refOf(refs[i].stream, refs[i].seq), refs[i].reason ?? 'rule');
-      // A write made just before is in no fold of the log until it landed, and would land under this one.
-      await this.#drained();
-      let mine = await core.current(sid);
-      if (mine?.encrypted) return false;
-      const theirs = record === undefined ? undefined : entryOfRecord(core, record);
-      const vector = isPlainObject(record?.seen) ? record.seen : {};
-      const remake = () => remade(core, sid, { out, record: theirs, vector, fields, mine: this.#isMany ? mine : null });
-      let entry = remake();
-      if (entry === undefined) return false;
-      // The record as it is already, the ops said to be undone: heard again.
-      if (isSameEntry(mine, entry) && this.#isAllUndone(refs)) return true;
-      await this.#log.withhold(sid, out);
-      // Through the landing chain, behind a deferred flush of the same record, whose slot goes with it.
-      await this.#landing(async () => {
-        this.#window.settle(sid, Infinity);
-        const at = this.#log.entriesOf(sid).at(-1)?.seq ?? this.#log.floor;
-        for (let tries = 1; ; tries++) {
-          if (entry === null) return this.#entries.remove(sid);
-          keepRev(entry, mine);
-          try {
-            return await this.#persistOnce(new Map([[sid, entry]]), at, at);
-          } catch (error) {
-            // Several writers: another moved the record meanwhile. Made again over what it is now.
-            if (!this.#isMany || error?.code !== 'ALX_ERR_WRITE_CONFLICT' || tries >= this.#retries) throw error;
-            this.#entries.forget(sid);
-            mine = await this.#entries.load(sid);
-            entry = remake();
-            await conflictPause(tries, this.#settings.writers.backoff);
-          }
-        }
-      });
-      this.#flushCatalog();
-      this.#log.tellUndone(sid, out);
-      this.#toldUndone(sid, mine, entry, via);
-      return true;
-    });
-  }
-
-  #isAllUndone(refs) {
-    for (let i = 0; i < refs.length; i++) {
-      const held = this.#log.entryOf(refs[i].stream, refs[i].seq);
-      if (held !== undefined && held.undone === undefined) return false;
-    }
-    return true;
-  }
-
-  #toldUndone(sid, mine, entry, via) {
-    const { delta, changes } = toldOver(this.#core, sid, mine, entry);
-    this.#emitUpdate(sid, isAlive(entry) ? entry.data : null, delta, null, entry);
-    if (entry === null) this.#records.delete(sid);
-    // The handles open on the record read it as it is now (src/text/handle.js).
-    if (this.#following !== null) this.#followed({ ops: [], repaired: sid, entry });
-    if (changes.length === 0 || this.listenerCount('transaction') === 0) return;
-    const event = { local: false, via, source: null, message: null, ops: [], changes };
-    event.ts = this.#clock.now();
-    event.eventId = this.#log.lastEventId;
-    event[ENTRIES] = new Map([[sid, entry]]);
-    notify(this, this.#logger, 'transaction', event);
-  }
-
   snapshot(options = {}) {
     return snapshotPage(this.#core, options, heldSids(this.#core));
   }
@@ -4715,7 +4697,7 @@ class Database extends Emitter {
    * one catalog flush, rather than a full commit per record.
    */
   mergeSnapshot(records, { via = null, from = null } = {}) {
-    return this.#run(() => mergeBatch(this.#core, records, via, from));
+    return this.#replicate('mergeSnapshot()', ({ mergeBatch }) => mergeBatch(this.#core, records, via, from));
   }
 
   /**
@@ -4727,33 +4709,7 @@ class Database extends Emitter {
    */
   adoptVector(vector, options = {}) {
     const { via, from, proofs } = options;
-    return this.#run(() => adopt(this.#core, vector, { via, from, proofs }));
-  }
-
-  async #proofsOf(vector) {
-    const proofs = [];
-    const unknown = [];
-    const keys = Object.keys(vector);
-    for (let i = 0; i < keys.length; i++) {
-      const key = keys[i];
-      let proof = this.#log.proofOf(key, vector[key]);
-      // An op of this node's own on its way to the disk may not be signed yet, and a vector may count it: waited for
-      // then alone, or a snapshot would stand behind every write in flight.
-      if (
-        proof === null &&
-        this.#core.sign !== null &&
-        this.#log.entryOf(key, vector[key])?.op.origin === this.#nodeId
-      ) {
-        await this.#drained();
-        proof = this.#log.proofOf(key, vector[key]);
-      }
-      if (proof === null) unknown.push(key);
-      else proofs.push(proof);
-    }
-    if (unknown.length > 0) {
-      for (const proof of (await this.#proofs.read(unknown)).values()) proofs.push(proof);
-    }
-    return proofs;
+    return this.#adopt('adoptVector()', vector, { via, from, proofs });
   }
 
   // The streams of this node's own a host holds more of (ALX_ERR_REWOUND), moved
@@ -4763,7 +4719,7 @@ class Database extends Emitter {
   // op it logs, or null; its `vector` is what moved.
   [REWIND](vector, options = {}) {
     const { via, from, proofs = null } = options;
-    return this.#run(() => adopt(this.#core, vector, { via, from, own: true, returned: proofs }));
+    return this.#adopt('rewind', vector, { via, from, own: true, returned: proofs });
   }
 
   /**

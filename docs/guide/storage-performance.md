@@ -78,7 +78,7 @@ runs small writes on a record already in memory: an awaited counter increment to
 
 ## Choose a storage
 
-In a browser the choice is between [OPFS](./storage-opfs), the default, and [IndexedDB](./storage-indexeddb).
+In a browser the choice is between [OPFS](./storage-opfs) and [IndexedDB](./storage-indexeddb).
 The repository has no browser measurement of either, so pick by behavior: IndexedDB when several tabs open one
 database or a database holds many records, OPFS otherwise. [Browser storage compared](./browser-storage) and
 [IndexedDB performance](./slow-indexeddb) go through the trade-offs.

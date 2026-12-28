@@ -1,7 +1,7 @@
 'use strict';
 
 // What a node joined as state — a bootstrap's, a dump's — on its way to the
-// nodes behind it (src/vector.js `opKey`, src/apply.js `vouch`): its merges
+// nodes behind it (src/vector.js `opKey`, src/replication/apply.js `vouch`): its merges
 // numbered by the source and the scope they are of, so what a peer is not
 // sent is no hole in what it is; the word that a state covers a stream taken
 // from the host a node reads alone, and said again as its own for whoever

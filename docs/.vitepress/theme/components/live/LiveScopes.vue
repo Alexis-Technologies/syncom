@@ -10,7 +10,7 @@
 // `hello`, `refused` and `revoke`, the dialer's `error`, `list()`/`get()`, `sync.listNodes()`, `sync.peers()`. The
 // one thing no public API does is misbehave: "push anyway" sends the op in its wire form (`packOps`, not exported)
 // through the link's `call`, the way a modified client could, so the host's boundary has something to refuse.
-// Depicts: src/scope.js, src/commit.js, src/sync/hosting.js, src/sync/rules.js, src/sync/outbound.js,
+// Depicts: src/scope.js, src/commit.js, src/host/unit.js, src/host/rules.js, src/replication/outbound.js,
 // src/sync/manager.js.
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 

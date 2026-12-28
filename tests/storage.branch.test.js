@@ -39,9 +39,11 @@ describe('drop() (lean core)', () => {
     const { memory } = require('../src/memory/memory.js');
     const { branch, drop, branchInfo } = require('../src/branch/branch.js');
     const { createDatabase } = require('../src/index.js');
+    const { replication } = require('../src/replication/replication.js');
     const fsi = memory();
     // The lean core: no versions plugin, so no tags() — drop must not need it.
-    const parent = await createDatabase({ path: 'p', fsi, logger: false, defer: 0, lock: false });
+    const options = { path: 'p', fsi, logger: false, defer: 0, lock: false, plugins: [replication] };
+    const parent = await createDatabase(options);
     await parent.insert({ n: 1 });
     const child = await branch(parent, { path: 'b', fsi, logger: false, defer: 0 });
     await drop(child);
