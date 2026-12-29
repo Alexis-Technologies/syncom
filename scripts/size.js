@@ -604,7 +604,9 @@ const ENTRIES = [
     // raised by measure.
     // 20 with whole-database operations that say what they did (2026-12-29) (19.988 KB measured, 224 B of it). 20,
     // raised by measure.
-    budget: 20,
+    // 20.3 with a copy that knows what its source's log lost (2026-12-29) (20.272 KB measured, 291 B of it). 20.3,
+    // raised by measure.
+    budget: 20.3,
   },
   // A store of their own for the attachments' bytes: the contract's check, the engine wrapper and its door, the store
   // in memory — with the engine contract (engine.js) and the blobs' door it stands on (2.633 KB measured,
@@ -1372,7 +1374,9 @@ const ENTRIES = [
   // 282.8 with failures nobody heard said (2026-12-29) (282.771 KB measured, 244 B of it). 282.8, raised by measure.
   // 283.25 with the life of a database and of a connection in the log (2026-12-29) (283.236 KB measured, 477 B of it).
   // 283.25, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 283.25 },
+  // 283.55 with a copy that knows what its source's log lost (2026-12-29) (283.514 KB measured, 284 B of it). 283.55,
+  // raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 283.55 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1616,7 +1620,9 @@ const ENTRIES = [
     // raised by measure.
     // 19.75 with whole-database operations that say what they did (2026-12-29) (19.742 KB measured, 262 B of it).
     // 19.75, raised by measure.
-    budget: 19.75,
+    // 20.05 with a copy that knows what its source's log lost (2026-12-29) (20.041 KB measured, 306 B of it). 20.05,
+    // raised by measure.
+    budget: 20.05,
   },
   // The backends as blocks: the Map in memory; the multi-level cache over
   // several (with the contract check it shares with the core).
@@ -2416,7 +2422,9 @@ const ENTRIES = [
   // 16.55 with what a dump says of itself (2026-12-29) (16.502 KB measured, 372 B of it). 16.55, raised by measure.
   // 16.75 with whole-database operations that say what they did (2026-12-29) (16.730 KB measured, 234 B of it). 16.75,
   // raised by measure.
-  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 16.75 },
+  // 17.05 with a copy that knows what its source's log lost (2026-12-29) (17.022 KB measured, 299 B of it). 17.05,
+  // raised by measure.
+  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 17.05 },
   // Connectors: a collection kept in step with a backend through pull/push handlers, the checkpoint in the `connector`
   // kv namespace (sync-parity plan, S2). The plan said 5; measured alone it brings shape.js (the id check, the canonical
   // JSON it compares a document by) and the emitter — 7.0; 7.5, raised by name.

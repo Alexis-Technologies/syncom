@@ -696,7 +696,7 @@ const mongoEngine = (given = {}) => {
             }
             open.push({ first: group.first, last: group.last, unsealed });
           }
-          return { index, hasIndex: index !== null, entries, groups: open, floor, lost: false };
+          return { index, hasIndex: index !== null, entries, groups: open, floor, lost: isLost };
         },
         get sealedTo() {
           return sealedTo();

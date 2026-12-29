@@ -141,7 +141,7 @@ numbers below were measured on 2026-12-29; `pnpm size` prints the current ones w
 | Entry | alone | with the core |
 | --- | ---: | ---: |
 | the core | 95.1 KB | — |
-| `/all` | 283.2 KB | — |
+| `/all` | 283.5 KB | — |
 | `/sync` | 70.8 KB | 36.0 KB |
 | `/host` | 38.6 KB | 30.0 KB |
 | `/hubs` | 25.9 KB | 18.2 KB |
@@ -155,7 +155,7 @@ numbers below were measured on 2026-12-29; `pnpm size` prints the current ones w
 | `/versions` | 41.2 KB | 5.6 KB |
 | `/wrpc` | 1.1 KB | 0.8 KB |
 | `/contracts` | 1.3 KB | 0.5 KB |
-| `/engines` | 20.0 KB | 12.0 KB |
+| `/engines` | 20.3 KB | 12.3 KB |
 | `/blobs` | 7.3 KB | 5.3 KB |
 | `/s3` | 8.0 KB | 6.9 KB |
 | `/search` | 1.3 KB | 0.9 KB |
@@ -171,7 +171,7 @@ numbers below were measured on 2026-12-29; `pnpm size` prints the current ones w
 | `/inspect` | 5.8 KB | 1.6 KB |
 | `/signing` | 7.8 KB | 2.8 KB |
 | `/chain` | 4.5 KB | 1.1 KB |
-| `/encryption` | 19.7 KB | 12.4 KB |
+| `/encryption` | 20.0 KB | 12.7 KB |
 | `/memory` | 7.2 KB | 4.9 KB |
 | `/layered` | 1.8 KB | 1.0 KB |
 | `/telemetry` | 6.8 KB | 5.4 KB |
@@ -179,7 +179,7 @@ numbers below were measured on 2026-12-29; `pnpm size` prints the current ones w
 | `/locks` | 10.1 KB | 2.1 KB |
 | `/mql` | 24.5 KB | 17.5 KB |
 | `/state` | 3.3 KB | 0.9 KB |
-| `/dump` | 16.7 KB | 8.1 KB |
+| `/dump` | 17.0 KB | 8.4 KB |
 | `/connector` | 11.9 KB | 7.0 KB |
 | `/connector/couchdb` | 2.0 KB | 1.5 KB |
 | `/connector/graphql` | 1.0 KB | 0.6 KB |

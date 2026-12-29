@@ -21,6 +21,7 @@ expectError(copyEngine(memoryEngine(), memoryEngine(), { path: 'app', blobs: 'sk
 expectType<number>(copied.blobs);
 expectType<CopyEngineResult>(copied);
 expectType<number>(copied.records);
+expectType<boolean>(copied.lost);
 const guarded = serveEngine(memoryEngine(), port, { allow: ['app'] });
 serveEngine(memoryEngine(), port, { logger: { warn() {}, info() {}, debug() {}, error() {} } });
 serveEngine(memoryEngine(), port, { logger: null });

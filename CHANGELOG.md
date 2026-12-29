@@ -2946,6 +2946,15 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A database whose log had lost entries could call its past whole.** `copyEngine()` left out what did not read and sealed
+  the rest as one whole segment, so the copy answered `history()` with `complete: true` where the source said `false`.
+  The copy knows the loss now, and the answer says it (`lost`), as do `migrateStorage({ mode: 'copy' })`, `rotateAtRest()`
+  and the line `engines.copy`: a script can look before it drops the source. SQLite and MongoDB said the same of a
+  database opened as it is, a torn row of their log counted in `stats().log.lost` alone. And a copy to MongoDB of a log
+  with a hole lost the whole group around it, five hundred entries at most: a group is appended without a hole. ENG-23.
+  Budgets raised by measure: `/engines` 20.3 (20.272 KB, 291 B of it), `/all` 283.55 (283.514 KB, 284 B), `/encryption`
+  20.05 (20.041 KB, 306 B), `/dump` 17.05 (17.022 KB, 299 B).
+
 - **An attachment could stay without its bytes on a host for good.** Where the record that names an upload did not read,
   or the host's scope function threw for it, the host answered as if nothing named the bytes: 404, which a dialer takes
   for final, so the upload was dropped and never sent again. It is 503 `STORE_FAILED` now, the bytes are sent again, and

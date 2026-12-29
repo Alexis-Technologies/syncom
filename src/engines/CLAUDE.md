@@ -17,7 +17,7 @@ src/engines/copy.js       copyEngine(from, to, { path, batch, blobs, logger }): 
                           the blobs (a read piped into a session where both engines stream, hashed as it goes), records with their pieces, a tag's
                           copies, the log (sealed entries as one segment, `batch` a group; open groups as they were) and its
                           index — both held for the copy, the target empty (ALX_ERR_TARGET_NOT_EMPTY), a failure
-                          taken away again; a database several instances write refused (ALX_ERR_MANY_WRITERS `copy`) — requires engine.js, local-id.js, errors.js, lock.js, concurrent.js, crypto/keys.js, crypto/hasher.js, many-writers.js, logger.js only
+                          taken away again; a database several instances write refused (ALX_ERR_MANY_WRITERS `copy`) — requires engine.js, local-id.js, errors.js, lock.js, concurrent.js, crypto/keys.js, crypto/hasher.js, many-writers.js, logger.js, random.js only
 ```
 
 ## Rules
@@ -76,6 +76,13 @@ src/engines/copy.js       copyEngine(from, to, { path, batch, blobs, logger }): 
   a copy of such a database answered `entries: 0` and nothing else. `tags.json` that does not read and records carried
   as text are `engines.copy.unread`; of a cleanup's failures one is thrown, where the copy itself did not throw, and the
   rest are `engines.copy.cleanup.failed` with the step. The copy done is one line, `engines.copy`.
+- **A copy knows what its source's log lost.** What did not read is not copied, and what is copied reads whole: the target
+  sealed it as one segment and called its past complete. So the loss goes in the index (`indexOf`: `droppedTs` the newest
+  stamp known, as `OpLog` moves it at an open that lost entries), an index made where there is none that reads, and the
+  answer says `lost` (the owner's decisions, 2026-12-29: carried and never refused, since a database on a failing disk is
+  copied to be saved). An engine's `log.load()` answers `lost` for every entry it left out: SQLite and MongoDB kept it
+  for `health` alone, and said of a torn row that nothing was gone. Entries are appended in groups without a hole
+  (`groupsOf`): MongoDB takes a newest group short of its documents for one never acknowledged, and dropped it whole.
 - **A copy may land beside its source.** `copyEngine(from, to, { path, targetPath })` opens the target at `targetPath`
   (`path` by default): the at-rest key's rotation copies a database into another path of the same engine, sealed under
   the new key; the same engine and the same path is refused (a TypeError) before anything is held. The attachments'

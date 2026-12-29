@@ -91,6 +91,11 @@ export interface CopyEngineResult {
   kv: number;
   entries: number;
   blobs: number;
+  /**
+   * Whether the source's log held entries that did not read (a damaged segment, a torn row): they are not in the copy,
+   * whose `history()` says its past is not whole. Look at it before the source is dropped.
+   */
+  lost: boolean;
 }
 
 /**

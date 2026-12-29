@@ -1,6 +1,7 @@
 // The `@alexify/syncom/dump` subpath: a database as JSON and back — a backup,
 // an import from another database, a move between engines.
 
+import type { CopyEngineResult } from '../engines/engines.js';
 import type { AttachmentSource, Database, Engine, Entry, Logger, VersionVector, RecordData } from '../../index.js';
 
 /** A record of a dump: as a snapshot hands it (with its meta, and whether it reads as dead), or the data alone (`meta: false`). */
@@ -126,7 +127,7 @@ export function migrateStorage(options: {
   blobs?: 'verify' | 'carry';
   /** `copyEngine`'s: what the copy, and the media it reads and writes, say. */
   logger?: Logger | false | null;
-}): Promise<{ records: number; pieces: number; copies: number; kv: number; entries: number; blobs: number }>;
+}): Promise<CopyEngineResult>;
 export function migrateStorage(options: {
   from: Database;
   to: Database;

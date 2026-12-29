@@ -17,7 +17,7 @@
 // a unique key's reservation (the `uniques` store and kv namespace): derived from
 // the records, made again by the target's open. Requires
 // engine.js, local-id.js, errors.js, lock.js, concurrent.js, crypto/keys.js (the keys' file mode),
-// crypto/hasher.js, many-writers.js and logger.js only. A
+// crypto/hasher.js, many-writers.js, logger.js and random.js only. A
 // target without a blobs store while the source holds blobs is refused
 // (ALX_ERR_BLOBS_UNSUPPORTED) before anything is written.
 
@@ -30,6 +30,7 @@ const { acquireLock, isLockKey, LOCKS_NAMESPACE, WAITS_NAMESPACE } = require('..
 const { isMarkedMany } = require('../concurrent.js');
 const { manyWriters } = require('../many-writers.js');
 const { createLogger } = require('../logger.js');
+const { randomText } = require('../random.js');
 
 const NODE_FILE = 'node.json';
 // The mark of a copy in flight on its target (written first, taken away last): a target that carries one and no
@@ -241,6 +242,43 @@ const copyBlob = async (source, target, digest, check, hasher) => {
   return true;
 };
 
+// The entries as the groups they are appended in, `most` each: every one its seqs without a hole, as a group the log
+// writes is. Where an entry did not read the next begins a group of its own: MongoDB takes a group short of its
+// documents for one that was never acknowledged, and dropped five hundred entries for the one before them.
+const groupsOf = (entries, most) => {
+  const pages = [];
+  let page = [];
+  for (let i = 0; i < entries.length; i++) {
+    const isNext = page.length > 0 && entries[i].seq === page[page.length - 1].seq + 1;
+    if (page.length > 0 && (!isNext || page.length === most)) {
+      pages.push(page);
+      page = [];
+    }
+    page.push(entries[i]);
+  }
+  if (page.length > 0) pages.push(page);
+  return pages;
+};
+
+// The log's index as the copy keeps it. Where the source's medium lost entries it is told there, as an open of the
+// source tells itself (src/log.js `droppedTs`: up to the newest stamp known): what is copied reads whole, so nothing of
+// the copy could tell its reader of the past that some of it is gone. Without an index that reads there was none to
+// tell it in, and the log begins a new epoch as an open of the source would — its other fields only the files' to raise.
+const indexOf = (loaded, logger) => {
+  const { index, hasIndex, entries, floor } = loaded;
+  if (loaded.lost !== true) return index;
+  let latestTs = index === null ? 0 : index.latestTs;
+  for (let i = 0; i < entries.length; i++) {
+    const ts = entries[i].op?.ts;
+    if (typeof ts === 'number' && ts > latestTs) latestTs = ts;
+  }
+  if (index !== null) return { ...index, latestTs, droppedTs: Math.max(index.droppedTs, latestTs) };
+  const epoch = `${Date.now().toString(36)}${randomText(6)}`;
+  const reason = hasIndex ? 'unreadable index' : 'no index';
+  logger.warn({ event: 'log.epoch.new', epoch, reason, entries: entries.length });
+  return { epoch, floor, next: 1, vector: {}, heads: {}, latestTs, droppedTs: latestTs };
+};
+
 /**
  * `copyEngine(from, to, { path, targetPath, batch, blobs, logger })` — the database at `path` copied
  * from one engine to another (at `targetPath` there, `path` by default), `batch` records (or log entries) per write set
@@ -248,7 +286,8 @@ const copyBlob = async (source, target, digest, check, hasher) => {
  * default); `'carry'` copies the bytes as they are, counted alone — for an engine whose blobs are sealed below it.
  * `logger` hears what the two media say of their files, as `createDatabase({ logger })` does (`warn` and `error` to the
  * console without one, `false` for silence): a segment of the source's log that does not read is not in the copy.
- * Answers what was copied: `{ records, pieces, copies, kv, entries, blobs }`.
+ * Answers what was copied: `{ records, pieces, copies, kv, entries, blobs }`, and `lost`: whether the source's log held
+ * entries that did not read. They are not in the copy, which knows it as the source did (`droppedTs`, `history()`).
  */
 const copyEngine = async (from, to, given = {}) => {
   const { path, targetPath = path, batch = 500, blobs = 'verify' } = given;
@@ -272,7 +311,7 @@ const copyEngine = async (from, to, given = {}) => {
   }
   let target = checkEngineDb(await to.open(targetPath, { logger }), 'copyEngine(to)');
   const held = [];
-  const counts = { records: 0, pieces: 0, copies: 0, kv: 0, entries: 0, blobs: 0 };
+  const counts = { records: 0, pieces: 0, copies: 0, kv: 0, entries: 0, blobs: 0, lost: false };
   // A lease that goes while the copy runs: the next write set fails, nothing lands over another holder's.
   let gone = null;
   const onLost = (cause) => {
@@ -389,7 +428,7 @@ const copyEngine = async (from, to, given = {}) => {
     }
     // The log: the sealed entries as one segment (a group of `batch` at a time), the open groups as they were, the index last.
     const loaded = await source.log.load();
-    const { index, entries, groups } = loaded;
+    const { entries, groups } = loaded;
     const sealedTo = source.log.sealedTo ?? loaded.floor - 1;
     const sealed = [];
     const open = new Map();
@@ -418,17 +457,21 @@ const copyEngine = async (from, to, given = {}) => {
     if (sealed.length > 0) {
       const first = sealed[0].seq;
       const last = sealed[sealed.length - 1].seq;
-      for (let i = 0; i < sealed.length; i += batch) await append(sealed.slice(i, i + batch), first - 1);
+      const pages = groupsOf(sealed, batch);
+      for (let i = 0; i < pages.length; i++) await append(pages[i], first - 1);
       check();
       await target.log.seal(sealed, first, last);
       await target.log.sealed(last);
     }
     for (const group of open.values()) {
-      if (group.entries.length > 0) await append(group.entries, sealedTo);
+      const pages = groupsOf(group.entries, Infinity);
+      for (let i = 0; i < pages.length; i++) await append(pages[i], sealedTo);
     }
     check();
+    const index = indexOf(loaded, logger);
     if (index !== null) await target.log.saveIndex(index);
     counts.entries = entries.length;
+    counts.lost = loaded.lost === true;
     // The identity last: the keys, then node.json — a node of that name only once it is whole.
     const keys = await kvPuts(source, KEYS, { identity: false });
     if (keys.length > 0) await write({ kv: { put: keys } });

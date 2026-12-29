@@ -68,8 +68,13 @@ A copy works on closed databases, so it has no database whose [logger](./logger)
 what was copied and how long it took.
 
 Watch for the errors. A copy takes what the source can still read, and says what it cannot: a damaged piece of the
-operation log is `log.segment.unreadable`, and a record or a tag list that does not parse is `engines.copy.unread`. Read
-them before you delete the source.
+operation log is `log.segment.unreadable`, and a record or a tag list that does not parse is `engines.copy.unread`.
+
+The result has a word for a script, which reads no logs: `lost` is `true` when part of the source's operation log could
+not be read. The copy still opens and syncs with every record, but it no longer knows the whole past: `history()`
+answers `complete: false`, as it does on the source. Check it before you delete the source:
+
+<<< @/examples/migration-storage.mjs#lost
 
 ## Start a new node instead
 
