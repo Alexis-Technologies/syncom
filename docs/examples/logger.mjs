@@ -5,11 +5,13 @@ import { createDatabase } from '@alexify/syncom/all';
 
 // #region default
 const board = await createDatabase({ path: 'board', schema: { entities: { Task: {} } } }); // warn and error to the console
-// nothing printed: a brand-new log (log.epoch.new) and a catalog built from nothing (catalog.rebuild) are debug lines
+// nothing printed: what an open says is routine, at debug
 
 const loud = await createDatabase({ path: 'loud', logger: console, schema: { entities: { Task: {} } } });
-// { db: 'loud', event: 'log.epoch.new', epoch: 'mwh…', reason: 'no index', entries: 0 }   a brand-new log, at debug
-// { db: 'loud', event: 'catalog.rebuild', reason: 'no catalog' }                          nothing to read yet, at debug
+// { db: 'loud', event: 'open.start', path: 'loud', engine: 'files', writers: 'one', readOnly: false }
+// { db: 'loud', event: 'log.epoch.new', epoch: 'mwh…', reason: 'no index', entries: 0 }   a brand-new log
+// { db: 'loud', event: 'catalog.rebuild', reason: 'no catalog' }                          nothing to read yet
+// { db: 'loud', event: 'open.done', path: 'loud', rows: 0, replayed: 0, ms: 9 }
 // #endregion default
 await loud.close();
 await board.close();

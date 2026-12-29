@@ -22,7 +22,7 @@ src/mongodb/shared-log.js mongoSharedLog({ client, db, name, collection, changes
                           a shared log (wrpc's BrokerLog shape) over two collections — a topic's entries (unique `{ topic, n }`) numbered by its head
                           document (`<collection>_heads`, unique `topic`: epoch, next, first) in one findOneAndUpdate; a read a range by `n` (the head once a
                           page) then a tail woken by a change stream or a poll; a hole told, a tombstone passed; 410/400 as wrpc's feeds
-                          speak them; trim, trimBefore, retention — requires argument-errors.js, random.js, sleep.js only
+                          speak them; trim, trimBefore, retention — requires argument-errors.js, random.js, sleep.js, logger.js only
 ```
 
 ## Rules

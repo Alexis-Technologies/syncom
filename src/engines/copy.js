@@ -17,7 +17,7 @@
 // a unique key's reservation (the `uniques` store and kv namespace): derived from
 // the records, made again by the target's open. Requires
 // engine.js, local-id.js, errors.js, lock.js, concurrent.js, crypto/keys.js (the keys' file mode),
-// crypto/hasher.js and many-writers.js only. A
+// crypto/hasher.js, many-writers.js, logger.js and random.js only. A
 // target without a blobs store while the source holds blobs is refused
 // (ALX_ERR_BLOBS_UNSUPPORTED) before anything is written.
 
@@ -29,6 +29,8 @@ const { SyncomError, ArgumentError } = require('../errors.js');
 const { acquireLock, isLockKey, LOCKS_NAMESPACE, WAITS_NAMESPACE } = require('../lock.js');
 const { isMarkedMany } = require('../concurrent.js');
 const { manyWriters } = require('../many-writers.js');
+const { createLogger } = require('../logger.js');
+const { randomText } = require('../random.js');
 
 const NODE_FILE = 'node.json';
 // The mark of a copy in flight on its target (written first, taken away last): a target that carries one and no
@@ -76,18 +78,23 @@ const hold = async (db, path, onLost) => {
   return acquireLock({ store: kvNamespace(db.kv, ''), path, mode: 'fail', onLost });
 };
 
-// The tags a database holds, from tags.json (none when it does not read).
-const tagNames = async (db) => {
+// The tags a database holds, from tags.json. None where it does not read, and said: the text is copied as it is, to be
+// repaired by hand, and the copies its tags keep are not — nothing names them.
+const tagNames = async (db, path, logger) => {
   const text = await db.kv.get('', TAGS_FILE);
   if (text === null) return [];
-  let parsed = null;
+  let tags = null;
+  let failure = null;
   try {
-    parsed = JSON.parse(text);
-  } catch {
+    tags = JSON.parse(text)?.tags;
+  } catch (error) {
+    failure = error;
+  }
+  if (!Array.isArray(tags)) {
+    logger.warn({ event: 'engines.copy.unread', path, what: 'tags', err: failure });
     return [];
   }
   const names = [];
-  const tags = parsed !== null && typeof parsed === 'object' && Array.isArray(parsed.tags) ? parsed.tags : [];
   for (let i = 0; i < tags.length; i++) {
     if (typeof tags[i]?.name === 'string') names.push(tags[i].name);
   }
@@ -128,6 +135,13 @@ const storedOf = (row) => {
   } catch {
     return null;
   }
+};
+
+// How many records that do not read a line names.
+const MAX_NAMED = 32;
+const countUnread = (unread, sid) => {
+  if (unread.sids.length < MAX_NAMED) unread.sids.push(sid);
+  unread.count++;
 };
 
 // The pieces named that the source holds, as a write set's puts: `[name, text]`.
@@ -228,14 +242,56 @@ const copyBlob = async (source, target, digest, check, hasher) => {
   return true;
 };
 
+// The entries as the groups they are appended in, `most` each: every one its seqs without a hole, as a group the log
+// writes is. Where an entry did not read the next begins a group of its own: MongoDB takes a group short of its
+// documents for one that was never acknowledged, and dropped five hundred entries for the one before them.
+const groupsOf = (entries, most) => {
+  const pages = [];
+  let page = [];
+  for (let i = 0; i < entries.length; i++) {
+    const isNext = page.length > 0 && entries[i].seq === page[page.length - 1].seq + 1;
+    if (page.length > 0 && (!isNext || page.length === most)) {
+      pages.push(page);
+      page = [];
+    }
+    page.push(entries[i]);
+  }
+  if (page.length > 0) pages.push(page);
+  return pages;
+};
+
+// The log's index as the copy keeps it. Where the source's medium lost entries it is told there, as an open of the
+// source tells itself (src/log.js `droppedTs`: up to the newest stamp known): what is copied reads whole, so nothing of
+// the copy could tell its reader of the past that some of it is gone. Without an index that reads there was none to
+// tell it in, and the log begins a new epoch as an open of the source would — its other fields only the files' to raise.
+const indexOf = (loaded, logger) => {
+  const { index, hasIndex, entries, floor } = loaded;
+  if (loaded.lost !== true) return index;
+  let latestTs = index === null ? 0 : index.latestTs;
+  for (let i = 0; i < entries.length; i++) {
+    const ts = entries[i].op?.ts;
+    if (typeof ts === 'number' && ts > latestTs) latestTs = ts;
+  }
+  if (index !== null) return { ...index, latestTs, droppedTs: Math.max(index.droppedTs, latestTs) };
+  const epoch = `${Date.now().toString(36)}${randomText(6)}`;
+  const reason = hasIndex ? 'unreadable index' : 'no index';
+  logger.warn({ event: 'log.epoch.new', epoch, reason, entries: entries.length });
+  return { epoch, floor, next: 1, vector: {}, heads: {}, latestTs, droppedTs: latestTs };
+};
+
 /**
- * `copyEngine(from, to, { path, targetPath, batch, blobs })` — the database at `path` copied
+ * `copyEngine(from, to, { path, targetPath, batch, blobs, logger })` — the database at `path` copied
  * from one engine to another (at `targetPath` there, `path` by default), `batch` records (or log entries) per write set
  * (500). A blob is hashed as it is copied and kept only where it is its digest's bytes (`blobs: 'verify'`, the
  * default); `'carry'` copies the bytes as they are, counted alone — for an engine whose blobs are sealed below it.
- * Answers what was copied: `{ records, pieces, copies, kv, entries, blobs }`.
+ * `logger` hears what the two media say of their files, as `createDatabase({ logger })` does (`warn` and `error` to the
+ * console without one, `false` for silence): a segment of the source's log that does not read is not in the copy.
+ * Answers what was copied: `{ records, pieces, copies, kv, entries, blobs }`, and `lost`: whether the source's log held
+ * entries that did not read. They are not in the copy, which knows it as the source did (`droppedTs`, `history()`).
  */
-const copyEngine = async (from, to, { path, targetPath = path, batch = 500, blobs = 'verify' } = {}) => {
+const copyEngine = async (from, to, given = {}) => {
+  const { path, targetPath = path, batch = 500, blobs = 'verify' } = given;
+  const logger = createLogger(given.logger);
   checkEngine(from, 'copyEngine(from)');
   checkEngine(to, 'copyEngine(to)');
   if (typeof path !== 'string' || path.length === 0) throw new ArgumentError('copyEngine(): path');
@@ -245,16 +301,17 @@ const copyEngine = async (from, to, { path, targetPath = path, batch = 500, blob
   }
   if (!Number.isInteger(batch) || batch < 1) throw new ArgumentError('copyEngine(): batch must be a positive integer');
   if (blobs !== 'verify' && blobs !== 'carry') throw new ArgumentError("copyEngine(): blobs is 'verify' or 'carry'");
-  const source = checkEngineDb(await from.open(path, {}), 'copyEngine(from)');
+  const started = Date.now();
+  const source = checkEngineDb(await from.open(path, { logger }), 'copyEngine(from)');
   // A database several instances write is no one writer's to copy: its nodes are its slots', and the lease taken to
   // hold it fenced every instance of it over MongoDB. Refused before anything is held.
   if (await isMarkedMany(source)) {
     await source.close();
     throw manyWriters(`copyEngine() of the database at ${path}`, 'copy', { path });
   }
-  let target = checkEngineDb(await to.open(targetPath, {}), 'copyEngine(to)');
+  let target = checkEngineDb(await to.open(targetPath, { logger }), 'copyEngine(to)');
   const held = [];
-  const counts = { records: 0, pieces: 0, copies: 0, kv: 0, entries: 0, blobs: 0 };
+  const counts = { records: 0, pieces: 0, copies: 0, kv: 0, entries: 0, blobs: 0, lost: false };
   // A lease that goes while the copy runs: the next write set fails, nothing lands over another holder's.
   let gone = null;
   const onLost = (cause) => {
@@ -278,10 +335,11 @@ const copyEngine = async (from, to, { path, targetPath = path, batch = 500, blob
     let lock = await hold(target, targetPath, onLost);
     // A copy cut short before this one — the mark without an identity: taken away, the target opened anew.
     if ((await target.kv.has('', COPY_FILE)) && !(await target.kv.has('', NODE_FILE))) {
+      logger.info({ event: 'engines.copy.swept', path: targetPath });
       await lock.release();
       await target.close();
       await to.remove(targetPath);
-      target = checkEngineDb(await to.open(targetPath, {}), 'copyEngine(to)');
+      target = checkEngineDb(await to.open(targetPath, { logger }), 'copyEngine(to)');
       lock = await hold(target, targetPath, onLost);
     }
     held.push(lock);
@@ -298,7 +356,7 @@ const copyEngine = async (from, to, { path, targetPath = path, batch = 500, blob
     // The mark of a copy in flight, first of all.
     await target.kv.put('', COPY_FILE, JSON.stringify({ from: path, started: Date.now() }), { atomic: true });
     // The kv texts, namespace by namespace — the identity (node.json, the keys) last of all.
-    const tags = await tagNames(source);
+    const tags = await tagNames(source, path, logger);
     const namespaces = [];
     for (let i = 0; i < KV_NAMESPACES.length; i++) {
       // A named lock is its holder's and a ticket its waiter's, never the copy's (the lock key of the root namespace
@@ -323,6 +381,7 @@ const copyEngine = async (from, to, { path, targetPath = path, batch = 500, blob
     }
     // The records with their pieces, `batch` per write set, in sid order.
     let after = null;
+    const unread = { count: 0, sids: [] };
     for (;;) {
       const sids = await source.records.sids({ after, limit: batch });
       if (sids.length === 0) break;
@@ -338,7 +397,10 @@ const copyEngine = async (from, to, { path, targetPath = path, batch = 500, blob
       for (let i = 0; i < sids.length; i++) {
         const row = await rowOf(source, sids[i], found);
         if (row === null) continue;
-        const names = piecesOf(storedOf(row));
+        const stored = storedOf(row);
+        // Carried as the text it is: whatever pieces it had, it names none.
+        if (stored === null || typeof stored !== 'object') countUnread(unread, row.sid);
+        const names = piecesOf(stored);
         if (names.length > 0) {
           const made = await piecesMade(source, sids[i], names);
           row.pieces = { put: made };
@@ -350,6 +412,7 @@ const copyEngine = async (from, to, { path, targetPath = path, batch = 500, blob
       counts.records += rows.length;
       after = sids[sids.length - 1];
     }
+    if (unread.count > 0) logger.warn({ event: 'engines.copy.unread', path, what: 'record', ...unread });
     // A tag's copies, and the pending ones.
     const tagged = tags.slice();
     tagged.push(PENDING);
@@ -365,7 +428,7 @@ const copyEngine = async (from, to, { path, targetPath = path, batch = 500, blob
     }
     // The log: the sealed entries as one segment (a group of `batch` at a time), the open groups as they were, the index last.
     const loaded = await source.log.load();
-    const { index, entries, groups } = loaded;
+    const { entries, groups } = loaded;
     const sealedTo = source.log.sealedTo ?? loaded.floor - 1;
     const sealed = [];
     const open = new Map();
@@ -394,17 +457,21 @@ const copyEngine = async (from, to, { path, targetPath = path, batch = 500, blob
     if (sealed.length > 0) {
       const first = sealed[0].seq;
       const last = sealed[sealed.length - 1].seq;
-      for (let i = 0; i < sealed.length; i += batch) await append(sealed.slice(i, i + batch), first - 1);
+      const pages = groupsOf(sealed, batch);
+      for (let i = 0; i < pages.length; i++) await append(pages[i], first - 1);
       check();
       await target.log.seal(sealed, first, last);
       await target.log.sealed(last);
     }
     for (const group of open.values()) {
-      if (group.entries.length > 0) await append(group.entries, sealedTo);
+      const pages = groupsOf(group.entries, Infinity);
+      for (let i = 0; i < pages.length; i++) await append(pages[i], sealedTo);
     }
     check();
+    const index = indexOf(loaded, logger);
     if (index !== null) await target.log.saveIndex(index);
     counts.entries = entries.length;
+    counts.lost = loaded.lost === true;
     // The identity last: the keys, then node.json — a node of that name only once it is whole.
     const keys = await kvPuts(source, KEYS, { identity: false });
     if (keys.length > 0) await write({ kv: { put: keys } });
@@ -418,22 +485,24 @@ const copyEngine = async (from, to, { path, targetPath = path, batch = 500, blob
     answer = counts;
   } finally {
     // Each step on its own (a release that fails skipped the closes and the target's removal once, and put its error
-    // in the copy's place): the first failure of the cleanup is thrown where the copy itself did not throw.
-    let failure = null;
-    const step = async (run) => {
+    // in the copy's place): the first failure of the cleanup is thrown where the copy itself did not throw. Every other
+    // is said: the caller hears one error alone, and a target that was not taken away again is nobody's to guess.
+    const step = async (name, run) => {
       try {
         await run();
       } catch (error) {
-        failure ??= error;
+        if (isCopied && cleanup === null) cleanup = error;
+        else logger.warn({ event: 'engines.copy.cleanup.failed', path, targetPath, step: name, err: error });
       }
     };
-    for (let i = held.length - 1; i >= 0; i--) await step(() => held[i].release());
-    await step(() => source.close());
-    await step(() => target.close());
+    for (let i = held.length - 1; i >= 0; i--) await step('a lock', () => held[i].release());
+    await step('the source', () => source.close());
+    await step('the target', () => target.close());
     // A copy that failed takes what it wrote away: the target was empty, and a retry finds it so.
-    if (isWritten) await step(() => to.remove(targetPath));
-    if (isCopied) cleanup = failure;
+    if (isWritten) await step('what was written', () => to.remove(targetPath));
   }
+  const between = { path, targetPath, from: from.name, to: to.name };
+  logger.info({ event: 'engines.copy', ...between, ...answer, ms: Date.now() - started });
   if (cleanup !== null) throw cleanup;
   return answer;
 };

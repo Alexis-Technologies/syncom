@@ -51,7 +51,7 @@ const ports = [];
 const served = (inner) => {
   const { port1, port2 } = new MessageChannel();
   ports.push(port1);
-  serveEngine(inner, port1);
+  serveEngine(inner, port1, { logger: false });
   return remoteEngine(port2, { name: inner.name, capabilities: inner.capabilities });
 };
 

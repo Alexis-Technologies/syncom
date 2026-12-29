@@ -57,6 +57,16 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed (breaking)
 
+- **One rule of a logger, at every door that takes one.** Without a `logger` the console hears `warn` and `error`, `false`
+  or `null` silences it, and one that is given hears every level: so `createDatabase()` had it, while `serveEngine()`,
+  `mongoSharedLog()` and an `OpLog` opened by hand said nothing unless they were given one. A worker that served a
+  database with a damaged log was silent, and so was the page: a logger does not cross the port. `serveEngine()` hands
+  its own to the engine it serves now, and `copyEngine()`, `migrateStorage({ mode: 'copy' })`, `rotateAtRest()` and
+  `dropDatabase()` take one. A copy leaves out what its source no longer reads, and says so. Pass `logger: false` where
+  the console is not to hear it. TEL-5. Budgets raised by measure: `/engines` 19.8 (19.768 KB, 275 B of it),
+  `/encryption` 19.5 (19.486 KB, 300 B), `/replication` 43.45 (43.446 KB, 201 B), `/versions` 41.2 (41.197 KB, 223 B),
+  `/dump` 16.15 (16.139 KB, 261 B).
+
 - **A browser client carries what a client needs.** The core, `/idb` and `/sync` in one bundle are 138.9 KB, 181.5
   before, and `pnpm size` holds that bundle to 138.95 from now on: what a page never runs is in blocks of its own, the four
   changes below. `@alexify/syncom/all` registers every one of them and works as it did.
@@ -383,6 +393,42 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   files that were never written.
 
 ### Added
+
+- **The life of a database and of a connection is in the log.** At `debug`: `open.start`, `open.done` (how long, how much of
+  the log was replayed) and `close.done`; `sync.peer.connected` and `sync.peer.disconnected` where a node dials,
+  `sync.session.open` and `sync.session.close` where it is hosted. At `info`: `sync.bootstrap`, a state fetched whole, and
+  `sync.scopes.forgotten`, the records a lost scope took out of this node, which no op says. An open that takes long says
+  which step while it runs, at `warn` (`open.step.slow`): under `lock: 'wait'` it waited for another instance for up to a
+  minute without a word. TEL-7, SYNC-65. Budgets raised by measure: the main entry 95.1 (95.053 KB, 267 B of it), `/all`
+  283.25 (283.236 KB, 477 B), `/sync` 70.85 (70.829 KB, 140 B), `/host` 38.6 (38.575 KB, 66 B), `/hubs` 25.9 (25.853 KB,
+  24 B), and a whole browser client 139.3 (139.297 KB, 424 B).
+
+- **Failures that nobody heard are said.** Each is a line of the logger now, where a `catch` swallowed it or only an event
+  carried it, gone without a listener. `/shared`: an instance that would not close (`tabs.close.failed`), a leader that
+  lost the election and could not open as a follower (`tabs.demote.failed`). Hosts and hubs: a torn row that kept a node
+  from greeting for good (`sync.node.unread`), a write another hub reports refused (`sync.error`), a slot's cursor that
+  does not read (`shared.cursor.unreadable`). A purge that could not look through the evidence copies
+  (`log.corrupt.unscrubbed`). Telemetry that was given and records nothing, which used to be off in silence
+  (`telemetry.unusable`; `createTelemetry()` takes a `logger`). TEL-6, TABS-8. Budgets raised by measure: `/fs` 15.75
+  (15.727 KB, 31 B of it), `/blobs` 7.35 (7.324 KB, 30 B), `/all` 282.8 (282.771 KB, 244 B), `/host` 38.55 (38.511 KB,
+  24 B), `/telemetry` 6.85 (6.822 KB, 351 B), `/shared` 10.55 (10.516 KB, 86 B).
+
+- **Every operation over a whole database says what it did.** A copy of a database whose log had lost a segment answered
+  `entries: 0` and nothing else. `copyEngine()` says what it copied (`engines.copy`), what its source holds that does not
+  read (`engines.copy.unread`, beside the lines an open would write) and what it could not clean up behind itself
+  (`engines.copy.cleanup.failed`); `rotateAtRest()` where the database went (`database.moved`); `dropDatabase()` what
+  `drop()` said already (`database.drop`). `branch.fork`, `branch.merge` and `branch.drop` say a branch's life, and
+  `branch.merge.failed` how far a merge had come; a fork that could not take its files away again, which was silent, is
+  `branch.sweep.failed`. `migrate()` is `schema.migrated`, or `schema.migrate.failed` with how many records it had moved.
+  ENG-22, BRANCH-5, SCHEMA-7. Budgets raised by measure: `/engines` 20 (19.988 KB, 224 B of it), `/branch` 8.65 (8.619
+  KB, 216 B), `/all` 282.55 (282.532 KB, 378 B), `/encryption` 19.75 (19.742 KB, 262 B), `/schema` 9.45 (9.438 KB, 99 B),
+  `/dump` 16.75 (16.730 KB, 234 B).
+
+- **A dump says what it did.** An import of thousands of records left no trace in the log, and one that broke halfway did
+  not say how much it had written. Each operation is one line now: `dump.export`, `dump.export.blobs` and `dump.import`
+  at `info`, `dump.import.failed` at `warn` with how many records had landed. An export left before its last page is
+  `whole: false`, and `exportBlobs()` warns of the files this node does not hold (`dump.blobs.missing`), as an import did.
+  DUMP-6. Budget raised by measure: `/dump` 16.55 (16.502 KB, 372 B of it).
 
 - **`sync.unrevoke(node, scopes)`** gives back to a node what `sync.revoke()` took from it, every scope for `['*']`: a
   phone that was found, a tablet handed on. The node has again what its user may have, at once where it is connected,
@@ -2899,6 +2945,24 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   `examples/` covers the same ground.
 
 ### Fixed
+
+- **A database whose log had lost entries could call its past whole.** `copyEngine()` left out what did not read and sealed
+  the rest as one whole segment, so the copy answered `history()` with `complete: true` where the source said `false`.
+  The copy knows the loss now, and the answer says it (`lost`), as do `migrateStorage({ mode: 'copy' })`, `rotateAtRest()`
+  and the line `engines.copy`: a script can look before it drops the source. SQLite and MongoDB said the same of a
+  database opened as it is, a torn row of their log counted in `stats().log.lost` alone. And a copy to MongoDB of a log
+  with a hole lost the whole group around it, five hundred entries at most: a group is appended without a hole. ENG-23.
+  Budgets raised by measure: `/engines` 20.3 (20.272 KB, 291 B of it), `/all` 283.55 (283.514 KB, 284 B), `/encryption`
+  20.05 (20.041 KB, 306 B), `/dump` 17.05 (17.022 KB, 299 B).
+
+- **An attachment could stay without its bytes on a host for good.** Where the record that names an upload did not read,
+  or the host's scope function threw for it, the host answered as if nothing named the bytes: 404, which a dialer takes
+  for final, so the upload was dropped and never sent again. It is 503 `STORE_FAILED` now, the bytes are sent again, and
+  the host says why (`sync.blob.failed`, `operation` `'record'` or `'scope'`). ATTACH-45.
+- **`db.attachments.sweep()` could take files that only a tag names.** With `tags.json` torn it read no tag and removed
+  what the tags alone kept, while the file itself is kept aside to be repaired. It rejects with `ALX_ERR_CORRUPT` and
+  removes nothing; `{ tags: false }` sweeps without the tags. ATTACH-46. Budgets raised by measure, for the two: `/all`
+  282.2 (282.185 KB, 125 B of it), `/host` 38.5 (38.487 KB, 90 B), `/attachments` 12.45 (12.431 KB, 124 B).
 
 - **A revoke could reach the other hubs of a shared log a minute late.** What a hub has to say to the others is tried
   again after a pause where the topic refuses it, and every word that came in that pause was a try of its own that made

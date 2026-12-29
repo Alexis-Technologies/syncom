@@ -263,7 +263,11 @@ const announceHello = (host, { node, scopes, schema, kinds, principal }) => {
 // A hello met: its session on the connection, and what it goes on from. Never awaits (`meet`).
 const welcome = (host, context, args, { state, asked, revoked }) => {
   const { storage, shared } = host;
-  if (context?.client) enter(host, context, state);
+  if (context?.client) {
+    enter(host, context, state);
+    const { node, scopes, principalId } = state;
+    host.logger.debug({ event: 'sync.session.open', node, principal: principalId, scopes });
+  }
   announceHello(host, state);
   // As they are now: a listener of `hello` may have taken some back.
   const { node, scopes, principal, challenge } = state;

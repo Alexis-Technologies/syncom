@@ -59,6 +59,11 @@ that changed something, local or synced:
 This rewrites the whole dump when something changed. For a large database, stream it with `exportPages()` instead
 of building it in memory, and keep a few dated files rather than one.
 
+A backup nobody checks tends to be found broken on the day you need it. The [logger](./logger) says how each one went:
+`dump.export` with the records that went out and `whole: false` when it stopped early, `snapshot.skipped` for a record
+that could not be read and is not in the file, and `dump.blobs.missing` when attachments are listed without their bytes.
+Raise an alert on the last two.
+
 ## Copy the whole node
 
 A dump restores records into a new node. To keep the node itself (its identity, its log, its keys, its place in

@@ -23,7 +23,8 @@ small keys to localStorage would change none of that.
 
 ## Make an open faster
 
-Measure first. Time `createDatabase()` and give it a logger that keeps `debug` lines: `catalog.rebuild` says an open
+Measure first. Give the database a logger that keeps `debug` lines: `open.done` says how long the open took (`ms`) and
+how much of the log it replayed, and `catalog.rebuild` says an open
 read every record, and why.
 
 <<< @/examples/open-cost.mjs#measure

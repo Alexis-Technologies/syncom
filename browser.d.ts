@@ -15,6 +15,7 @@ import type {
   Database as CoreDatabase,
   DatabaseConstructor as CoreDatabaseConstructor,
   Engine,
+  Logger,
   Plugin,
   PluginMethods,
   Schema,
@@ -262,4 +263,7 @@ export declare function createDatabase<S extends Schema = Schema, const P extend
 ): Promise<CoreDatabase & Collections<S> & PluginMethods<P>>;
 
 /** Drops a closed database: every store of it removed from the engine it was opened over. */
-export declare function dropDatabase(path: string, options: { engine: Engine }): Promise<void>;
+export declare function dropDatabase(
+  path: string,
+  options: { engine: Engine; logger?: Logger | false | null },
+): Promise<void>;

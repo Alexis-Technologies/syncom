@@ -26,6 +26,7 @@ const rotated = await rotateAtRest(memoryEngine(), {
   from: { key: new Uint8Array(32) },
   to: { key: new Uint8Array(32) },
   into: { path: 'app-2' },
+  logger: false,
 });
 expectType<number>(rotated.records);
 expectType<number>(rotated.blobs);

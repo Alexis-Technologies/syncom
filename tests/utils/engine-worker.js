@@ -7,4 +7,4 @@ const { parentPort } = require('node:worker_threads');
 const { memoryEngine } = require('../../src/memory/memory.js');
 const { serveEngine } = require('../../src/engines/engines.js');
 
-serveEngine(memoryEngine(), parentPort);
+serveEngine(memoryEngine(), parentPort, { logger: false });

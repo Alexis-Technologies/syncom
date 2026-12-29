@@ -134,53 +134,53 @@ fails when one passes its budget or when a bare import reaches a browser bundle.
 carries the core modules it stands on — `/sync` the op model and the log — so the rows of the first column do not add
 up. The second is what an entry adds to a bundle that has the core already, which is what it costs an app. The script
 checks that nothing is bundled twice (the core and every block bundled together weigh what `/all` weighs, within
-0.35 KB), and holds a whole browser client to a budget of its own: the core, `/idb` and `/sync` in one bundle are 138.9 KB.
+0.35 KB), and holds a whole browser client to a budget of its own: the core, `/idb` and `/sync` in one bundle are 139.3 KB.
 The editor adapters carry the generic binding under them, and none bundles its editor. The
-numbers below were measured on 2026-12-28; `pnpm size` prints the current ones with their budgets.
+numbers below were measured on 2026-12-29; `pnpm size` prints the current ones with their budgets.
 
 | Entry | alone | with the core |
 | --- | ---: | ---: |
-| the core | 94.8 KB | — |
-| `/all` | 282.1 KB | — |
-| `/sync` | 70.7 KB | 35.8 KB |
-| `/host` | 38.4 KB | 29.8 KB |
-| `/hubs` | 25.8 KB | 18.2 KB |
-| `/replication` | 43.3 KB | 10.3 KB |
+| the core | 95.1 KB | — |
+| `/all` | 283.5 KB | — |
+| `/sync` | 70.8 KB | 36.0 KB |
+| `/host` | 38.6 KB | 30.0 KB |
+| `/hubs` | 25.9 KB | 18.2 KB |
+| `/replication` | 43.4 KB | 10.3 KB |
 | `/idb` | 11.0 KB | 8.5 KB |
 | `/fs` | 15.7 KB | 10.2 KB |
 | `/query` | 18.4 KB | 9.6 KB |
-| `/schema` | 9.3 KB | 5.3 KB |
+| `/schema` | 9.4 KB | 5.4 KB |
 | `/text` | 45.6 KB | 38.7 KB |
 | `/tree` | 9.2 KB | 6.1 KB |
-| `/versions` | 41.0 KB | 5.6 KB |
-| `/wrpc` | 1.1 KB | 0.7 KB |
+| `/versions` | 41.2 KB | 5.6 KB |
+| `/wrpc` | 1.1 KB | 0.8 KB |
 | `/contracts` | 1.3 KB | 0.5 KB |
-| `/engines` | 19.5 KB | 11.7 KB |
+| `/engines` | 20.3 KB | 12.3 KB |
 | `/blobs` | 7.3 KB | 5.3 KB |
 | `/s3` | 8.0 KB | 6.9 KB |
 | `/search` | 1.3 KB | 0.9 KB |
-| `/order` | 1.2 KB | 0.8 KB |
-| `/undo` | 9.5 KB | 2.8 KB |
-| `/branch` | 8.4 KB | 4.5 KB |
+| `/order` | 1.2 KB | 0.9 KB |
+| `/undo` | 9.5 KB | 2.9 KB |
+| `/branch` | 8.6 KB | 4.7 KB |
 | `/presence` | 5.2 KB | 2.1 KB |
-| `/editor` | 5.4 KB | 4.8 KB |
-| `/codemirror` | 7.1 KB | 6.5 KB |
-| `/quill` | 13.8 KB | 13.2 KB |
+| `/editor` | 5.4 KB | 4.9 KB |
+| `/codemirror` | 7.1 KB | 6.6 KB |
+| `/quill` | 13.8 KB | 13.3 KB |
 | `/prosemirror` | 8.4 KB | 7.8 KB |
 | `/store` | 1.5 KB | 1.1 KB |
 | `/inspect` | 5.8 KB | 1.6 KB |
 | `/signing` | 7.8 KB | 2.8 KB |
 | `/chain` | 4.5 KB | 1.1 KB |
-| `/encryption` | 19.2 KB | 12.1 KB |
+| `/encryption` | 20.0 KB | 12.7 KB |
 | `/memory` | 7.2 KB | 4.9 KB |
 | `/layered` | 1.8 KB | 1.0 KB |
-| `/telemetry` | 6.5 KB | 5.2 KB |
-| `/local` | 3.6 KB | 0.8 KB |
+| `/telemetry` | 6.8 KB | 5.4 KB |
+| `/local` | 3.6 KB | 0.9 KB |
 | `/locks` | 10.1 KB | 2.1 KB |
-| `/mql` | 24.5 KB | 17.4 KB |
-| `/state` | 3.3 KB | 0.8 KB |
-| `/dump` | 15.9 KB | 7.5 KB |
-| `/connector` | 11.9 KB | 6.9 KB |
+| `/mql` | 24.5 KB | 17.5 KB |
+| `/state` | 3.3 KB | 0.9 KB |
+| `/dump` | 17.0 KB | 8.4 KB |
+| `/connector` | 11.9 KB | 7.0 KB |
 | `/connector/couchdb` | 2.0 KB | 1.5 KB |
 | `/connector/graphql` | 1.0 KB | 0.6 KB |
 | `/connector/mongodb` | 1.7 KB | 1.3 KB |
@@ -189,11 +189,11 @@ numbers below were measured on 2026-12-28; `pnpm size` prints the current ones w
 | `/connector/appwrite` | 2.0 KB | 1.6 KB |
 | `/connector/gdrive` | 2.7 KB | 2.2 KB |
 | `/connector/onedrive` | 2.3 KB | 1.8 KB |
-| `/attachments` | 12.3 KB | 9.0 KB |
-| `/shared` | 10.4 KB | 7.9 KB |
+| `/attachments` | 12.4 KB | 9.1 KB |
+| `/shared` | 10.5 KB | 8.0 KB |
 | `/testing` | 11.9 KB | 8.4 KB |
 | `/mcp` | 3.2 KB | 2.4 KB |
-| `/pipeline` | 5.9 KB | 2.8 KB |
+| `/pipeline` | 5.9 KB | 2.9 KB |
 | `/cleanup` | 3.9 KB | 1.3 KB |
 
 `/sqlite` and `/mongodb` are Node only and carry no browser budget (12.4 KB and 17.5 KB bundled for Node).

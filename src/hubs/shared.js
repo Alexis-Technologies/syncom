@@ -739,7 +739,9 @@ class SharedHub {
     try {
       const text = await kv.get(SHARED, CURSOR);
       if (text !== null) saved = JSON.parse(text);
-    } catch {
+    } catch (error) {
+      // Read as none: all that slot's log retains goes to the topic again.
+      this.#logger.warn({ event: 'shared.cursor.unreadable', topic: this.#topic, node, err: error });
       saved = null;
     }
     const appended = isPlainObject(saved) ? parseEventId(saved.appended) : null;

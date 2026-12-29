@@ -61,6 +61,21 @@ both engines, where the copy reads the real bytes. To move the ciphertext as it 
 Never open the source and the copy at the same time and let both sync: they are one node, and two instances
 writing as one node fork its history. Peers detect that and refuse the second one's ops.
 
+## Read what a copy says
+
+A copy works on closed databases, so it has no database whose [logger](./logger) it could use: pass `logger` to
+`copyEngine()` or `migrateStorage()`. Without one, warnings and errors go to the console. `engines.copy`, at `info`, says
+what was copied and how long it took.
+
+Watch for the errors. A copy takes what the source can still read, and says what it cannot: a damaged piece of the
+operation log is `log.segment.unreadable`, and a record or a tag list that does not parse is `engines.copy.unread`.
+
+The result has a word for a script, which reads no logs: `lost` is `true` when part of the source's operation log could
+not be read. The copy still opens and syncs with every record, but it no longer knows the whole past: `history()`
+answers `complete: false`, as it does on the source. Check it before you delete the source:
+
+<<< @/examples/migration-storage.mjs#lost
+
 ## Start a new node instead
 
 Sometimes you want the records but not the identity: you are splitting one database into two, or the old node's

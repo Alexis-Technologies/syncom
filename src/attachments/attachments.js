@@ -126,6 +126,24 @@ const wholeOf = async (chunks, limit = Infinity) => {
 const compress = (bytes, encoding) => wholeOf(compressed([bytes], encoding));
 const inflate = (bytes, encoding, limit) => wholeOf(inflated([bytes], encoding), limit);
 
+// The tags `tags.json` names, or ALX_ERR_CORRUPT where it does not read: what they alone name cannot be told then, and
+// a sweep that read none of them took it — the bytes gone for good, the file kept aside to be repaired by hand.
+const tagsOf = (text) => {
+  let cause;
+  try {
+    const parsed = JSON.parse(text);
+    if (Array.isArray(parsed?.tags)) return parsed.tags;
+  } catch (error) {
+    cause = error;
+  }
+  const how = 'repair it, or sweep({ tags: false }) to do without the tags';
+  throw new SyncomError(`${TAGS_FILE} does not read, so a sweep cannot tell what the tags name: ${how}`, {
+    code: 'ALX_ERR_CORRUPT',
+    file: TAGS_FILE,
+    cause,
+  });
+};
+
 // The digests a record's registers name, added to `marked`: what a sweep keeps.
 const markOf = (data, marked, shown = null) => {
   if (!isPlainObject(data)) return;
@@ -414,7 +432,8 @@ class Attachments {
    * other blob the store held as the sweep began removed. Answers `{
    * blobs, marked, removed, pending }`; `dryRun` counts and removes nothing. The log is not marked: a `restore()` or
    * `applyPatches()` that brings a swept register back names bytes a peer may still hold (fetched on the read), else
-   * `ALX_ERR_BLOB_NOT_FOUND`. The writer's alone: `ALX_ERR_READ_ONLY` on a follower, `ALX_ERR_CLOSED` after close.
+   * `ALX_ERR_BLOB_NOT_FOUND`. The writer's alone: `ALX_ERR_READ_ONLY` on a follower, `ALX_ERR_CLOSED` after close. While
+   * `tags.json` does not read it is `ALX_ERR_CORRUPT` (`file`), and nothing is taken: `tags: false` does without them.
    */
   async sweep({ dryRun = false, tags = true, isPublic: given = null } = {}) {
     const seam = this.#storage[SOURCE];
@@ -467,13 +486,7 @@ class Attachments {
     const names = [PENDING_TAG];
     const text = await this.#db.kv.get('', TAGS_FILE);
     if (text !== null) {
-      let parsed = null;
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        // Unreadable tags are none: nothing of them to keep.
-      }
-      const held = Array.isArray(parsed?.tags) ? parsed.tags : [];
+      const held = tagsOf(text);
       for (let i = 0; i < held.length; i++) {
         if (typeof held[i]?.name === 'string') names.push(held[i].name);
       }
@@ -486,8 +499,9 @@ class Attachments {
         let stored = null;
         try {
           stored = JSON.parse(raw);
-        } catch {
-          // A copy that does not read names nothing.
+        } catch (error) {
+          // A copy that does not read names nothing, and nobody reads the record at that tag any more: said, passed.
+          this.#logger.warn({ event: 'attachments.sweep.unread', tag: names[i], sid: copied[k], err: error });
         }
         if (stored !== null && stored.encrypted !== true) markOf(stored.data, marked);
       }

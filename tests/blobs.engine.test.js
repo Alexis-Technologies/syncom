@@ -360,7 +360,7 @@ describe('every path to a blob, over a store of its own', () => {
     const inner = syncom.memoryEngine();
     const wrapped = blobsEngine(inner, store);
     const channel = new MessageChannel();
-    const server = serveEngine(wrapped, channel.port1);
+    const server = serveEngine(wrapped, channel.port1, { logger: false });
     const remote = remoteEngine(channel.port2, { name: wrapped.name, capabilities: wrapped.capabilities });
     t2.after(async () => {
       await remote.close();
@@ -377,7 +377,7 @@ describe('every path to a blob, over a store of its own', () => {
     const beside = memoryBlobs();
     const servedInner = syncom.memoryEngine();
     const second = new MessageChannel();
-    const plainServer = serveEngine(servedInner, second.port1);
+    const plainServer = serveEngine(servedInner, second.port1, { logger: false });
     const plainRemote = remoteEngine(second.port2, { name: 'memory', capabilities: servedInner.capabilities });
     t2.after(async () => {
       await plainRemote.close();

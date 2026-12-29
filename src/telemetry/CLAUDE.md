@@ -5,7 +5,7 @@ The injected writer and its contract. The rules of the core — the op model, th
 ## Layout
 
 ```
-src/telemetry/telemetry.js  @alexify/syncom/telemetry — the OpenTelemetry adapter (createTelemetry: { api } | { tracer, meter } → writer,
+src/telemetry/telemetry.js  @alexify/syncom/telemetry — the OpenTelemetry adapter (createTelemetry: { api } | { tracer, meter } → writer, requires writer.js and logger.js only;
                           duck-typed; @opentelemetry/* only devDeps) and the plugin whose setup hands the core the writer
 src/telemetry/writer.js   the telemetry writer contract: DISABLED, isWriter, writerOf, traced — what every write path of the core records
                           through, with the plugin or without it — no requires
@@ -13,6 +13,13 @@ src/telemetry/writer.js   the telemetry writer contract: DISABLED, isWriter, wri
 
 ## Rules
 
+- **What is worth a line of the logger.** Two things, and nothing else (docs/guide/logger.md): a failure where no promise
+  of the application's rejects — in the background, behind an event nobody may listen to, in a cleanup beside another
+  error — and an operation over a whole database or collection, once it is done, or with how far it had come where it
+  fell. An `error` event leaves a line too: without a listener it is gone. Never a line an op, a record or a page: that
+  is a metric's. A `catch` that stays silent says in its comment why. The caller's own refusal is the caller's alone. A
+  logger that a door takes goes through `createLogger` (src/logger.js: none given, the console hears `warn` and `error`),
+  and is handed to every engine that door opens.
 - **Telemetry is injected, never required.** `createTelemetry` in
   `src/telemetry/telemetry.js` (the telemetry plugin's) duck-types whatever
   `createDatabase({ telemetry })` was given and returns a writer the plugin's `setup`

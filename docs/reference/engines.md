@@ -325,7 +325,7 @@ engine's is the journal store of `src/fs/journal.js`; the memory engine's `logSt
 
 | Member | Meaning |
 | --- | --- |
-| `load()` | The saved index, every retained entry sorted and unique, the open groups with the seqs no segment holds yet, the floor, and what the open could not read |
+| `load()` | The saved index, every retained entry sorted and unique, the open groups with the seqs no segment holds yet, the floor, and whether the medium held entries that did not read (`lost`: the log then says its past is not whole, `droppedTs`) |
 | `append(entries, headers, { first, last, sealedTo, onFail, entriesBetween, with })` | One group, durable; answers whether it landed. A group that did not calls `onFail(error)` before anything else is awaited. `with`, where `capabilities.concurrent`: a [write set](#the-write-set) landed in the group's transaction — the two whole or neither — and the answer is the set's `{ assigned, revs }` where it is given (see [Many writers](#many-writers)) |
 | `seal(entries, from, to)` | A segment of the seqs `from`..`to`, whole or not at all |
 | `sealed(to)` | The open groups up to `to` let go once their segment holds them |
@@ -923,7 +923,9 @@ source with `moved.json` (`ALX_ERR_MOVED`). See [Encryption](../guide/encryption
 
 `serveEngine(engine, port, { allow, logger })` from `@alexify/syncom/engines` answers the engine contract over a
 message port (a worker thread, a Web Worker, a SharedWorker; what a closed port held is let go of one by one, a
-failure said to `logger`); `connectEngine(port, { timeout })` is that
+failure said to `logger`, and so is what the served engine says of its files, such as a segment of the log that does
+not read: a logger does not cross the port. Without one the console of the serving side hears `warn` and `error`,
+`false` silences it); `connectEngine(port, { timeout })` is that
 engine on the other side, asked what it is first, and `remoteEngine(port, { name, capabilities, timeout })` the
 same without the question. Every call is one message and its answer, so the I/O runs off the database's thread;
 the database stays where it is opened (its seqs are minted there) and only bytes cross.
@@ -988,7 +990,7 @@ the keyspace says, and fails only for a length no sealed blob has. A cipher hand
 
 ## Copying a database between engines
 
-`copyEngine(from, to, { path, targetPath, batch, blobs })` from `@alexify/syncom/engines` copies the database at `path`
+`copyEngine(from, to, { path, targetPath, batch, blobs, logger })` from `@alexify/syncom/engines` copies the database at `path`
 (to `targetPath` on the target, `path` by default; the same engine and path is a `TypeError`): every record
 with its pieces, every tag's copies, every kv text of `KV_NAMESPACES` and the tags' namespaces (never
 `lock.json`, `copy.json` or `moved.json`, nor the `locks` and `uniques` namespaces: a named lock is its holder's, and
@@ -996,6 +998,14 @@ a unique key's [reservations](#uniques) are made again by the target's open), th
 entries as one segment; `batch`, 500 by default, records or log entries per write set). The node opens on the target as itself: the
 same identity, epoch, vector and heads, so a peer resumes its cursor without a bootstrap. A record's `_id` is not
 copied: the target names every record its own way.
+
+A copy takes what its source still reads. What does not — a segment of the log that fails its checksum, a row of it
+that does not parse — is not in the copy, and is said as an open would say it (`log.segment.unreadable`, at `error`;
+`log.row.unreadable`, at `warn`): to the console without a `logger`, to the one given, to nobody under `false`. The
+answer says it too, `lost: true`, and so does the copy itself, as the source does of itself: its log's `droppedTs` is the
+newest stamp there is, so `history()` answers `complete: false` and no version from before the loss is called exact. The
+records are not the log's and are copied whole. The damaged medium is the one evidence of what is gone: look at `lost`
+before the source is dropped.
 
 Both databases are held as `createDatabase()` holds them (a lease lost on the way fails the copy with
 `ALX_ERR_LEASE_LOST`). A target that holds `node.json` or a record is `ALX_ERR_TARGET_NOT_EMPTY`; a target without a blobs

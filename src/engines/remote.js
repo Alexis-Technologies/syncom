@@ -32,8 +32,8 @@
 // what this port opened or what `allow` lists, and an answer that does not
 // clone crosses as an error. A port that closes, a worker that exits, fails
 // every call waiting and every call after as `ALX_ERR_ENGINE_UNREACHABLE`; so does a
-// call past `timeout`. Requires engine.js, shape.js, errors.js, blobs/door.js, write-set.js, wire-error.js and sleep.js
-// only — the port is the platform's (worker_threads,
+// call past `timeout`. Requires engine.js, shape.js, errors.js, blobs/door.js, write-set.js, wire-error.js, sleep.js and
+// logger.js only — the port is the platform's (worker_threads,
 // a browser's MessageChannel).
 
 const { checkEngine, checkEngineDb, capabilitiesOf, isKvKey, isKvNamespace } = require('../engine.js');
@@ -41,6 +41,7 @@ const { isDigest, checkBlobBytes, MAX_STORED_BYTES } = require('../blobs/door.js
 const { checkWriteSet } = require('../write-set.js');
 const { isPeriod, sleep } = require('../sleep.js');
 const { isRecordSid } = require('../shape.js');
+const { createLogger } = require('../logger.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { packError, unpackError } = require('../wire-error.js');
 
@@ -373,8 +374,9 @@ const logState = (log) => {
  * paths the port may open and remove; without it a port opens any path and
  * removes only what it opened.
  */
-const serveEngine = (engine, port, { allow = null, logger = null } = {}) => {
+const serveEngine = (engine, port, { allow = null, logger: given } = {}) => {
   const inner = checkEngine(engine, 'serveEngine()');
+  const logger = createLogger(given);
   if (allow !== null && !Array.isArray(allow)) throw new ArgumentError('serveEngine(): allow is a list of paths');
   const allowed = allow === null ? null : new Set(allow);
   const { send, listen, onClose } = portOf(port);
@@ -405,7 +407,10 @@ const serveEngine = (engine, port, { allow = null, logger = null } = {}) => {
       // A port opens so many databases at most: each is a handle the served side keeps until the port closes.
       if (handles.size >= MAX_HANDLES) throw refused(`a port holds ${MAX_HANDLES} databases at most: close one first`);
       const path = permitted(message.open, false);
-      const db = checkEngineDb(await inner.open(path, { durable: message.options?.durable === true }), 'serveEngine()');
+      // What the medium says of its files — a segment of the log that does not read — is said on this side: a logger
+      // does not cross the port, and the database on the other side hears none of it.
+      const durable = message.options?.durable === true;
+      const db = checkEngineDb(await inner.open(path, { durable, logger }), 'serveEngine()');
       const handle = next++;
       handles.set(handle, db);
       opened.add(path);
@@ -574,8 +579,8 @@ const serveEngine = (engine, port, { allow = null, logger = null } = {}) => {
       // Said on this side too: a refusal of the call (warn: the other side asked what the contract refuses), and a
       // failure of the engine (debug: the other side is told, with its cause).
       const where = { event: 'engines.serve.refused', store: message.store ?? null, method: message.method ?? null };
-      if (error instanceof ArgumentError) logger?.warn?.({ ...where, err: error });
-      else logger?.debug?.({ ...where, event: 'engines.serve.failed', err: error });
+      if (error instanceof ArgumentError) logger.warn({ ...where, err: error });
+      else logger.debug({ ...where, event: 'engines.serve.failed', err: error });
     }
     try {
       // A blob's bytes moved, not copied (up to 64 MiB once cloned on each side): only a whole buffer of its own —
@@ -627,7 +632,7 @@ const serveEngine = (engine, port, { allow = null, logger = null } = {}) => {
   };
   // The other side gone: what it held — leases, subscriptions, databases — goes with it; what failed is said.
   unclose = onClose(() => {
-    shutdown(false).catch((error) => logger?.warn?.({ event: 'engines.serve.close.failed', err: error }));
+    shutdown(false).catch((error) => logger.warn({ event: 'engines.serve.close.failed', err: error }));
   });
   return {
     close: () => shutdown(true),

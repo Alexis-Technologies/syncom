@@ -175,20 +175,8 @@ const migrateRecord = async (core, sid, entry, options, result = null) => {
   for (let i = 0; i < laid.length; i++) await core.commit(laid[i][0], sid, laid[i][1], options);
 };
 
-/**
- * Moves every record of an older version to this one, through the lens (`migrateRecord`: what the lens changed
- * and nothing else), each record a transaction of its own. One designated node runs it; peers receive ordinary
- * ops. Idempotent — a record already of this version is left alone, and so is one a local write or a peer
- * migrated meanwhile (read again inside the queue). `entities` limits it to those collections; `batch` is how
- * many records go between turns of the event loop. Resolves to the records migrated and, per kind, the fields
- * laid again.
- */
-const migrate = async (core, { entities = null, batch = 100, actor } = {}) => {
-  if (core.version === null) throw new ArgumentError('migrate() needs createDatabase({ schema })');
-  const names = entityNames(entities);
-  if (names === undefined) throw new ArgumentError('migrate({ entities }) takes an array of entity names');
-  if (!Number.isInteger(batch) || batch < 1) throw new ArgumentError('migrate({ batch }) takes a positive integer');
-  const result = { migrated: 0, counters: 0, sets: 0, lists: 0, texts: 0, trees: 0 };
+// Every record of the collections `names` (null: of all) that is of an older version, moved and counted into `result`.
+const migrateAll = async (core, { names, batch, actor }, result) => {
   const due = (entry) =>
     entry !== null &&
     entry !== undefined &&
@@ -220,6 +208,33 @@ const migrate = async (core, { entities = null, batch = 100, actor } = {}) => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
   }
+};
+
+/**
+ * Moves every record of an older version to this one, through the lens (`migrateRecord`: what the lens changed
+ * and nothing else), each record a transaction of its own. One designated node runs it; peers receive ordinary
+ * ops. Idempotent — a record already of this version is left alone, and so is one a local write or a peer
+ * migrated meanwhile (read again inside the queue). `entities` limits it to those collections; `batch` is how
+ * many records go between turns of the event loop. Resolves to the records migrated and, per kind, the fields
+ * laid again.
+ */
+const migrate = async (core, { entities = null, batch = 100, actor } = {}) => {
+  if (core.version === null) throw new ArgumentError('migrate() needs createDatabase({ schema })');
+  const names = entityNames(entities);
+  if (names === undefined) throw new ArgumentError('migrate({ entities }) takes an array of entity names');
+  if (!Number.isInteger(batch) || batch < 1) throw new ArgumentError('migrate({ batch }) takes a positive integer');
+  const result = { migrated: 0, counters: 0, sets: 0, lists: 0, texts: 0, trees: 0 };
+  const started = Date.now();
+  const said = () => ({ version: core.version, ...result, ms: Date.now() - started });
+  try {
+    await migrateAll(core, { names, batch, actor }, result);
+  } catch (error) {
+    // What was migrated by then stays so, and the next run goes on from there: how much, the error does not say.
+    if (result.migrated > 0) core.logger.warn({ event: 'schema.migrate.failed', ...said(), err: error });
+    throw error;
+  }
+  // Nothing to do is nothing to say: an application may ask at every start.
+  if (result.migrated > 0) core.logger.info({ event: 'schema.migrated', ...said() });
   return result;
 };
 

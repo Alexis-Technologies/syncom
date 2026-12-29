@@ -126,7 +126,7 @@ const WRAPPERS = [
     name: 'the port',
     wrap: async (t) => {
       const { port1, port2 } = new MessageChannel();
-      const served = serveEngine(modelEngine(), port1);
+      const served = serveEngine(modelEngine(), port1, { logger: false });
       const engine = await connectEngine(port2);
       t.after(() => {
         served.stop?.();

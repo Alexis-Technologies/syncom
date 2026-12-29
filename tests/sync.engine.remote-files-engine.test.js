@@ -18,7 +18,7 @@ describe('Sync engine (remote engine over files)', () => {
   before(() => {
     const inner = syncom.filesEngine(memory());
     const { port1, port2 } = new MessageChannel();
-    server = serveEngine(inner, port1);
+    server = serveEngine(inner, port1, { logger: false });
     engine = remoteEngine(port2, { name: inner.name, capabilities: inner.capabilities });
   });
   after(async () => {

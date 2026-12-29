@@ -1216,6 +1216,8 @@ storage.document<Post>('id').then((record) => {
   expectType<Promise<void>>(db.drop());
   expectType<Promise<void>>(syncom.dropDatabase('data'));
   expectType<Promise<void>>(syncom.dropDatabase('data', { fsi: memory() }));
+  expectType<Promise<void>>(syncom.dropDatabase('data', { logger: console }));
+  expectType<Promise<void>>(syncom.dropDatabase('data', { logger: false }));
   expectError(syncom.dropDatabase());
   expectError<syncom.EntityDefinition>({ refs: { tags: ['Tag', 'Other'] } });
   const doc = await db.Tag.document('t1');

@@ -1,4 +1,5 @@
 import { expectError, expectType } from 'tsd';
+import type { CopyEngineResult } from '../src/engines/engines.js';
 import { exportBlobs, exportJSON, exportPages, importJSON, migrateStorage } from '../src/dump/dump.js';
 import type { Dump, DumpBlob, DumpRecord, ImportResult } from '../src/dump/dump.js';
 import type { Database, Engine } from '../index.js';
@@ -10,13 +11,10 @@ expectType<AsyncIterableIterator<DumpRecord[]>>(exportPages(db, { limit: 10 }));
 expectType<Promise<ImportResult & { mode: 'merge' | 'insert' }>>(
   importJSON(db, { records: [{ sid: 'x', data: {} }] }, { mode: 'insert' }),
 );
-expectType<Promise<{ records: number; pieces: number; copies: number; kv: number; entries: number; blobs: number }>>(
-  migrateStorage({ from: engine, to: engine, path: 'p' }),
-);
+expectType<Promise<CopyEngineResult>>(migrateStorage({ from: engine, to: engine, path: 'p' }));
 // How a copy treats the blobs is `copyEngine`'s word, handed on: hashed as they are copied, or carried as they are.
-expectType<Promise<{ records: number; pieces: number; copies: number; kv: number; entries: number; blobs: number }>>(
-  migrateStorage({ from: engine, to: engine, path: 'p', blobs: 'carry' }),
-);
+expectType<Promise<CopyEngineResult>>(migrateStorage({ from: engine, to: engine, path: 'p', blobs: 'carry' }));
+expectType<Promise<CopyEngineResult>>(migrateStorage({ from: engine, to: engine, path: 'p', logger: false }));
 expectError(migrateStorage({ from: engine, to: engine, path: 'p', blobs: 'skip' }));
 expectType<Promise<ImportResult & { mode: 'merge' }>>(migrateStorage({ from: db, to: db, mode: 'merge' }));
 expectError(importJSON(db, {}));

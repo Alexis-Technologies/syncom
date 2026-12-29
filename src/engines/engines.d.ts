@@ -19,8 +19,12 @@ export interface EnginePort {
 export interface ServeEngineOptions {
   /** The paths this port may open and remove; without it a port opens any path and removes only what it opened. */
   allow?: string[];
-  /** Where a failure letting go of what a closed port held is said (`engines.serve.close.failed`); nowhere without one. */
-  logger?: Logger | null;
+  /**
+   * What the served side says: of its own (`engines.serve.*`), and what the engine it serves says of its files
+   * (`log.segment.unreadable`…) — a logger does not cross the port. `warn` and `error` to the console without one,
+   * `false` or `null` for silence.
+   */
+  logger?: Logger | false | null;
 }
 
 /**
@@ -72,6 +76,11 @@ export interface CopyEngineOptions {
    * `atRest()` wrapper holds ciphertext under a plain blob's digest).
    */
   blobs?: 'verify' | 'carry';
+  /**
+   * What the copy says, and what the two media say of their files: a segment of the source's log that does not read is
+   * not in the copy. `warn` and `error` to the console without one, `false` or `null` for silence.
+   */
+  logger?: Logger | false | null;
 }
 
 /** What `copyEngine` copied. */
@@ -82,6 +91,11 @@ export interface CopyEngineResult {
   kv: number;
   entries: number;
   blobs: number;
+  /**
+   * Whether the source's log held entries that did not read (a damaged segment, a torn row): they are not in the copy,
+   * whose `history()` says its past is not whole. Look at it before the source is dropped.
+   */
+  lost: boolean;
 }
 
 /**

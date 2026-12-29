@@ -25,7 +25,7 @@ const base = { logger: false, defer: 0 };
 describe('A writer and a follower hub over one MongoDB database', () => {
   it('should host the follower over the shared log: hello with the vector as the log moved it, a push forwarded to the inbox and landed by the writer, changes from the log; the bootstrap is the writer’s', async (t2) => {
     const client = createFakeMongo();
-    const log = () => mongoSharedLog({ client, poll: 20 });
+    const log = () => mongoSharedLog({ client, poll: 20, logger: false });
     const writer = await syncom.createDatabase({
       ...base,
       path: 'hub',
@@ -150,7 +150,7 @@ describe('A writer and a follower hub over one MongoDB database', () => {
 
   it('should serve no snapshot from a read-only hub: 403 READ_ONLY; the client bootstraps from a hub that writes', async (t2) => {
     const client = createFakeMongo();
-    const log = () => mongoSharedLog({ client, poll: 20 });
+    const log = () => mongoSharedLog({ client, poll: 20, logger: false });
     const writer = await syncom.createDatabase({
       ...base,
       path: 'hub',
@@ -216,7 +216,7 @@ describe('A writer and a follower hub over one MongoDB database', () => {
 
   it('should tell a hole in the topic (SHARED_LOG_FAILED hole) and let the hubs go on; the writer trims the inbox past its cursor alone', async (t2) => {
     const client = createFakeMongo();
-    const log = () => mongoSharedLog({ client, poll: 20, gapTimeout: 60 });
+    const log = () => mongoSharedLog({ client, poll: 20, gapTimeout: 60, logger: false });
     const writer = await syncom.createDatabase({
       ...base,
       path: 'hub',
@@ -278,7 +278,7 @@ describe('A writer and a follower hub over one MongoDB database', () => {
   // A writer and a follower over one fake MongoDB, sharing its log; `sync` is spread into both.
   const pair = async (t2, sync = {}) => {
     const client = createFakeMongo();
-    const log = () => mongoSharedLog({ client, poll: 20 });
+    const log = () => mongoSharedLog({ client, poll: 20, logger: false });
     const writer = await syncom.createDatabase({
       ...base,
       path: 'hub',
@@ -467,7 +467,7 @@ describe('A writer and a follower hub over one MongoDB database', () => {
       reason: 'hosting',
       message: /without a shared log/,
     });
-    const log = mongoSharedLog({ client, poll: 20 });
+    const log = mongoSharedLog({ client, poll: 20, logger: false });
     const follower = await syncom.createDatabase({
       ...base,
       path: 'hub',
@@ -496,7 +496,7 @@ describe('A writer and a follower hub over one MongoDB database', () => {
 
   it('should keep a peer’s upload at a follower over MongoDB in the blobs collection its writer reads: a client of the follower attaches, a client of the writer reads the bytes', async (t2) => {
     const client = createFakeMongo();
-    const log = () => mongoSharedLog({ client, poll: 20 });
+    const log = () => mongoSharedLog({ client, poll: 20, logger: false });
     const plugins = [attachments()];
     const hub = { ...base, path: 'hub', engine: mongoEngine({ client }), plugins };
     const writer = await syncom.createDatabase({ ...hub, sync: { sharedLog: log() } });
@@ -548,7 +548,7 @@ describe('A writer and a follower hub over one MongoDB database', () => {
   it('should take no bytes at a hub whose lease was lost, for good: 403 READ_ONLY, reported once by the dialer and never asked again', async (t2) => {
     const client = createFakeMongo();
     const plugins = [attachments()];
-    const log = () => mongoSharedLog({ client, poll: 20 });
+    const log = () => mongoSharedLog({ client, poll: 20, logger: false });
     const engine = mongoEngine({ client, name: 'leased' });
     const hub = await syncom.createDatabase({
       ...base,

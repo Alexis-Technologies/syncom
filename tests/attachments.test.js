@@ -13,6 +13,7 @@ const { blobsEngine, memoryBlobs } = require('../src/blobs/blobs.js');
 const { atRestEngine } = require('../src/encryption/at-rest-engine.js');
 const { atRest } = require('../src/encryption/encryption.js');
 const { copyEngine } = require('../src/engines/copy.js');
+const { filesEngine } = require('../src/fs/files.js');
 const { DB } = require('../src/symbols.js');
 const { hashBytes } = require('../src/crypto/digest.js');
 const { MAX_BLOB_BYTES } = require('../src/blobs/door.js');
@@ -1567,6 +1568,65 @@ describe('Attachments', () => {
     lines.length = 0;
     assert.strictEqual((await db.attachments.sweep({ dryRun: true })).removed, 1);
     assert.deepStrictEqual(of('attachments.sweep.removed'), []);
+  });
+
+  it('should take nothing while tags.json does not read: the blobs its tags alone name are nobody’s to judge, unless they are left out by name', async (t2) => {
+    const files = memory();
+    const engineOf = () => filesEngine(files);
+    const lines = [];
+    const said = (level) => (event) => void lines.push([level, event]);
+    const logger = { debug: said('debug'), info: said('info'), warn: said('warn'), error: said('error') };
+    const of = (name) => lines.filter(([, event]) => event.event === name);
+    const start = async () => {
+      const db = await syncom.createDatabase({
+        engine: engineOf(),
+        path: 'torn-tags',
+        logger,
+        defer: 0,
+        plugins: [attachments()],
+      });
+      t2.after(() => db.close().catch(() => {}));
+      return db;
+    };
+    let db = await start();
+    const sid = await db.insert({ title: 'tagged, then changed' });
+    const { digest } = await db.attachments.put(sid, 'a.txt', bytesOf('named by a tag’s copy alone'));
+    await db.tag('v1');
+    await db.attachments.remove(sid, 'a.txt');
+    assert.strictEqual((await db.attachments.sweep()).removed, 0, 'the tag names it');
+    await db.close();
+    const tags = await files.read('torn-tags', 'tags.json');
+    await files.write('torn-tags', 'tags.json', tags.slice(0, 20));
+    db = await start();
+    lines.length = 0;
+    // It took the blob once: no tag was read, so none named it — with the file kept aside to be repaired by hand.
+    await assert.rejects(db.attachments.sweep(), { code: 'ALX_ERR_CORRUPT', file: 'tags.json' });
+    await assert.rejects(db.attachments.sweep({ dryRun: true }), { code: 'ALX_ERR_CORRUPT', file: 'tags.json' });
+    assert.strictEqual(await db[DB].blobs.has(digest), true);
+    assert.deepStrictEqual(
+      of('attachments.sweep.failed').map(([level, event]) => [level, event.removed, event.err.code]),
+      [
+        ['warn', 0, 'ALX_ERR_CORRUPT'],
+        ['warn', 0, 'ALX_ERR_CORRUPT'],
+      ],
+    );
+    await db.close();
+    // Repaired, the tag names it again; and who does without the tags says so.
+    await files.write('torn-tags', 'tags.json', tags);
+    db = await start();
+    assert.strictEqual((await db.attachments.sweep()).removed, 0);
+    await db.close();
+    // A copy of the tag that does not read names nothing, and nobody reads the record there again: said, passed.
+    await files.write('torn-tags/tags/v1/data', `${sid}.json`, '{torn');
+    db = await start();
+    lines.length = 0;
+    assert.strictEqual((await db.attachments.sweep({ dryRun: true })).removed, 1);
+    assert.deepStrictEqual(
+      of('attachments.sweep.unread').map(([level, event]) => [level, event.tag, event.sid]),
+      [['warn', 'v1', sid]],
+    );
+    await files.write('torn-tags', 'tags.json', '{torn');
+    assert.strictEqual((await db.attachments.sweep({ tags: false })).removed, 1);
   });
 
   it('should keep the blob of a put that lands while a sweep runs: as the records are read, as the store is listed, as a blob of its digest is removed; a blob stored once the sweep began is no candidate', async (t2) => {

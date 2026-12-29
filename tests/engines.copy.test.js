@@ -25,6 +25,8 @@ const nodeFsi = require('../src/fsi.js');
 
 require('./utils/quiet-sqlite.js');
 const { sqliteEngine } = require('../src/sqlite/sqlite.js');
+const { mongoEngine } = require('../src/mongodb/mongodb.js');
+const { createFakeMongo } = require('./utils/fake-mongo.js');
 const { PIECES_MIN } = require('../src/text/sequence.js');
 
 const { createDatabase, filesEngine, memoryEngine } = syncom;
@@ -762,5 +764,127 @@ describe('a copy out of a files engine: order, failure, the keys', () => {
     } finally {
       await cleanupTemp(dir);
     }
+  });
+});
+
+describe('a copy of a database whose log lost entries', () => {
+  // The engines a database is copied to, each over a medium of its own.
+  const targets = async (t) => {
+    const dir = await createTemp();
+    t.after(() => cleanupTemp(dir));
+    return {
+      files: filesEngine(memory()),
+      memory: memoryEngine(),
+      idb: idbEngine({ indexedDB: new IDBFactory(), IDBKeyRange, name: 'copied' }),
+      sqlite: sqliteEngine({ file: path.join(dir, 'copied.db') }),
+      mongodb: mongoEngine({ client: createFakeMongo() }),
+    };
+  };
+  const WRITES = 20;
+  // Twenty writes of one record, closed.
+  const written = async (engine) => {
+    const db = await createDatabase({ engine, path: 'app', logger: false, defer: 0 });
+    for (let i = 0; i < WRITES; i++) await db.set('k', { n: i });
+    await db.close();
+    return engine;
+  };
+  // A database per engine whose medium can hold an entry that does not read: its engine, made anew at every call as a
+  // process that opens it does, and how many entries still read.
+  const damaged = {
+    // The one segment altered under its checksum: nothing of it reads.
+    files: async () => {
+      const fsi = memory();
+      await written(filesEngine(fsi));
+      const segment = (await fsi.list('app/log')).find((name) => name.startsWith('seg'));
+      const text = await fsi.read('app/log', segment);
+      await fsi.write('app/log', segment, text.replace('"n":3', '"n":7'));
+      return { open: () => filesEngine(fsi), left: 0 };
+    },
+    sqlite: async (t) => {
+      const dir = await createTemp();
+      t.after(() => cleanupTemp(dir));
+      const file = path.join(dir, 'source.db');
+      await (await written(sqliteEngine({ file }))).close();
+      const { DatabaseSync } = require('node:sqlite');
+      const raw = new DatabaseSync(file);
+      assert.strictEqual(Number(raw.prepare("UPDATE log SET entry = '{torn' WHERE seq = 5").run().changes), 1);
+      raw.close();
+      return { open: () => sqliteEngine({ file }), left: WRITES - 1 };
+    },
+    mongodb: async () => {
+      const client = createFakeMongo();
+      await written(mongoEngine({ client }));
+      const { matchedCount } = await client
+        .db('syncom')
+        .collection('log')
+        .updateOne({ seq: 5 }, { $set: { e: '{torn' } });
+      assert.strictEqual(matchedCount, 1);
+      return { open: () => mongoEngine({ client }), left: WRITES - 1 };
+    },
+  };
+  // What a database says of its past: how many entries its log holds, and whether that is all there was.
+  const pastOf = async (engine) => {
+    const db = await createDatabase({ engine, path: 'app', logger: false, defer: 0 });
+    const { complete, exact } = await db.history('k');
+    const past = { entries: db.log.length, isWhole: db.log.droppedTs === 0, complete, exact };
+    assert.deepStrictEqual(await db.get('k'), { n: WRITES - 1 }, 'the record itself is whole');
+    await db.close();
+    await engine.close?.();
+    return past;
+  };
+
+  it('should know on every engine what its source lost: a past that is not whole, with every entry that reads', async (t) => {
+    for (const from of Object.keys(damaged)) {
+      const { open, left } = await damaged[from](t);
+      const copies = await targets(t);
+      const pasts = {};
+      for (const [name, engine] of Object.entries(copies)) {
+        const source = open();
+        const { lost, entries } = await copyEngine(source, engine, { path: 'app', logger: false });
+        assert.deepStrictEqual([lost, entries], [true, left], `${from} → ${name}`);
+        await source.close?.();
+        pasts[name] = await pastOf(engine);
+      }
+      const known = { entries: left, isWhole: false, complete: false, exact: false };
+      assert.deepStrictEqual(await pastOf(open()), known, 'the source, opened as it is');
+      for (const [name, past] of Object.entries(pasts)) assert.deepStrictEqual(past, known, `${from} → ${name}`);
+    }
+  });
+
+  it('should answer lost: false for a whole log, and keep on in the copy of a copy what the first had lost', async () => {
+    const whole = await written(memoryEngine());
+    const lines = [];
+    const logger = { info: (line) => lines.push(line) };
+    const next = memoryEngine();
+    assert.strictEqual((await copyEngine(whole, next, { path: 'app', logger })).lost, false);
+    assert.strictEqual(lines[0].lost, false);
+    assert.strictEqual((await pastOf(next)).isWhole, true);
+    // The first copy's log reads whole: what it says of its past is what it was told.
+    const { open } = await damaged.files();
+    const [first, second] = [memoryEngine(), memoryEngine()];
+    assert.strictEqual((await copyEngine(open(), first, { path: 'app', logger: false })).lost, true);
+    assert.strictEqual((await copyEngine(first, second, { path: 'app', logger: false })).lost, false);
+    assert.strictEqual((await pastOf(second)).complete, false);
+  });
+
+  it('should begin a new epoch, told, where the index does not read either, and know the loss all the same', async () => {
+    const fsi = memory();
+    await written(filesEngine(fsi));
+    await fsi.write('app/log', 'index.json', '{torn');
+    // A segment past the one that reads: what is left begins at the first seq, as a whole log does.
+    await fsi.write('app/log', 'seg-0000000030.json', '{"e":[],"c":"00000000"}');
+    const lines = [];
+    const logger = { warn: (line) => lines.push(line), error() {} };
+    const target = memoryEngine();
+    assert.strictEqual((await copyEngine(filesEngine(fsi), target, { path: 'app', logger })).lost, true);
+    const [line] = lines.filter(({ event }) => event === 'log.epoch.new');
+    const copied = await createDatabase({ engine: target, path: 'app', logger: false, defer: 0 });
+    assert.deepStrictEqual([line.epoch, line.reason, line.entries], [copied.log.epoch, 'unreadable index', WRITES]);
+    assert.ok(copied.log.droppedTs > 0);
+    assert.strictEqual((await copied.history('k')).complete, false);
+    // Written on: the next op of the stream follows the last one copied.
+    await copied.set('k', { n: WRITES });
+    assert.strictEqual(copied.log.length, WRITES + 1);
+    await copied.close();
   });
 });

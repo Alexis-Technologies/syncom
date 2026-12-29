@@ -188,7 +188,7 @@ const blobsEngine = (engine, store) => {
       blobs = checkBlobs(await store.open(path, { logger: options.logger ?? null }), 'blobsEngine()');
     } catch (error) {
       // Opened for nothing: let go of, and the store's failure the one told.
-      await db.close().catch(() => {});
+      await db.close().catch((cause) => options.logger?.warn?.({ event: 'open.close.failed', err: cause }));
       throw error;
     }
     const wrapped = {

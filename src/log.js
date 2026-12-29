@@ -35,6 +35,7 @@ const { GLOBAL_SCOPE, isInScope } = require('./scope.js');
 const { writerOf, traced, now } = require('./telemetry/writer.js');
 const { scrubOp, proofOf } = require('./header.js');
 const { randomText } = require('./random.js');
+const { createLogger } = require('./logger.js');
 
 const DEFAULT_ROLL_AFTER = 64;
 const DEFAULT_RETENTION_OPS = 10_000;
@@ -165,7 +166,7 @@ class OpLog {
   #land = null;
 
   constructor(basePath, options = {}) {
-    this.#log = options.logger ?? null;
+    this.#log = createLogger(options.logger);
     // The medium: an engine's log store (src/engine.js `db.log` — the files
     // engine's journal, a native engine's rows). The log builds none itself.
     if (typeof options.store !== 'object' || options.store === null) {
@@ -234,7 +235,7 @@ class OpLog {
       // line when there was a log here, a whisper for a brand-new one.
       const level = this.#entries.length > 0 ? 'warn' : 'debug';
       const reason = loaded.hasIndex ? 'unreadable index' : 'no index';
-      this.#log?.[level]?.({ event: 'log.epoch.new', epoch: this.#epoch, reason, entries: this.#entries.length });
+      this.#log[level]({ event: 'log.epoch.new', epoch: this.#epoch, reason, entries: this.#entries.length });
       await this.#writeIndex();
     }
     return this;
@@ -749,7 +750,7 @@ class OpLog {
     };
     // `#flushGroup` settles every group it takes; what could still throw
     // here is a bug, said out loud rather than lost.
-    this.#serialize(drain).catch((error) => this.#log?.error?.({ event: 'log.flush.failed', err: error }));
+    this.#serialize(drain).catch((error) => this.#log.error({ event: 'log.flush.failed', err: error }));
   }
 
   async #flushGroup() {
@@ -814,11 +815,11 @@ class OpLog {
           await this.#roll();
         } catch (error) {
           this.#rollFailures++;
-          this.#log?.error?.({ event: 'log.roll.failed', err: error, open: this.#store.open });
+          this.#log.error({ event: 'log.roll.failed', err: error, open: this.#store.open });
         }
       }
     } catch (error) {
-      this.#log?.error?.({ event: 'internal.error', name: 'log', err: error });
+      this.#log.error({ event: 'internal.error', name: 'log', err: error });
     }
     // A callback that throws is a bug of its caller's: said, and the rest run.
     if (group.durable !== null) {
@@ -826,7 +827,7 @@ class OpLog {
         try {
           group.durable[i]();
         } catch (error) {
-          this.#log?.error?.({ event: 'internal.error', name: 'log', err: error });
+          this.#log.error({ event: 'internal.error', name: 'log', err: error });
         }
       }
     }
@@ -841,7 +842,7 @@ class OpLog {
     // Several writers: another instance moved a record the group's landing was based on — no failure of the medium,
     // the write is made again (src/commit.js); said at debug, never counted.
     if (error?.code === 'ALX_ERR_WRITE_CONFLICT') {
-      this.#log?.debug?.({
+      this.#log.debug({
         event: 'log.append.conflict',
         from: group.from,
         ops: group.entries.length,
@@ -850,7 +851,7 @@ class OpLog {
     } else {
       this.#appendFailures++;
       this.#otel.recordAppendFailure();
-      this.#log?.error?.({ event: 'log.append.failed', from: group.from, ops: group.entries.length, err: error });
+      this.#log.error({ event: 'log.append.failed', from: group.from, ops: group.entries.length, err: error });
     }
     const later = this.#group;
     this.#group = null;
@@ -880,7 +881,7 @@ class OpLog {
       try {
         this.#onFail(reported, group.from);
       } catch (thrown) {
-        this.#log?.warn?.({ event: 'listener.error', name: 'log', err: thrown });
+        this.#log.warn({ event: 'listener.error', name: 'log', err: thrown });
       }
     }
     group.reject(reported);
@@ -927,7 +928,7 @@ class OpLog {
       try {
         this.#onRoll({ sealed: entries.length, dropped, floor: this.#floor, segments: this.#store.segments.length });
       } catch (error) {
-        this.#log?.warn?.({ event: 'listener.error', name: 'log', err: error });
+        this.#log.warn({ event: 'listener.error', name: 'log', err: error });
       }
     }
     return { dropped };
@@ -1009,7 +1010,7 @@ class OpLog {
     const { ops } = this.#retention;
     if (this.#isPinned || !ops || this.#entries.length <= ops * 2) return;
     this.#isPinned = true;
-    this.#log?.warn?.({ event: 'log.pinned', length: this.#entries.length, retention: ops, floor: this.#floor });
+    this.#log.warn({ event: 'log.pinned', length: this.#entries.length, retention: ops, floor: this.#floor });
   }
 
   /**

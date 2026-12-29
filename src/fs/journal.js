@@ -740,7 +740,10 @@ const createJournalStore = (fsi, path, { logger = null } = {}) => {
       let kept = null;
       try {
         kept = await fsi.list(corruptPath);
-      } catch {
+      } catch (error) {
+        // What was purged may lie in an evidence copy still: the purge is done, and nobody else hears of it.
+        const { length: count } = sids;
+        if (count > 0 && !isAbsent(error)) logger?.warn?.({ event: 'log.corrupt.unscrubbed', count, err: error });
         kept = null;
       }
       if (kept !== null && sids.length > 0) {

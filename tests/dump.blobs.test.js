@@ -16,7 +16,7 @@ const { memory, memoryEngine } = require('../src/memory/memory.js');
 const { atRest } = require('../src/encryption/encryption.js');
 const { attachments } = require('../src/attachments/attachments.js');
 const { exportBlobs, exportJSON, exportPages, importJSON, migrateStorage } = require('../src/dump/dump.js');
-const { SOURCE } = require('../src/symbols.js');
+const { DB, SOURCE } = require('../src/symbols.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const schema = { entities: { Post: {}, Tag: {} } };
@@ -381,5 +381,53 @@ describe('migrateStorage({ mode: "merge" }) and the blobs', () => {
       assert.strictEqual(moved.blobs, 0);
       assert.ok(moved.missing.includes(b.digest));
     }
+  });
+});
+
+describe('what an export of the attachments’ bytes says', () => {
+  it('should say how many went out, and warn of the ones this node does not hold: a backup without them is not whole', async (t) => {
+    const lines = [];
+    const keep = (level) => (line) => void lines.push([level, line]);
+    const logger = { debug: keep('debug'), info: keep('info'), warn: keep('warn'), error: keep('error') };
+    const { db, b } = await filled(t, MEDIA.memory(), { logger });
+    const said = () => {
+      const found = [];
+      for (const [level, { event, blobs, missing, whole }] of lines) {
+        if (event.startsWith('dump.') && event !== 'dump.export') found.push([level, event, blobs, missing, whole]);
+      }
+      lines.length = 0;
+      return found;
+    };
+    const dump = await exportJSON(db);
+    await saved(exportBlobs(db, dump));
+    assert.deepStrictEqual(said(), [['info', 'dump.export.blobs', 3, 0, true]]);
+    await db[DB].blobs.remove(b.digest);
+    await saved(exportBlobs(db, dump));
+    assert.deepStrictEqual(said(), [
+      ['warn', 'dump.blobs.missing', 1, undefined, undefined],
+      ['info', 'dump.export.blobs', 2, 1, true],
+    ]);
+    for await (const { chunks } of exportBlobs(db, dump)) {
+      assert.ok(chunks === null || typeof chunks === 'object');
+      break;
+    }
+    assert.strictEqual(said().at(-1)[4], false, 'left before its end');
+    // A dump that names none is no export of any.
+    await saved(exportBlobs(db, { records: [] }));
+    assert.deepStrictEqual(said(), []);
+  });
+
+  it('should say how many blobs an import had brought when it failed', async (t) => {
+    const { db, a, b, c } = await filled(t);
+    const dump = await exportJSON(db);
+    const blobs = await saved(exportBlobs(db, dump));
+    const target = await openAt(t);
+    const failing = async function* () {
+      yield { digest: a.digest, chunks: blobs.get(a.digest) };
+      yield { digest: b.digest, chunks: blobs.get(c.digest) };
+    };
+    await assert.rejects(importJSON(target, dump, { blobs: failing() }), { code: 'ALX_ERR_BLOB_MISMATCH' });
+    const [line] = target.warned.filter(({ event }) => event === 'dump.import.failed');
+    assert.deepStrictEqual([line.records, line.of, line.blobs, line.err.code], [0, 3, 1, 'ALX_ERR_BLOB_MISMATCH']);
   });
 });

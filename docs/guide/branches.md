@@ -81,6 +81,12 @@ without `branch.json` is refused with a `TypeError` and keeps its files.
 - A branch is a branch only on this node. Nothing about it replicates as such: peers see merged ops like
   any other.
 
+## Follow it in the log
+
+The [logger](./logger) gets a line for each step, at `info`: `branch.fork` from the parent, `branch.merge` from the side
+that took the changes, and `branch.drop`. A merge that fails halfway says how much had landed (`branch.merge.failed`);
+run it again and it goes on from there.
+
 ## Coming from RxDB
 
 RxDB has no branches. The closest you get is a second database you copy into and replicate back by hand. A

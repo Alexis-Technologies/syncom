@@ -25,7 +25,7 @@ const result = await migrateStorage({
   to: sqliteEngine({ file: 'board.db' }),
   path: 'board',
 });
-console.log(result); // { records: 1, pieces: 0, copies: 0, kv: …, entries: 1, blobs: 0 }
+console.log(result); // { records: 1, pieces: 0, copies: 0, kv: …, entries: 1, blobs: 0, lost: false }
 // #endregion copy
 assert.equal(result.records, 1);
 assert.equal(result.entries, 1);
@@ -62,3 +62,16 @@ assert.notEqual(fresh.nodeId, old.nodeId);
 assert.deepEqual(await fresh.Task.get(task.sid), { title: 'Move to SQLite', done: false, $type: 'Task' });
 await old.close();
 await fresh.close();
+
+const source = memoryEngine();
+const target = memoryEngine();
+await (await createDatabase({ path: 'board', engine: source })).close();
+// #region lost
+import { dropDatabase } from '@alexify/syncom';
+
+const { lost } = await migrateStorage({ from: source, to: target, path: 'board' });
+if (lost) console.warn('part of the history could not be read: keep the old storage');
+else await dropDatabase('board', { engine: source });
+// #endregion lost
+assert.equal(lost, false);
+assert.equal(await (await source.open('board', {})).kv.has('', 'node.json'), false);

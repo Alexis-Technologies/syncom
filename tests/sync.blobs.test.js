@@ -2284,3 +2284,120 @@ describe('a blob fetched from a peer', () => {
     });
   });
 });
+
+describe('a host that cannot tell now which record names a blob', () => {
+  // A logger that keeps its records by event.
+  const listening = () => {
+    const lines = [];
+    const keep = (level) => (entry) => void lines.push([level, entry]);
+    return {
+      logger: { debug: keep('debug'), info: keep('info'), warn: keep('warn'), error: keep('error') },
+      of: (event) => lines.filter(([, entry]) => entry.event === event),
+    };
+  };
+  // A host that knows its peers' scopes, whose scope function throws while `trouble.isOn` and it is asked of a blob's
+  // record — the store of rights away for a moment — and never as the host takes an op.
+  const troubled = async (t) => {
+    const trouble = { isOn: false };
+    const { logger, of } = listening();
+    const scope = (sid, data) => {
+      if (trouble.isOn) throw new Error('the rights are away');
+      return data.team ?? '*';
+    };
+    const host = await open(t, syncom.memoryEngine(), { logger, sync: { scope } });
+    return { host, trouble, of };
+  };
+
+  it('should have an upload sent again where the host could not read whose the record is, never dropped for good', async (t) => {
+    const { host, trouble, of } = await troubled(t);
+    const unit = host.sync.unit({ scopes: () => ['a'] });
+    // The trouble lasts for the calls of a blob alone: the record itself is pushed and taken.
+    const connect = () => {
+      const link = new MemoryLink(unit, { streams: true });
+      const { call } = link;
+      link.call = async (name, args) => {
+        if (name === 'syncom/blobPut') trouble.isOn = trouble.isDown === true;
+        try {
+          return await call.call(link, name, args);
+        } finally {
+          trouble.isOn = false;
+        }
+      };
+      return link;
+    };
+    trouble.isDown = true;
+    const failures = [];
+    const dialer = await open(t, syncom.memoryEngine(), {
+      sync: { connect, autoStart: false, scope: (sid, data) => data.team ?? '*' },
+    });
+    dialer.sync.on('error', (error) => {
+      if (error.code === 'ALX_ERR_BLOB_UPLOAD_FAILED') failures.push(error);
+    });
+    await dialer.sync.addNode({ url: 'mem://host', scopes: ['a'] });
+    await dialer.sync.start();
+    await dialer.sync.awaitInitialReplication();
+    const id = await dialer.insert({ title: 'a film', team: 'a' });
+    const { digest } = await dialer.attachments.put(id, 'film.bin', pattern(50_000, 3));
+    await waitUntil(() => failures.length === 1);
+    assert.deepStrictEqual(
+      [failures[0].retry, failures[0].cause.code, failures[0].cause.details?.check],
+      [true, 503, 'STORE_FAILED'],
+      'no word on the bytes: they are owed',
+    );
+    const [[level, line]] = of('sync.blob.failed');
+    assert.deepStrictEqual(
+      [level, line.operation, line.digest, line.sid, line.node, line.err.message],
+      ['warn', 'scope', digest, id, dialer.nodeId, 'the rights are away'],
+    );
+    assert.deepStrictEqual(of('sync.blobPut.refused'), [], 'no refusal');
+    // The rights are back: asked for now, the bytes go up.
+    trouble.isDown = false;
+    await dialer.sync.sync();
+    await waitUntil(() => host[DB].blobs.has(digest));
+    await dialer.sync.awaitInSync();
+    assert.strictEqual(failures.length, 1);
+  });
+
+  it('should answer a blob asked of it 503 while the record does not read, and 404 for one nothing names', async (t) => {
+    const bytes = pattern(1000, 7);
+    const { logger, of } = listening();
+    // A medium that fails to read a record while it is away.
+    const inner = syncom.memoryEngine();
+    let isAway = false;
+    const engine = {
+      ...inner,
+      open: async (path, options) => {
+        const db = await inner.open(path, options);
+        const away =
+          (read) =>
+          (...args) =>
+            isAway ? Promise.reject(Object.assign(new Error('the disk is away'), { code: 'EIO' })) : read(...args);
+        const { records } = db;
+        return { ...db, records: { ...records, get: away(records.get), getMany: away(records.getMany) } };
+      },
+    };
+    // A cache of one record: the one asked about is read from the medium.
+    const host = await open(t, engine, { logger, cache: { max: 1 } });
+    const digest = await hashBytes(bytes);
+    const type = 'application/octet-stream';
+    const sid = await host.insert({ [`${FIELD}/f`]: { digest, type, length: bytes.length } });
+    await host.insert({ title: 'read last' });
+    await host[DB].blobs.put(digest, bytes);
+    const named = { digest, sid, name: 'f' };
+    const link = new MemoryLink(host.sync.unit({ access: 'public' }), { streams: true });
+    await link.call('syncom/hello', { node: 'a peer', version: 1 });
+    isAway = true;
+    await assert.rejects(link.call('syncom/blob', named), refusalOf(503, 'STORE_FAILED'));
+    await assert.rejects(link.call('syncom/blobPut', { ...named, size: 1000 }), refusalOf(503, 'STORE_FAILED'));
+    assert.deepStrictEqual(
+      of('sync.blob.failed').map(([level, line]) => [level, line.operation, line.sid, line.err.code]),
+      [
+        ['warn', 'record', sid, 'EIO'],
+        ['warn', 'record', sid, 'EIO'],
+      ],
+    );
+    await assert.rejects(link.call('syncom/blob', { ...named, sid: 'nobody' }), refusalOf(404, 'BLOB_NOT_FOUND'));
+    isAway = false;
+    assert.strictEqual((await link.call('syncom/blobPut', { ...named, size: 1000 })).have, true);
+  });
+});

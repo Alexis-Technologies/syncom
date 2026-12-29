@@ -62,6 +62,7 @@ expectType<Promise<void>>(tail());
 await createDatabase({ engine, sync: { sharedLog: log } });
 await createDatabase({ engine, readOnly: true, sync: { sharedLog: { log, inbox: false } } });
 mongoSharedLog({ db, changes: false, gapTimeout: 500, logger: { warn: () => {} } });
+mongoSharedLog({ db, logger: false });
 
 // The connector adapter over a collection of the driver's: a subpath of its own beside the engine's.
 import { mongodb as mongodbConnector } from '../src/connector/mongodb.js';

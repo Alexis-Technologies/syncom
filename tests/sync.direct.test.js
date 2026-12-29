@@ -945,16 +945,23 @@ describe('a direct transfer', () => {
     await hub.sync.start();
     await hub.sync.awaitInitialReplication();
     const unit = hub.sync.unit({ access: 'public', limits: { bytesPerBlob: Infinity }, direct: true });
+    // The hub passed the register on, looked for the bytes in its store and found none: from here on only a word sends
+    // them. One whose own push went out after the PUT had landed found them there by itself, and needed no probe.
+    const hasLooked = () => hub.sync.peers()[0].uploads.waiting === 1;
     let lost = 0;
     const connect = () => {
       const link = new MemoryLink(unit, { streams: true });
       const { call } = link;
-      link.call = (name, args) => {
-        if (name === 'syncom/blobPut' && args.done === true && lost === 0) {
+      link.call = async (name, args) => {
+        if (name !== 'syncom/blobPut' || lost > 0) return call.call(link, name, args);
+        if (args.done === true) {
           lost++;
-          return Promise.reject(Object.assign(new Error('the link went'), { code: 503 }));
+          throw Object.assign(new Error('the link went'), { code: 503 });
         }
-        return call.call(link, name, args);
+        // The answer to the probe is the URL to PUT to: held back until then.
+        const answer = await call.call(link, name, args);
+        await waitUntil(hasLooked);
+        return answer;
       };
       return link;
     };

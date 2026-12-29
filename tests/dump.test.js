@@ -416,3 +416,143 @@ describe('dumps: the version a dump is of', () => {
     }
   });
 });
+
+describe('what a dump says of itself', () => {
+  // A database with its lines kept: `of(event)` answers them as `{ level, … }`, the time taken checked and left out.
+  const heardAt = async (t, path, options = {}) => {
+    const lines = [];
+    const keep = (level) => (line) => void lines.push({ level, ...line });
+    const logger = { debug: keep('debug'), info: keep('info'), warn: keep('warn'), error: keep('error') };
+    const db = await openAt(t, path, { logger, ...options });
+    const of = (event) => {
+      const found = [];
+      for (const { ms, db: name, ...line } of lines) {
+        if (line.event !== event) continue;
+        assert.ok(Number.isInteger(ms) && ms >= 0 && typeof name === 'string');
+        found.push(line);
+      }
+      return found;
+    };
+    const dumped = () => lines.filter((line) => line.event.startsWith('dump.')).length;
+    return { db, of, dumped };
+  };
+  const filled = async (t, count, options) => {
+    const source = await heardAt(t, '/s', options);
+    for (let i = 0; i < count; i++) await source.db.set(`r${String(i).padStart(4, '0')}`, { $type: 'Post', n: i });
+    return source;
+  };
+
+  it('should say an export and an import in a line each, however many pages they went in', async (t) => {
+    const { db, of, dumped } = await filled(t, 1200);
+    const dump = await exportJSON(db);
+    const out = { level: 'info', event: 'dump.export', records: 1200, pages: 3, meta: true, whole: true };
+    assert.deepStrictEqual([of('dump.export'), dumped()], [[out], 1]);
+    const target = await heardAt(t, '/t');
+    await importJSON(target.db, dump);
+    const came = { level: 'info', event: 'dump.import', from: db.nodeId, blobs: 0, missing: 0, forced: false };
+    assert.deepStrictEqual(
+      [target.of('dump.import'), target.dumped()],
+      [[{ ...came, mode: 'merge', records: 1200 }], 1],
+    );
+    // Data alone, inserted: a dump that names no node.
+    const plain = { records: [{ sid: 'x', data: { $type: 'Post', n: 1 } }] };
+    await importJSON(target.db, plain, { mode: 'insert' });
+    assert.deepStrictEqual(target.of('dump.import')[1], { ...came, mode: 'insert', from: null, records: 1 });
+  });
+
+  it('should say of an export that was left before its end that it is not whole', async (t) => {
+    const { db, of } = await filled(t, 25);
+    for await (const page of exportPages(db, { limit: 10, meta: false })) {
+      assert.strictEqual(page.length, 10);
+      break;
+    }
+    const line = { level: 'info', event: 'dump.export', meta: false, whole: false };
+    assert.deepStrictEqual(of('dump.export'), [{ ...line, records: 10, pages: 1 }]);
+    // Or that failed on its way: the error is the caller's, how far it came is said.
+    const { snapshot } = db;
+    db.snapshot = (options) =>
+      options.cursor === null ? snapshot.call(db, options) : Promise.reject(new Error('the disk is away'));
+    await assert.rejects(exportJSON(db, { limit: 10, meta: false }), /the disk is away/);
+    assert.deepStrictEqual(of('dump.export')[1], { ...line, records: 10, pages: 1 });
+  });
+
+  it('should say how far an import that failed or was stopped had come, and nothing of one refused before it began', async (t) => {
+    const { db } = await filled(t, 25);
+    const dump = await exportJSON(db);
+    const target = await heardAt(t, '/t');
+    const controller = new AbortController();
+    const { mergeSnapshot } = target.db;
+    let pages = 0;
+    target.db.mergeSnapshot = async (...args) => {
+      const result = await mergeSnapshot.apply(target.db, args);
+      if (++pages === 2) controller.abort(new Error('enough'));
+      return result;
+    };
+    await assert.rejects(importJSON(target.db, dump, { batch: 10, signal: controller.signal }), /enough/);
+    const [line] = target.of('dump.import.failed');
+    const { err, ...rest } = line;
+    assert.deepStrictEqual(rest, {
+      level: 'warn',
+      event: 'dump.import.failed',
+      mode: 'merge',
+      from: db.nodeId,
+      records: 20,
+      of: 25,
+      blobs: 0,
+    });
+    assert.strictEqual(err.message, 'enough');
+    assert.strictEqual((await target.db.list()).length, 20, 'what landed stays');
+    // Refused whole, before anything lands: the caller hears it, and nobody else.
+    await assert.rejects(importJSON(target.db, { records: 'none' }), INVALID_ARGUMENT);
+    const newer = { schema: { version: 9 }, records: [{ sid: 'x', data: { $type: 'Post' } }] };
+    await assert.rejects(importJSON(target.db, newer, { mode: 'insert' }), { code: 'ALX_ERR_SCHEMA_MISMATCH' });
+    assert.strictEqual(target.dumped(), 1);
+  });
+
+  it('should say that a dump of another schema was taken at the caller’s word', async (t) => {
+    const under = (hash) => ({ schema: { version: 1, snapshot: { hash }, entities: schema.entities } });
+    const source = await heardAt(t, '/s', under('one'));
+    await source.db.set('a', { $type: 'Post', n: 1 });
+    const dump = await exportJSON(source.db);
+    const target = await heardAt(t, '/t', under('two'));
+    await assert.rejects(importJSON(target.db, dump), { code: 'ALX_ERR_SCHEMA_MISMATCH', reason: 'hash' });
+    await importJSON(target.db, dump, { force: true });
+    assert.deepStrictEqual(
+      target.of('dump.import').map((line) => line.forced),
+      [true],
+    );
+    // Forced where nothing had to be is not.
+    await importJSON(source.db, dump, { force: true });
+    assert.deepStrictEqual(
+      source.of('dump.import').map((line) => line.forced),
+      [false],
+    );
+  });
+
+  it('should say a move between two open databases on both: what went out of one, what came into the other', async (t) => {
+    const source = await filled(t, 25);
+    const target = await heardAt(t, '/t');
+    await migrateStorage({ from: source.db, to: target.db, mode: 'merge', batch: 10 });
+    assert.deepStrictEqual(
+      source.of('dump.export').map((line) => [line.records, line.pages, line.whole]),
+      [[25, 3, true]],
+    );
+    assert.deepStrictEqual(
+      target.of('dump.import').map((line) => [line.mode, line.from, line.records, line.forced]),
+      [['merge', source.db.nodeId, 25, false]],
+    );
+    // One that falls halfway: the total is nobody's to say, the source being read a page at a time.
+    const half = await heardAt(t, '/h');
+    const { mergeSnapshot } = half.db;
+    let pages = 0;
+    half.db.mergeSnapshot = (...args) =>
+      ++pages > 1 ? Promise.reject(new Error('the disk is full')) : mergeSnapshot.apply(half.db, args);
+    const moving = migrateStorage({ from: source.db, to: half.db, mode: 'merge', batch: 10 });
+    await assert.rejects(moving, /the disk is full/);
+    assert.deepStrictEqual(
+      half.of('dump.import.failed').map((line) => [line.level, line.records, line.of, line.err.message]),
+      [['warn', 10, null, 'the disk is full']],
+    );
+    assert.strictEqual(source.of('dump.export')[1].whole, false);
+  });
+});

@@ -651,7 +651,7 @@ class Shared extends Emitter {
       this.#election.release();
       const db = this.#db;
       this.#db = null;
-      if (db !== null) await db.close().catch(NOOP);
+      if (db !== null) await this.#letGo('the database', db, db.logger);
       throw error;
     }
   }
@@ -704,7 +704,7 @@ class Shared extends Emitter {
         await sleep(Math.min(this.#grace, LOCKED_STEP) || LOCKED_STEP);
       }
     }
-    if (this.#isClosed) return void (await db.close().catch(NOOP));
+    if (this.#isClosed) return void (await this.#letGo('the follower', db, db.logger));
     this.#db = db;
     this.#isLeader = false;
     this.#relay(db);
@@ -737,7 +737,9 @@ class Shared extends Emitter {
         }
       }
       // Closed, or the election lost while the writer opened (two heartbeat leaders settling): the writer goes.
-      if (this.#isClosed || !this.#election.leader) return void (await writer.close().catch(NOOP));
+      if (this.#isClosed || !this.#election.leader) {
+        return void (await this.#letGo('the writer', writer, writer.logger));
+      }
       const old = this.#db;
       const channel = this.#channel;
       this.#db = writer;
@@ -759,7 +761,7 @@ class Shared extends Emitter {
         waiters[i].signal?.removeEventListener?.('abort', waiters[i].onAbort);
         waiters[i].resolve();
       }
-      if (old !== null) await old.close().catch(NOOP);
+      if (old !== null) await this.#letGo('the follower', old);
       if (channel !== null) await Promise.resolve(channel.close?.()).catch(NOOP);
     } catch (error) {
       if (first) throw error;
@@ -800,6 +802,8 @@ class Shared extends Emitter {
     try {
       await this.#follow(false);
     } catch (error) {
+      // The election is another's and no follower opens: what stands here is the writer that lost it.
+      this.#logger().error({ event: 'tabs.demote.failed', path: this.#path, err: error });
       return void notify(this, this.#logger(), 'error', error);
     }
     if (this.#isClosed) return;
@@ -808,7 +812,7 @@ class Shared extends Emitter {
     this.#otel()?.recordFailover('demoted');
     this.#logger().info({ event: 'tabs.demoted', path: this.#path, generation: this.#generation });
     this.#rebind();
-    await old.close().catch(NOOP);
+    await this.#letGo('the writer', old);
   }
 
   // Every live thing made through the facade, made again over the current instance.
@@ -967,7 +971,7 @@ class Shared extends Emitter {
     const raw = await engine.open(this.#path, { logger: this.#logger() });
     if (raw.blobs !== undefined) return raw;
     // No store to put into: the handle is given back, not left open behind the refusal.
-    await Promise.resolve(raw.close?.()).catch(NOOP);
+    await this.#letGo('a handle of the engine', raw);
     throw new ArgumentError('shared.attachments: the engine has no blobs store (capabilities.blobs)');
   }
 
@@ -1027,6 +1031,17 @@ class Shared extends Emitter {
     return this.#dialing;
   }
 
+  // What this instance has done with, closed. Where that fails the facade goes on without it, and it is said: what it
+  // held — a lock, a connection — may stand until the process ends, and whoever waits for it has no other word.
+  async #letGo(what, held, logger = this.#logger()) {
+    try {
+      await held.close?.();
+    } catch (error) {
+      logger.warn({ event: 'tabs.close.failed', path: this.#path, what, err: error });
+    }
+  }
+
+  // Broken, or its leader gone: that its close fails too is no news.
   async #dropChannel() {
     const channel = this.#channel;
     this.#channel = null;
@@ -1282,14 +1297,14 @@ class Shared extends Emitter {
       const locks = this.#lockStore === null ? null : await this.#lockStore.catch(() => null);
       this.#lockStore = null;
       if (locks !== null) {
-        await locks.store.close().catch(NOOP);
-        await Promise.resolve(locks.raw.close()).catch(NOOP);
+        await this.#letGo('the named locks', locks.store, db?.logger);
+        await this.#letGo('a handle of the engine', locks.raw, db?.logger);
       }
       if (db !== null) await db.close();
       // The handle of this instance's own puts: opened, or on its way — awaited, then closed.
       const raw = this.#raw === null ? null : await this.#raw.catch(() => null);
       this.#raw = null;
-      if (raw !== null) await Promise.resolve(raw.close()).catch(NOOP);
+      if (raw !== null) await this.#letGo('a handle of the engine', raw, db?.logger);
     } finally {
       this.#election?.release();
     }
