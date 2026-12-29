@@ -41,6 +41,7 @@ const { isEngine } = require('../engine.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { sealedBlobs, atRestEngine } = require('./at-rest-engine.js');
 const { copyEngine } = require('../engines/copy.js');
+const { createLogger } = require('../logger.js');
 const { toBase64, fromBase64 } = require('../crypto/pem.js');
 
 const encryption = Object.freeze({
@@ -242,9 +243,10 @@ const atRest = (target, options = {}) => {
  * went, and `createDatabase` there refuses `ALX_ERR_MOVED` until `dropDatabase` takes it — the same node id never
  * writes in two places. Open the database at its new place with `atRest(…, to)`. `wrap(engine, side)` — `side` is
  * `'from'` or `'to'` — answers the engine the copy reads or writes through, laid over the sealed one: a database
- * that keeps its blobs in a store of their own names it there, and the copy carries them to the new path.
+ * that keeps its blobs in a store of their own names it there, and the copy carries them to the new path. `logger` is
+ * `copyEngine`'s.
  */
-const rotateAtRest = async (target, { path, from, to, into, batch, wrap } = {}) => {
+const rotateAtRest = async (target, { path, from, to, into, batch, wrap, logger: given } = {}) => {
   const isOverBackend = target !== null && typeof target === 'object' && !isEngine(target) && 'fsi' in target;
   if (!isOverBackend && !isEngine(target)) {
     throw new ArgumentError('rotateAtRest(): an engine, or { fsi, filesEngine } for a backend');
@@ -297,10 +299,11 @@ const rotateAtRest = async (target, { path, from, to, into, batch, wrap } = {}) 
     source = wrap(source, 'from');
     destination = wrap(destination, 'to');
   }
-  const counts = await copyEngine(source, destination, { path, targetPath, batch });
+  const logger = createLogger(given);
+  const counts = await copyEngine(source, destination, { path, targetPath, batch, logger });
   // The fence: the source says where it went (sealed under its own key), and opens nowhere until dropped.
   const moved = JSON.stringify({ to: { path: targetPath, engine: engineName }, at: Date.now() });
-  const db = await source.open(path, {});
+  const db = await source.open(path, { logger });
   try {
     await db.kv.put('', MOVED_FILE, moved, { atomic: true });
   } finally {

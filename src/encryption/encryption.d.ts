@@ -9,7 +9,7 @@
 // `ALX_ERR_DECRYPT_FAILED`. Under the browser condition `encrypt` and `decrypt`
 // return promises (encryption.browser.d.ts).
 
-import type { Plugin, Fsi, KeyPair, EngineDb, Engine } from '../../index.js';
+import type { Plugin, Fsi, KeyPair, EngineDb, Engine, Logger } from '../../index.js';
 import type { BlobStore } from '../blobs/blobs.js';
 
 export type { Plugin, Fsi, KeyPair };
@@ -63,6 +63,8 @@ export declare function rotateAtRest(
     into: { path?: string; engine?: Engine };
     batch?: number;
     wrap?: (engine: Engine, side: 'from' | 'to') => Engine;
+    /** `copyEngine`'s: what the copy, and the media it reads and writes, say. */
+    logger?: Logger | false | null;
   },
 ): Promise<import('../engines/engines.js').CopyEngineResult>;
 export declare function rotateAtRest(
@@ -74,6 +76,8 @@ export declare function rotateAtRest(
     into: { path?: string; fsi?: Fsi };
     batch?: number;
     wrap?: (engine: Engine, side: 'from' | 'to') => Engine;
+    /** `copyEngine`'s: what the copy, and the media it reads and writes, say. */
+    logger?: Logger | false | null;
   },
 ): Promise<import('../engines/engines.js').CopyEngineResult>;
 export declare function generateKeys(): Promise<KeyPair>;

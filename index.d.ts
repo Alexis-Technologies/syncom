@@ -1195,7 +1195,7 @@ export interface LogEntry {
 export interface OpLogOptions {
   rollAfter?: number;
   retention?: { ops?: number; days?: number } | 'all';
-  logger?: Logger | false;
+  logger?: Logger | false | null;
   telemetry?: SyncomTelemetryOptions | SyncomTelemetryWriter;
   fsi?: Fsi;
   /**
@@ -1304,7 +1304,10 @@ export interface OpLogConstructor {
 
 export const OpLog: OpLogConstructor;
 
-/** A Console, a pino-shaped logger, or `false` for silence. */
+/**
+ * A Console or a pino-shaped logger, a level it lacks skipped. Wherever syncom takes one: without it the console hears
+ * `warn` and `error`, `false` or `null` silences it, and one that is given hears every level.
+ */
 export interface Logger {
   debug?(...args: unknown[]): void;
   info?(...args: unknown[]): void;
@@ -2460,7 +2463,7 @@ export interface StorageOptions<S extends Schema = Schema> {
    * most — anything else is refused with `code: 'ALX_ERR_INVALID_SID'`.
    */
   getSid?: () => string | Promise<string>;
-  logger?: Logger | false;
+  logger?: Logger | false | null;
   sync?: SyncOptions;
   /** Encrypt every record at rest by default (records then stay local). */
   encrypted?: boolean;
@@ -4310,4 +4313,7 @@ export function createDatabase<S extends Schema = Schema, const P extends readon
  * engine over `fsi` (the platform's by default). Held while it is taken: another instance's open
  * database is `ALX_ERR_LOCKED`, never emptied under it; a path that holds nothing is nothing to do.
  */
-export function dropDatabase(path: string, options?: { engine?: Engine; fsi?: Fsi }): Promise<void>;
+export function dropDatabase(
+  path: string,
+  options?: { engine?: Engine; fsi?: Fsi; logger?: Logger | false | null },
+): Promise<void>;

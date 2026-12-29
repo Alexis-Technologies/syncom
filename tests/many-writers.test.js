@@ -89,7 +89,8 @@ const runMongoTests = () => {
     const client = clientOf();
     const engine = mongoEngine({ client, name: DATABASE, transactions: true, changes: true });
     const path = `hosted-${process.pid}-${++n}`;
-    const sharedLog = () => mongoSharedLog({ client, name: DATABASE, collection: `log_${path}`, poll: 20 });
+    const sharedLog = () =>
+      mongoSharedLog({ client, name: DATABASE, collection: `log_${path}`, poll: 20, logger: false });
     const open = async () => {
       const db = await createDatabase({
         engine,

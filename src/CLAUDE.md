@@ -44,7 +44,7 @@ src/readonly.js           readOnlyDb — an engine's database that refuses every
 src/layered/layered.js    @alexify/syncom/layered — layered([top, …, bottom], { write, fill, queue }): one fsi over several, a multi-level
                           cache; 'back' drains its queue before any lower layer is consulted; create is exclusive across layers
 src/emitter.js            the Emitter both halves extend; LISTEN, syncom's own listeners a bare `off()` leaves — requires argument-errors.js only
-src/logger.js             createLogger, the duck-typed logger writer; withFields, a logger whose every record carries `{ db }` — no requires
+src/logger.js             createLogger, the duck-typed logger writer, one rule at every door (none given: the console, `warn` and `error`); withFields, a logger whose every record carries `{ db }` — no requires
 src/crypto/digest.js      sha256, hashOf — SHA-256 of a value's JSON as hex: the chain's, the schema hash's, an op's digest and fingerprint;
                           node:crypto here, src/crypto/digest.browser.js in the browser; `sha256` async on both, `hashText` (what the write path names every op by) at once on both, `hashOf` at once but a promise in the browser past 64 KiB
 src/crypto/sha256.js      sha256Now — SHA-256 in JavaScript, at once: the browser half's `hashText` (Web Crypto answers with a promise only) — no requires
@@ -89,7 +89,7 @@ src/sorted.js             SortedIndex — a sorted (keys, sid) index over chunke
 src/database.js           Database — the facade: open sequence, the mutation queue, the public API, the `core` it lends; `createDatabase()`
 src/writes.js             the facade's write helpers: checkOrm (an entity's methods/statics against what a Document and a Collection answer to), withCollectionMethods (a plugin's `collection` hook checked into the table), tombstone (a delete's payload), operate (an operator delta as the calls over a transaction's api), modifyIn (`modify(sid, fn)` as the difference) — requires document.js, collection.js, operators.js, plugin.js, shape.js, errors.js only
 src/default-engine.js     defaultEngine — the engine of a call that names none: the files engine (src/fs/over.js); src/default-engine.browser.js refuses; ENGINE_OVER (src/engine-over.js), /all's own — requires fs/over.js, engine-over.js only
-src/drop.js               dropDatabase(path, { engine | fsi }) — a closed database taken away under its lock (several instances': while no slot is held); a directory holding no database refused — requires engine.js, default-engine.js, lock.js, slot.js, concurrent.js and argument-errors.js only
+src/drop.js               dropDatabase(path, { engine | fsi }) — a closed database taken away under its lock (several instances': while no slot is held); a directory holding no database refused — requires engine.js, default-engine.js, lock.js, slot.js, concurrent.js, logger.js and argument-errors.js only
 src/defer.js              DeferredWindow — `createDatabase({ defer })`'s slots, timer and landing step — no requires
 src/identity.js           loadIdentity — which node a directory is (the signing key, node.json, getSid); a rotated source's moved.json refused (ALX_ERR_MOVED) — requires errors.js, shape.js only
 src/observe.js            Observers — `observe()`'s registry over the `transaction` event — requires paths.js only

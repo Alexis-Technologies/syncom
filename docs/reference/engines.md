@@ -923,7 +923,9 @@ source with `moved.json` (`ALX_ERR_MOVED`). See [Encryption](../guide/encryption
 
 `serveEngine(engine, port, { allow, logger })` from `@alexify/syncom/engines` answers the engine contract over a
 message port (a worker thread, a Web Worker, a SharedWorker; what a closed port held is let go of one by one, a
-failure said to `logger`); `connectEngine(port, { timeout })` is that
+failure said to `logger`, and so is what the served engine says of its files, such as a segment of the log that does
+not read: a logger does not cross the port. Without one the console of the serving side hears `warn` and `error`,
+`false` silences it); `connectEngine(port, { timeout })` is that
 engine on the other side, asked what it is first, and `remoteEngine(port, { name, capabilities, timeout })` the
 same without the question. Every call is one message and its answer, so the I/O runs off the database's thread;
 the database stays where it is opened (its seqs are minted there) and only bytes cross.
@@ -988,7 +990,7 @@ the keyspace says, and fails only for a length no sealed blob has. A cipher hand
 
 ## Copying a database between engines
 
-`copyEngine(from, to, { path, targetPath, batch, blobs })` from `@alexify/syncom/engines` copies the database at `path`
+`copyEngine(from, to, { path, targetPath, batch, blobs, logger })` from `@alexify/syncom/engines` copies the database at `path`
 (to `targetPath` on the target, `path` by default; the same engine and path is a `TypeError`): every record
 with its pieces, every tag's copies, every kv text of `KV_NAMESPACES` and the tags' namespaces (never
 `lock.json`, `copy.json` or `moved.json`, nor the `locks` and `uniques` namespaces: a named lock is its holder's, and
@@ -996,6 +998,10 @@ a unique key's [reservations](#uniques) are made again by the target's open), th
 entries as one segment; `batch`, 500 by default, records or log entries per write set). The node opens on the target as itself: the
 same identity, epoch, vector and heads, so a peer resumes its cursor without a bootstrap. A record's `_id` is not
 copied: the target names every record its own way.
+
+A copy takes what its source still reads. What does not — a segment of the log that fails its checksum — is not in the
+copy, and is said as an open would say it (`log.segment.unreadable`, at `error`): to the console without a `logger`, to
+the one given, to nobody under `false`.
 
 Both databases are held as `createDatabase()` holds them (a lease lost on the way fails the copy with
 `ALX_ERR_LEASE_LOST`). A target that holds `node.json` or a record is `ALX_ERR_TARGET_NOT_EMPTY`; a target without a blobs

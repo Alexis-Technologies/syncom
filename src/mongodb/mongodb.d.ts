@@ -3,7 +3,7 @@
 // over MongoDB for the hubs of a mesh (`createDatabase({ sync: { sharedLog } })`).
 // Node only, and the driver is the application's: nothing here requires `mongodb`.
 
-import type { Engine, SharedLog } from '../../index.js';
+import type { Engine, Logger, SharedLog } from '../../index.js';
 
 export type { Engine, SharedLog } from '../../index.js';
 
@@ -100,8 +100,11 @@ export interface MongoSharedLogOptions {
   gapTimeout?: number;
   /** Trim a topic to its newest `maxEntries` on every 64th append — the topics `topics` names, every one without a list (name them where an inbox is in play: the writer trims the inbox itself). */
   retention?: { maxEntries?: number; topics?: readonly string[] | null };
-  /** Where a change stream's failure is said (`shared.stream.failed`). */
-  logger?: { warn?: (entry: Record<string, unknown>) => void } | null;
+  /**
+   * Where a change stream's failure, a hole and a number that could not be marked are said (`shared.stream.failed`,
+   * `shared.hole`, `shared.tombstone.failed`). The console without one, `false` or `null` for silence.
+   */
+  logger?: Logger | false | null;
 }
 
 /** A shared log over two collections of a MongoDB database: entries numbered per topic by its head document, ids `<epoch>.<n>`. */

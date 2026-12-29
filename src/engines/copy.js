@@ -17,7 +17,7 @@
 // a unique key's reservation (the `uniques` store and kv namespace): derived from
 // the records, made again by the target's open. Requires
 // engine.js, local-id.js, errors.js, lock.js, concurrent.js, crypto/keys.js (the keys' file mode),
-// crypto/hasher.js and many-writers.js only. A
+// crypto/hasher.js, many-writers.js and logger.js only. A
 // target without a blobs store while the source holds blobs is refused
 // (ALX_ERR_BLOBS_UNSUPPORTED) before anything is written.
 
@@ -29,6 +29,7 @@ const { SyncomError, ArgumentError } = require('../errors.js');
 const { acquireLock, isLockKey, LOCKS_NAMESPACE, WAITS_NAMESPACE } = require('../lock.js');
 const { isMarkedMany } = require('../concurrent.js');
 const { manyWriters } = require('../many-writers.js');
+const { createLogger } = require('../logger.js');
 
 const NODE_FILE = 'node.json';
 // The mark of a copy in flight on its target (written first, taken away last): a target that carries one and no
@@ -229,13 +230,17 @@ const copyBlob = async (source, target, digest, check, hasher) => {
 };
 
 /**
- * `copyEngine(from, to, { path, targetPath, batch, blobs })` — the database at `path` copied
+ * `copyEngine(from, to, { path, targetPath, batch, blobs, logger })` — the database at `path` copied
  * from one engine to another (at `targetPath` there, `path` by default), `batch` records (or log entries) per write set
  * (500). A blob is hashed as it is copied and kept only where it is its digest's bytes (`blobs: 'verify'`, the
  * default); `'carry'` copies the bytes as they are, counted alone — for an engine whose blobs are sealed below it.
+ * `logger` hears what the two media say of their files, as `createDatabase({ logger })` does (`warn` and `error` to the
+ * console without one, `false` for silence): a segment of the source's log that does not read is not in the copy.
  * Answers what was copied: `{ records, pieces, copies, kv, entries, blobs }`.
  */
-const copyEngine = async (from, to, { path, targetPath = path, batch = 500, blobs = 'verify' } = {}) => {
+const copyEngine = async (from, to, given = {}) => {
+  const { path, targetPath = path, batch = 500, blobs = 'verify' } = given;
+  const logger = createLogger(given.logger);
   checkEngine(from, 'copyEngine(from)');
   checkEngine(to, 'copyEngine(to)');
   if (typeof path !== 'string' || path.length === 0) throw new ArgumentError('copyEngine(): path');
@@ -245,14 +250,14 @@ const copyEngine = async (from, to, { path, targetPath = path, batch = 500, blob
   }
   if (!Number.isInteger(batch) || batch < 1) throw new ArgumentError('copyEngine(): batch must be a positive integer');
   if (blobs !== 'verify' && blobs !== 'carry') throw new ArgumentError("copyEngine(): blobs is 'verify' or 'carry'");
-  const source = checkEngineDb(await from.open(path, {}), 'copyEngine(from)');
+  const source = checkEngineDb(await from.open(path, { logger }), 'copyEngine(from)');
   // A database several instances write is no one writer's to copy: its nodes are its slots', and the lease taken to
   // hold it fenced every instance of it over MongoDB. Refused before anything is held.
   if (await isMarkedMany(source)) {
     await source.close();
     throw manyWriters(`copyEngine() of the database at ${path}`, 'copy', { path });
   }
-  let target = checkEngineDb(await to.open(targetPath, {}), 'copyEngine(to)');
+  let target = checkEngineDb(await to.open(targetPath, { logger }), 'copyEngine(to)');
   const held = [];
   const counts = { records: 0, pieces: 0, copies: 0, kv: 0, entries: 0, blobs: 0 };
   // A lease that goes while the copy runs: the next write set fails, nothing lands over another holder's.
@@ -281,7 +286,7 @@ const copyEngine = async (from, to, { path, targetPath = path, batch = 500, blob
       await lock.release();
       await target.close();
       await to.remove(targetPath);
-      target = checkEngineDb(await to.open(targetPath, {}), 'copyEngine(to)');
+      target = checkEngineDb(await to.open(targetPath, { logger }), 'copyEngine(to)');
       lock = await hold(target, targetPath, onLost);
     }
     held.push(lock);

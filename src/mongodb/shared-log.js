@@ -27,11 +27,12 @@
 // the topics `retention.topics` names (every topic when it names none — name
 // them where an inbox is in play: the writer trims the inbox past its cursor
 // through `trimBefore(topic, id)`). The client is the caller's: nothing here
-// connects or closes it. Requires nothing of the core.
+// connects or closes it. Requires argument-errors.js, random.js, sleep.js and logger.js only.
 
 const { ArgumentError } = require('../argument-errors.js');
 const { randomText } = require('../random.js');
 const { idle } = require('../sleep.js');
+const { createLogger } = require('../logger.js');
 
 const DEFAULT_COLLECTION = 'shared';
 const LOG_ID = /^[A-Za-z0-9_-]{1,64}\.\d{1,16}$/;
@@ -99,8 +100,9 @@ const mongoSharedLog = ({
   poll = 250,
   gapTimeout = 2000,
   retention = null,
-  logger = null,
+  logger: given,
 } = {}) => {
+  const logger = createLogger(given);
   if (db === null && (client === null || typeof client.db !== 'function')) {
     throw new ArgumentError('mongoSharedLog: a connected MongoClient (client) or a Db (db) is required');
   }
@@ -179,7 +181,7 @@ const mongoSharedLog = ({
         { upsert: true },
       );
     } catch (error) {
-      logger?.warn?.({ event: 'shared.tombstone.failed', topic, n: entryNumber, err: error });
+      logger.warn({ event: 'shared.tombstone.failed', topic, n: entryNumber, err: error });
     }
   };
 
@@ -249,7 +251,7 @@ const mongoSharedLog = ({
       try {
         stream = entries.watch([{ $match: { 'fullDocument.topic': topic } }], { fullDocument: 'updateLookup' });
       } catch (error) {
-        logger?.warn?.({ event: 'shared.stream.failed', topic, err: error });
+        logger.warn({ event: 'shared.stream.failed', topic, err: error });
         stream = null;
         return;
       }
@@ -257,7 +259,7 @@ const mongoSharedLog = ({
         if (stream === null) return;
         const closing = stream;
         stream = null;
-        logger?.warn?.({ event: 'shared.stream.failed', topic, err: error });
+        logger.warn({ event: 'shared.stream.failed', topic, err: error });
         closeQuietly(closing);
         wake();
       };
@@ -342,7 +344,7 @@ const mongoSharedLog = ({
             waitedSince = 0;
             if (late === null) {
               // A crashed appender's number: told, never passed in silence.
-              logger?.warn?.({ event: 'shared.hole', topic, n: position });
+              logger.warn({ event: 'shared.hole', topic, n: position });
               const id = `${epoch}.${position}`;
               position++;
               hasYielded = true;

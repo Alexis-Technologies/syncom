@@ -57,6 +57,16 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed (breaking)
 
+- **One rule of a logger, at every door that takes one.** Without a `logger` the console hears `warn` and `error`, `false`
+  or `null` silences it, and one that is given hears every level: so `createDatabase()` had it, while `serveEngine()`,
+  `mongoSharedLog()` and an `OpLog` opened by hand said nothing unless they were given one. A worker that served a
+  database with a damaged log was silent, and so was the page: a logger does not cross the port. `serveEngine()` hands
+  its own to the engine it serves now, and `copyEngine()`, `migrateStorage({ mode: 'copy' })`, `rotateAtRest()` and
+  `dropDatabase()` take one. A copy leaves out what its source no longer reads, and says so. Pass `logger: false` where
+  the console is not to hear it. TEL-5. Budgets raised by measure: `/engines` 19.8 (19.768 KB, 275 B of it),
+  `/encryption` 19.5 (19.486 KB, 300 B), `/replication` 43.45 (43.446 KB, 201 B), `/versions` 41.2 (41.197 KB, 223 B),
+  `/dump` 16.15 (16.139 KB, 261 B).
+
 - **A browser client carries what a client needs.** The core, `/idb` and `/sync` in one bundle are 138.9 KB, 181.5
   before, and `pnpm size` holds that bundle to 138.95 from now on: what a page never runs is in blocks of its own, the four
   changes below. `@alexify/syncom/all` registers every one of them and works as it did.

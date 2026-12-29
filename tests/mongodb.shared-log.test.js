@@ -33,7 +33,7 @@ const isObjectId = (value) => typeof value?.toHexString === 'function' && /^[0-9
 // MongoDB owns `_id`: an entry and a head are documents with the ObjectId the server gave them, the log's keys a
 // unique index each — `{ topic, n }` and `topic` — that refuses a second document of one.
 const ownIds = async (client, name) => {
-  const log = mongoSharedLog({ client, name, poll: 20 });
+  const log = mongoSharedLog({ client, name, poll: 20, logger: false });
   const topic = `ids-${Date.now().toString(36)}`;
   await log.append(topic, 'v1');
   await log.append(topic, 'v2');
@@ -166,14 +166,14 @@ const runSharedLogTests = (makeLog) => {
 };
 
 describe('MongoDB shared log (the driver in memory)', () => {
-  runSharedLogTests(() => mongoSharedLog({ client: createFakeMongo(), poll: 20 }));
+  runSharedLogTests(() => mongoSharedLog({ client: createFakeMongo(), poll: 20, logger: false }));
 
   it('should keep an entry and a head under MongoDB’s own ObjectId, each key a unique index that refuses a second document', async () => {
     await ownIds(createFakeMongo(), 'syncom');
   });
 
   it('should trim a topic to its newest entries with retention on every 64th append', async () => {
-    const log = mongoSharedLog({ client: createFakeMongo(), poll: 20, retention: { maxEntries: 10 } });
+    const log = mongoSharedLog({ client: createFakeMongo(), poll: 20, retention: { maxEntries: 10 }, logger: false });
     for (let i = 1; i <= 128; i++) await log.append('r', `v${i}`);
     const head = await log.head('r');
     assert.strictEqual(head.next, 129);
@@ -219,7 +219,7 @@ describe('MongoDB shared log (the driver in memory)', () => {
 
   it('should give an insert slower than gapTimeout a fresh number: no live reader skipped it', async () => {
     const client = createFakeMongo();
-    const log = mongoSharedLog({ client, poll: 20, gapTimeout: 60 });
+    const log = mongoSharedLog({ client, poll: 20, gapTimeout: 60, logger: false });
     await log.append('s', 'v1');
     // A reader live before the slow append: it sees the fresh number, never a hole.
     const live = [];
@@ -275,7 +275,7 @@ describe('MongoDB shared log (the driver in memory)', () => {
 
   it('should not poll a tail with a live change stream, and read the head once per page', async () => {
     const client = createFakeMongo();
-    const log = mongoSharedLog({ client, poll: 10, gapTimeout: 60 });
+    const log = mongoSharedLog({ client, poll: 10, gapTimeout: 60, logger: false });
     const entries = client.db('syncom').collection('shared');
     const heads = client.db('syncom').collection('shared_heads');
     let finds = 0;
@@ -315,7 +315,7 @@ describe('MongoDB shared log (the driver in memory)', () => {
 
   it('should trim only the topics retention names, and drop with trimBefore what a writer passed', async () => {
     const client = createFakeMongo();
-    const log = mongoSharedLog({ client, poll: 20, retention: { maxEntries: 2, topics: ['a'] } });
+    const log = mongoSharedLog({ client, poll: 20, retention: { maxEntries: 2, topics: ['a'] }, logger: false });
     const ids = { a: [], b: [] };
     for (let i = 1; i <= 64; i++) {
       ids.a.push(await log.append('a', `a${i}`));
@@ -335,7 +335,7 @@ describe('MongoDB shared log (the driver in memory)', () => {
     await log.trimBefore('b', 'other.100');
     assert.strictEqual((await log.head('b')).first, 6);
     await assert.rejects(() => log.trimBefore('b', 'nope'), { name: 'ArgumentError' });
-    assert.throws(() => mongoSharedLog({ client, retention: { maxEntries: 2, topics: [''] } }), {
+    assert.throws(() => mongoSharedLog({ client, retention: { maxEntries: 2, topics: [''] }, logger: false }), {
       name: 'ArgumentError',
     });
     await log.close();
@@ -343,7 +343,7 @@ describe('MongoDB shared log (the driver in memory)', () => {
 
   it('should poll a tail without change streams, and fall back to the poll when a stream fails', async () => {
     const client = createFakeMongo();
-    const polled = mongoSharedLog({ client, changes: false, poll: 10 });
+    const polled = mongoSharedLog({ client, changes: false, poll: 10, logger: false });
     const live = [];
     const controller = new AbortController();
     const reading = (async () => {
@@ -377,10 +377,16 @@ describe('MongoDB shared log (the driver in memory)', () => {
 
   it('should check the options', () => {
     assert.throws(() => mongoSharedLog({}), { name: 'ArgumentError', message: /client.*or a Db/ });
-    assert.throws(() => mongoSharedLog({ client: createFakeMongo(), collection: '' }), { name: 'ArgumentError' });
-    assert.throws(() => mongoSharedLog({ client: createFakeMongo(), poll: 0 }), { name: 'ArgumentError' });
-    assert.throws(() => mongoSharedLog({ client: createFakeMongo(), gapTimeout: -1 }), { name: 'ArgumentError' });
-    assert.throws(() => mongoSharedLog({ client: createFakeMongo(), retention: { maxEntries: 0 } }), {
+    assert.throws(() => mongoSharedLog({ client: createFakeMongo(), collection: '', logger: false }), {
+      name: 'ArgumentError',
+    });
+    assert.throws(() => mongoSharedLog({ client: createFakeMongo(), poll: 0, logger: false }), {
+      name: 'ArgumentError',
+    });
+    assert.throws(() => mongoSharedLog({ client: createFakeMongo(), gapTimeout: -1, logger: false }), {
+      name: 'ArgumentError',
+    });
+    assert.throws(() => mongoSharedLog({ client: createFakeMongo(), retention: { maxEntries: 0 }, logger: false }), {
       name: 'ArgumentError',
     });
     assert.strictEqual(mongoSharedLog({ db: createFakeMongo().db('x') }).name, 'mongodb');
@@ -400,7 +406,7 @@ describe('MongoDB shared log (the driver)', { skip: serviceSkip('MONGODB_URL') }
     await client.db(name).dropDatabase();
     await client.close();
   });
-  runSharedLogTests(() => mongoSharedLog({ client, name, poll: 50 }));
+  runSharedLogTests(() => mongoSharedLog({ client, name, poll: 50, logger: false }));
 
   it('should keep an entry and a head under MongoDB’s own ObjectId, each key a unique index (the driver)', async () => {
     await ownIds(client, name);

@@ -370,8 +370,8 @@ const importJSON = async (db, dump, options = {}) => {
  * records, blobs, missing }`.
  */
 const migrateStorage = async (options = {}) => {
-  const { from, to, path, mode = 'copy', batch = PAGE, blobs, signal, onProgress } = options;
-  if (mode === 'copy') return copyEngine(from, to, { path, batch, blobs });
+  const { from, to, path, mode = 'copy', batch = PAGE, blobs, signal, onProgress, logger } = options;
+  if (mode === 'copy') return copyEngine(from, to, { path, batch, blobs, logger });
   if (mode !== 'merge') throw new ArgumentError("migrateStorage(): mode is 'copy' or 'merge'");
   if (!isDatabase(from) || !isDatabase(to)) {
     throw new ArgumentError('migrateStorage({ mode: "merge" }) takes two open databases');

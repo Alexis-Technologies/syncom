@@ -597,7 +597,9 @@ const ENTRIES = [
     // 773 B of it). 19.3, raised by measure.
     // 19.5 with one rule in one place (code review №12, cluster 14) (19.453 KB measured, 202 B of it). 19.5, raised
     // by measure.
-    budget: 19.5,
+    // 19.8 with one rule of a logger at every door that takes one (2026-12-29) (19.768 KB measured, 275 B of it). 19.8,
+    // raised by measure.
+    budget: 19.8,
   },
   // A store of their own for the attachments' bytes: the contract's check, the engine wrapper and its door, the store
   // in memory — with the engine contract (engine.js) and the blobs' door it stands on (2.633 KB measured,
@@ -1597,7 +1599,9 @@ const ENTRIES = [
     // raised by measure.
     // 19.2 with a Web Lock taken by another context told as lost (code review №12, cluster 15) (19.182 KB measured,
     // 40 B of it). 19.2, raised by measure.
-    budget: 19.2,
+    // 19.5 with one rule of a logger at every door that takes one (2026-12-29) (19.486 KB measured, 300 B of it). 19.5,
+    // raised by measure.
+    budget: 19.5,
   },
   // The backends as blocks: the Map in memory; the multi-level cache over
   // several (with the contract check it shares with the core).
@@ -1931,7 +1935,9 @@ const ENTRIES = [
     label: 'replication — browser (@alexify/syncom/replication)',
     entry: 'src/replication/replication.js',
     platform: 'browser',
-    budget: 43.3,
+    // 43.45 with one rule of a logger at every door that takes one (2026-12-29) (43.446 KB measured, 201 B of it).
+    // 43.45, raised by measure.
+    budget: 43.45,
   },
   // The hosting side: the unit, the sessions, whose a node is and what was taken back from it. A browser that hosts for
   // its peers over WebRTC carries it (38.379 KB measured, 2026-12-28); most of it is beside `/sync` in one bundle.
@@ -2177,7 +2183,9 @@ const ENTRIES = [
     // 48.05 with a refused op undone (2026-12-27) (48.030 KB measured, 470 B of it). 48.05, raised by measure.
     // 48.45 with what a host refused, told on (2026-12-27) (48.407 KB measured, 386 B of it). 48.45, raised by measure.
     // 49.2 with a scope more fetched alone (2026-12-28) (49.152 KB measured, 37 B of it). 49.2, raised by measure.
-    budget: 41,
+    // 41.2 with one rule of a logger at every door that takes one (2026-12-29) (41.197 KB measured, 223 B of it). 41.2,
+    // raised by measure.
+    budget: 41.2,
   },
   // Local documents: a store over the `local` kv namespace, the plugin — measured with the kv namespace and the
   // contained event it shares with the core (collections plan, C4.1). 2.3 measured; 2.5.
@@ -2378,7 +2386,9 @@ const ENTRIES = [
   // measure.
   // 15.95 with what is taken back staying taken (2026-12-27) (15.903 KB measured, 9 B of it). 15.95, raised by
   // measure.
-  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 15.95 },
+  // 16.15 with one rule of a logger at every door that takes one (2026-12-29) (16.139 KB measured, 261 B of it). 16.15,
+  // raised by measure.
+  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 16.15 },
   // Connectors: a collection kept in step with a backend through pull/push handlers, the checkpoint in the `connector`
   // kv namespace (sync-parity plan, S2). The plan said 5; measured alone it brings shape.js (the id check, the canonical
   // JSON it compares a document by) and the emitter — 7.0; 7.5, raised by name.

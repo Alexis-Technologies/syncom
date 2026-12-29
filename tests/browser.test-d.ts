@@ -24,6 +24,7 @@ expectError(browser.createDatabase({ path: 'data' }));
 expectError(browser.createDatabase({ fsi: memory() }));
 expectError(browser.createDatabase());
 expectType<Promise<void>>(browser.dropDatabase('data', { engine }));
+expectType<Promise<void>>(browser.dropDatabase('data', { engine, logger: false }));
 expectError(browser.dropDatabase('data'));
 expectType<boolean>(browser.isFsi(memory()));
 expectType<'ALX_ERR_VALIDATION_FAILED'>(

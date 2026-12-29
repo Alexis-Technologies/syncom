@@ -186,6 +186,10 @@ listener shows up in `syncom.write.duration`, and it should.
 
 ## Log events
 
+Without a `logger` the console hears `warn` and `error`, `false` or `null` silences every line, and a logger that is
+given hears every level: one rule wherever syncom takes one — `createDatabase()`, `serveEngine()`, `copyEngine()`,
+`rotateAtRest()`, `dropDatabase()`, `mongoSharedLog()`.
+
 What the injected `logger` receives is structured — one object per line with
 an `event` field — and the names are a stable surface for a dashboard or an
 alert to key on. Every record of a database carries `db`, its name as `syncom.db` spells it (the stored

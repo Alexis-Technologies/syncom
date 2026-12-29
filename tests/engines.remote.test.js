@@ -40,7 +40,7 @@ const seqsOn = async (fsi, dir) => {
 // An engine served over a fresh channel, and the proxy over the other end.
 const served = (inner = memoryEngine()) => {
   const { port1, port2 } = new MessageChannel();
-  const server = serveEngine(inner, port1);
+  const server = serveEngine(inner, port1, { logger: false });
   const engine = remoteEngine(port2, { name: inner.name, capabilities: inner.capabilities });
   return { inner, server, engine };
 };
@@ -73,7 +73,7 @@ describe('an engine over a message port', () => {
       if (message?.ok?.assigned !== undefined) answers.push(message.ok);
       return send(message, transfer);
     };
-    const server = serveEngine(inner, port1);
+    const server = serveEngine(inner, port1, { logger: false });
     const engine = remoteEngine(port2, { name: inner.name, capabilities: inner.capabilities });
     try {
       const db = await engine.open('/ids');
@@ -234,7 +234,7 @@ describe('an engine over a message port', () => {
       },
     };
     const { port1, port2 } = new MessageChannel();
-    const failServer = serveEngine(failing, port1);
+    const failServer = serveEngine(failing, port1, { logger: false });
     const failEngine = remoteEngine(port2, { name: 'mongodb', capabilities: inner.capabilities });
     const failDb = await failEngine.open('/q');
     const failures = [];
@@ -258,7 +258,7 @@ describe('an engine over a message port', () => {
       name: 'ArgumentError',
       message: /postMessage/,
     });
-    const server = serveEngine(memoryEngine(), port1);
+    const server = serveEngine(memoryEngine(), port1, { logger: false });
     const engine = await connectEngine(port2);
     assert.strictEqual(engine.name, 'memory');
     assert.strictEqual(engine.capabilities.atomicBatch, true);
@@ -384,7 +384,7 @@ describe('an engine over a message port', () => {
   it('should reject with ENGINE_UNREACHABLE on a port that closes, a worker that exits, a call past timeout, the calls waiting too', async () => {
     const inner = memoryEngine();
     const { port1, port2 } = new MessageChannel();
-    const server = serveEngine(inner, port1);
+    const server = serveEngine(inner, port1, { logger: false });
     const engine = remoteEngine(port2, { name: inner.name, capabilities: inner.capabilities });
     const db = await engine.open('/gone', {});
     await db.kv.put('', 'k', 'v');
@@ -412,7 +412,7 @@ describe('an engine over a message port', () => {
       },
     };
     const pair = new MessageChannel();
-    const slowServer = serveEngine(slow, pair.port1);
+    const slowServer = serveEngine(slow, pair.port1, { logger: false });
     const timed = remoteEngine(pair.port2, { name: 'memory', capabilities: inner.capabilities, timeout: 30 });
     const sdb = await timed.open('/slow', {});
     await assert.rejects(sdb.kv.get('', 'k'), { code: 'ALX_ERR_ENGINE_UNREACHABLE', reason: 'timeout', ms: 30 });
@@ -455,7 +455,7 @@ describe('an engine over a message port', () => {
   it('should refuse on the served side what the contract does not name: a store, a method, a path, a key, a filter', async () => {
     const inner = memoryEngine();
     const { port1, port2 } = new MessageChannel();
-    const server = serveEngine(inner, port1, { allow: ['/allowed'] });
+    const server = serveEngine(inner, port1, { allow: ['/allowed'], logger: false });
     let asked = 100;
     const ask = (message) =>
       new Promise((resolve) => {
@@ -498,7 +498,7 @@ describe('an engine over a message port', () => {
     port2.close();
 
     const unguarded = new MessageChannel();
-    const plain = serveEngine(memoryEngine(), unguarded.port1);
+    const plain = serveEngine(memoryEngine(), unguarded.port1, { logger: false });
     const engine = remoteEngine(unguarded.port2, { name: 'memory', capabilities: inner.capabilities });
     await assert.rejects(engine.remove('/never-opened'), { name: 'ArgumentError', message: /was not opened/ });
     const db = await engine.open('/mine', {});
@@ -568,7 +568,7 @@ describe('an engine over a message port', () => {
 
   it('should refuse at the door a group’s write set and a seq no safe integer: what passed reached the engine unchecked, or looped', async () => {
     const { port1, port2 } = new MessageChannel();
-    const server = serveEngine(memoryEngine(), port1);
+    const server = serveEngine(memoryEngine(), port1, { logger: false });
     let asked = 200;
     const ask = (message) =>
       new Promise((resolve) => {
@@ -600,7 +600,7 @@ describe('an engine over a message port', () => {
 
   it('should refuse on the served side a reservation the contract does not shape, and keep no uniques store where the engine keeps none', async () => {
     const { port1, port2 } = new MessageChannel();
-    const server = serveEngine(memoryEngine(), port1);
+    const server = serveEngine(memoryEngine(), port1, { logger: false });
     let asked = 100;
     const ask = (message) =>
       new Promise((resolve) => {
@@ -694,7 +694,7 @@ describe('an engine over a message port', () => {
     const inner = mongoEngine({ client, name: 'door' });
     const direct = await inner.open('/shop');
     const { port1, port2 } = new MessageChannel();
-    const server = serveEngine(inner, port1);
+    const server = serveEngine(inner, port1, { logger: false });
     const answers = new Map();
     port2.on('message', (message) => answers.get(message.id)?.(message));
     let next = 1;
@@ -779,7 +779,7 @@ describe('an engine over a message port', () => {
       },
     };
     const { port1, port2 } = new MessageChannel();
-    const server = serveEngine(slow, port1);
+    const server = serveEngine(slow, port1, { logger: false });
     const answers = [];
     port2.on('message', (message) => answers.push(message));
     port2.postMessage({ id: 1, open: '/shop' });

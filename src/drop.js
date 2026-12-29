@@ -1,6 +1,6 @@
 'use strict';
 
-// `dropDatabase(path, { engine | fsi })`: a CLOSED database taken away — every store of it removed from the engine
+// `dropDatabase(path, { engine | fsi, logger })`: a CLOSED database taken away — every store of it removed from the engine
 // under its lock (or the engine's lease), so nothing opens the directory meanwhile; a directory that holds no
 // `node.json` but holds anything else is not ours to empty (a TypeError), one that holds nothing is nothing to do.
 // A database several instances write (`writers: 'many'`) keeps its identities under its slots: it is known by its
@@ -8,13 +8,14 @@
 // lock) — asked BEFORE the lock, then again under it: the engine's lease taken to look fenced every instance of such
 // a database over MongoDB, the drop refused and each of them read-only from its next write on (review №12, M-1).
 // `Database#drop()` closes and comes here. Requires engine.js, default-engine.js, lock.js, slot.js,
-// concurrent.js and argument-errors.js only.
+// concurrent.js, logger.js and argument-errors.js only.
 
 const { checkEngine, checkEngineDb, kvNamespace } = require('./engine.js');
 const { defaultEngine } = require('./default-engine.js');
 const { acquireLock } = require('./lock.js');
 const { refuseHeldSlots } = require('./slot.js');
 const { isMarkedMany } = require('./concurrent.js');
+const { createLogger } = require('./logger.js');
 const { ArgumentError } = require('./argument-errors.js');
 
 const NOOP = () => {};
@@ -24,7 +25,7 @@ const NOOP = () => {};
  * one given, or in Node.js the files engine over `fsi` (the platform's by default).
  * Held while it is taken: another instance's open database is `ALX_ERR_LOCKED`,
  * never emptied under it. A path that holds nothing is nothing to do; one
- * that holds no database (no identity) is refused.
+ * that holds no database (no identity) is refused. `logger` as `createDatabase()` takes it.
  */
 const dropDatabase = async (path, options = {}) => {
   if (typeof path !== 'string' || path.length === 0) throw new ArgumentError('dropDatabase() takes a path');
@@ -35,7 +36,8 @@ const dropDatabase = async (path, options = {}) => {
     options.engine !== undefined
       ? checkEngine(options.engine, 'dropDatabase({ engine })')
       : defaultEngine(options, 'dropDatabase()');
-  const db = checkEngineDb(await engine.open(path, {}), 'dropDatabase()');
+  const logger = createLogger(options.logger);
+  const db = checkEngineDb(await engine.open(path, { logger }), 'dropDatabase()');
   let lock = null;
   try {
     // A database's directory holds its identity (node.json): a directory without one that holds anything else is

@@ -17,6 +17,9 @@ expectType<Promise<{ records: number; pieces: number; copies: number; kv: number
 expectType<Promise<{ records: number; pieces: number; copies: number; kv: number; entries: number; blobs: number }>>(
   migrateStorage({ from: engine, to: engine, path: 'p', blobs: 'carry' }),
 );
+expectType<Promise<{ records: number; pieces: number; copies: number; kv: number; entries: number; blobs: number }>>(
+  migrateStorage({ from: engine, to: engine, path: 'p', logger: false }),
+);
 expectError(migrateStorage({ from: engine, to: engine, path: 'p', blobs: 'skip' }));
 expectType<Promise<ImportResult & { mode: 'merge' }>>(migrateStorage({ from: db, to: db, mode: 'merge' }));
 expectError(importJSON(db, {}));
