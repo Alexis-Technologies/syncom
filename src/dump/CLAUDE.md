@@ -40,6 +40,12 @@ src/dump/dump.js          @alexify/syncom/dump — exportPages/exportJSON (snaps
   nobody brought is `missing` in the answer and `dump.blobs.missing` — never silence: the registers landed and a reader
   learned of it first. `exportBlobs` takes a DUMP, not a database alone: the store also holds blobs of records the dump
   left out and what no sweep took yet, and a partial export must hand out neither.
+- **A dump is a line an operation, never one a page or a record.** `dump.export` and `dump.export.blobs` are said in the
+  `finally` of their generators (`whole` false where the caller left the loop: a backup cut short looked like any other),
+  so `exportJSON` and a move say one each and never two; `dump.import` where it is done; `dump.import.failed` where it
+  fell once anything could have landed, with how far it had come — what landed stays, and the error, or the signal's
+  reason, says nothing of it. What is refused before that (an argument, `checkSchema`) is the caller's to hear alone. A
+  move is said on both databases, each by its own logger. A line names no record: a count is what an operator reads.
 - **The bytes' code is the attachments plugin's, reached by its seam** (`db.attachments[SOURCE]`: `read`, `take`,
   `hold`). Required here it would be bundled a second time; a database without the plugin cannot read an attachment either, so it is
   ALX_ERR_PLUGIN_MISSING where bytes are asked for or given, and nothing where they are not.

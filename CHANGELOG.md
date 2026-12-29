@@ -394,6 +394,12 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **A dump says what it did.** An import of thousands of records left no trace in the log, and one that broke halfway did
+  not say how much it had written. Each operation is one line now: `dump.export`, `dump.export.blobs` and `dump.import`
+  at `info`, `dump.import.failed` at `warn` with how many records had landed. An export left before its last page is
+  `whole: false`, and `exportBlobs()` warns of the files this node does not hold (`dump.blobs.missing`), as an import did.
+  DUMP-6. Budget raised by measure: `/dump` 16.55 (16.502 KB, 372 B of it).
+
 - **`sync.unrevoke(node, scopes)`** gives back to a node what `sync.revoke()` took from it, every scope for `['*']`: a
   phone that was found, a tablet handed on. The node has again what its user may have, at once where it is connected,
   and fetches the records anew. It resolves to the scopes the node lacks no more, with an `unrevoke` event, a

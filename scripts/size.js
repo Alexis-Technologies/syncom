@@ -2388,7 +2388,8 @@ const ENTRIES = [
   // measure.
   // 16.15 with one rule of a logger at every door that takes one (2026-12-29) (16.139 KB measured, 261 B of it). 16.15,
   // raised by measure.
-  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 16.15 },
+  // 16.55 with what a dump says of itself (2026-12-29) (16.502 KB measured, 372 B of it). 16.55, raised by measure.
+  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 16.55 },
   // Connectors: a collection kept in step with a backend through pull/push handlers, the checkpoint in the `connector`
   // kv namespace (sync-parity plan, S2). The plan said 5; measured alone it brings shape.js (the id check, the canonical
   // JSON it compares a document by) and the emitter — 7.0; 7.5, raised by name.

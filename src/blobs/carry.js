@@ -59,7 +59,8 @@ const lackedOf = async (store, digests) => {
 /**
  * What a caller said of a carrying, `{ signal, onProgress }`, checked: `stop()` throws the signal's reason once it
  * aborted, `told(digest, size)` counts a blob brought and tells the caller, `onProgress({ blobs, digest, size })`. A
- * listener that throws, or answers a promise that rejects, is told to `logger` and stops nothing.
+ * listener that throws, or answers a promise that rejects, is told to `logger` and stops nothing. `blobs` is how many
+ * were brought by now: what a caller that failed halfway says of itself.
  */
 const carrying = ({ signal = null, onProgress = null } = {}, logger, what) => {
   if (signal !== null && typeof signal?.aborted !== 'boolean') {
@@ -72,6 +73,9 @@ const carrying = ({ signal = null, onProgress = null } = {}, logger, what) => {
   let blobs = 0;
   return {
     signal,
+    get blobs() {
+      return blobs;
+    },
     stop: () => {
       if (signal !== null && signal.aborted) throw signal.reason;
     },

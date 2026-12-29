@@ -24,6 +24,10 @@
 // name, by digest, and `importJSON({ blobs })` takes them, checked, ahead of
 // the records — and says which are nowhere. The bytes go through the
 // attachments plugin's seam: none of its code is bundled here.
+// Each is a line of the database's logger, one an operation, never one a page or a record: what went out
+// (`dump.export`, `dump.export.blobs`), what came in (`dump.import`), and how far one that failed had come
+// (`dump.import.failed`: what landed stays, and the error thrown does not say it). What is refused before anything
+// lands is the caller's to hear alone.
 // Requires symbols.js, shape.js, errors.js, the engines' copy.js, blobs/door.js,
 // blobs/carry.js and blobs/register.js only.
 
@@ -57,38 +61,56 @@ const collectionSet = (collections) => {
   return set;
 };
 
+// A snapshot's page as a dump's: the records of the collections kept to, as they are or as they read.
+const pageOf = async (source, page, { only, meta }) => {
+  const records = [];
+  for (let i = 0; i < page.length; i++) {
+    const record = page[i];
+    if (only !== null) {
+      const type = source.row(record.sid)?.type ?? record.data?.$type;
+      if (!only.has(type)) continue;
+    }
+    if (meta) records.push({ ...record, deleted: !source.alive(record) });
+    else {
+      const data = await source.load(record.sid);
+      if (data !== null) records.push({ sid: record.sid, data });
+    }
+  }
+  return records;
+};
+
 /**
  * The records of `db` a page at a time, in sid order: each `{ sid, data,
  * meta, deleted }` as a snapshot hands it (tombstones included; `deleted`
  * whether the meta reads as dead), or — `meta: false` — `{ sid, data }` of
  * the live records as they read. `collections` keeps
- * to those (by the catalog's row), `scopes` to the records in them.
+ * to those (by the catalog's row), `scopes` to the records in them. Said once it is over (`dump.export`): `whole` false
+ * where the caller left the loop, or a page failed, before the last one.
  */
 const exportPages = async function* (db, { collections, scopes = null, meta = true, limit = PAGE } = {}) {
   if (!isDatabase(db)) throw new ArgumentError('exportPages() takes a database');
   if (!Number.isInteger(limit) || limit < 1) throw new ArgumentError('exportPages(): limit must be a positive integer');
   const only = collectionSet(collections);
   const source = db[SOURCE];
+  const started = Date.now();
+  const said = { records: 0, pages: 0, meta, whole: false };
   let cursor = null;
-  for (;;) {
-    const page = await db.snapshot({ cursor, limit, scopes });
-    if (source.otel?.enabled) source.otel.recordDump('export');
-    const records = [];
-    for (let i = 0; i < page.records.length; i++) {
-      const record = page.records[i];
-      if (only !== null) {
-        const type = source.row(record.sid)?.type ?? record.data?.$type;
-        if (!only.has(type)) continue;
+  try {
+    for (;;) {
+      const page = await db.snapshot({ cursor, limit, scopes });
+      if (source.otel?.enabled) source.otel.recordDump('export');
+      const records = await pageOf(source, page.records, { only, meta });
+      if (records.length > 0) {
+        said.records += records.length;
+        said.pages++;
+        yield records;
       }
-      if (meta) records.push({ ...record, deleted: !source.alive(record) });
-      else {
-        const data = await source.load(record.sid);
-        if (data !== null) records.push({ sid: record.sid, data });
-      }
+      cursor = page.cursor;
+      if (cursor === null) break;
     }
-    if (records.length > 0) yield records;
-    if (page.cursor === null) return;
-    cursor = page.cursor;
+    said.whole = true;
+  } finally {
+    source.logger.info({ event: 'dump.export', ...said, ms: Date.now() - started });
   }
 };
 
@@ -158,7 +180,9 @@ const digestsOf = (source, records) => {
  * hold it, and no peer is asked. Nothing else of the store is handed out: a
  * blob of a record the dump left out is not in it. `skip(digest)` leaves out
  * what the caller has. A blob is read while its turn of the loop runs: what is
- * not read of it by then is let go of.
+ * not read of it by then is let go of. Said once it is over (`dump.export.blobs`),
+ * and that bytes are nowhere here (`dump.blobs.missing`): a backup without them
+ * reads as whole until the day it is needed.
  */
 const exportBlobs = async function* (db, dump, { skip = null } = {}) {
   if (!isDatabase(db)) throw new ArgumentError('exportBlobs() takes a database');
@@ -166,18 +190,29 @@ const exportBlobs = async function* (db, dump, { skip = null } = {}) {
   const digests = digestsOf(db[SOURCE], recordsOf(dump, 'exportBlobs()'));
   if (digests.size === 0) return;
   const { read } = db.attachments[SOURCE];
-  for (const digest of digests) {
-    if (skip !== null && (await skip(digest))) continue;
-    const reading = await read(digest);
-    if (reading === null) {
-      yield { digest, size: null, chunks: null };
-      continue;
+  const { logger } = db[SOURCE];
+  const started = Date.now();
+  const said = { blobs: 0, missing: 0, whole: false };
+  try {
+    for (const digest of digests) {
+      if (skip !== null && (await skip(digest))) continue;
+      const reading = await read(digest);
+      if (reading === null) {
+        said.missing++;
+        yield { digest, size: null, chunks: null };
+        continue;
+      }
+      said.blobs++;
+      try {
+        yield { digest, size: reading.size, chunks: reading.chunks };
+      } finally {
+        await letGo(reading);
+      }
     }
-    try {
-      yield { digest, size: reading.size, chunks: reading.chunks };
-    } finally {
-      await letGo(reading);
-    }
+    said.whole = true;
+  } finally {
+    if (said.missing > 0) logger.warn({ event: 'dump.blobs.missing', blobs: said.missing });
+    logger.info({ event: 'dump.export.blobs', ...said, ms: Date.now() - started });
   }
 };
 
@@ -234,6 +269,12 @@ const toldOf = (db, brought, lacked) => {
   return { blobs: brought, missing };
 };
 
+// An import that is done, and one that fell halfway: what landed by then stays, and the same again goes on from there.
+const imported = ({ logger }, said, started) =>
+  logger.info({ event: 'dump.import', ...said, ms: Date.now() - started });
+const failed = ({ logger }, said, started, error) =>
+  logger.warn({ event: 'dump.import.failed', ...said, ms: Date.now() - started, err: error });
+
 // A reading as an insert lays it: each attachment a field of its own, `_attachments/<name>`, as a put writes it. One
 // register of them all read the same, and then a `remove` of a name took nothing and no peer was sent the bytes.
 // What is no register under the name (another database's stubs) stays where it was.
@@ -255,6 +296,14 @@ const laid = (data) => {
 const mismatched = (message, reason, expected, given) =>
   new SyncomError(`importJSON(): ${message}`, { code: 'ALX_ERR_SCHEMA_MISMATCH', reason, expected, given });
 
+// One version under two hashes: two schemas no migration stands between.
+const isOtherSchema = (given, mine) =>
+  given !== null &&
+  given.version === mine.version &&
+  typeof given.hash === 'string' &&
+  mine.hash !== null &&
+  given.hash !== mine.hash;
+
 // Whether this database can read what the dump holds, decided whole before anything lands. An older version always:
 // the lens reads it. A newer one as a merge alone, which keeps the version a record is of (and is held where newer
 // versions are); an insert would stamp it as this version, and the next upgrade would migrate it twice. One version under two hashes is two schemas no migration stands between: the caller's word.
@@ -269,8 +318,7 @@ const checkSchema = (source, records, { mode, force, given, mine, version }) => 
       throw mismatched(message, 'version', mine.version, held);
     }
   }
-  if (force || given === null || given.version !== mine.version) return;
-  if (typeof given.hash !== 'string' || mine.hash === null || given.hash === mine.hash) return;
+  if (force || !isOtherSchema(given, mine)) return;
   const message = `the dump was made under another schema of version ${mine.version}; { force: true } takes it`;
   throw mismatched(message, 'hash', mine.hash, given.hash);
 };
@@ -341,6 +389,9 @@ const importJSON = async (db, dump, options = {}) => {
       }
     }
   }
+  const started = Date.now();
+  const from = typeof dump.node === 'string' ? dump.node : null;
+  let landed = 0;
   const land = async () => {
     for (let i = 0; i < records.length; i += batch) {
       carried.stop();
@@ -348,6 +399,7 @@ const importJSON = async (db, dump, options = {}) => {
       if (source.otel?.enabled) source.otel.recordDump('import');
       if (mode === 'merge') await db.mergeSnapshot(page);
       else await insertPage(db, page, version);
+      landed += page.length;
     }
   };
   const digests = digestsOf(source, records);
@@ -357,8 +409,16 @@ const importJSON = async (db, dump, options = {}) => {
     blobs === null
       ? null
       : (lent, lacked, atOnce) => (typeof blobs === 'function' ? pull : pick)(lent, blobs, lacked, carried, atOnce);
-  const { brought, lacked } = await landBehind(db, digests, bring, land);
-  return { mode, records: records.length, ...toldOf(db, brought, lacked) };
+  try {
+    const { brought, lacked } = await landBehind(db, digests, bring, land);
+    const told = toldOf(db, brought, lacked);
+    const isForced = mine !== null && force && isOtherSchema(given, mine);
+    imported(source, { mode, from, records: landed, blobs: brought, missing: lacked.size, forced: isForced }, started);
+    return { mode, records: records.length, ...told };
+  } catch (error) {
+    failed(source, { mode, from, records: landed, of: records.length, blobs: carried.blobs }, started, error);
+    throw error;
+  }
 };
 
 /**
@@ -380,16 +440,26 @@ const migrateStorage = async (options = {}) => {
   const carried = carrying({ signal, onProgress }, to[SOURCE].logger, 'migrateStorage()');
   const bring = carriedFrom(from, carried);
   const missing = new Set();
+  const target = to[SOURCE];
+  const started = Date.now();
   let records = 0;
   let moved = 0;
-  for await (const page of exportPages(from, { limit: batch })) {
-    carried.stop();
-    const { brought, lacked } = await landBehind(to, digestsOf(to[SOURCE], page), bring, () => to.mergeSnapshot(page));
-    records += page.length;
-    moved += brought;
-    for (const digest of lacked) missing.add(digest);
+  try {
+    for await (const page of exportPages(from, { limit: batch })) {
+      carried.stop();
+      const { brought, lacked } = await landBehind(to, digestsOf(target, page), bring, () => to.mergeSnapshot(page));
+      records += page.length;
+      moved += brought;
+      for (const digest of lacked) missing.add(digest);
+    }
+  } catch (error) {
+    // How many there are to move nobody counted: the source is read a page at a time.
+    failed(target, { mode, from: from.nodeId, records, of: null, blobs: carried.blobs }, started, error);
+    throw error;
   }
-  return { mode, records, ...toldOf(to, moved, missing) };
+  const told = toldOf(to, moved, missing);
+  imported(target, { mode, from: from.nodeId, records, blobs: moved, missing: missing.size, forced: false }, started);
+  return { mode, records, ...told };
 };
 
 module.exports = { FORMAT, exportPages, exportJSON, exportBlobs, importJSON, migrateStorage };

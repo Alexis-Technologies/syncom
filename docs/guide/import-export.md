@@ -116,6 +116,18 @@ same version number but another hash is refused with `reason: 'hash'`: the two s
 connects them. Pass `force: true` when you know the records read the same under both, for example after adding an
 optional field without raising the version.
 
+## See what an export or an import did
+
+Each operation writes one line to the database's [logger](./logger), at `info`: `dump.export` with the records and pages
+that went out, `dump.export.blobs` with the files, and `dump.import` with the records and files that came in. No line
+names a record, and none is written per page.
+
+An import that fails or is stopped halfway leaves in the database what it had written by then. `dump.import.failed`, at
+`warn`, says how much that was: `records` of `of`. Run the same import again and it goes on from there. Two more lines
+are worth an alert when you back up on a schedule: `dump.export` with `whole: false`, an export that ended before its last
+page, and `dump.blobs.missing`, attachments whose bytes this node does not hold. Every field is in the
+[log events table](../reference/telemetry#log-events).
+
 ## Limitations
 
 - A dump holds records, not the operation log, the [audit chain](./chain) or the node's identity. A database
