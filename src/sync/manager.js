@@ -777,6 +777,8 @@ class SyncManager extends Emitter {
             peer.subscription?.unsubscribe?.();
             peer.subscription = null;
             peer.caughtUp = false;
+            const lost = { url: node.url, node: peer.remote?.id ?? null };
+            this.#storage.logger.debug({ event: 'sync.peer.disconnected', ...lost });
             notify(this, this.#storage.logger, 'peer', { url: node.url, connected: false });
           },
           reconnect: () => {
@@ -1044,6 +1046,7 @@ class SyncManager extends Emitter {
     peer.toldGaps.clear();
     peer.saidAgain.clear();
     await this.#saveNode(node);
+    this.#storage.logger.debug({ event: 'sync.peer.connected', url: node.url, node: answer.node });
     notify(this, this.#storage.logger, 'peer', { url: node.url, connected: true, node: answer.node, schema });
     this.#drift(schema, { url: node.url, node: answer.node });
     // Greeted: the host learns this node's presence, and relays it.
@@ -1275,7 +1278,14 @@ class SyncManager extends Emitter {
     // What it brings of them is to go too.
     await this.#hasLanded(peer);
     if (this.#hooks.onRevoke !== null) await runHook(this.#hooks, 'onRevoke', { url, node, scopes, durable });
-    else await this.#forgetScopes(taken, held ?? (await this.#heldIn(taken.has(GLOBAL_SCOPE) ? null : taken)));
+    else {
+      const records = await this.#forgetScopes(
+        taken,
+        held ?? (await this.#heldIn(taken.has(GLOBAL_SCOPE) ? null : taken)),
+      );
+      // Taken out of this node for good, by no op: the one word on where they went.
+      if (records > 0) this.#storage.logger.info({ event: 'sync.scopes.forgotten', url, scopes, records });
+    }
   }
 
   // The records held here by the scope each is in, but for the global one — of `names` alone where given — a Map of
@@ -1299,14 +1309,17 @@ class SyncManager extends Emitter {
     return held;
   }
 
-  // Every record of the scopes taken back, forgotten here: of every scope held where everything was.
+  // Every record of the scopes taken back, forgotten here: of every scope held where everything was. Answers how many.
   async #forgetScopes(taken, held) {
+    let count = 0;
     for (const scope of taken.has(GLOBAL_SCOPE) ? held.keys() : taken) {
       const sids = held.get(scope) ?? [];
       for (let i = 0; i < sids.length; i += FORGET_PAGE) {
         await this.#storage[SOURCE].forget(sids.slice(i, i + FORGET_PAGE));
       }
+      count += sids.length;
     }
+    return count;
   }
 
   // Of a host's claims on this node's own streams, the ones its hello
@@ -1890,7 +1903,7 @@ class SyncManager extends Emitter {
     }
   }
 
-  async #join(peer, isWhole) {
+  async #join(peer, isWhole, started = Date.now()) {
     const { node, link } = peer;
     const had = `${scopesOf(node)}`;
     const { unjoined } = node;
@@ -1940,12 +1953,14 @@ class SyncManager extends Emitter {
     }
     if (peer.closed) return { pages, records: total };
     // Another grant since the first page was asked for: what it has more of was on none of the pages before.
-    if (`${scopesOf(node)}` !== had || node.unjoined !== unjoined) return this.#join(peer, isWhole);
+    if (`${scopesOf(node)}` !== had || node.unjoined !== unjoined) return this.#join(peer, isWhole, started);
     // The feed goes on from where it was, and what came of the scopes added since is a duplicate of what was joined.
     if (added === null) node.cursor = startEventId;
     node.unjoined = undefined;
     node.lastSync = Date.now();
     await this.#saveNode(node);
+    const said = { url: node.url, node: peer.remote.id, records: total, pages, scopes: added };
+    this.#storage.logger.info({ event: 'sync.bootstrap', ...said, ms: Date.now() - started });
     notify(this, this.#storage.logger, 'bootstrap', { url: node.url, records: total, scopes: added });
     if (!peer.closed) this.#subscribe(peer);
     this.#settle();

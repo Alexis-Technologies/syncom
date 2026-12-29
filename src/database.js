@@ -177,8 +177,8 @@ const SHARED_ROWS = '~rows';
 const NAME_FILE = 'name.json';
 // How many origins that are no slot's an instance of several writers remembers before it starts over.
 const STRANGERS_MAX = 10_000;
-// How long a step of a close may take before it is said (`close.step.slow`), in ms.
-const CLOSE_SLOW = 5000;
+// How long a step of an open or of a close may take before it is said (`open.step.slow`, `close.step.slow`), in ms.
+const STEP_SLOW = 5000;
 
 const createDatabase = (options) => new Database(options);
 
@@ -426,6 +426,8 @@ class Database extends Emitter {
   #commits = { fast: 0, queued: 0, coalesced: 0 };
   // The one close, once called: a second call waits for it, never seals twice.
   #closing = null;
+  // When the open began, for what it says of itself once it is done.
+  #openedAt = 0;
   // Whether a write may be made at once (#fastCommit): set at open, once the
   // plugins have set up — nothing asynchronous on the write path.
   #canIssueFast = false;
@@ -860,6 +862,10 @@ class Database extends Emitter {
   }
 
   async #init() {
+    // Before the name is read (`#loadName`): said under the one given, or the path.
+    this.#openedAt = Date.now();
+    const how = { engine: this.#engine.name, writers: this.#isMany ? 'many' : 'one', readOnly: this.#isReadOnly };
+    this.#logger.debug({ event: 'open.start', path: this.#path, ...how });
     // A follower opens beside the writer: only an engine whose databases
     // several instances may open at once (`shared` — memory, IndexedDB,
     // MongoDB) serves one. The files engine's journal and SQLite's connection
@@ -871,7 +877,8 @@ class Database extends Emitter {
     if (this.#isMany) return this.#initMany();
     await this.#checkDuplicate();
     // The engine's database: every store the open reads and writes through.
-    const opened = await this.#engine.open(this.#path, { logger: this.#logger, durable: this.#settings.durable });
+    const options = { logger: this.#logger, durable: this.#settings.durable };
+    const opened = await this.#step('the engine', () => this.#engine.open(this.#path, options));
     const db = checkEngineDb(opened, 'createDatabase({ engine })');
     // A follower of a database several instances write, by its mark: what it opens over is the slots' — the root's
     // log and catalog are none of theirs (decision 14 of review №12: it fell as a write refused).
@@ -905,9 +912,10 @@ class Database extends Emitter {
         // The engine's own lease where it has one (MongoDB), the lock key of the root namespace otherwise.
         const isNative = db.capabilities.lock === 'native' && typeof db.lock === 'function';
         const onLost = (error) => this.#lostLease(error);
-        this.#lock = isNative
-          ? await db.lock({ ...lock, onLost })
-          : await acquireLock({ store: kvNamespace(db.kv, ''), path: this.#path, ...lock, onLost });
+        const store = kvNamespace(db.kv, '');
+        this.#lock = await this.#step('the lock', () =>
+          isNative ? db.lock({ ...lock, onLost }) : acquireLock({ store, path: this.#path, ...lock, onLost }),
+        );
         this.#lockKind = isNative ? 'native' : 'kv';
         // The lock key has no fence on the medium, as the engine's lease has: the holder fences itself — every write
         // asks whether the lease still holds (beaten within two thirds of its length), and one that does not is lost.
@@ -1137,7 +1145,8 @@ class Database extends Emitter {
     const writers = this.#settings.writers;
     const lock = this.#lockOptions ?? {};
     const options = { logger: this.#logger, durable: this.#settings.durable };
-    this.#slotHandle = checkEngineDb(await engine.open(this.#path, options), 'createDatabase({ engine })');
+    const handle = await this.#step('the engine', () => engine.open(this.#path, options));
+    this.#slotHandle = checkEngineDb(handle, 'createDatabase({ engine })');
     let isMarked = false;
     try {
       // One writer and several never write one database at once: the one writer's lock is read (never taken) before
@@ -1146,7 +1155,7 @@ class Database extends Emitter {
       await this.#refuseBesideOne();
       isMarked = await this.#markMany();
       const slotAskedMs = now();
-      const held = await acquireSlot({
+      const asked = {
         db: this.#slotHandle,
         path: this.#path,
         instance: writers.instance,
@@ -1157,7 +1166,8 @@ class Database extends Emitter {
         timeout: lock.timeout,
         signal: lock.signal ?? null,
         onLost: (error) => this.#lostLease(error),
-      });
+      };
+      const held = await this.#step('a slot', () => acquireSlot(asked));
       this.#slot = held.slot;
       this.#lock = held.lock;
       this.#lockKind = 'slot';
@@ -1241,7 +1251,7 @@ class Database extends Emitter {
     };
     let isAdapted = false;
     for (const mod of this.#plugins.apis) {
-      const hooks = (await mod.setup?.(context)) ?? {};
+      const hooks = (await this.#step(`the ${mod.name} plugin`, () => mod.setup?.(context))) ?? {};
       if (hooks.identity) this.#identity = hooks.identity;
       if (hooks.seal) this.#seal = hooks.seal;
       if (hooks.chain) this.#chain = hooks.chain;
@@ -1289,7 +1299,7 @@ class Database extends Emitter {
       throw manyWriters('a database with tags', 'tags');
     }
     this.#proofs = new ProofStore(kvNamespace(db.kv, 'proofs'), this.#logger);
-    this.#log = await new OpLog(this.#path, {
+    const logOptions = {
       ...this.#options.sync?.log,
       retention: this.#options.sync?.retention,
       logger: this.#logger,
@@ -1313,7 +1323,8 @@ class Database extends Emitter {
             landed: (entries, answer) => this.#landed(entries, answer),
           }
         : null,
-    });
+    };
+    this.#log = await this.#step('the log', () => new OpLog(this.#path, logOptions));
     // The clock picks up where the log left off: every stamp this node ever
     // logged is below what it will stamp next, whatever the wall clock says.
     this.#clock.observe(this.#log.latestTs);
@@ -1341,7 +1352,7 @@ class Database extends Emitter {
     await this.#loadSchema();
     // The folded tombstones listed before the catalog loads: what a read of a gone row falls back to.
     await this.#entries.open();
-    await this.#loadCatalog();
+    await this.#step('the catalog', () => this.#loadCatalog());
     if (this.#tags !== null) await this.#tags.load();
     this.#core = this.#lend();
     this.#canIssueFast =
@@ -1352,16 +1363,20 @@ class Database extends Emitter {
       this.#defer > 0 &&
       this.#lens === null;
     // The writer lands the log's tail; a follower reads what it landed.
+    let replayed = 0;
     if (!this.#isReadOnly) {
-      await this.#replayTail();
-      await this.#replayHeld();
-      await this.#syncReservations();
+      replayed = this.#log.tail().length;
+      await this.#step('the replay', async () => {
+        await this.#replayTail();
+        await this.#replayHeld();
+      });
+      await this.#step('the unique keys', () => this.#syncReservations());
     }
     // The API plugins that need the open log — the sync manager — come
     // after the replay, and hand back what the facade exposes.
     const opened = { storage: this, db, options: this.#options, settings: this.#settings, logger: this.#logger };
     for (const mod of this.#plugins.apis) {
-      const hooks = (await mod.open?.(opened)) ?? {};
+      const hooks = (await this.#step(`the ${mod.name} plugin`, () => mod.open?.(opened))) ?? {};
       if (hooks.sync) this.#sync = hooks.sync;
     }
     this.#initCollections();
@@ -1404,6 +1419,8 @@ class Database extends Emitter {
       held: this.#entries.heldSids().size,
       waiting: waitingOf(this.#core)?.ops ?? 0,
     }));
+    const said = { path: this.#path, rows: this.#catalog.size, replayed, ms: Date.now() - this.#openedAt };
+    this.#logger.debug({ event: 'open.done', ...said });
   }
 
   // What the write paths (src/commit.js, src/replication/apply.js, src/replication/join.js)
@@ -4746,9 +4763,26 @@ class Database extends Emitter {
     return this.#closing;
   }
 
+  // `run()`, a step of the open or of the close: said while it runs, once, where it takes long — which step. An open
+  // that waits for a lock, a close that hangs: nobody can tell the cause of either otherwise, and no promise rejects.
+  async #step(step, run) {
+    const slow = setTimeout(() => {
+      const told = { path: this.#path, step, ms: STEP_SLOW };
+      if (this.#closing === null) this.#logger.warn({ event: 'open.step.slow', ...told });
+      else this.#logger.warn({ event: 'close.step.slow', ...told });
+    }, STEP_SLOW);
+    slow.unref?.();
+    try {
+      return await run();
+    } finally {
+      clearTimeout(slow);
+    }
+  }
+
   // The close; with `sweep`, the drop: every store removed under the lock before it is let go of.
   async #close(sweep) {
     if (this.#isClosed) return;
+    const started = Date.now();
     // What an editor's handle holds goes to the log while writes are taken.
     try {
       await this.#flushEdits();
@@ -4765,18 +4799,10 @@ class Database extends Emitter {
     // failed is thrown after, one as it is, several as ALX_ERR_CLOSE_FAILED.
     const failures = [];
     const step = async (name, run) => {
-      // A step past CLOSE_SLOW is said while it runs, once — which step: a close that hangs is otherwise a close
-      // nobody can tell the cause of.
-      const slow = setTimeout(() => {
-        this.#logger.warn({ event: 'close.step.slow', path: this.#path, step: name, ms: CLOSE_SLOW });
-      }, CLOSE_SLOW);
-      slow.unref?.();
       try {
-        await run();
+        await this.#step(name, run);
       } catch (error) {
         failures.push(error);
-      } finally {
-        clearTimeout(slow);
       }
     };
     // The blocks first, while the engine is open and nothing is sealed: each on its own, as every step here.
@@ -4833,6 +4859,7 @@ class Database extends Emitter {
     // Several writers: the handle the slot's lock was held through.
     if (this.#slotHandle !== null) await step('the slot’s handle', () => this.#slotHandle.close());
     this.#unregister();
+    if (failures.length === 0) this.#logger.debug({ event: 'close.done', path: this.#path, ms: Date.now() - started });
     notify(this, this.#logger, 'close');
     if (failures.length === 1) throw failures[0];
     if (failures.length > 1) {

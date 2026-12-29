@@ -394,6 +394,15 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **The life of a database and of a connection is in the log.** At `debug`: `open.start`, `open.done` (how long, how much of
+  the log was replayed) and `close.done`; `sync.peer.connected` and `sync.peer.disconnected` where a node dials,
+  `sync.session.open` and `sync.session.close` where it is hosted. At `info`: `sync.bootstrap`, a state fetched whole, and
+  `sync.scopes.forgotten`, the records a lost scope took out of this node, which no op says. An open that takes long says
+  which step while it runs, at `warn` (`open.step.slow`): under `lock: 'wait'` it waited for another instance for up to a
+  minute without a word. TEL-7, SYNC-65. Budgets raised by measure: the main entry 95.1 (95.053 KB, 267 B of it), `/all`
+  283.25 (283.236 KB, 477 B), `/sync` 70.85 (70.829 KB, 140 B), `/host` 38.6 (38.575 KB, 66 B), `/hubs` 25.9 (25.853 KB,
+  24 B), and a whole browser client 139.3 (139.297 KB, 424 B).
+
 - **Failures that nobody heard are said.** Each is a line of the logger now, where a `catch` swallowed it or only an event
   carried it, gone without a listener. `/shared`: an instance that would not close (`tabs.close.failed`), a leader that
   lost the election and could not open as a follower (`tabs.demote.failed`). Hosts and hubs: a torn row that kept a node

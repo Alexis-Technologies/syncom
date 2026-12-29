@@ -194,7 +194,7 @@ What the injected `logger` receives is structured — one object per line with
 an `event` field — and the names are a stable surface for a dashboard or an
 alert to key on. Every record of a database carries `db`, its name as `syncom.db` spells it (the stored
 `name.json` once the open read it: what the open says of its lock — `storage.slot.held`, `storage.lock.takeover` —
-is said after it), and `slot` with several writers; `path` where a record names it is where the database lives,
+is said after it; `open.start` and an `open.step.slow` before that read carry the name `createDatabase()` was given, or the path), and `slot` with several writers; `path` where a record names it is where the database lives,
 and a duration is `ms`:
 
 | Level | `event` | When |
@@ -233,6 +233,10 @@ and a duration is `ms`:
 | warn | `sync.blobPut.removed` | hosting side: an object a peer said it had uploaded to a signed URL (`done`) was proven not to be the digest's bytes, and taken out of the store (`digest`, `sid`, `name`, `node`, `size` — what lay there). The one thing a host removes on a peer's call; answered 400 `BLOB_MISMATCH`, counted `received` / `mismatch` |
 | warn | `sync.blob.mismatch` | dialing side: a peer answered `syncom/blob` with bytes whose SHA-256 is not the digest asked (`url`, `node`, `digest`) — dropped, the next peer asked |
 | info | `tabs.promoted`, `tabs.demoted` | an instance of `@alexify/syncom/shared` became the leader (`path`, `generation`, `first`: the first lead or a failover) or lost the election and follows again (`path`, `generation`) |
+| debug | `sync.peer.connected`, `sync.peer.disconnected` | dialing side: a host answered this node's hello, again after every reconnect (`url`, `node` the host's id), and the link to it went down (`url`, `node`, null before the first hello) |
+| debug | `sync.session.open`, `sync.session.close` | hosting side: a peer greeted on its connection (`node`, `principal` its user's id or null, `scopes` it was granted), and that session over (`node`, `principal`): its connection closed, another hello in its place, its identity over. A read that carries its hello opens none |
+| info | `sync.bootstrap` | dialing side: a state was fetched whole from a host, or of `scopes` granted since (null for all): `url`, `node`, `records`, `pages`, `ms`; also a `bootstrap` event and the `syncom.bootstrap` span |
+| info | `sync.scopes.forgotten` | dialing side: records of the `scopes` this node lost were taken out of it (`url`, `records`: how many), behind `ALX_ERR_REVOKED` and without an `onRevoke` hook. No op says it, so no other line does |
 | info | `sync.revoke` | scopes taken back from a node (`node`, `scopes`, `via`: `local` for `sync.revoke()` here, `shared` for one folded from the shared log) |
 | info | `sync.unrevoke` | scopes given back to a node (`node`, `scopes`, `via` as above) |
 | info | `attachments.sweep` | `db.attachments.sweep()` ran: the blobs the store held (`blobs`), the digests marked (`marked`), the blobs removed (`removed`; none under `dryRun`), the puts in flight kept (`pending`), the published copies taken back (`unpublished`; only over a store that publishes), the write sessions nobody finished that were collected (`sessions`; none under `dryRun`), `ms` |
@@ -309,6 +313,8 @@ and a duration is `ms`:
 | info | `uniques.backfill` | a unique key came to be reserved by the storage and its values were laid (`entity`, `key`, `values`, `duplicates`, `unsaid` — the duplicates past the first 32, which have no `uniques.duplicate` line of their own) |
 | warn | `uniques.duplicate` | the backfill of a unique key found a value two records hold: the smallest sid keeps the reservation (`entity`, `key`, `sid` — the record without it, `other` — its holder; never the value). Also a `conflict` event, which nobody can hear yet at an open, and `syncom.conflicts` (`unique`) — the first 32 a backfill finds; a `conflict` event for every one |
 | info | `storage.temp.swept` | a writer's open took the temporary files a crash left of atomic writes out of the database's directories (`path`, `count`); said only where there were any — a close stops a sweep still on its way, before the lock goes, and the next holder sweeps the rest |
+| debug | `open.start`, `open.done`, `close.done` | the life of a database: an open begun (`path`, `engine`, `writers`: `one` or `many`, `readOnly`) and done (`path`, `rows` of the catalog, tombstones among them, `replayed`, the log's entries applied again, `ms`), a close done with nothing failed (`path`, `ms`). An open or a close that failed is not `done`: its error is the caller's |
+| warn | `open.step.slow` | a step of `createDatabase()` has run for five seconds and is not done (`path`, `step`: `the engine`, `the lock`, `a slot`, `the <name> plugin`, `the log`, `the catalog`, `the replay`, `the unique keys`; `ms`): said once a step while it runs, so an open that waits says for what — under `lock: 'wait'`, another instance's lock |
 | warn | `close.step.slow` | a step of `close()` has run for five seconds and is not done (`path`, `step` — `a block of the database`, `replication`, `the named locks`, `the maintenance`, `the landings, the catalog and the log`, `what was heard`, `the lock`, `the engine`…, `ms`): said once while it runs, so a close that hangs says where |
 | warn | `storage.temp.sweep.failed` | that sweep failed (`path`, `err`): the medium's failure; the files stay for the next open, nothing else is affected |
 | info | `open.duplicate.closed` | `closeDuplicates`: the writer of this process open at the same path was closed for this one (`path`) |

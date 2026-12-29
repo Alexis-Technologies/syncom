@@ -19,8 +19,15 @@ console itself to see every level:
 
 <<< @/examples/logger.mjs#default
 
-Both lines above are routine, logged at `debug` the first time a database opens. A logger you give hears every
-level and filters by its own; give the database one with levels to keep production logs to what matters.
+All of these lines are routine, logged at `debug`: the open begun and done, and what a first open makes. A logger you
+give hears every level and filters by its own; give the database one with levels to keep production logs to what
+matters.
+
+The same rule holds wherever syncom takes a `logger`: without one the console hears `warn` and `error`, `false` (or
+`null`) silences it, and one you give hears everything. Functions that work on a closed database take their own, since
+there is no database to ask: [`copyEngine()`](./migration-storage), `rotateAtRest()`, `dropDatabase()`. So does
+[`serveEngine()`](./storage-remote). It runs next to the files, in a worker, and a logger does not cross the port: what
+the storage says of a damaged file is heard there and not in the page.
 
 ## Send logs to pino
 
@@ -46,6 +53,20 @@ A level the logger does not have is skipped, so the smallest filter is an object
 should handle in code (an op a peer sent that this node refused, a record file that could not be written), so a
 silent database is not a blind one if you listen to it. Tests usually pass `logger: false`.
 
+## What gets a line
+
+syncom logs two kinds of things. The first is a failure that no promise of yours reports: something that went wrong
+in the background, in an event listener, or while cleaning up after another error. The second is work on the whole
+database: an open and a close, an [import or an export](./import-export#see-what-an-export-or-an-import-did), a copy to
+another storage, a [branch](./branches) merged, records [migrated](./migration-schema), a peer connected, a state
+fetched from a host. That work gets one line when it is done, and one that says how far it came if it fails partway.
+
+A single read or write never gets a line, and neither does an error your own call already rejected with. To count and
+time those, use [telemetry](./telemetry).
+
+If an open seems to hang, look for `open.step.slow` at `warn`. A step that takes more than five seconds is named while
+it still runs, such as `the lock` when another instance holds the database. `close.step.slow` does the same for a close.
+
 ## React to named events
 
 The `event` names are a stable surface: a dashboard, an alert or a log query can key on them. Route lines by name
@@ -62,8 +83,8 @@ everywhere:
 - `warn`: something was refused or skipped and the database carried on, such as `sync.op.invalid` for a peer's op
   that failed this node's [validation](./schema-validation), or `listener.error`;
 - `info`: something worth saying out loud, such as `schema.upgrade` when a directory opens under a newer schema
-  version, or `database.drop`;
-- `debug`: routine work, such as `catalog.rebuild` or `log.epoch.new`.
+  version, `dump.import`, `sync.bootstrap` or `database.drop`;
+- `debug`: routine work, such as `open.done`, `sync.peer.connected` or `catalog.rebuild`.
 
 Many `error` and `warn` lines have a matching `error` event on the database or its sync manager carrying a `code`
 (`ALX_ERR_UNPERSISTED`, `ALX_ERR_OP_INVALID`, `ALX_ERR_SKEW`…). Handle those in code with `db.on('error', …)`, and use the log for what an

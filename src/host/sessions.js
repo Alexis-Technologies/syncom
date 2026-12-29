@@ -528,6 +528,8 @@ class Session {
     this.watch = null;
     this.state.asker.leave();
     dropSession(this.#host, this);
+    const { node, principalId } = this.state;
+    this.#host.logger.debug({ event: 'sync.session.close', node, principal: principalId });
   }
 }
 

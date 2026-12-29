@@ -429,7 +429,9 @@ const ENTRIES = [
   // that never syncs carries none of it (104.478 KB measured, 10.4 KB less).
   // 94.8 with no engine of its own in a browser (@alexify/syncom/fs; 2026-12-28): a page over IndexedDB carried the files
   // engine and OPFS (94.755 KB measured, 9.7 KB less).
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 94.8 },
+  // 95.1 with the life of a database and of a connection in the log (2026-12-29) (95.053 KB measured, 267 B of it).
+  // 95.1, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 95.1 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -1368,7 +1370,9 @@ const ENTRIES = [
   // 282.55 with whole-database operations that say what they did (2026-12-29) (282.532 KB measured, 378 B of it).
   // 282.55, raised by measure.
   // 282.8 with failures nobody heard said (2026-12-29) (282.771 KB measured, 244 B of it). 282.8, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 282.8 },
+  // 283.25 with the life of a database and of a connection in the log (2026-12-29) (283.236 KB measured, 477 B of it).
+  // 283.25, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 283.25 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1938,7 +1942,9 @@ const ENTRIES = [
   // alone never ran (35.474 KB measured, 33.9 KB less).
   // 70.7 with the paths of a peer's state, which it brings (src/replication/), and what of the core they stand on: none
   // of it new to a database that syncs — a client in one bundle weighs what it weighed (70.691 KB measured).
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 70.7 },
+  // 70.85 with the life of a database and of a connection in the log (2026-12-29) (70.829 KB measured, 140 B of it).
+  // 70.85, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 70.85 },
   // What takes another node's state, the core's until 2026-12-28: a peer's page, a joined snapshot, a refused op undone.
   // Alone it bundles what it folds and writes with — the op model, the log, the commit path — which every database has:
   // beside the core it is some 10 KB, the main entry's until then (43.251 KB measured).
@@ -1955,9 +1961,13 @@ const ENTRIES = [
   // 38.5 with a host that cannot tell which record names a blob, and a sweep without its tags (2026-12-29) (38.487 KB
   // measured, 90 B of it). 38.5, raised by measure.
   // 38.55 with failures nobody heard said (2026-12-29) (38.511 KB measured, 24 B of it). 38.55, raised by measure.
-  { label: 'host — browser (@alexify/syncom/host)', entry: 'src/host/host.js', platform: 'browser', budget: 38.55 },
+  // 38.6 with the life of a database and of a connection in the log (2026-12-29) (38.575 KB measured, 66 B of it).
+  // 38.6, raised by measure.
+  { label: 'host — browser (@alexify/syncom/host)', entry: 'src/host/host.js', platform: 'browser', budget: 38.6 },
   // The hubs of a shared log: servers', and self-contained all the same (25.809 KB measured, 2026-12-28).
-  { label: 'hubs — browser (@alexify/syncom/hubs)', entry: 'src/hubs/hubs.js', platform: 'browser', budget: 25.85 },
+  // 25.9 with the life of a database and of a connection in the log (2026-12-29) (25.853 KB measured, 24 B of it).
+  // 25.9, raised by measure.
+  { label: 'hubs — browser (@alexify/syncom/hubs)', entry: 'src/hubs/hubs.js', platform: 'browser', budget: 25.9 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -2848,7 +2858,9 @@ const COMPOSITE_TOLERANCE_KB = 0.35;
 // not theirs, says whether a client got lighter.
 const CLIENT = ['index.js', 'src/idb/idb.js', 'src/sync/sync.js'];
 // 138.95 since the host's side and the files engine left it (138.914 KB measured, 2026-12-28); 181.5 before.
-const CLIENT_BUDGET_KB = 138.95;
+// 139.3 with the life of a database and of a connection in the log (2026-12-29) (139.297 KB measured, 424 B of it).
+// 139.3, raised by measure.
+const CLIENT_BUDGET_KB = 139.3;
 
 const together = (entries) => ({
   contents: entries.map((entry, i) => `import * as m${i} from './${entry}'; globalThis.m${i} = m${i};`).join('\n'),
