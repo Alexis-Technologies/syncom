@@ -72,6 +72,15 @@ Give a less trusted side, such as a window that renders remote content, its own 
 the start (a refused call, like the `allow` one above, counts as a failure); `closed` turns true once the port is
 gone.
 
+## Hear what the serving side says
+
+A [logger](./logger) is made of functions, and functions do not cross a port. What the engine says of its files, such as
+a damaged part of the operation log, and what the serving side refuses are therefore logged where `serveEngine()` runs.
+Without a `logger` option that worker's console gets the warnings and errors. Pass your own to collect them, or
+`logger: false` for silence:
+
+<<< @/examples/storage-remote.mjs#logger
+
 ## Skip the question when you know the answer
 
 `connectEngine()` costs one round trip to learn the served engine's name and capabilities. When you started the

@@ -72,3 +72,16 @@ await again.insert({ text: 'over remoteEngine' });
 await again.close();
 await known.close();
 await served.close();
+
+const logged = new MessageChannel();
+const lines = [];
+const logger = { warn: (line) => lines.push(line), error: (line) => lines.push(line) };
+// #region logger
+// In the worker: `logger` is any object with the level methods you want, such as pino.
+const speaking = serveEngine(memoryEngine(), logged.port1, { allow: ['board'], logger });
+// #endregion logger
+const asking = await connectEngine(logged.port2);
+await assert.rejects(createDatabase({ path: 'other', engine: asking, logger: false }));
+assert.equal(lines[0].event, 'engines.serve.refused');
+await asking.close();
+await speaking.close();

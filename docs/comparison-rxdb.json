@@ -1572,8 +1572,8 @@
         },
         "size": {
           "mark": "",
-          "text": "103.4 KB min+gzip: the core (94.8 KB) and the IndexedDB engine; 282.1 KB `@alexify/syncom/all`, everything",
-          "source": "node scripts/size.js (2026-12-28)"
+          "text": "103.7 KB min+gzip: the core (95.1 KB) and the IndexedDB engine; 283.2 KB `@alexify/syncom/all`, everything",
+          "source": "node scripts/size.js (2026-12-29)"
         },
         "sizeSync": {
           "mark": "",
@@ -1582,7 +1582,7 @@
         },
         "sizeGate": {
           "mark": "✅",
-          "text": "`pnpm size` fails CI when any entry passes its budget (the core 94.8 KB, `/all` 282.1 KB, each subpath its own, and a whole client: the core, `/idb` and `/sync` in one bundle)",
+          "text": "`pnpm size` fails CI when any entry passes its budget (the core 95.1 KB, `/all` 283.25 KB, each subpath its own, and a whole client: the core, `/idb` and `/sync` in one bundle)",
           "source": "scripts/size.js (ENTRIES budgets, CLIENT)"
         },
         "node": {
