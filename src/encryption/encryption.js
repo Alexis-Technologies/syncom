@@ -302,13 +302,16 @@ const rotateAtRest = async (target, { path, from, to, into, batch, wrap, logger:
   const logger = createLogger(given);
   const counts = await copyEngine(source, destination, { path, targetPath, batch, logger });
   // The fence: the source says where it went (sealed under its own key), and opens nowhere until dropped.
-  const moved = JSON.stringify({ to: { path: targetPath, engine: engineName }, at: Date.now() });
+  const where = { path: targetPath, engine: engineName };
+  const moved = JSON.stringify({ to: where, at: Date.now() });
   const db = await source.open(path, { logger });
   try {
     await db.kv.put('', MOVED_FILE, moved, { atomic: true });
   } finally {
     await db.close();
   }
+  // From here on it opens nowhere but there: who finds it refused reads why.
+  logger.info({ event: 'database.moved', path, to: where });
   return counts;
 };
 

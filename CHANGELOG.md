@@ -394,6 +394,17 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **Every operation over a whole database says what it did.** A copy of a database whose log had lost a segment answered
+  `entries: 0` and nothing else. `copyEngine()` says what it copied (`engines.copy`), what its source holds that does not
+  read (`engines.copy.unread`, beside the lines an open would write) and what it could not clean up behind itself
+  (`engines.copy.cleanup.failed`); `rotateAtRest()` where the database went (`database.moved`); `dropDatabase()` what
+  `drop()` said already (`database.drop`). `branch.fork`, `branch.merge` and `branch.drop` say a branch's life, and
+  `branch.merge.failed` how far a merge had come; a fork that could not take its files away again, which was silent, is
+  `branch.sweep.failed`. `migrate()` is `schema.migrated`, or `schema.migrate.failed` with how many records it had moved.
+  ENG-22, BRANCH-5, SCHEMA-7. Budgets raised by measure: `/engines` 20 (19.988 KB, 224 B of it), `/branch` 8.65 (8.619
+  KB, 216 B), `/all` 282.55 (282.532 KB, 378 B), `/encryption` 19.75 (19.742 KB, 262 B), `/schema` 9.45 (9.438 KB, 99 B),
+  `/dump` 16.75 (16.730 KB, 234 B).
+
 - **A dump says what it did.** An import of thousands of records left no trace in the log, and one that broke halfway did
   not say how much it had written. Each operation is one line now: `dump.export`, `dump.export.blobs` and `dump.import`
   at `info`, `dump.import.failed` at `warn` with how many records had landed. An export left before its last page is

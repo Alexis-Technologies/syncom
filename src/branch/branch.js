@@ -96,24 +96,26 @@ const carrierOf = (source, into, carried, isCarrying = true) => {
   return { land, told };
 };
 
-// Every page of `pages(cursor)` joined into `into`, as the node `from`'s state.
-const join = async (into, pages, from, carrier) => {
+// What was handed over so far, counted as it lands: what one that failed halfway had done is told by it.
+const nothingYet = () => ({ ops: 0, records: 0, pages: 0, joined: false });
+
+// Every page of `pages(cursor)` joined into `into`, as the node `from`'s state, counted into `done`.
+const join = async (into, pages, from, carrier, done) => {
   let cursor = null;
-  let count = 0;
   do {
     const page = await pages(cursor);
     if (page.records.length > 0) {
       const records = asJson(page.records);
       await carrier.land(records, () => into.mergeSnapshot(records, { from }));
+      done.records += records.length;
     }
     cursor = page.cursor;
-    count++;
+    done.pages++;
   } while (cursor !== null);
-  return count;
 };
 
-// Everything `source` has that `into` lacks, handed over through `carrier`: `{ ops, pages, joined }`.
-const handOver = async (source, into, carrier) => {
+// Everything `source` has that `into` lacks, handed over through `carrier`, counted into `done`.
+const handOver = async (source, into, carrier, done) => {
   const vector = into.vector;
   // Every stream, not the source's own alone: a merge is the receiver's one
   // way to a third node's ops the source holds, so a stream the source
@@ -124,21 +126,19 @@ const handOver = async (source, into, carrier) => {
   if (Object.keys(unreachable(first, vector)).length > 0) {
     // Of before the pages: what lands while they go out is on none of them, or on one, and comes with the next merge.
     const { vector: whole } = source.log.landed();
-    const pages = await join(into, (cursor) => source.snapshot({ cursor }), from, carrier);
+    done.joined = true;
+    await join(into, (cursor) => source.snapshot({ cursor }), from, carrier, done);
     await into.adoptVector(whole, { from, proofs: await source[SOURCE].proofsOf(whole) });
-    return { ops: 0, pages, joined: true };
+    return;
   }
-  let applied = 0;
-  let pages = 0;
   for (let index = 0; index < ops.length; index += DEFAULT_PAGE_SIZE) {
     const page = asJson(ops.slice(index, index + DEFAULT_PAGE_SIZE));
     await carrier.land(page, async () => {
       const result = await into.applyRemote(page, { via: { url: null, node: from }, adoptFrom: from });
-      applied += result.applied;
+      done.ops += result.applied;
     });
-    pages++;
+    done.pages++;
   }
-  return { ops: applied, pages, joined: false };
 };
 
 /**
@@ -155,9 +155,24 @@ const merge = async (source, { into, signal, onProgress } = {}) => {
     throw new ArgumentError('merge() takes two storages: merge(source, { into })');
   }
   if (source === into) throw new ArgumentError('merge(): a storage does not merge into itself');
-  const carrier = carrierOf(source, into, carrying({ signal, onProgress }, into[SOURCE].logger, 'merge()'));
-  const result = await handOver(source, into, carrier);
-  return { ...result, ...(await carrier.told()) };
+  const { logger } = into[SOURCE];
+  const carried = carrying({ signal, onProgress }, logger, 'merge()');
+  const carrier = carrierOf(source, into, carried);
+  const started = Date.now();
+  const done = nothingYet();
+  const said = () => ({ from: source.nodeId, ...done, ms: Date.now() - started });
+  let told = null;
+  try {
+    await handOver(source, into, carrier, done);
+    told = await carrier.told();
+  } catch (error) {
+    // What landed by then stays, and the same merge goes on from there: how much, the error does not say.
+    logger.warn({ event: 'branch.merge.failed', ...said(), blobs: carried.blobs, err: error });
+    throw error;
+  }
+  logger.info({ event: 'branch.merge', ...said(), blobs: told.blobs, missing: told.missing.length });
+  const { ops, pages, joined } = done;
+  return { ops, pages, joined, ...told };
 };
 
 /**
@@ -222,12 +237,15 @@ const branch = async (parent, given = {}) => {
   const child = await new Database({ ...rest, ...where, path, name, sync, plugins });
   const origin = parent.nodeId;
   const carrier = carrierOf(parent, child, carried, isCarrying);
+  const { logger } = parent[SOURCE];
+  const started = Date.now();
+  const done = nothingYet();
   let forkedAt = null;
   try {
     if (from !== null) {
       // At a tag, or at any version the parent's log can still give exactly.
       const view = typeof from.tag === 'string' ? parent.at(from.tag) : parent.atVersion(from.at);
-      await join(child, (cursor) => view.snapshot({ cursor }), origin, carrier);
+      await join(child, (cursor) => view.snapshot({ cursor }), origin, carrier, done);
       await child.adoptVector(view.vector, { from: origin, proofs: await parent[SOURCE].proofsOf(view.vector) });
       const tag = typeof from.tag === 'string' ? from.tag : null;
       forkedAt = { eventId: view.eventId, vector: view.vector, ts: view.ts, tag, at: tag === null ? from.at : null };
@@ -235,19 +253,22 @@ const branch = async (parent, given = {}) => {
       // The parent's position before paging; what lands while the pages go
       // out is caught up as ops, so the branch stands at one cut.
       const { vector } = parent.log.landed();
-      await join(child, (cursor) => parent.snapshot({ cursor }), origin, carrier);
+      await join(child, (cursor) => parent.snapshot({ cursor }), origin, carrier, done);
       await child.adoptVector(vector, { from: origin, proofs: await parent[SOURCE].proofsOf(vector) });
       forkedAt = { ...parent.log.landed(), ts: parent.log.latestTs, tag: null, at: null };
-      await handOver(parent, child, carrier);
+      await handOver(parent, child, carrier, done);
     }
-    const { missing } = await carrier.told();
+    const { blobs, missing } = await carrier.told();
     // Counted whole and named in part: a fork of a large store without its bytes named every one, in a file read whole.
     const told = { count: missing.length, sample: missing.slice(0, MAX_NAMED) };
     const info = { format: FORMAT, parent: origin, forkedAt, createdAt: Date.now(), missing: told };
     await child[DB].kv.put('', FILE, JSON.stringify(info), { atomic: true });
+    const said = { path, node: child.nodeId, tag: forkedAt.tag, records: done.records, blobs, missing: missing.length };
+    logger.info({ event: 'branch.fork', ...said, ms: Date.now() - started });
   } catch (error) {
-    // Nothing half-made stays: a retry opens a new identity, not this one.
-    await sweep(child).catch(() => {});
+    // Nothing half-made stays: a retry opens a new identity, not this one. Where it does stay, the next `branch()` there
+    // is refused for a path that holds files, and this is the one word on whose they are.
+    await sweep(child).catch((cause) => logger.warn({ event: 'branch.sweep.failed', path, err: cause }));
     throw error;
   }
   return child;
@@ -293,6 +314,7 @@ const drop = async (storage) => {
   if ((await branchInfo(storage)) === null) {
     throw new ArgumentError(`drop() takes a branch: ${storage.path} holds no ${FILE}`);
   }
+  storage[SOURCE].logger.info({ event: 'branch.drop', path: storage.path });
   await sweep(storage);
 };
 

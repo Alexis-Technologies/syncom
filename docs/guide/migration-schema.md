@@ -111,6 +111,9 @@ records that are already current (a record a write or another node migrated firs
 twice does nothing the second time. `{ entities: ['Task'] }` limits it to some collections and `{ batch }` sets
 how many records go between turns of the event loop.
 
+The [logger](./logger) says how it went: `schema.migrated` with the counts, or, when it fails partway,
+`schema.migrate.failed` with how many records it had moved. Those stay migrated; run it again for the rest.
+
 Run it on one node, after the nodes that write have upgraded. A node still on version 1 reads the migrated
 records as they are (with `name`), as the next section explains.
 

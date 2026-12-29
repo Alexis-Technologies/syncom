@@ -56,6 +56,7 @@ const dropDatabase = async (path, options = {}) => {
     // Several instances' database: none of them is open while it goes — asked under the lock, which keeps an
     // instance that opens meanwhile from going past its own look at it.
     if (isMarked) await refuseHeldSlots({ db, path });
+    logger.info({ event: 'database.drop', path });
     await engine.remove(path);
   } finally {
     // The lock went with the rest: its release finds nothing to let go of.

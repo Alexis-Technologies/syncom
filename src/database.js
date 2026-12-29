@@ -4106,7 +4106,8 @@ class Database extends Emitter {
     this.#logger.info({ event: 'database.drop', path: this.#path });
     if (this.#closing !== null) {
       await this.#closing;
-      return dropDatabase(this.#path, { engine: this.#engine });
+      // Said above.
+      return dropDatabase(this.#path, { engine: this.#engine, logger: false });
     }
     this.#closing = this.#close(true);
     return this.#closing;

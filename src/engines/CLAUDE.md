@@ -71,6 +71,11 @@ src/engines/copy.js       copyEngine(from, to, { path, batch, blobs, logger }): 
   (src/engine.js) and a tag's — a plugin's namespace of its own is added there — less `locks` and `waits` (a named lock is its
   holder's, a ticket its waiter's) and `uniques`: a unique key's reservations and the core's marker of the keys reserved are derived from the
   records, so neither the namespace nor the `uniques` store is copied, and the target reserves again at its open.
+- **What a copy could not read, or could not clean up, is said: nobody's promise rejects with it.** Both media are opened
+  with the caller's logger (`createLogger`): a segment of the source's log that fails its checksum is not in the copy, and
+  a copy of such a database answered `entries: 0` and nothing else. `tags.json` that does not read and records carried
+  as text are `engines.copy.unread`; of a cleanup's failures one is thrown, where the copy itself did not throw, and the
+  rest are `engines.copy.cleanup.failed` with the step. The copy done is one line, `engines.copy`.
 - **A copy may land beside its source.** `copyEngine(from, to, { path, targetPath })` opens the target at `targetPath`
   (`path` by default): the at-rest key's rotation copies a database into another path of the same engine, sealed under
   the new key; the same engine and the same path is refused (a TypeError) before anything is held. The attachments'
