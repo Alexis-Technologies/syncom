@@ -80,6 +80,10 @@ value }` or `{ ok: false, error: describe(error) }`, never a thrown error, so a 
   identity (ALX_ERR_READ_ONLY tried again every step, `ALX_ERR_LEADER_LOST` `fresh` past `failover`); `close()` stops the live
   things, rejects the waiters, closes the channel, waits for a promotion in flight, closes the database and
   releases the election LAST, so the next leader never meets this one's database lock.
+- **What is done with is closed by `#letGo`, and said where that fails** (`tabs.close.failed`): the follower behind a
+  promotion, the writer behind a loss, the handles. The logger is the instance's, so where `#db` is null already it is
+  handed over. A channel is let go of in silence: it is dropped because it broke. A demotion that cannot open a
+  follower leaves the facade on its old writer: `tabs.demote.failed`, at `error`.
 - **The election is Web Locks first, and re-armable.** `navigator.locks.request('syncom:leader:<path>', { mode:
 'exclusive' })` — a name apart from the database's own `syncom:<path>` lock, which the leader's `createDatabase`
   takes — resolves when granted and lets go with the tab. The heartbeat (a BroadcastChannel-shaped `channel`) is

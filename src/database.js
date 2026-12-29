@@ -879,7 +879,7 @@ class Database extends Emitter {
       this.#isManyFollower = await isMarkedMany(db);
     }
     if (this.#isReadOnly && !this.#isManyFollower && shared !== true) {
-      await db.close().catch(NOOP);
+      await db.close().catch((cause) => this.#logger.warn({ event: 'open.close.failed', err: cause }));
       throw this.#notShared();
     }
     this.#rawBlobs = db.blobs;

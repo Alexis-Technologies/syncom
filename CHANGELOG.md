@@ -394,6 +394,16 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **Failures that nobody heard are said.** Each is a line of the logger now, where a `catch` swallowed it or only an event
+  carried it, gone without a listener. `/shared`: an instance that would not close (`tabs.close.failed`), a leader that
+  lost the election and could not open as a follower (`tabs.demote.failed`). Hosts and hubs: a torn row that kept a node
+  from greeting for good (`sync.node.unread`), a write another hub reports refused (`sync.error`), a slot's cursor that
+  does not read (`shared.cursor.unreadable`). A purge that could not look through the evidence copies
+  (`log.corrupt.unscrubbed`). Telemetry that was given and records nothing, which used to be off in silence
+  (`telemetry.unusable`; `createTelemetry()` takes a `logger`). TEL-6, TABS-8. Budgets raised by measure: `/fs` 15.75
+  (15.727 KB, 31 B of it), `/blobs` 7.35 (7.324 KB, 30 B), `/all` 282.8 (282.771 KB, 244 B), `/host` 38.55 (38.511 KB,
+  24 B), `/telemetry` 6.85 (6.822 KB, 351 B), `/shared` 10.55 (10.516 KB, 86 B).
+
 - **Every operation over a whole database says what it did.** A copy of a database whose log had lost a segment answered
   `entries: 0` and nothing else. `copyEngine()` says what it copied (`engines.copy`), what its source holds that does not
   read (`engines.copy.unread`, beside the lines an open would write) and what it could not clean up behind itself

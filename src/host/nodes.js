@@ -174,7 +174,10 @@ class NodeBindings {
   }
 
   async #read(node) {
-    return rowOf(await this.#rows.read(node));
+    const row = rowOf(await this.#rows.read(node));
+    // Torn: whoever greets as it is refused as if it were another's, until it is released (`sync.release`).
+    if (row.principal === '') this.#storage.logger.warn({ event: 'sync.node.unread', node, err: null });
+    return row;
   }
 }
 

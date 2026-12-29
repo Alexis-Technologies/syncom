@@ -1669,10 +1669,10 @@ const { telemetry, createTelemetry } = require('@alexify/syncom/telemetry');
 `telemetry` is the plugin: `createDatabase({ plugins: [telemetry], telemetry })` adapts
 `{ api }` (the `@opentelemetry/api` module) or `{ tracer, meter }` into the
 writer the engine records through (see [OpenTelemetry](../guide/telemetry)).
-`createTelemetry(options)` builds that writer by hand — for an `OpLog` opened
+`createTelemetry(options, { logger }?)` builds that writer by hand — for an `OpLog` opened
 on its own, or to give `createDatabase({ telemetry })` as it is, which the core takes
 without the plugin (duck-typed: `enabled`, `withSpan`); nothing usable is the
-frozen disabled writer, whose `withSpan` still runs its callback. Without the
+frozen disabled writer, whose `withSpan` still runs its callback, and is said to `logger` (`telemetry.unusable`). Without the
 plugin an api or a tracer given to `createDatabase()` is `ALX_ERR_PLUGIN_MISSING`.
 
 ## Engines and backends

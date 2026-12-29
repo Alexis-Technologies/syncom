@@ -1607,7 +1607,10 @@ class SyncManager extends Emitter {
     const options = { isWhole: true, isTold: true, via, url: null };
     const { news, failure } = await this.#undoing.undo(refused, records, options);
     for (let i = 0; i < news.length; i++) {
-      if (news[i].isOwn) notify(this, this.#storage.logger, 'error', writeRefused(`The hub ${node}`, news[i]));
+      if (!news[i].isOwn) continue;
+      const refusal = writeRefused(`The hub ${node}`, news[i]);
+      this.#storage.logger.warn({ event: 'sync.error', url: null, node, err: refusal });
+      notify(this, this.#storage.logger, 'error', refusal);
     }
     // The entry is taken again (src/hubs/shared.js).
     if (failure !== null) throw failure;

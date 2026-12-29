@@ -436,7 +436,8 @@ const ENTRIES = [
   // guards it too.
   { label: 'wrpc adapter — browser (@alexify/syncom/wrpc)', entry: 'src/wrpc/wrpc.js', platform: 'browser', budget: 2 },
   // The files engine and OPFS, which the browser entry has no more (15.696 KB measured, 2026-12-28).
-  { label: 'fs — browser (@alexify/syncom/fs)', entry: 'src/fs/fs.js', platform: 'browser', budget: 15.7 },
+  // 15.75 with failures nobody heard said (2026-12-29) (15.727 KB measured, 31 B of it). 15.75, raised by measure.
+  { label: 'fs — browser (@alexify/syncom/fs)', entry: 'src/fs/fs.js', platform: 'browser', budget: 15.75 },
   // Smart contracts: off the main entry on purpose (a `new Function` over
   // chain data), so a node that never imports the subpath never pays for it
   // — in bytes or in attack surface.
@@ -647,7 +648,8 @@ const ENTRIES = [
   // share their rows (code review №12, cluster 11) (7.229 KB measured, 35 B of it). 7.25, raised by measure.
   // 7.3 with the engine contract, its wrappers and the port (code review №12, cluster 13) (7.286 KB measured, 59 B
   // of it). 7.3, raised by measure.
-  { label: 'blobs — browser (@alexify/syncom/blobs)', entry: 'src/blobs/blobs.js', platform: 'browser', budget: 7.3 },
+  // 7.35 with failures nobody heard said (2026-12-29) (7.324 KB measured, 30 B of it). 7.35, raised by measure.
+  { label: 'blobs — browser (@alexify/syncom/blobs)', entry: 'src/blobs/blobs.js', platform: 'browser', budget: 7.35 },
   // The blobs store over S3, through an AWS SDK v3 client handed in: the keys, the five commands, a body read within
   // a bound, the store's failure — with errors.js for its code (3.246 KB measured, 2026-12-12). No signer and no
   // HTTP of its own: the client's.
@@ -1365,7 +1367,8 @@ const ENTRIES = [
   // measured, 125 B of it). 282.2, raised by measure.
   // 282.55 with whole-database operations that say what they did (2026-12-29) (282.532 KB measured, 378 B of it).
   // 282.55, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 282.55 },
+  // 282.8 with failures nobody heard said (2026-12-29) (282.771 KB measured, 244 B of it). 282.8, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 282.8 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1951,7 +1954,8 @@ const ENTRIES = [
   // its peers over WebRTC carries it (38.379 KB measured, 2026-12-28); most of it is beside `/sync` in one bundle.
   // 38.5 with a host that cannot tell which record names a blob, and a sweep without its tags (2026-12-29) (38.487 KB
   // measured, 90 B of it). 38.5, raised by measure.
-  { label: 'host — browser (@alexify/syncom/host)', entry: 'src/host/host.js', platform: 'browser', budget: 38.5 },
+  // 38.55 with failures nobody heard said (2026-12-29) (38.511 KB measured, 24 B of it). 38.55, raised by measure.
+  { label: 'host — browser (@alexify/syncom/host)', entry: 'src/host/host.js', platform: 'browser', budget: 38.55 },
   // The hubs of a shared log: servers', and self-contained all the same (25.809 KB measured, 2026-12-28).
   { label: 'hubs — browser (@alexify/syncom/hubs)', entry: 'src/hubs/hubs.js', platform: 'browser', budget: 25.85 },
   // The schema: the definitions read once, the validator adapters, the lens.
@@ -2028,7 +2032,8 @@ const ENTRIES = [
     // 6.45 with a hub's words that nothing blocks (2026-12-28) (6.429 KB measured, 59 B of it). 6.45, raised by
     // measure.
     // 6.5 with rights asked for who is there (2026-12-28) (6.479 KB measured, 52 B of it). 6.5, raised by measure.
-    budget: 6.5,
+    // 6.85 with failures nobody heard said (2026-12-29) (6.822 KB measured, 351 B of it). 6.85, raised by measure.
+    budget: 6.85,
   },
   // Queries: the predicate, the planner and the cursor, measured ALONE with
   // the catalog's value keys it shares with the core.
@@ -2623,7 +2628,8 @@ const ENTRIES = [
     // 95 B of it). 10.25, raised by measure.
     // 10.45 with one rule in one place (code review №12, cluster 14) (10.432 KB measured, 199 B of it). 10.45,
     // raised by measure.
-    budget: 10.45,
+    // 10.55 with failures nobody heard said (2026-12-29) (10.516 KB measured, 86 B of it). 10.55, raised by measure.
+    budget: 10.55,
   },
   // What a test stands on: the in-process link, the mesh and the memory engine it re-exports (3.6 KB of the row) —
   // the plan said 3 KB for the link and the mesh alone; 6.5 measured (sync-parity plan, S6). 7, set by name.

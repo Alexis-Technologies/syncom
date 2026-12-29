@@ -2,7 +2,7 @@
 
 // OpenTelemetry with no dependency on OpenTelemetry (@alexify/syncom/telemetry).
 //
-// Nothing here imports anything: the caller injects either the
+// Nothing here imports OpenTelemetry: the caller injects either the
 // `@opentelemetry/api` module or pre-built tracer/meter instances, and every
 // one of them is duck-typed. The shape mirrors wrpc's `telemetry` option so a
 // host can hand the same object to both packages — and the two then meet in
@@ -17,7 +17,10 @@
 // plugin `createDatabase({ telemetry: { api } })` is ALX_ERR_PLUGIN_MISSING; a writer given as
 // it is the core takes without the plugin. Every recording path is
 // contained — a tracer, meter, span or instrument that throws must never
-// break a write.
+// break a write. What was given and records nothing is said once, as the
+// writer is made (`telemetry.unusable`): asked for and silently off, nobody
+// learned of it before the dashboard was needed. Requires writer.js and
+// logger.js only.
 
 const {
   DISABLED,
@@ -29,6 +32,7 @@ const {
   writerOf,
   contained,
 } = require('./writer.js');
+const { createLogger } = require('../logger.js');
 
 const IDENTITY = new Set(IDENTITY_KEYS);
 
@@ -505,18 +509,26 @@ const makeInstruments = (meter) => {
   return made;
 };
 
-const createTelemetry = (telemetry, { name: dbName = null, slot = null } = {}) => {
+const createTelemetry = (telemetry, { name: dbName = null, slot = null, logger } = {}) => {
   if (!telemetry || typeof telemetry !== 'object') return DISABLED;
   if (isWriter(telemetry)) return writerOf(telemetry);
+  // `what` was given and records nothing: the whole of it (`api`), its spans or its metrics.
+  const unusable = (what, error = null) =>
+    createLogger(logger).warn({ event: 'telemetry.unusable', db: dbName, what, err: error });
 
   let tracer = null;
   let meter = null;
   try {
     ({ tracer, meter } = resolveTracerAndMeter(telemetry));
-  } catch {
+  } catch (error) {
+    unusable('api', error);
     return DISABLED;
   }
-  if (!tracer && !meter) return DISABLED;
+  if (!tracer && !meter) {
+    unusable('api');
+    return DISABLED;
+  }
+  if (tracer && !hasMethod(tracer, 'startActiveSpan') && !hasMethod(tracer, 'startSpan')) unusable('tracer');
 
   const shouldIncludeIdentity = telemetry.includeIdentity !== false;
   // Which database a record is of, where several share a meter: `syncom.db` on every metric and span, the
@@ -558,11 +570,12 @@ const createTelemetry = (telemetry, { name: dbName = null, slot = null } = {}) =
         }
         gauges = made;
       }
-    } catch {
+    } catch (error) {
+      unusable('meter', error);
       instruments = NO_INSTRUMENTS;
       gauges = null;
     }
-  }
+  } else if (meter) unusable('meter');
 
   return contained({
     enabled: true,
@@ -844,8 +857,9 @@ const createTelemetry = (telemetry, { name: dbName = null, slot = null } = {}) =
 /** The plugin: the writer built from `createDatabase({ telemetry })`, handed to the core. */
 const telemetry = Object.freeze({
   name: 'telemetry',
-  setup({ options, storage, slot }) {
-    return { telemetry: createTelemetry(options.telemetry, { name: storage?.name ?? null, slot: slot ?? null }) };
+  setup({ options, storage, slot, logger }) {
+    const about = { name: storage?.name ?? null, slot: slot ?? null, logger };
+    return { telemetry: createTelemetry(options.telemetry, about) };
   },
 });
 
