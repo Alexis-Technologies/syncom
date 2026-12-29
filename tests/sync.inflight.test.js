@@ -182,6 +182,37 @@ describe('What is on its way as it is taken back', () => {
     assert.deepStrictEqual(await fetched(any, blobs.a, revoke), { code: 'whole', isWhole: true });
   });
 
+  it('should let go of a blob going out where the host cannot tell any more whose its record is, and say why', async (t) => {
+    const trouble = { isOn: false };
+    const lines = [];
+    const logger = { debug() {}, info() {}, warn: (line) => lines.push(line), error() {} };
+    const asked = (sid, data) => {
+      if (trouble.isOn) throw new Error('the rights are away');
+      return scope(sid, data);
+    };
+    const host = await open(t, { logger, plugins: [attachments()], sync: { scope: asked } });
+    const sid = await host.insert({ team: 'a' });
+    const { digest } = await host.attachments.put(sid, 'f', new Uint8Array(4 * MB).fill(7));
+    const link = await greeted(host, {}, { streams: true });
+    const { id } = await link.call('syncom/blob', { digest, sid, name: 'f' });
+    const read = async () => {
+      for await (const chunk of link.stream(id)) {
+        assert.ok(chunk.length > 0);
+        if (trouble.isOn) continue;
+        // Another scope is taken back: the grant is another one, and the record is asked about again.
+        trouble.isOn = true;
+        await host.sync.revoke('phone', ['b']);
+      }
+    };
+    await assert.rejects(read(), { code: 499 });
+    trouble.isOn = false;
+    const said = lines.filter((line) => line.event === 'sync.blob.failed');
+    assert.deepStrictEqual(
+      said.map((line) => [line.operation, line.sid, line.node, line.err.message]),
+      [['scope', sid, 'phone', 'the rights are away']],
+    );
+  });
+
   it('should not go beside a refusal either: the records of a push are those its peer may read as it is answered', async (t) => {
     const host = await open(t);
     for (const team of ['a', 'b']) await host.set(`${team}1`, { team, secret: team });

@@ -1355,7 +1355,9 @@ const ENTRIES = [
   // measure.
   // 281.5 with a record read again once it is written and a pause of a hub's words that is one (2026-12-28) (281.452 KB
   // measured, 187 B of it). 281.5, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 282.1 },
+  // 282.2 with a host that cannot tell which record names a blob, and a sweep without its tags (2026-12-29) (282.185 KB
+  // measured, 125 B of it). 282.2, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 282.2 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1933,7 +1935,9 @@ const ENTRIES = [
   },
   // The hosting side: the unit, the sessions, whose a node is and what was taken back from it. A browser that hosts for
   // its peers over WebRTC carries it (38.379 KB measured, 2026-12-28); most of it is beside `/sync` in one bundle.
-  { label: 'host — browser (@alexify/syncom/host)', entry: 'src/host/host.js', platform: 'browser', budget: 38.4 },
+  // 38.5 with a host that cannot tell which record names a blob, and a sweep without its tags (2026-12-29) (38.487 KB
+  // measured, 90 B of it). 38.5, raised by measure.
+  { label: 'host — browser (@alexify/syncom/host)', entry: 'src/host/host.js', platform: 'browser', budget: 38.5 },
   // The hubs of a shared log: servers', and self-contained all the same (25.809 KB measured, 2026-12-28).
   { label: 'hubs — browser (@alexify/syncom/hubs)', entry: 'src/hubs/hubs.js', platform: 'browser', budget: 25.85 },
   // The schema: the definitions read once, the validator adapters, the lens.
@@ -2543,7 +2547,9 @@ const ENTRIES = [
     // it). 12.3, raised by measure.
     // 12.35 with an insertMany's unnamed documents minted ahead and read in one read, one bound and one list (code
     // review №12, cluster 4) (12.301 KB measured, 16 B of it). 12.35, raised by measure.
-    budget: 12.35,
+    // 12.45 with a host that cannot tell which record names a blob, and a sweep without its tags (2026-12-29) (12.431
+    // KB measured, 124 B of it). 12.45, raised by measure.
+    budget: 12.45,
   },
   // Several instances over one database: the election, the facade over a leader or a follower, the forwarded writes
   // and the recorded transaction — the plan said 6 KB (sync-parity plan, S3).

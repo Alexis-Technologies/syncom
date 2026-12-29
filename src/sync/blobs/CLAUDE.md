@@ -103,8 +103,10 @@ true)`: now), and a hello, which clears the backoff with the link it was (`reche
   log line on the host, no count, and at the dialer nothing to tell it from its own doing (`fetched/missing`). So it
   is `sync.blob.failed` (`digest`, `sid`, `node`, `operation`, `err`), `recordBlob(direction, 'failed', 0)` and 503
   `STORE_FAILED` through `coded` — the answer `keep`'s `store` outcome already had (`taken`, `sync.blobPut.failed`):
-  no refusal, a fetch asks the next peer, an upload stays queued. A new ask of the store in these two procedures goes
-  through it; what signs (`signedBlob`, `signedPut`, `linkedBlob`) keeps its own events, since a store that cannot
+  no refusal, a fetch asks the next peer, an upload stays queued. The record that names the blob is asked for by the
+  same rule (`namedIn`, `troubleOf`: `'record'` where it did not read, `'scope'` where the scope function threw): read as
+  "nothing names it", either was the 404 that is final, and the upload was dropped for good. A new ask of the store in
+  these two procedures goes through it; what signs (`signedBlob`, `signedPut`, `linkedBlob`) keeps its own events, since a store that cannot
   sign serves the bytes instead — each with the `node` and the `sid`, like `sync.blobPut.failed`; a copy that cannot be
   laid is said ONCE a run of failures (`publishFailed`, `host.isPublishing`).
 - **A unit may bound the transfers it carries at once; by default it bounds none.** A transfer is bytes passing

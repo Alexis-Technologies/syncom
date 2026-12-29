@@ -27,7 +27,9 @@ sweep')` first (ALX_ERR_CLOSED, ALX_ERR_READ_ONLY on a follower), then `blobs.li
   (`#mark`): the live rows (`all()` minus `gone`) read `SWEEP_PAGE` at a time through `loadMany` (a sealed record's
   data as the key here opens it), every valid register's digest marked, and the registers of what is held for a newer
   schema version (`heldSids`, `loadHeld`); with `tags` the copies of every tag in
-  `tags.json` and of `.pending` (the engine's `copies`, the record file's `data`; a sealed copy reads as none) — then
+  `tags.json` and of `.pending` (the engine's `copies`, the record file's `data`; a sealed copy reads as none; a
+  `tags.json` that does not read is ALX_ERR_CORRUPT with nothing removed — read as no tags, it took what they alone
+  name) — then
   every digest LISTED that nothing holds removed (`#remove`): A BATCH AT A TIME where the store removes many at once
   (`removeMany`, optional in the contract — a bucket's DeleteObjects; `REMOVED_AT_ONCE`), one by one where it does not
   — a request a blob was 3 s for 500 blobs 5 ms away. Three things hold one beside the marks, and the order is the

@@ -204,6 +204,10 @@ the rest. `{ dryRun: true }` counts without removing. Deleting or purging a reco
 from time to time, for example next to [cleanup](./cleanup). A sweep also clears what a stream left in the store
 when the process died halfway through it, once that is a day old.
 
+When `tags.json`, the list of your tags, cannot be read, a sweep cannot tell which files only a tag still names. It
+rejects with `ALX_ERR_CORRUPT` and removes nothing until you repair the file, or until you say with `{ tags: false }`
+that you can do without the tags.
+
 The log is not part of the sweep. If you restore an old version of a record whose bytes were swept, a read fetches
 them from a peer that still holds them, or rejects with `ALX_ERR_BLOB_NOT_FOUND`. In a browser with several tabs open
 (the [leader election](./leader-election) setup), sweep from the tab that leads while the others are not attaching

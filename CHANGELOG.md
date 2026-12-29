@@ -2900,6 +2900,15 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **An attachment could stay without its bytes on a host for good.** Where the record that names an upload did not read,
+  or the host's scope function threw for it, the host answered as if nothing named the bytes: 404, which a dialer takes
+  for final, so the upload was dropped and never sent again. It is 503 `STORE_FAILED` now, the bytes are sent again, and
+  the host says why (`sync.blob.failed`, `operation` `'record'` or `'scope'`). ATTACH-45.
+- **`db.attachments.sweep()` could take files that only a tag names.** With `tags.json` torn it read no tag and removed
+  what the tags alone kept, while the file itself is kept aside to be repaired. It rejects with `ALX_ERR_CORRUPT` and
+  removes nothing; `{ tags: false }` sweeps without the tags. ATTACH-46. Budgets raised by measure, for the two: `/all`
+  282.2 (282.185 KB, 125 B of it), `/host` 38.5 (38.487 KB, 90 B), `/attachments` 12.45 (12.431 KB, 124 B).
+
 - **A revoke could reach the other hubs of a shared log a minute late.** What a hub has to say to the others is tried
   again after a pause where the topic refuses it, and every word that came in that pause was a try of its own that made
   it twice as long: some revokes in a row while the broker was away for a moment had it at a minute, and the other hubs
