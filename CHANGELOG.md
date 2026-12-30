@@ -5123,6 +5123,16 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Security
 
+- **What a unit says stays with the peers it greeted.** Every unit named its rooms `syncom:<scope>` and its events
+  `syncom/presence`, `syncom/revoke` and `syncom/greet`, whatever it was mounted under. With two databases on one server,
+  whoever was greeted by the one with the wider rules heard the presence of the other. Where one client dialed both, a
+  scope that one database took back was forgotten by the node of the OTHER, its records with it, and the node that had
+  lost the scope kept what it held and was told nothing. The rooms and the events carry the name of the unit now:
+  `archive:<scope>`, `archive/presence`. A unit mounted as `syncom` has the names it had. Two units of one database are
+  apart too: presence passed between them before. SYNC-69. Budgets raised by measure: `/host` 39 (38.963 KB, 154 B of
+  it), `/hubs` 26.15 (26.141 KB, 114 B), `/all` 284.05 (284.044 KB, 117 B).
+- **A unit of another name is heard.** `createWrpcLink(client, { unit: 'archive' })` listened for the events of `syncom`:
+  a node of a renamed unit got no presence, and heard of a scope taken back at its next hello alone. SYNC-69.
 - **A unit serves a caller by what it granted, never by what another unit on the server did.** What a hello left was kept
   once for the connection, so where a server mounted two databases — or one under two sets of rules — a caller greeted by
   the unit with the wider rules read the records of the other by that grant: `scopes: () => ['design']` on one, `'*'` on

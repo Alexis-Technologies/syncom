@@ -19,6 +19,10 @@ src/wrpc/wrpc.js          the @alexify/syncom/wrpc subpath
 - **Which transport is the caller's to say.** The adapter takes a client however it was dialed: over a WebSocket, SSE, a
   data channel, a worker's port, or whichever of a list connected. Since wrpc 5 a transport is a class the caller
   imports (`ClientSseTransport` of `/sse`), so nothing here names one, and no page pays for one it does not use.
+- **The engine knows one name of a unit, `syncom`; the adapter knows the other.** A host says its events and names its
+  rooms under the name it is mounted by, so `on('syncom/revoke')` listens to `client.api[unit]`, and `rooms-left` — the
+  client's word, of every unit it reached — is told with this unit's rooms alone, under `syncom:` (`roomsOf`). Listened
+  for under the engine's name, a renamed unit was deaf: no presence, no scope taken back.
 - **Streams are wrpc's.** The link's `stream(id)` and `createStream(name, size)` are the client's `getStream` and
   `createStream`, handed over as they are: a WrpcReadable the engine iterates (a snapshot page, a blob), a
   WrpcWritable it writes a blob's bytes into with the writable's own `writeAll` (src/sync/chunks.js `sendAll`:

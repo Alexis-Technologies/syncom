@@ -1,14 +1,15 @@
 'use strict';
 
 // What a host keeps for a greeted peer, and for how long. A hello leaves a STATE on the client of its connection, under
-// the unit it was said to (`greetedOn`: the node, its scopes, what `peerOf` reads) and, on a connection that stays, a SESSION: the rooms of its scopes, the
-// watch of whoever said it, its presence in the memory of those rooms. A session goes with its socket, with the
+// the unit it was said to (`greetedOn`: the node, its scopes, what `peerOf` reads) and, on a connection that stays, a
+// SESSION: the rooms of its scopes under the name of the unit (`unitOf`), the watch of whoever said it, its presence in
+// the memory of those rooms. A session goes with its socket, with the
 // identity it was given to — a logout, a token run out, another user's sign-in on the connection: what wrpc's
 // `context.watch()` tells —, with the next hello of its node, and with the node's goodbye (`bye`); and it narrows where
 // scopes are taken back (`sync.revoke`), never widens: a peer that may have more is told to greet again. With a scope
 // goes its room, and the peer's state in it, of which the others are told. A connection holds ONE node: another is
-// refused until the first is gone (`checkFree`). Requires rules.js, rights.js, protocol.js, grants.js, scope.js, hooks.js, symbols.js and
-// argument-errors.js only.
+// refused until the first is gone (`checkFree`). Requires rules.js, rights.js, protocol.js, grants.js, scope.js, hooks.js,
+// symbols.js and argument-errors.js only.
 
 const { coded, grant, refuse, refuseCall } = require('./rules.js');
 const { Asker, principalOf, idOf, isDue, renew, touch } = require('./rights.js');
@@ -19,13 +20,23 @@ const { SIGNER } = require('../symbols.js');
 const { ArgumentError } = require('../argument-errors.js');
 const { notify } = require('../hooks.js');
 
-const PRESENCE = 'syncom/presence';
 // The peers told that they may have more all greet and fetch: past a few, each is told at random within this many ms a
 // session of the host's, and MAX_SPREAD at most.
 const AT_ONCE = 32;
 const SPREAD = 5;
 const MAX_SPREAD = 10_000;
-const roomOf = (scope) => `syncom:${scope}`;
+// The name this unit is mounted under, as its caller reached it: what is before the slash of the call (wrpc's
+// `context.method`), `syncom` where the transport says none. A server may mount several, and what one of them says is
+// for the peers it greeted alone: the rooms (`<unit>:<scope>`) and the events (`<unit>/presence`, `<unit>/revoke`,
+// `<unit>/greet`) carry it. Under one name for all, a caller of one database heard who was in the other, and a scope
+// that one took back was forgotten by a node of the other, records and all. Every hub of a log is called by the same.
+const unitOf = (context) => {
+  const method = context?.method;
+  const end = typeof method === 'string' ? method.indexOf('/') : -1;
+  return end > 0 ? method.slice(0, end) : 'syncom';
+};
+
+const roomOf = (unit, scope) => `${unit}:${scope}`;
 
 // The state of the hello said to THIS unit (`host`) on the connection of `client`. A server may mount several — two
 // databases, or one with two sets of rules — and a connection reaches them all: kept in one place for the connection, what
@@ -42,9 +53,9 @@ const forgetOn = (host, client, state) => {
   if (greetedOn(host, client) === state) client.data.syncom.delete(host);
 };
 
-const leaveRooms = (client, scopes) => {
+const leaveRooms = (client, unit, scopes) => {
   if (typeof client.leave !== 'function') return;
-  for (let i = 0; i < scopes.length; i++) client.leave(roomOf(scopes[i]));
+  for (let i = 0; i < scopes.length; i++) client.leave(roomOf(unit, scopes[i]));
 };
 
 /**
@@ -89,27 +100,29 @@ const claimNode = async (host, node, principal, canBind) => {
 // The rooms of the scopes a persistent peer asked for: where a presence update of a scope is relayed. Joined for as
 // long as the caller's identity lasts, where the transport follows one (wrpc's `context.join`), else until left. All
 // of them or none: where one is refused (wrpc: 429) the ones joined on the way are left again.
-const joinRooms = (context, scopes) => {
+const joinRooms = (context, { unit, scopes }) => {
   const { client } = context;
   const target = typeof context.join === 'function' ? context : client;
   if (typeof target.join !== 'function') return;
   const joined = [];
   try {
     for (let i = 0; i < scopes.length; i++) {
-      if (!isException(scopes[i]) && target.join(roomOf(scopes[i])) !== false) joined.push(scopes[i]);
+      if (!isException(scopes[i]) && target.join(roomOf(unit, scopes[i])) !== false) joined.push(scopes[i]);
     }
   } catch (error) {
-    leaveRooms(client, joined);
+    leaveRooms(client, unit, joined);
     throw error;
   }
 };
 
-// Whether a node is in `scope` by another of its connections still.
+// Whether a node is in the room of `scope` by another of its connections still: one to this unit, not to another of the
+// database's, whose rooms are its own.
 const isElsewhere = (host, node, scope, session) => {
   const sessions = host.sessions.get(node);
   if (sessions === undefined) return false;
+  const { unit } = session.state;
   for (const other of sessions) {
-    if (other !== session && other.state.scopes.includes(scope)) return true;
+    if (other !== session && other.state.unit === unit && other.state.scopes.includes(scope)) return true;
   }
   return false;
 };
@@ -117,7 +130,7 @@ const isElsewhere = (host, node, scope, session) => {
 // The peer's states out of the memory of its rooms, and the others in them told that it is gone: `gone`, a host's
 // word — the state is the node's own to sign, and a `null` in its name would be a forgery.
 const forgetPresence = (host, session, scopes) => {
-  const { node } = session.state;
+  const { node, unit } = session.state;
   for (let i = 0; i < scopes.length; i++) {
     const scope = scopes[i];
     const room = host.presence.rooms.get(scope);
@@ -126,7 +139,7 @@ const forgetPresence = (host, session, scopes) => {
     if (room.size === 0) host.presence.rooms.delete(scope);
     const update = { p: 1, scope, s: [], gone: [node] };
     const { server } = session;
-    if (server && typeof server.to === 'function') server.to(roomOf(scope)).emit(PRESENCE, update);
+    if (server && typeof server.to === 'function') server.to(roomOf(unit, scope)).emit(`${unit}/presence`, update);
     host.manager.receivePresence(update, null).catch((error) => {
       host.logger.warn({ event: 'sync.presence.receive', err: error });
     });
@@ -208,7 +221,7 @@ const peerOf = async (host, context, procedure = null) => {
  * What a hello leaves with the host. `said` is what the rights are asked again with, null for a hello a read carries:
  * its state is the read's alone, on no client, and lasts as long as the read.
  */
-const stateOf = (args, { principal, scopes, revoked, schema, kinds, challenge, said, dueAt }) => {
+const stateOf = (args, { unit, principal, scopes, revoked, schema, kinds, challenge, said, dueAt }) => {
   const ref = { url: null, node: args.node };
   const state = {
     // Who said it: the principal as the transport hands it — a live object, a session's own state under wrpc — and
@@ -235,6 +248,8 @@ const stateOf = (args, { principal, scopes, revoked, schema, kinds, challenge, s
     waiting: new Set(),
     refusal: null,
     node: args.node,
+    // The name the unit was called by, which its rooms and its events carry (`unitOf`).
+    unit,
     scopes,
     // What the hello granted, though its user may have less of it since: what the peer goes by (`scopesFor`).
     greeted: scopes,
@@ -323,7 +338,7 @@ const enter = (host, context, state) => {
   const watch = typeof context.watch === 'function' ? context.watch(admitted) : null;
   try {
     // Under `prove` the rooms wait for the proof: nothing is handed before the key is shown.
-    if (!host.prove) joinRooms(context, state.scopes);
+    if (!host.prove) joinRooms(context, state);
   } catch (error) {
     watch?.release();
     throw error;
@@ -367,7 +382,7 @@ const prove = (host) => async (context, args) => {
   await claimNode(host, state.node, principalOf(context), true);
   if (state.isOver) throw endOf(host, state);
   // Proven: the rooms joined and the presence handed now, what hello withheld.
-  joinRooms(context, state.scopes);
+  joinRooms(context, state);
   state.proven = true;
   state.challenge = null;
   handPresence(host, context, state.scopes);
@@ -382,6 +397,7 @@ const handPresence = (host, context, scopes) => {
   const floor = Date.now() - host.presence.timeout;
   const self = greetedOn(host, client)?.node;
   const { rooms } = host.presence;
+  const event = `${unitOf(context)}/presence`;
   const seen = new Set();
   for (let i = 0; i < scopes.length; i++) {
     const scope = scopes[i];
@@ -393,7 +409,7 @@ const handPresence = (host, context, scopes) => {
     for (const entry of room.values()) {
       if (entry[2] >= floor && entry[0] !== self) states.push(entry);
     }
-    if (states.length > 0) server.sendTo(client.id, PRESENCE, { p: 1, scope, s: states });
+    if (states.length > 0) server.sendTo(client.id, event, { p: 1, scope, s: states });
   }
 };
 
@@ -451,7 +467,7 @@ class Session {
     if (typeof server?.sendTo !== 'function' || client.id === undefined) return;
     const { size } = this.#host.sessions;
     const tell = () => {
-      if (!state.isOver && !state.asker.isGone) server.sendTo(client.id, 'syncom/greet', {});
+      if (!state.isOver && !state.asker.isGone) server.sendTo(client.id, `${state.unit}/greet`, {});
     };
     if (size <= AT_ONCE) return void tell();
     const timer = setTimeout(tell, Math.random() * Math.min(size * SPREAD, MAX_SPREAD));
@@ -466,7 +482,7 @@ class Session {
     const { client, state } = this;
     if (state.isMuted || state.isOver) return;
     state.isMuted = true;
-    leaveRooms(client, state.scopes);
+    leaveRooms(client, state.unit, state.scopes);
   }
 
   /** Somebody can again: back in the rooms it may have, and handed who is there. */
@@ -476,7 +492,7 @@ class Session {
     state.isMuted = false;
     if (this.#host.prove && !state.proven) return;
     try {
-      joinRooms(this.#context, state.scopes);
+      joinRooms(this.#context, state);
     } catch (error) {
       // Past what the transport holds for a connection (wrpc: 429): the next hello is told so.
       this.#host.logger.warn({ event: 'sync.presence.rooms', node: state.node, err: error });
@@ -509,10 +525,10 @@ class Session {
     state.scopes = kept;
     state.standing = new AbortController();
     standing.abort();
-    leaveRooms(client, gone);
+    leaveRooms(client, state.unit, gone);
     forgetPresence(this.#host, this, gone);
     if (typeof server?.sendTo === 'function' && client.id !== undefined) {
-      server.sendTo(client.id, 'syncom/revoke', said);
+      server.sendTo(client.id, `${state.unit}/revoke`, said);
     }
   }
 
@@ -541,7 +557,7 @@ class Session {
     this.#over();
     forgetOn(this.#host, client, state);
     this.close();
-    if (isLeavingRooms) leaveRooms(client, state.scopes);
+    if (isLeavingRooms) leaveRooms(client, state.unit, state.scopes);
     forgetPresence(this.#host, this, state.scopes);
   }
 
@@ -560,8 +576,9 @@ class Session {
     const { client, state } = this;
     this.#over();
     this.close();
-    // Under `prove` the next hello has no room before its key is shown, and leaves those of the one before.
-    const kept = new Set(this.#host.prove ? [] : next.scopes);
+    // Under `prove` the next hello has no room before its key is shown, and leaves those of the one before; so does one
+    // that reached the unit by another name, whose rooms are others.
+    const kept = new Set(this.#host.prove || state.unit !== next.unit ? [] : next.scopes);
     const left = [];
     const gone = [];
     for (let i = 0; i < state.scopes.length; i++) {
@@ -569,7 +586,7 @@ class Session {
       if (!kept.has(scope)) left.push(scope);
       if (state.node !== next.node || !next.scopes.includes(scope)) gone.push(scope);
     }
-    leaveRooms(client, left);
+    leaveRooms(client, state.unit, left);
     forgetPresence(this.#host, this, gone);
   }
 
@@ -585,6 +602,8 @@ class Session {
 }
 
 module.exports = {
+  unitOf,
+  roomOf,
   greetedOn,
   claimNode,
   scopesFor,

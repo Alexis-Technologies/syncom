@@ -156,9 +156,12 @@ Raise `streamIdleTimeout` on a server whose store may stand for longer than 30 s
 `createWrpcLink(client)` maps the [link contract](./sync-protocol) onto the client: calls go to
 `client.call('syncom/…')`, the feed is a wrpc subscription that wrpc resumes from its last event id, a
 streamed snapshot page is read from `client.getStream()`, and the link's `open`, `close` and `reconnect`
-events are the client's own. Pass `{ unit: 'name' }` if you mounted the unit under another name than
-`syncom`. On the server, every greeted node joins the wrpc room `syncom:<scope>` for each of its scopes,
-so `server.rooms.count('syncom:*')` counts the nodes that take every scope.
+events are the client's own. On the server, every greeted node joins the wrpc room `syncom:<scope>` for each of
+its scopes, so `server.rooms.count('syncom:*')` counts the nodes that take every scope.
+
+A server can mount several databases, each as a unit of its own name. Dial one with
+`createWrpcLink(client, { unit: 'archive' })`. Its rooms are then `archive:<scope>`, and its nodes see the presence
+of its own nodes and nobody else's.
 
 Two wrpc features need nothing from syncom. Make one value with `createTelemetry()` from `@alexify/wrpc/telemetry`,
 give it to the wrpc `Server`, the `WrpcClient` and `createDatabase()` as `telemetry`, and a write, its push and the

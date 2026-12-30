@@ -1239,7 +1239,8 @@ peer that does not listen hears of it at its next hello.
 
 `syncom/presence` is a fire-and-forget event in both directions — the
 unit's `on.presence` inbound, the host's room outbound — never a procedure,
-never logged:
+never logged. This page writes every event and room of a host with `syncom`, the name a unit has in the examples;
+they carry the name it is mounted under ([rooms](#rooms-and-the-name-of-a-unit)):
 
 ```json
 {"p":1,"scope":"*","s":[["W_Ym_o9…",1,1792951855847,{"name":"ada","cursor":{"sid":"p1","field":"body","index":3}},"n4O8uuV…"]]}
@@ -1322,6 +1323,8 @@ feeds it does not concern; a scope function that throws on a record leaves
 that record out of a snapshot page (`snapshot.skipped`, `reason: 'scope'`),
 never the page. A node that carries one scope can only relay that scope.
 
+### Rooms and the name of a unit
+
 On a wrpc host a peer joins the room `syncom:<scope>` for each scope it was
 granted — at `hello`, or at the proof under `prove` — so
 `server.rooms.count('syncom:Doc')` and the cluster's `fetchClients({ room })`
@@ -1329,6 +1332,17 @@ describe the sync topology. A peer granted `['Doc']` joins `syncom:Doc`
 alone, not `syncom:*`, though it receives the global records too. Delivery of
 ops stays on the subscription: a room broadcast is at-most-once and cannot be
 resumed. [Presence](#the-presence-event) travels through the rooms.
+
+A unit's rooms and events carry the name the router mounts it under. A unit
+mounted as `archive` has the rooms `archive:<scope>` and says
+`archive/presence`, `archive/revoke` and `archive/greet`, so the peers of one
+database hear nothing of another on the same server. The host reads the name
+from the call that said hello (wrpc's `context.method`, what is before the
+slash); a transport that gives none has `syncom`. Two units of one database are
+apart as well: a peer sees who greeted the unit it dials, by that unit's rules.
+Rooms span the servers that share a backplane, so mount a database under the
+same name on each of them, and different databases under different names or
+over brokers with a `prefix` of their own.
 
 ## The dialer
 

@@ -50,6 +50,8 @@ const {
   settleRights,
 } = require('./rights.js');
 const {
+  unitOf,
+  roomOf,
   greetedOn,
   claimNode,
   scopesFor,
@@ -245,7 +247,17 @@ const meet = async (host, context, args, { keep, land, asker = null }) => {
       const { kept: scopes, gone: revoked } = lessOf(allowed, taken);
       const challenge = keep && host.prove ? challengeOf() : null;
       const dueAt = standsUntil(host);
-      const granting = { principal, scopes, revoked, schema, kinds, challenge, said: keep ? said : null, dueAt };
+      const granting = {
+        unit: unitOf(context),
+        principal,
+        scopes,
+        revoked,
+        schema,
+        kinds,
+        challenge,
+        said: keep ? said : null,
+        dueAt,
+      };
       const met = { state: stateOf(args, granting), asked, revoked };
       if (keep) return land(met);
       const answer = await land(met);
@@ -747,9 +759,9 @@ const presence = (host) => async (context, update) => {
   if (room.size === 0) host.presence.rooms.delete(update.scope);
   const server = context?.server;
   if (server && typeof server.to === 'function') {
-    const target = server.to(`syncom:${update.scope}`);
+    const target = server.to(roomOf(session.unit, update.scope));
     const sent = typeof target.except === 'function' && context.client ? target.except(context.client) : target;
-    sent.emit('syncom/presence', update);
+    sent.emit(`${session.unit}/presence`, update);
   }
   await host.manager.receivePresence(update, { node, url: null });
 };

@@ -145,6 +145,66 @@ describe('createWrpcLink', () => {
   });
 });
 
+describe('A unit of another name', () => {
+  const unitOf = (unit) => {
+    const client = new FakeWrpcClient();
+    client.use = (introspection) => {
+      client.api[unit] = new Emitter();
+      return introspection;
+    };
+    return { client, link: createWrpcLink(client, { unit }) };
+  };
+
+  it('should tell the engine a host’s events under the one name it knows, and let go of a listener as it took it', async () => {
+    for (const unit of ['archive', 'syncom']) {
+      const { client, link } = unitOf(unit);
+      const heard = [];
+      const listeners = new Map();
+      for (const event of ['syncom/presence', 'syncom/revoke', 'syncom/greet', 'rooms-left', 'close']) {
+        listeners.set(event, (value) => heard.push([event, value]));
+        link.on(event, listeners.get(event));
+      }
+      const say = async () => {
+        await client.api[unit].emit('presence', 1);
+        await client.api[unit].emit('revoke', 2);
+        await client.api[unit].emit('greet', 3);
+        await client.emit('close', 4);
+        await client.emit('rooms-left', { rooms: [`${unit}:design`, 'other:ops', 7], code: 401 });
+        // Another unit's word on the same client is not this link's.
+        await client.emit('syncom/revoke', 5);
+      };
+      await say();
+      const left = heard.pop();
+      assert.deepStrictEqual(
+        heard,
+        [
+          ['syncom/presence', 1],
+          ['syncom/revoke', 2],
+          ['syncom/greet', 3],
+          ['close', 4],
+        ],
+        unit,
+      );
+      assert.strictEqual(left[0], 'rooms-left');
+      assert.strictEqual(left[1].code, 401);
+      assert.ok(left[1].rooms.includes('syncom:design'), 'the room under the name the engine knows');
+      if (unit !== 'syncom') assert.deepStrictEqual(left[1].rooms, ['syncom:design']);
+      heard.length = 0;
+      for (const [event, listener] of listeners) link.off(event, listener);
+      await say();
+      assert.deepStrictEqual(heard, [], unit);
+    }
+    // Nothing readable in it is no room.
+    const { client, link } = unitOf('archive');
+    const rooms = [];
+    link.on('rooms-left', (left) => rooms.push(left.rooms));
+    await client.emit('rooms-left', undefined);
+    await client.emit('rooms-left', { rooms: 'archive:design' });
+    assert.deepStrictEqual(rooms, [[], []]);
+    link.off('rooms-left', () => {});
+  });
+});
+
 describe('keepOpen: a client the application owns', () => {
   it('should leave the client open as the link or the channel closes, and close it without the option', () => {
     for (const make of [createWrpcLink, createSharedChannel]) {

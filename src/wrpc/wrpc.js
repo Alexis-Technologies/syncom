@@ -18,7 +18,9 @@
 // — is what a WrpcClient already does; the adapter only translates names. An
 // event the engine sends (`send('syncom/presence', update)`) is the client's
 // `sendEvent`; one it listens for (`on('syncom/presence', fn)`) is the unit's
-// — `client.api.syncom.on('presence', fn)`, the emitter `use()` scaffolds; a
+// — `client.api.syncom.on('presence', fn)`, the emitter `use()` scaffolds. The
+// engine knows one name, `syncom`; a unit mounted under another says its events
+// and its rooms under that one, and the adapter tells them by the first; a
 // stream it reads or writes (`stream(id)`, `createStream(name, size)`) is the
 // client's own `getStream`/`createStream` — wrpc's binary streams.
 
@@ -52,6 +54,23 @@ const SYNC_INTROSPECTION = Object.freeze({
 const NOT_RETRIED = Object.freeze({ retry: false });
 const ASKED_AGAIN = new Set(['push', 'blob', 'blobPut', 'bye']);
 
+// What a unit's rooms and events begin with, under the name the engine knows.
+const ROOM = `${UNIT}:`;
+const EVENT = `${UNIT}/`;
+
+// The rooms a client was taken out of (`rooms-left`: the client's word, of every unit it reached), as the engine names
+// them: those of this unit under `syncom`, and none of another's.
+const roomsOf = (left, unit) => {
+  const own = `${unit}:`;
+  const rooms = [];
+  const count = Array.isArray(left?.rooms) ? left.rooms.length : 0;
+  for (let i = 0; i < count; i++) {
+    const room = left.rooms[i];
+    if (typeof room === 'string' && room.startsWith(own)) rooms.push(ROOM + room.slice(own.length));
+  }
+  return { ...left, rooms };
+};
+
 // A procedure's name without the unit the engine calls it under: `syncom/push`, mounted as anything.
 const nameOf = (method) => method.slice(method.indexOf('/') + 1);
 
@@ -83,6 +102,10 @@ const createWrpcLink = (client, { unit = UNIT, keepOpen = false } = {}) => {
   const close = closing(client, keepOpen, 'createWrpcLink');
   client.use({ [unit]: SYNC_INTROSPECTION[UNIT] });
   const target = (method) => `${unit}/${nameOf(method)}`;
+  // The unit's own emitter for an event of the host's, the client for its own.
+  const emitterOf = (event) => (event.startsWith(EVENT) ? (client.api?.[unit] ?? null) : null);
+  // By the listener of the engine's, the one that hears `rooms-left` for it (a unit of another name).
+  const translating = new Map();
 
   const link = {
     // `options` is wrpc's own, a call's `timeout` among them: what an upload's call lifts the client's deadline by.
@@ -116,14 +139,20 @@ const createWrpcLink = (client, { unit = UNIT, keepOpen = false } = {}) => {
     // A fire-and-forget event to the host: presence.
     send: (event, data) => client.sendEvent(target(event), data),
     on: (event, listener) => {
-      if (event.startsWith(`${unit}/`) && typeof client.api?.[unit]?.on === 'function') {
-        client.api[unit].on(event.slice(unit.length + 1), listener);
-      } else client.on(event, listener);
+      const emitter = emitterOf(event);
+      if (typeof emitter?.on === 'function') return void emitter.on(nameOf(event), listener);
+      if (event !== 'rooms-left' || unit === UNIT) return void client.on(event, listener);
+      const heard = (left) => listener(roomsOf(left, unit));
+      translating.set(listener, heard);
+      client.on(event, heard);
     },
     off: (event, listener) => {
-      if (event.startsWith(`${unit}/`) && typeof client.api?.[unit]?.off === 'function') {
-        client.api[unit].off(event.slice(unit.length + 1), listener);
-      } else client.off(event, listener);
+      const emitter = emitterOf(event);
+      if (typeof emitter?.off === 'function') return void emitter.off(nameOf(event), listener);
+      const heard = event === 'rooms-left' ? translating.get(listener) : undefined;
+      if (heard === undefined) return void client.off(event, listener);
+      translating.delete(listener);
+      client.off(event, heard);
     },
     keepOpen,
     close,

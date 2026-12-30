@@ -526,6 +526,20 @@ describe('A unit and what it granted', () => {
     );
   });
 
+  it('should leave the rooms of one name as a node greets the unit again by another', async (t) => {
+    const { strict, link, hello } = await both(t);
+    const unit = strict.sync.unit({ access: 'public', scopes: '*' });
+    const by = (method) => ({ client: link.client, server: null, method });
+    const asked = { ...hello, scopes: ['design', 'ops'] };
+    await unit.hello.handler(by('board/hello'), asked);
+    assert.deepStrictEqual([...link.client.rooms], ['board:design', 'board:ops']);
+    await unit.hello.handler(by('board.v2/hello'), asked);
+    assert.deepStrictEqual([...link.client.rooms], ['board.v2:design', 'board.v2:ops']);
+    // A transport that says no name has the one of old.
+    await unit.hello.handler(by(undefined), asked);
+    assert.deepStrictEqual([...link.client.rooms], ['syncom:design', 'syncom:ops']);
+  });
+
   it('should hold a connection to one node a unit: another unit on it is free for another node', async (t) => {
     const { strict, loose, link, other, context, hello } = await both(t);
     await link.call('syncom/hello', hello);

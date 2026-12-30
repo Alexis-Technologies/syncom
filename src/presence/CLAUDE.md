@@ -20,7 +20,8 @@ src/presence/update.js    an update's bounds and the checks of its shape (isUpda
   the unit's `on.presence` handler on the host (src/host/unit.js), which
   refuses — counted, never relayed — an update whose entries are not the
   greeted node's, of a scope not asked for, past `presence.rate`, or unsigned
-  under 'require', then relays to `syncom:<scope>` except the sender and
+  under 'require', then relays to the unit's room of the scope (`syncom:<scope>`, or the
+  name it is mounted under; src/host/CLAUDE.md) except the sender and
   keeps the newest state per node for a newcomer's hello. The dialing side
   takes a host's relay with `from: null` (the host checked who said what; a
   signature says the rest). Nothing of it reaches the log, the chain or the

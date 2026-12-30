@@ -1382,7 +1382,9 @@ const ENTRIES = [
   // measured, 225 B of it). 283.8, raised by measure.
   // 283.95 with a goodbye over a connection the application keeps (src/sync/manager.js `#sayBye`) (2026-12-30) (283.930
   // KB measured, 139 B of it). 283.95, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 283.95 },
+  // 284.05 with a unit's rooms and events under its own name (src/host/sessions.js, src/wrpc/wrpc.js) (2026-12-30)
+  // (284.044 KB measured, 117 B of it). 284.05, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 284.05 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1981,13 +1983,17 @@ const ENTRIES = [
   // 38.65, raised by measure.
   // 38.85 with one node on a connection: a second refused, a goodbye (`checkFree`, `bye`) (2026-12-30) (38.813 KB
   // measured, 182 B of it). 38.85, raised by measure.
-  { label: 'host — browser (@alexify/syncom/host)', entry: 'src/host/host.js', platform: 'browser', budget: 38.85 },
+  // 39 with a unit's rooms and events under its own name (`unitOf`) (2026-12-30) (38.963 KB measured, 154 B of it). 39,
+  // raised by measure.
+  { label: 'host — browser (@alexify/syncom/host)', entry: 'src/host/host.js', platform: 'browser', budget: 39 },
   // The hubs of a shared log: servers', and self-contained all the same (25.809 KB measured, 2026-12-28).
   // 25.9 with the life of a database and of a connection in the log (2026-12-29) (25.853 KB measured, 24 B of it).
   // 25.9, raised by measure.
   // 26.05 with one node on a connection, in the host's part it carries (src/host/sessions.js) (2026-12-30) (26.030 KB
   // measured, 158 B of it). 26.05, raised by measure.
-  { label: 'hubs — browser (@alexify/syncom/hubs)', entry: 'src/hubs/hubs.js', platform: 'browser', budget: 26.05 },
+  // 26.15 with a unit's rooms and events under its own name (src/host/sessions.js) (2026-12-30) (26.141 KB measured,
+  // 114 B of it). 26.15, raised by measure.
+  { label: 'hubs — browser (@alexify/syncom/hubs)', entry: 'src/hubs/hubs.js', platform: 'browser', budget: 26.15 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in

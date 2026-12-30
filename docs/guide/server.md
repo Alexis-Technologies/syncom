@@ -140,7 +140,8 @@ covers the transports).
 ## Serve only some procedures
 
 `allow` decides which procedures a unit serves. A read-only mirror takes no pushes, a write-only sink
-serves no feed, and each can be a unit of its own on the same router.
+serves no feed, and each can be a unit of its own on the same router. A unit keeps to itself what it grants and who
+is there: a peer of the mirror sees no [presence](./presence) of the peers of the main unit.
 
 <<< @/examples/server.mjs#mirror
 
