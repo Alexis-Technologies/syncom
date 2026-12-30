@@ -103,13 +103,16 @@ await waitUntil(() => server.hasRecord(id), { timeout: 10_000 });
 assert.deepEqual(await server.get(id), { title: 'Written in a tab', $type: 'Task' });
 await waitUntil(async () => (await board.collection('Task').count({})) === 2, { timeout: 10_000 });
 
-// Another tab, whose calls are given a tenth of a second: a write that takes longer is tried again, lands once, and
-// the client that carried it goes on.
+// Another tab, whose writes are given a tenth of a second: one that takes longer is tried again, lands once, and the
+// client that carried it goes on.
 const hasty = await connect('worker://board', {
   transport: ClientEventTransport,
   worker: sharedWorker(),
-  callTimeout: 100,
 });
+const hurried = {
+  call: (method, args, options) => hasty.call(method, args, { ...options, timeout: 100 }),
+  close: () => hasty.close(),
+};
 const otherEngine = idbEngine({ name: 'board' });
 const other = await openShared({
   createDatabase,
@@ -117,7 +120,7 @@ const other = await openShared({
   path: 'board',
   schema,
   election: { follower: true },
-  channel: () => createSharedChannel(hasty, { keepOpen: true }),
+  channel: () => createSharedChannel(hurried, { keepOpen: true }),
 });
 const shared = await opening;
 let release = null;

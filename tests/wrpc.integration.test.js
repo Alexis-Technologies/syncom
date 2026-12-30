@@ -991,23 +991,22 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
       await shared.sync.addNode({ url });
       await waitUntil(() => shared.sync.peers()[0]?.subscribed, { timeout: 10_000 });
 
-      const openTab = async (clientOptions = {}) => {
+      const openTab = async (carrying = (page) => page) => {
         const page = await wrpc.WrpcClient.connect('worker://board', {
           transport: workers.ClientEventTransport,
           worker,
           logger: false,
           heartbeat: false,
-          ...clientOptions,
         });
         t2.after(() => page.close());
         await page.load('orders');
-        const channel = () => createSharedChannel(page, { keepOpen: true });
+        const channel = () => createSharedChannel(carrying(page), { keepOpen: true });
         const tab = await openShared({ ...options, ...quiet, election: { follower: true }, channel });
         t2.after(() => tab.close().catch(() => {}));
         return { page, tab };
       };
       const one = await openTab();
-      const two = await openTab({ callTimeout: 200 });
+      const two = await openTab(shortOf);
       await waitUntil(() => one.tab.hasRecord(early), { timeout: 10_000 });
       const written = await one.tab.insert({ $type: 'Task', title: 'from a tab' });
       await waitUntil(() => h.hasRecord(written) && two.tab.hasRecord(written), { timeout: 10_000 });
