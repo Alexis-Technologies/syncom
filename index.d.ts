@@ -1196,7 +1196,7 @@ export interface OpLogOptions {
   rollAfter?: number;
   retention?: { ops?: number; days?: number } | 'all';
   logger?: Logger | false | null;
-  telemetry?: SyncomTelemetryOptions | SyncomTelemetryWriter;
+  telemetry?: SyncomTelemetryOptions | WrpcTelemetryLike | SyncomTelemetryWriter;
   fsi?: Fsi;
   /**
    * Seal only the batches the owner has marked `applied`: what the Database asks
@@ -1377,6 +1377,16 @@ export interface SyncomTelemetryOptions {
    * spans. They are never metric labels at any setting.
    */
   includeIdentity?: boolean;
+}
+
+/**
+ * What wrpc's `createTelemetry()` (`@alexify/wrpc/telemetry`) answers, the one value a wrpc client takes: syncom reads
+ * the options inside, so one value serves the database, the server and the client. Typed by its shape alone — the
+ * tracers the two packages describe are types of their own.
+ */
+export interface WrpcTelemetryLike {
+  readonly options: object;
+  client(): object;
 }
 
 /**
@@ -2468,7 +2478,7 @@ export interface StorageOptions<S extends Schema = Schema> {
   /** Encrypt every record at rest by default (records then stay local). */
   encrypted?: boolean;
   /** Injected OpenTelemetry — see SyncomTelemetryOptions. */
-  telemetry?: SyncomTelemetryOptions | SyncomTelemetryWriter;
+  telemetry?: SyncomTelemetryOptions | WrpcTelemetryLike | SyncomTelemetryWriter;
   /** Lifecycle hooks — see StorageHooks. */
   hooks?: StorageHooks;
   /**
@@ -2779,6 +2789,11 @@ export interface SyncLink {
    */
   on(event: SyncLinkEvent, listener: (...args: unknown[]) => void): void;
   off(event: SyncLinkEvent, listener: (...args: unknown[]) => void): void;
+  /**
+   * Whether the connection stays open past `close()`: one the application goes on using. The engine then says goodbye to
+   * the host (`syncom/bye`) as it closes the link, since the end of the connection does not. Absent: it closes.
+   */
+  readonly keepOpen?: boolean;
   close(): void;
 }
 

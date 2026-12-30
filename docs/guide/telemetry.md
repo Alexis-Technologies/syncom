@@ -7,7 +7,7 @@ description: Inject OpenTelemetry into syncom, follow one write as a single trac
 
 syncom emits OpenTelemetry spans and metrics without depending on OpenTelemetry. You inject the API module
 (or a tracer and a meter), syncom duck-types it, and with nothing injected every recording path is a no-op:
-the write path does not even read the clock. The option has the same shape as wrpc's, so one object serves
+the write path does not even read the clock. The option has the same shape as wrpc's, so one value serves
 both packages, and their spans meet in one trace.
 
 The adapter is the `telemetry` plugin, which `@alexify/syncom/all` registers; with the lean core, pass
@@ -32,7 +32,9 @@ alone is fine.
 ## What wrpc records and what syncom adds
 
 When syncom replicates over [wrpc](./replication-websocket) and you give wrpc the same `telemetry`, the two
-split the work without overlap:
+split the work without overlap. A wrpc client takes one form of it, the value that `createTelemetry()` from
+`@alexify/wrpc/telemetry` answers. A wrpc server and `createDatabase()` take that value and the bare options alike, so
+make it once and hand it to all three.
 
 | wrpc records | syncom records |
 | --- | --- |

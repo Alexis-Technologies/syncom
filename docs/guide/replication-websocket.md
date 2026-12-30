@@ -38,6 +38,11 @@ Give the database a `connect` function that opens a `WrpcClient` for the node's 
 disabled, so every dial gets a fresh client. When the link closes (`removeNode()`, `enableNode(url, false)`
 or `sync.stop()`), the client is closed with it.
 
+If your app calls its own procedures through the same client, keep the client yours: hand `connect` that one client
+with `createWrpcLink(client, { keepOpen: true })`, and close it when the app is done. A connection carries one node, so a
+second database needs a client of its own; over a shared one its hello is refused with 409 `CONNECTION_TAKEN`. To give
+every tab of a page the connection of one worker, see [SharedWorker](./storage-shared-worker#share-one-connection-with-the-tabs).
+
 </div>
 
 ## Let wrpc reconnect and resume
@@ -79,14 +84,22 @@ waiting for it. Your node keeps working and keeps its writes. Once the user has 
 
 ## Fall back to Server-Sent Events
 
-Some proxies and networks block WebSockets. wrpc's SSE transport reads a server's events over a plain HTTP
-stream and sends calls as POST requests, and syncom works over it unchanged:
+Some proxies and networks block WebSockets. Give the client a list of transports, and wrpc tries them in order until
+one connects. Server-Sent Events are the one to put after the WebSocket: they read the server's events over a plain
+HTTP stream and send calls as POST requests, and syncom works over them unchanged:
 
 <<< @/examples/replication-websocket.mjs#sse
 
 There is nothing to configure on the server: its `/events` endpoint is on by default (`sse: false` on the
 `Server` turns it off). SSE carries text only, so a snapshot that would arrive as a binary stream over a
 WebSocket arrives as JSON pages instead; reconnects resume the same way.
+
+wrpc goes through the list for the first connection only. Once a client was connected, it retries the transport it is
+on for as long as it takes, because `reconnect.retries` is unlimited by default. A laptop that moves from an open
+network to one that blocks WebSockets therefore needs a new dial: `enableNode(url, false)` and then
+`enableNode(url, true)` make a fresh client, which starts at the top of the list. With a finite `retries` wrpc moves on
+by itself, but behind the last transport it gives up and says `reconnect-failed`, and only the browser's `online` event
+or `client.open()` starts it again. Keep the default unless your app handles that.
 
 ## Read from a script over HTTP
 
@@ -108,6 +121,11 @@ from a real database.
 The adapter has no Node.js code, so the same imports work in a bundle; dial `wss://` from the page and
 let the database store its data in [OPFS](./storage-opfs) or [IndexedDB](./storage-indexeddb). A browser
 node can host as well, over a WebRTC link to another browser ([WebRTC](./replication-webrtc)).
+
+Your page downloads what it imports. wrpc's main entry is a client over a WebSocket or plain HTTP, and the rest are
+imports of their own: `/sse` for the fallback above, `/webrtc` for links between browsers, `/worker` for a shared
+connection, `/telemetry` for spans and metrics. A transport is a class you hand to `transport`, so one you never
+import is not in the bundle. wrpc's guide lists [what each adds](https://wrpc.vercel.app/guide/browser#what-a-page-adds).
 
 ## Send large attachments over it
 
@@ -138,22 +156,26 @@ Raise `streamIdleTimeout` on a server whose store may stand for longer than 30 s
 `createWrpcLink(client)` maps the [link contract](./sync-protocol) onto the client: calls go to
 `client.call('syncom/…')`, the feed is a wrpc subscription that wrpc resumes from its last event id, a
 streamed snapshot page is read from `client.getStream()`, and the link's `open`, `close` and `reconnect`
-events are the client's own. Pass `{ unit: 'name' }` if you mounted the unit under another name than
-`syncom`. On the server, every greeted node joins the wrpc room `syncom:<scope>` for each of its scopes,
-so `server.rooms.count('syncom:*')` counts the nodes that take every scope.
+events are the client's own. On the server, every greeted node joins the wrpc room `syncom:<scope>` for each of
+its scopes, so `server.rooms.count('syncom:*')` counts the nodes that take every scope.
 
-Two wrpc features need nothing from syncom. Give the wrpc `Server` and `WrpcClient` their `telemetry`
-option, and syncom its own, and a write, its push and the apply on the server become one
-[trace](./telemetry). Turn on wrpc's per-message compression to shrink replication traffic. syncom does
+A server can mount several databases, each as a unit of its own name. Dial one with
+`createWrpcLink(client, { unit: 'archive' })`. Its rooms are then `archive:<scope>`, and its nodes see the presence
+of its own nodes and nobody else's.
+
+Two wrpc features need nothing from syncom. Make one value with `createTelemetry()` from `@alexify/wrpc/telemetry`,
+give it to the wrpc `Server`, the `WrpcClient` and `createDatabase()` as `telemetry`, and a write, its push and the
+apply on the server become one [trace](./telemetry). Turn on wrpc's per-message compression to shrink replication traffic. syncom does
 not need a wrpc codec: ops already travel as compact positional arrays.
 
 ## Limitations
 
-- **wrpc is a separate install.** syncom does not pull it in; keep it at 4.2 or later on both ends. An
+- **wrpc is a separate install.** syncom does not pull it in; keep it at 5.0 or later on both ends. An
   attachment's bytes are written with wrpc's `writeAll`, which paces the sender, and a host that refuses an upload
   stops the sender through it.
-- **Plain HTTP cannot replicate.** wrpc's `transport: 'http'` has no subscriptions, so it serves only the
-  thin client's reads. Use the WebSocket or SSE for a node that replicates.
+- **Plain HTTP cannot replicate.** A client dialed with an `http://` url and no `transport` speaks plain HTTP, which has
+  no subscriptions, so it serves only the thin client's reads. For a node that replicates, use a `ws://` url, or name
+  `ClientSseTransport`.
 - **Timeouts are wrpc's.** syncom adds no timer of its own around a call; set `callTimeout` on the client. The
   call an attachment's bytes go up with passes a deadline of its own, the longest a timer holds: it is answered
   once the host kept the last byte, and a large file takes longer than 7 s.

@@ -135,6 +135,7 @@ export type {
   SyncOptions,
   SyncomTelemetryOptions,
   SyncomTelemetryWriter,
+  WrpcTelemetryLike,
   SyncomTelemetryApi,
   SyncomTracer,
   SyncomSpan,

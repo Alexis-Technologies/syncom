@@ -347,13 +347,14 @@ describe('A user behind a node, over wrpc', { skip: wrpc ? false : '@alexify/wrp
     const client = await connect(t, url, { token: 'ann-1' });
     const link = createWrpcLink(client);
     const hello = (node) => link.call('syncom/hello', { node, version: 1, scopes: ['design', 'ops'], scoped: true });
-    // Fifty hellos and the word about each of them at once: what each has in the end is what is left.
-    const greeting = [];
-    for (let i = 0; i < 50; i++) greeting.push(hello(`phone-${i}`), hub.sync.revoke(`phone-${i}`, ['design']));
-    await Promise.all(greeting);
+    // Fifty nodes one after another, each one's hello and the word about it at once: what it has in the end is what is
+    // left. A connection holds one node, so each says goodbye to the next.
     for (let i = 0; i < 50; i++) {
-      const { granted, revoked } = await hello(`phone-${i}`);
+      const node = `phone-${i}`;
+      await Promise.all([hello(node), hub.sync.revoke(node, ['design'])]);
+      const { granted, revoked } = await hello(node);
       assert.deepStrictEqual([granted, revoked], [['ops'], ['design']]);
+      assert.deepStrictEqual(await link.call('syncom/bye', { node }), { left: true });
     }
     const id = await hub.insert({ team: 'design', secret: true });
     const bytes = new Uint8Array(24 * 1024 * 1024).fill(7);

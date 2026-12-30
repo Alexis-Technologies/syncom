@@ -26,7 +26,11 @@ const db = await createDatabase({
   sync: {
     scope: (sid, data) => data.board ?? '*',
     // A node's url says where it is: the hub's WebSocket, or a peer's id.
-    connect: async (node) => createWrpcLink(node.url.startsWith('ws') ? client : (await peer.connect(node.url)).remote),
+    // The hub's connection is the signaler's too, so it stays open when its node is switched off.
+    connect: async (node) =>
+      node.url.startsWith('ws')
+        ? createWrpcLink(client, { keepOpen: true })
+        : createWrpcLink((await peer.connect(node.url)).remote),
     // The registry is on disk and may hold peer ids from the last run: dial once `peer` exists.
     autoStart: false,
   },
@@ -76,14 +80,16 @@ for (const board of myBoards) {
 // #endregion room
 
 // #region raw-channel
-import { PeerHost, RtcPeerTransport } from '@alexify/wrpc/webrtc';
+import { ClientRtcTransport, PeerHost, RtcPeerTransport } from '@alexify/wrpc/webrtc';
 
 // On the peer that dials: the RTCDataChannel your app negotiated is a wrpc client, so a syncom link.
 const dialer = await createDatabase({
   path: 'dialer',
   sync: {
     connect: async () =>
-      createWrpcLink(await connect('webrtc:host', { transport: 'webrtc', channel: myChannel, reconnect: false })),
+      createWrpcLink(
+        await connect('webrtc:host', { transport: ClientRtcTransport, channel: myChannel, reconnect: false }),
+      ),
   },
 });
 await dialer.sync.addNode({ url: 'webrtc:host' });

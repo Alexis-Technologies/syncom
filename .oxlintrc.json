@@ -242,7 +242,7 @@
     "import/no-unassigned-import": [
       "error",
       {
-        "allow": ["**/quiet-sqlite.js", "fake-indexeddb/auto", "@alexify/wrpc/sse"]
+        "allow": ["**/quiet-sqlite.js", "fake-indexeddb/auto"]
       }
     ]
   },

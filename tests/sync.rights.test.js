@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const { createDatabase, memoryEngine } = require('../src/all/all.js');
 const { packOps, unpackOps } = require('../src/sync/wire.js');
 const { MemoryLink } = require('./utils/memory-link.js');
+const { greetedOn } = require('./utils/greeted.js');
 const { createServer } = require('../src/testing/mesh.js');
 const { createMemorySharedLog } = require('./utils/shared-log.js');
 const { DISABLED } = require('../src/telemetry/writer.js');
@@ -133,7 +134,7 @@ describe('What a user may have', () => {
     await link.call('syncom/hello', { ...said, kinds: ['text', junk], scoped: true, direction: junk, junk });
     const kept = { node: 'phone', scopes: ['a'], scoped: true, schema: { version: 2, hash: null }, kinds: ['text'] };
     assert.deepStrictEqual(rights.last[1], kept);
-    assert.strictEqual(link.client.data.syncom.hello, rights.last[1]);
+    assert.strictEqual(greetedOn(link).hello, rights.last[1]);
     assert.strictEqual(host.sync.sessions()[0].connections, 2);
   });
 
@@ -368,7 +369,7 @@ describe('What a user may have', () => {
     assert.deepStrictEqual(await reading, { count: 0, capped: false });
     await waitUntil(() => ended.length === tries);
     for (const error of ended) assert.ok(isRefusal(error, 428, 'HELLO_FIRST'));
-    assert.deepStrictEqual([host.sync.hosted(), link.client.data.syncom], [[], undefined]);
+    assert.deepStrictEqual([host.sync.hosted(), greetedOn(link)], [[], undefined]);
   });
 
   it('should ask about so many at once and no more, and wake no feed but those of the sessions that lost something', async (t) => {
@@ -519,7 +520,7 @@ describe('What a user may have', () => {
       assert.strictEqual(asks.length, 2, `${step} steps on`);
       asks[1](['b']);
       await turns(2);
-      assert.deepStrictEqual(link.client.data.syncom.scopes, ['b'], `${step} steps on`);
+      assert.deepStrictEqual(greetedOn(link).scopes, ['b'], `${step} steps on`);
     }
   });
 

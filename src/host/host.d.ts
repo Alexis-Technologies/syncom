@@ -194,6 +194,11 @@ export interface SyncUnit {
   changes: SyncProcedure;
   /** The challenge hello handed a peer, signed under its key. */
   prove: SyncProcedure;
+  /**
+   * A node leaves a connection that stays: `{ node }` → `{ left }`, whether it stood there. A connection holds one node
+   * at a time — another is refused at hello, 409 `CONNECTION_TAKEN` — and this frees it.
+   */
+  bye: SyncProcedure;
   /** An attachment's bytes by digest (`syncom/blob { digest, sid, name }`), as `allow.blob` serves them. */
   blob: SyncProcedure;
   /**

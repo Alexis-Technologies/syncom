@@ -556,6 +556,7 @@ lines and metrics name the check as `reason`.
 | --- | --- | --- |
 | `hello` | dialer → host | Node ids, vectors, the log's epoch, schemas, kinds and the protocol version, both ways; what of the scopes asked for the caller is granted |
 | `prove` | dialer → host | The challenge hello handed the dialer, signed under its key — first, where the host asks (`unit({ prove })`) |
+| `bye` | dialer → host | The node leaves a connection that stays, and frees it for the next |
 | `push` | dialer → host | Ops the host lacks, by its vector, a page at a time |
 | `changes` | host → dialer | A subscription: what lands in the host's log from the cursor on, live, an idle page once read to its end |
 | `snapshot` | dialer → host | One page of the host's records, for a bootstrap |
@@ -567,7 +568,11 @@ that has not said hello on this connection — or was said hello for by another
 user, who signed in on it since — are 428 `HELLO_FIRST` — every
 connection is a new client to a host, one wrpc made again too: the dialer
 greets again. One hello stands on a connection: a feed opened under the one
-before ends with 428 as the next is taken. A unit that does not serve
+before ends with 428 as the next is taken. And one node: while it stands
+there, another is refused at hello (409 `CONNECTION_TAKEN`), until the
+connection closes, the identity of whoever greeted is over, or the node says
+[`bye`](#bye). All of it is a unit's own: a server that mounts two holds a
+connection to a hello, and to a node, for each. A unit that does not serve
 a procedure (`unit({ allow })`) refuses it with 403: `READ_ONLY` for a push,
 `NOT_SERVED` for a snapshot, a feed or a blob; a host without `query`
 mounts no `query` or `count` (wrpc answers Not Found).
@@ -655,6 +660,7 @@ op of it names as `prev`. The answer, from the run above:
 | 400 | `BAD_HELLO` | No `node`, or one that is no stream name (an `@`, a control character, past 128 characters) |
 | 400 | `PROTOCOL` | `version` is not this host's |
 | 409 | `SELF` | The caller's node id is the host's — a copied directory |
+| 409 | `CONNECTION_TAKEN` | Another node of the same user stands on this connection: give each node a connection of its own |
 | 403 | `UNSIGNED` | The host requires signatures and the node id is no key |
 | 403 | `UNAUTHORIZED` | The host's `scopes(principal, hello)` answered no list: the caller may have nothing |
 | 503 | `UNDECIDED` | The function threw, or did not answer in 30 s: nobody can tell now, `details.reason: 'undecided'` — ask again; what it says changed as often as it was asked; or whose the node is, or what was taken back from it, could not be read |
@@ -766,6 +772,22 @@ update is refused (`PRESENCE_UNPROVEN`), and the caller joins no room and is han
 signature over another message or under another key is 403 `BAD_PROOF`, a call
 without one (or without a challenge pending) 400 `BAD_PROOF`. Every hello is a
 new challenge.
+
+### `bye`
+
+```
+→ { node }
+← { left }
+```
+
+A node leaves a connection that stays open, one the application goes on using
+for calls of its own. The host ends its feeds, takes it out of the rooms of its
+scopes, tells the others in them that it is gone, and lets the next node greet
+on the connection. `left` is whether the node stood there: a node that was
+refused there says goodbye too as it closes, and the one that stands is not
+touched. A link that closes its connection needs none, the end of the
+connection says it: the dialer sends `bye` where the link's `keepOpen` is true
+([the link contract](#the-link-contract)).
 
 ### `blobPut`
 
@@ -1217,7 +1239,8 @@ peer that does not listen hears of it at its next hello.
 
 `syncom/presence` is a fire-and-forget event in both directions — the
 unit's `on.presence` inbound, the host's room outbound — never a procedure,
-never logged:
+never logged. This page writes every event and room of a host with `syncom`, the name a unit has in the examples;
+they carry the name it is mounted under ([rooms](#rooms-and-the-name-of-a-unit)):
 
 ```json
 {"p":1,"scope":"*","s":[["W_Ym_o9…",1,1792951855847,{"name":"ada","cursor":{"sid":"p1","field":"body","index":3}},"n4O8uuV…"]]}
@@ -1300,6 +1323,8 @@ feeds it does not concern; a scope function that throws on a record leaves
 that record out of a snapshot page (`snapshot.skipped`, `reason: 'scope'`),
 never the page. A node that carries one scope can only relay that scope.
 
+### Rooms and the name of a unit
+
 On a wrpc host a peer joins the room `syncom:<scope>` for each scope it was
 granted — at `hello`, or at the proof under `prove` — so
 `server.rooms.count('syncom:Doc')` and the cluster's `fetchClients({ room })`
@@ -1307,6 +1332,17 @@ describe the sync topology. A peer granted `['Doc']` joins `syncom:Doc`
 alone, not `syncom:*`, though it receives the global records too. Delivery of
 ops stays on the subscription: a room broadcast is at-most-once and cannot be
 resumed. [Presence](#the-presence-event) travels through the rooms.
+
+A unit's rooms and events carry the name the router mounts it under. A unit
+mounted as `archive` has the rooms `archive:<scope>` and says
+`archive/presence`, `archive/revoke` and `archive/greet`, so the peers of one
+database hear nothing of another on the same server. The host reads the name
+from the call that said hello (wrpc's `context.method`, what is before the
+slash); a transport that gives none has `syncom`. Two units of one database are
+apart as well: a peer sees who greeted the unit it dials, by that unit's rules.
+Rooms span the servers that share a backplane, so mount a database under the
+same name on each of them, and different databases under different names or
+over brokers with a `prefix` of their own.
 
 ## The dialer
 
@@ -1566,9 +1602,15 @@ interface SyncLink {
   send?(event: 'syncom/presence', data: unknown): void; // a fire-and-forget event to the host
   on(event: 'open' | 'close' | 'reconnect' | 'syncom/presence' | 'syncom/revoke' | 'syncom/greet', listener): void;
   off(event, listener): void;
+  keepOpen?: boolean; // the connection outlives the link: close() leaves it open
   close(): void;
 }
 ```
+
+A link whose `keepOpen` is `true` stands on a connection the application goes on
+using. The engine calls [`bye`](#bye) before it closes such a link, behind the
+hello if one is on its way, and dials the node again only once that is answered
+or five seconds went by.
 
 Reconnecting, backing off and resuming the subscription from its last event
 id are the link's job. `send` and the `syncom/presence` event are what

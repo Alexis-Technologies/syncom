@@ -69,7 +69,7 @@ opened. The guide is [Database](../guide/database).
 | `encrypted` | `false` | Encrypt every record at rest by default (the records then stay local); a per-call `{ encrypted }` still overrides; without the `encryption` plugin `ALX_ERR_PLUGIN_MISSING` |
 | `sync` | — | Replication: `connect`, `scope`, `retention`, `pendingMax`, `signatures`, `maxSkew`, … — see [Sync options](#sync-options) |
 | `hooks` | — | `beforeWrite`, `afterWrite`, `beforeRead`, `afterRead`, `beforeApply`, `afterApply` — see [Database hooks](./events#database-hooks) |
-| `telemetry` | — | Injected OpenTelemetry: `{ api }` or `{ tracer, meter }` — see [Telemetry](../guide/telemetry) and the [telemetry reference](./telemetry) |
+| `telemetry` | — | Injected OpenTelemetry: `{ api }` or `{ tracer, meter }`, bare or as wrpc’s `createTelemetry()` answers them — see [Telemetry](../guide/telemetry) and the [telemetry reference](./telemetry) |
 | `maxListeners` | `100` | Listeners per event on the storage and its sync manager; one more throws |
 | `plugins` | `[]` | The plugins this database runs with, registered for it alone — `text`, `tree`, `signing`, `chain`, `encryption`, `sync`, `schema`, `telemetry`, `query`, `versions`, `local`, `locks`, `mql`, `attachments(…)` from their subpaths, or your own; `/all` puts every shipped one ahead of them (see [Plugins](#plugins) and [Entry points](./entry-points)) |
 
@@ -476,7 +476,7 @@ Extends `Emitter`. See [Sync](../guide/sync-protocol).
 | `reauthorize(where?)` | `number` | *`/host`*: what users may have changed — a role taken, a team left: the unit's `scopes` is asked again now for the sessions `where({ node, principal })` answers `true` for (every session without it), and nothing more goes by the answer before. What a user may have no more is over at once, as after a `revoke` but for as long as the answer says so (`syncom/revoke` with `durable: false`); of what it may have more, its nodes are told to greet again (`syncom/greet`). Answers how many sessions were asked. On this hub alone: every server of an application hears of a user by wrpc's `server.rpc.recheck({ subject })`, and one that heard nothing asks after `unit({ revalidate })` |
 | `release(node)` | `Promise<boolean>` | *`/host`*: the node nobody's again (`unit({ nodes: 'bind' })`): the next user that greets as it has it — a device handed on, a database moved to another account. Resolves to whether it was somebody's; told to the other hubs of a shared log; `ALX_ERR_READ_ONLY` on one that cannot write |
 | `shared()` | `SharedStats \| null` | *`/hubs`*: the [shared log](../guide/server-scaling#serve-every-hub-from-one-log) as this hub stands to it: `topic`, `inbox`, `running`, `cursor` (the consumer's, per topic), `appended` (this node's own log position appended through), `behind`, `words` (what it has to say to the others beside its ops and the topic did not take yet), `asking` (new to the topic, it asked the others what they keep of the nodes and has no answer yet), `stuck`, `shadow` (a read-only hub keeps the vector as the log moved it) and the counts `relayed`, `entries`, `applied`, `forwarded`, `malformed`, `appendFailures`; null without one |
-| `unit({ access, scopes, revalidate, nodes, actor, forward, authorizeWrite, prove, relays, query, tracked, pageSize, pageBytes, limits, meta, presence, allow }?)` | router unit | *`/host`*: the procedures a host mounts: `hello`, `push`, `snapshot`, `changes`, `prove` (the key's proof), `blob` (an attachment's bytes, as `allow.blob` serves them), `query` and `count` under `{ query }`, and the inbound event `on.presence` — a peer's [presence](../guide/presence) update, checked (its own node, a scope it asked for, `presence.rate` per second — 20 — signed under `'require'`) and relayed to the scope's room but the sender; the host keeps the newest state per node (`presence.max` per scope, 1 024; for `presence.timeout` ms, 30 000) and hands them to a newcomer at hello — see [Hosting](#unit-options) |
+| `unit({ access, scopes, revalidate, nodes, actor, forward, authorizeWrite, prove, relays, query, tracked, pageSize, pageBytes, limits, meta, presence, allow }?)` | router unit | *`/host`*: the procedures a host mounts: `hello`, `push`, `snapshot`, `changes`, `prove` (the key's proof), `bye` (a node leaves a connection that stays open), `blob` (an attachment's bytes, as `allow.blob` serves them), `query` and `count` under `{ query }`, and the inbound event `on.presence` — a peer's [presence](../guide/presence) update, checked (its own node, a scope it asked for, `presence.rate` per second — 20 — signed under `'require'`) and relayed to the scope's room but the sender; the host keeps the newest state per node (`presence.max` per scope, 1 024; for `presence.timeout` ms, 30 000) and hands them to a newcomer at hello — see [Hosting](#unit-options) |
 | `presence(instance)` | `() => void` | Carries a [presence](../guide/presence) instance: its updates go to every connected host as the `syncom/presence` event, a host's come back to it, a host hands its room's at hello; returns the function that stops carrying it |
 
 Properties: `storage`, `started`.
@@ -1474,7 +1474,11 @@ elected instance could not open as the leader: it yields and asks again). `elect
 is the election on its own, re-armable: `{ leader, token, mode, onLead(fn) → off, onLost(fn) → off, yield(), request(), release() }` —
 `onLead` at every grant, the first included: the lock is asked for a microtask after `elect()` returns (`alone` leads then too), so
 `leader` is `false` on return and a listener attached in the same tick hears the first grant; a `yield()` or `release()` in that tick asks nothing.
-`createSharedChannel(client, { unit }?)` of `@alexify/syncom/wrpc` is the follower's channel over a `WrpcClient`.
+`createSharedChannel(client, { unit, keepOpen = false }?)` of `@alexify/syncom/wrpc` is the follower's channel over a `WrpcClient`,
+over anything wrpc dials: a worker's port with `connect(url, { transport: ClientEventTransport, worker: port })`, a WebSocket.
+A follower closes its channel after every call that failed and dials again, and the client goes with it unless `keepOpen` is
+`true`: set it where the client carries your application's own calls too, and answer the same client from `channel()`. You
+close that client; the shared database never does.
 
 ## Attachments (subpath)
 
@@ -1668,7 +1672,9 @@ const { telemetry, createTelemetry } = require('@alexify/syncom/telemetry');
 
 `telemetry` is the plugin: `createDatabase({ plugins: [telemetry], telemetry })` adapts
 `{ api }` (the `@opentelemetry/api` module) or `{ tracer, meter }` into the
-writer the engine records through (see [OpenTelemetry](../guide/telemetry)).
+writer the engine records through (see [OpenTelemetry](../guide/telemetry)). Both also take
+what `createTelemetry()` of `@alexify/wrpc/telemetry` answers, `{ options, client() }`, known by
+its shape: the options inside are read, `includeIdentity` among them.
 `createTelemetry(options, { logger }?)` builds that writer by hand — for an `OpLog` opened
 on its own, or to give `createDatabase({ telemetry })` as it is, which the core takes
 without the plugin (duck-typed: `enabled`, `withSpan`); nothing usable is the
@@ -2011,13 +2017,20 @@ ranking and the costs are in [Full-text search](../guide/fulltext-search).
 const { createWrpcLink, isSyncLink, SYNC_INTROSPECTION } = require('@alexify/syncom/wrpc');
 ```
 
-`createWrpcLink(client, { unit = 'syncom' }?)` wraps a `WrpcClient` into a
+`createWrpcLink(client, { unit = 'syncom', keepOpen = false }?)` wraps a `WrpcClient` into a
 [link](./wire#the-link-contract); see [wrpc transport](../guide/replication-websocket). The link's `stream(id)`
 and `createStream(name, size)` are the client's `getStream` and `createStream`: wrpc's binary streams, which
 snapshot pages and attachments' bytes cross as, written with the writable's `writeAll` — wrpc 3.1 or later.
+
+The client is the link's: `enableNode(url, false)`, `removeNode(url)` and the database's `close()` close it. With
+`keepOpen: true` it stays open, for a client your application calls its server through as well and closes itself. The
+node then says goodbye to the host ([`syncom/bye`](./wire#bye)) as it goes, so another node may take its place on the
+connection; a connection holds one node at a time (409 `CONNECTION_TAKEN` for a second). The database's `close()`
+waits for that goodbye, five seconds at most.
+
 `SYNC_INTROSPECTION` is what the adapter feeds `client.use()` (under `unit`), so
-the four procedures exist on `client.api` without a `load()`. `push`, `blob` and
-`blobPut` are called with wrpc's `{ retry: false }`: the engine asks them again
+the procedures exist on `client.api` without a `load()`. `push`, `blob`,
+`blobPut` and `bye` are called with wrpc's `{ retry: false }`: the engine asks them again
 itself, and hears a refusal at once whatever the client's `retry`; a hello, a
 feed and a snapshot are the client's to ask again. `createSharedChannel` calls
 so too: a follower tries its write again by the call's id.

@@ -7,7 +7,7 @@
 // and argument-errors.js only.
 
 const { refuseCall, grant } = require('./rules.js');
-const { peerOf, checkStanding, checkProven } = require('./sessions.js');
+const { greetedOn, peerOf, checkStanding, checkProven } = require('./sessions.js');
 const { safeRegex, boundRegex } = require('../query/safe-regex.js');
 const { isInScope } = require('../scope.js');
 const { isPlainObject } = require('../shape.js');
@@ -144,7 +144,8 @@ const cursorOf = (host, args, procedure, state) => {
 // as a hello is (the scopes its user may have, the revocations). Its state is this read's alone and never laid on the
 // client: a feed opened on that connection while the read ran took it for its own, and no revoke could reach it.
 const greeted = async (host, context, args, procedure, read) => {
-  if (context?.client?.data?.syncom || !isPlainObject(args?.hello)) return read(await peerOf(host, context, procedure));
+  const isGreeted = greetedOn(host, context?.client) !== undefined;
+  if (isGreeted || !isPlainObject(args?.hello)) return read(await peerOf(host, context, procedure));
   return host.greet(context, args.hello, (state) => {
     checkProven(host, state, procedure);
     return read(state);

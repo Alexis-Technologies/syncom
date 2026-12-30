@@ -57,6 +57,13 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed (breaking)
 
+- **A connection holds one node.** A second node that greets on a connection another one stands on is refused with 409
+  `CONNECTION_TAKEN`, an `error` event of its database that says to give it a connection of its own. It took the place
+  of the first before: the first ended with `ALX_ERR_HANDSHAKE_LOOP` and heard of nothing any more, and the second was
+  told nothing. The same node may greet again, and so may another user's once the identity before is over; a unit of
+  its own on the server is a place of its own. The new procedure `syncom/bye` (`{ node }` → `{ left }`) frees a
+  connection that stays open. `PROTOCOL` stays 1. SYNC-67. Budgets raised by measure: `/host`
+  38.85 (38.813 KB, 182 B of it), `/hubs` 26.05 (26.030 KB, 158 B), `/all` 283.8 (283.792 KB, 225 B).
 - **One rule of a logger, at every door that takes one.** Without a `logger` the console hears `warn` and `error`, `false`
   or `null` silences it, and one that is given hears every level: so `createDatabase()` had it, while `serveEngine()`,
   `mongoSharedLog()` and an `OpLog` opened by hand said nothing unless they were given one. A worker that served a
@@ -394,6 +401,26 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **A real fallback from the WebSocket to Server-Sent Events.** The WebSocket page hands the client a list, `[ClientWsTransport,
+  ClientSseTransport]`, where it showed SSE alone, and says when wrpc goes through it: for the first connection, and
+  later only under a finite `reconnect.retries`. The example and a test run it behind a network that kills every
+  WebSocket. The page also says what each wrpc import adds to a browser's bundle. SYNC-25.
+- **A node in a SharedWorker and its tabs on one connection.** The SharedWorker page shows it over wrpc 5.1: the worker
+  syncs through a client, wrpc's `WrpcClientProxy` lends that client to the tabs for the calls they make to the server
+  themselves, and a router beside it takes their writes. The recipe runs as an example over IndexedDB and as a test over
+  real servers. TABS-10.
+- **`keepOpen`: a node, or a tab's writes, over a client the application goes on using.** `createWrpcLink(client, {
+  keepOpen: true })` and `createSharedChannel(client, { keepOpen: true })` leave the client open as they close, and the
+  application closes it. A node switched off closed the client of whoever shared it, and could not come back over it; a
+  tab's channel closes after every call that failed, so one write past its timeout ended the writes and the API calls of
+  that tab for good. The node says goodbye to its host instead (`syncom/bye`), and the next may stand on the connection.
+  `SyncLink` has `keepOpen` for a link of your own. SYNC-68, TABS-9. Budgets raised by measure: `/sync`
+  70.95 (70.920 KB, 93 B of it), `/all` 283.95 (283.930 KB, 139 B), a whole browser client 139.45 (139.413 KB, 119 B).
+- **One telemetry value for syncom and wrpc.** `createDatabase({ telemetry })` and `createTelemetry()` take what
+  `createTelemetry()` of `@alexify/wrpc/telemetry` answers, the only form a wrpc 5 client takes. Handed to a database
+  before, it recorded nothing and a warning said so (`telemetry.unusable`). It is known by its shape, wrpc is not
+  required, and `includeIdentity: false` inside it is heard. `WrpcTelemetryLike` types it. Budget raised by measure:
+  `/telemetry` 6.9 (6.852 KB, 31 B of it).
 - **The life of a database and of a connection is in the log.** At `debug`: `open.start`, `open.done` (how long, how much of
   the log was replayed) and `close.done`; `sync.peer.connected` and `sync.peer.disconnected` where a node dials,
   `sync.session.open` and `sync.session.close` where it is hosted. At `info`: `sync.bootstrap`, a state fetched whole, and
@@ -877,7 +904,7 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   has no compare-and-set, said in the docs — Realtime the signal); Google Drive and OneDrive as one JSON file of
   the collection in the user's drive through an injected `fetch` and token, the file's ETag the compare-and-set
   (a 412 read again and tried once more), a probe of the ETag the stream (`poll`).
-- **The wrpc recipes, run.** The protocol over wrpc's Server-Sent Events transport (`transport: 'sse'`: a dialer
+- **The wrpc recipes, run.** The protocol over wrpc's Server-Sent Events transport (`ClientSseTransport`: a dialer
   bootstraps from the snapshot page itself, pushes and hears live updates), a thin client over plain HTTP reading
   `syncom/query`/`syncom/count` with its hello carried in the call (`hello: { node, token, scopes }` — taken as a
   hello is and kept nowhere, for a transport where one request is one client), and two hubs over a wrpc
@@ -2946,6 +2973,10 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A real `WrpcClient` passes for `WrpcClientLike`.** `createWrpcLink(await WrpcClient.connect(url))` did not compile in
+  TypeScript: `getStream` was declared to answer an `AsyncIterable<Uint8Array>`, and wrpc types it as either end of a
+  stream. The tests of the types shaped the client by hand and never saw it; they take wrpc's own now, from `connect()`,
+  `WrpcClient.connect()` and `WrpcClient.start()`. Nothing changes at run time.
 - **A database whose log had lost entries could call its past whole.** `copyEngine()` left out what did not read and sealed
   the rest as one whole segment, so the copy answered `history()` with `complete: true` where the source said `false`.
   The copy knows the loss now, and the answer says it (`lost`), as do `migrateStorage({ mode: 'copy' })`, `rotateAtRest()`
@@ -5092,6 +5123,22 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Security
 
+- **What a unit says stays with the peers it greeted.** Every unit named its rooms `syncom:<scope>` and its events
+  `syncom/presence`, `syncom/revoke` and `syncom/greet`, whatever it was mounted under. With two databases on one server,
+  whoever was greeted by the one with the wider rules heard the presence of the other. Where one client dialed both, a
+  scope that one database took back was forgotten by the node of the OTHER, its records with it, and the node that had
+  lost the scope kept what it held and was told nothing. The rooms and the events carry the name of the unit now:
+  `archive:<scope>`, `archive/presence`. A unit mounted as `syncom` has the names it had. Two units of one database are
+  apart too: presence passed between them before. SYNC-69. Budgets raised by measure: `/host` 39 (38.963 KB, 154 B of
+  it), `/hubs` 26.15 (26.141 KB, 114 B), `/all` 284.05 (284.044 KB, 117 B).
+- **A unit of another name is heard.** `createWrpcLink(client, { unit: 'archive' })` listened for the events of `syncom`:
+  a node of a renamed unit got no presence, and heard of a scope taken back at its next hello alone. SYNC-69.
+- **A unit serves a caller by what it granted, never by what another unit on the server did.** What a hello left was kept
+  once for the connection, so where a server mounted two databases — or one under two sets of rules — a caller greeted by
+  the unit with the wider rules read the records of the other by that grant: `scopes: () => ['design']` on one, `'*'` on
+  the other, and a snapshot of the first answered every scope. Each unit keeps its own now, and a caller it has not
+  greeted is nobody to it (428 `HELLO_FIRST`). A server with one unit was never open to it. SYNC-66. Budgets raised by
+  measure: `/host` 38.65 (38.635 KB, 61 B of it), `/all` 283.6 (283.572 KB, 32 B).
 - **A served engine takes of a lease's options only what a lease may be asked.** `serveEngine()` handed the
   options of a `lock` and a `mutex` call to its engine as the port sent them. An object as `staleAfter` became an
   expression in MongoDB's lease pipeline: against a real server (7.0) a `{ $function }` there ran the caller's
@@ -5602,8 +5649,13 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   pinned, over a directory) for it in the `test` job: an S3 API that checks signatures. MinIO was the plan; its
   image was refused by Docker Hub and by Quay. The thresholds are met without the service: the store's own tests
   run over the SDK in memory.
-- **The suite and the examples run on wrpc 4.2.** The devDependency is `@alexify/wrpc ^4.2.0`; both wrpc test files and
-  every example pass unchanged, and the guide asks for 4.2 or later on both ends: the server's `auth` gate, the rooms
+- **The suite and the examples run on wrpc 5.1.** The devDependency is `@alexify/wrpc ^5.1.0` (it was `^4.2.0`). wrpc 5
+  changed what a client is made with, nothing of the wire or of a server, so the adapter is as it was: a transport is a
+  class of its subpath (`ClientSseTransport`, `ClientRtcTransport`, `ClientEventTransport` over a worker's port) where it
+  was a name, an `http:` address picks plain HTTP by itself, and a client's `telemetry` is the value of wrpc's
+  `createTelemetry()`. The tests and the examples say so; the guide asks for 5.0 or later on both ends.
+- **The suite and the examples ran on wrpc 4.2 before that.** The devDependency was `@alexify/wrpc ^4.2.0`; both wrpc test
+  files and every example passed unchanged, and the guide asked for 4.2 or later on both ends: the server's `auth` gate, the rooms
   and the watch that end with the caller's identity, `details` on a refusal and `retry` for subscriptions are what the
   authorization of a user stands on.
 - **The suite and the examples ran on wrpc 3.1 before that.** The devDependency is `@alexify/wrpc ^3.1.0` (it was `^2.2.0`): the

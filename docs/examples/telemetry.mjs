@@ -26,18 +26,20 @@ const server = await createDatabase({ engine: memoryEngine(), telemetry });
 
 // #region trace
 import { Server, defineRouter, WrpcClient } from '@alexify/wrpc';
+import { createTelemetry as wrpcTelemetry } from '@alexify/wrpc/telemetry';
 import { createWrpcLink } from '@alexify/syncom/wrpc';
 
+const shared = wrpcTelemetry({ api }); // one value for both packages: the only form a wrpc client takes
 const router = defineRouter({ syncom: server.sync.unit({ access: 'public' }) });
-const http = new Server({ router, host: '127.0.0.1', port: 8902, protocol: 'http', telemetry }); // the same object
+const http = new Server({ router, host: '127.0.0.1', port: 8902, protocol: 'http', telemetry: shared });
 await http.listen();
 
 const laptop = await createDatabase({
   engine: memoryEngine(),
-  telemetry,
+  telemetry: shared,
   sync: {
     connect: async (node) =>
-      createWrpcLink(await WrpcClient.connect(node.url, { telemetry, retry: { attempts: Infinity } })),
+      createWrpcLink(await WrpcClient.connect(node.url, { telemetry: shared, retry: { attempts: Infinity } })),
   },
 });
 await laptop.sync.addNode({ url: 'ws://127.0.0.1:8902/api' });

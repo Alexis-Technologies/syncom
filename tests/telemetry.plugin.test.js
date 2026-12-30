@@ -50,6 +50,11 @@ describe('telemetry as a plugin', () => {
         code: 'ALX_ERR_PLUGIN_MISSING',
       },
     );
+    // What wrpc's createTelemetry() answers is no writer: the plugin reads it, never the core.
+    const value = { options: { tracer: createTracer() }, client: () => ({}) };
+    await assert.rejects(() => core.createDatabase({ path: 'value', fsi, logger: false, telemetry: value }), {
+      code: 'ALX_ERR_PLUGIN_MISSING',
+    });
     // The disabled writer is what a storage without telemetry records through.
     const plain = await core.createDatabase({ path: 'plain', fsi, logger: false });
     t2.after(() => plain.close().catch(() => {}));

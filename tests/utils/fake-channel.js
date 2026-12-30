@@ -2,8 +2,8 @@
 
 // A connected pair of fake RTCDataChannels — what wrpc's WebRTC transport
 // speaks on when an application negotiated the channel itself
-// (`attachChannel` on the host, `connect(url, { transport: 'webrtc',
-// channel })` on the client). The contract wrpc checks (`isRtcDataChannel`):
+// (`attachChannel` on the host, `connect(url, { transport:
+// ClientRtcTransport, channel })` on the client). The contract wrpc checks (`isRtcDataChannel`):
 // `send`, `close`, `addEventListener`, `removeEventListener` and a string
 // `readyState`; what it uses: `binaryType`, `bufferedAmount`,
 // `bufferedAmountLowThreshold`, the `message`/`close`/`error`/

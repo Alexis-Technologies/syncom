@@ -229,7 +229,7 @@ class MemoryLink extends Emitter {
 
   // What a handler is called with, as wrpc makes one a call: who the call runs as, and what is kept for as long as
   // that lasts — `watch(onAdmitted)` and `join(room)`; for good where it is nobody's.
-  #contextOf() {
+  #contextOf(method) {
     const watch = (onAdmitted = null) => {
       if (this.#watches.size >= MAX_WATCHES) {
         throw Object.assign(new Error('Too many watches'), { code: 429, expose: true });
@@ -243,7 +243,7 @@ class MemoryLink extends Emitter {
       if (this.#principal !== null && !this.client.rooms.has(room)) this.#followed.add(room);
       return this.#enter(room);
     };
-    return { ...this.context, principal: this.#principal, watch, join };
+    return { ...this.context, method, principal: this.#principal, watch, join };
   }
 
   /**
@@ -326,7 +326,7 @@ class MemoryLink extends Emitter {
     this.sent.push(event);
     const delay = this.#options.latency ? sleep(this.#options.latency) : null;
     Promise.resolve(delay)
-      .then(() => handler(this.#contextOf(), clone(data)))
+      .then(() => handler(this.#contextOf(event), clone(data)))
       .catch(() => {});
   }
 
@@ -347,7 +347,7 @@ class MemoryLink extends Emitter {
     if (this.#options.latency) await sleep(this.#options.latency);
     let answer = undefined;
     try {
-      answer = clone(await procedure.handler(this.#contextOf(), clone(args)));
+      answer = clone(await procedure.handler(this.#contextOf(method), clone(args)));
     } catch (error) {
       // The socket went while the host worked: its refusal has nowhere to go, as its answer has not.
       throw this.#isDown ? closedError() : wireError(error);
@@ -379,7 +379,7 @@ class MemoryLink extends Emitter {
     const procedure = this.#unit[name];
     const { onData, onError, onEnd } = record.handlers;
     const run = async () => {
-      const iterator = procedure.handler(this.#contextOf(), clone(record.args), {
+      const iterator = procedure.handler(this.#contextOf(record.method), clone(record.args), {
         lastEventId: record.lastEventId,
         signal: controller.signal,
       });

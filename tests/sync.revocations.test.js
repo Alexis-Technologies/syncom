@@ -15,6 +15,7 @@ const { isEverything, lessOf } = require('../src/grants.js');
 const { scopedVector } = require('../src/sync/protocol.js');
 const { createServer } = require('../src/testing/mesh.js');
 const { MemoryLink } = require('./utils/memory-link.js');
+const { greetedOn } = require('./utils/greeted.js');
 const { createMemorySharedLog } = require('./utils/shared-log.js');
 const { waitUntil } = require('./utils/mesh.js');
 const { isRefusal, refusalOf } = require('./utils/refusal.js');
@@ -203,14 +204,14 @@ describe('A grant of everything but some', () => {
     const unit = mount(host, { scopes: () => answer });
     const { link } = await greet(unit, ['*']);
     await host.sync.revoke('phone', ['a']);
-    const { scopes } = link.client.data.syncom;
+    const { scopes } = greetedOn(link);
     assert.strictEqual(host.sync.reauthorize(), 1);
     await quiet(5);
-    assert.deepStrictEqual(link.client.data.syncom.scopes, scopes);
+    assert.deepStrictEqual(greetedOn(link).scopes, scopes);
     answer = ['a', 'b'];
     host.sync.reauthorize();
-    await waitUntil(() => link.client.data.syncom.scopes.length === 1);
-    assert.deepStrictEqual(link.client.data.syncom.scopes, ['b']);
+    await waitUntil(() => greetedOn(link).scopes.length === 1);
+    assert.deepStrictEqual(greetedOn(link).scopes, ['b']);
   });
 });
 
@@ -442,7 +443,7 @@ describe('What a host took back', () => {
     answer(['a', 'b']);
     const { link, revoked } = await hello;
     await revoking;
-    assert.deepStrictEqual([revoked, link.client.data.syncom.scopes], [['a'], ['b']]);
+    assert.deepStrictEqual([revoked, greetedOn(link).scopes], [['a'], ['b']]);
   });
 
   it('should hold for a hello at whatever step of it the word came: taken back, another right, another’s node', async (t) => {
@@ -471,7 +472,7 @@ describe('What a host took back', () => {
       );
       await said;
       await quiet(1);
-      return { refused, scopes: link.client.data.syncom?.scopes ?? null };
+      return { refused, scopes: greetedOn(link)?.scopes ?? null };
     };
     const revoke = (host) => host.sync.revoke('phone', ['a']);
     const narrow = (host, rights) => {

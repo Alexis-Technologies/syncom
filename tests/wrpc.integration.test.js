@@ -27,10 +27,13 @@ const optional = (name) => {
 };
 
 const wrpc = optional('@alexify/wrpc');
-// The WebRTC subpath registers `WrpcClient.transport.webrtc` when required.
+// A transport of the client's is a class of its subpath (wrpc 5): ClientRtcTransport, ClientSseTransport,
+// ClientEventTransport over a worker's port; the broker subpath holds the in-process broker.
 const webrtc = wrpc && optional('@alexify/wrpc/webrtc');
-// The SSE subpath registers the client's `transport: 'sse'`; the broker subpath holds the in-process broker.
 const sse = wrpc && optional('@alexify/wrpc/sse');
+const workers = wrpc && optional('@alexify/wrpc/worker');
+// A router beside the proxy of a browser's worker (wrpc 5.1).
+const workerRouter = wrpc && optional('@alexify/wrpc/worker/router');
 const brokers = wrpc && optional('@alexify/wrpc/broker');
 const gates = wrpc && optional('@alexify/wrpc/auth/gate');
 const { PROTOCOL } = require('../src/sync/protocol.js');
@@ -42,6 +45,7 @@ const { createChannelPair } = require('./utils/fake-channel.js');
 const { blobsEngine } = require('../src/blobs/blobs.js');
 const { film, hollowStore } = require('./utils/hollow-store.js');
 const { refusalOf } = require('./utils/refusal.js');
+const { withoutWebSocket } = require('./utils/no-websocket.js');
 
 const MIB = 1024 * 1024;
 
@@ -139,6 +143,12 @@ const carryLarge = async (t, { h, written, dial, url }) => {
   assert.deepStrictEqual(errors, [], 'no upload failed, no link dropped');
   assert.ok(a.sync.peers()[0].connected);
 };
+
+// A client whose writes are given a tenth of a second and its other calls their time: a write past its timeout.
+const shortOf = (client) => ({
+  call: (method, args, options) => client.call(method, args, { ...options, timeout: 100 }),
+  close: () => client.close(),
+});
 
 const connect =
   (clientOptions = {}) =>
@@ -516,7 +526,9 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
       const hostA = await host(t2, a);
       // The same server, its HTTP side: `GET <basePath>/events` is the stream, `POST <basePath>` the way up.
       const url = hostA.url.replace(/^ws:/, 'http:');
-      const c = await openTemp(t2, { sync: { connect: connect({ transport: 'sse' }), autoStart: false } });
+      const c = await openTemp(t2, {
+        sync: { connect: connect({ transport: sse.ClientSseTransport }), autoStart: false },
+      });
       await c.sync.addNode({ url });
       await c.sync.start();
       await waitUntil(() => c.sync.peers()[0]?.subscribed, { timeout: 10_000 });
@@ -537,6 +549,36 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
     },
   );
 
+  it(
+    'should fall back to Server-Sent Events where the network kills a WebSocket: bootstrapped, pushed and live over the next of the list',
+    { skip: sse ? false : '@alexify/wrpc/sse unavailable' },
+    async (t2) => {
+      const a = await openTemp(t2);
+      const before = await a.insert({ from: 'A', n: 1 });
+      const hostA = await host(t2, a);
+      const transport = [wrpc.ClientWsTransport, sse.ClientSseTransport];
+      // One url for the whole list: wrpc spells it for each.
+      const dial = async (port) => {
+        const db = await openTemp(t2, { sync: { connect: connect({ transport }), autoStart: false } });
+        await db.sync.addNode({ url: `ws://127.0.0.1:${port}${hostA.server.rpc.basePath}` });
+        await db.sync.start();
+        await waitUntil(() => db.hasRecord(before) && db.sync.peers()[0]?.subscribed, { timeout: 10_000 });
+        return db;
+      };
+      const kinds = () => [...hostA.server.rpc.clients].map((client) => client.transportKind).sort();
+      await dial(hostA.port);
+      assert.deepStrictEqual(kinds(), ['ws'], 'the first of the list where the network lets it through');
+      const network = await withoutWebSocket(t2, hostA.port);
+      const c = await dial(network.port);
+      assert.ok(network.upgrades() > 0);
+      assert.deepStrictEqual(kinds(), ['sse', 'ws']);
+      const fromC = await c.insert({ from: 'C' });
+      await waitUntil(() => a.hasRecord(fromC), { timeout: 10_000 });
+      await a.update(before, { n: 2 });
+      await waitUntil(async () => (await c.get(before))?.n === 2, { timeout: 10_000 });
+    },
+  );
+
   it('should serve a thin client over plain HTTP: query and count against unit({ query: true }) with the hello carried in the call — no log, no node of its own', async (t2) => {
     const schema = { entities: { Task: { index: ['done'] } } };
     const a = await openTemp(t2, { schema });
@@ -544,10 +586,7 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
     await a.insert({ $type: 'Task', title: 'test it', done: false });
     await a.insert({ $type: 'Task', title: 'ship it', done: true });
     const hostA = await host(t2, a, { access: 'public', scopes: '*', query: true, limits: { rowsPerQuery: 100 } });
-    const client = await wrpc.WrpcClient.connect(hostA.url.replace(/^ws:/, 'http:'), {
-      transport: 'http',
-      logger: false,
-    });
+    const client = await wrpc.WrpcClient.connect(hostA.url.replace(/^ws:/, 'http:'), { logger: false });
     t2.after(() => client.close());
     // One request is one client over plain HTTP, so no hello can come first: the call carries it. The host greets the
     // caller as it would (authorize, the scopes) and keeps nothing of it — no room, no session.
@@ -569,10 +608,7 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
     assert.strictEqual(count, 1);
     // A host without `query` mounts no such procedure: wrpc answers Not Found.
     const closed = await host(t2, a, { access: 'public', scopes: '*' });
-    const other = await wrpc.WrpcClient.connect(closed.url.replace(/^ws:/, 'http:'), {
-      transport: 'http',
-      logger: false,
-    });
+    const other = await wrpc.WrpcClient.connect(closed.url.replace(/^ws:/, 'http:'), { logger: false });
     t2.after(() => other.close());
     await assert.rejects(
       () => other.call('syncom/query', { hello, entity: 'Task' }),
@@ -639,32 +675,114 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
     },
   );
 
-  it('should serve several tabs over one database through wrpc on a worker port: the leader serves its writers, a follower writes through them, a failover keeps the port', async (t2) => {
-    // The leader's writers behind one router, whichever instance leads now (the SharedWorker's server stays up
-    // while the tabs come and go).
-    const tabs = new Set();
-    let served = null;
-    const leading = () => {
-      for (const tab of tabs) if (tab.leader) return tab;
-      return null;
-    };
-    const procedure = (name) => ({
-      access: 'public',
-      async handler(context, args) {
-        if (served === null) served = leading()?.serve() ?? null;
-        if (served === null) throw new Error('no leader yet');
-        return served[name].handler(context, args);
-      },
-    });
-    const procedures = {};
-    // Every procedure a follower forwards — the writers, a transaction, a collection's, a local document's, a blob's.
-    for (const name of PROCEDURES) procedures[name] = procedure(name);
-    const router = wrpc.defineRouter({ 'syncom-db': procedures });
-    const server = new wrpc.Server({ router, host: '127.0.0.1', port: 0, protocol: 'http', logger: false });
-    await server.listen();
-    t2.after(() => server.close().catch(() => {}));
-    // The worker's end of every tab's channel: a `wrpc:connect` brings the port the page speaks on; attached.
-    const worker = () => {
+  it(
+    'should serve several tabs over one database through wrpc on a worker port: the leader serves its writers, a follower writes through them, a failover keeps the port',
+    { skip: workers ? false : '@alexify/wrpc/worker unavailable' },
+    async (t2) => {
+      // The leader's writers behind one router, whichever instance leads now (the SharedWorker's server stays up
+      // while the tabs come and go).
+      const tabs = new Set();
+      let served = null;
+      const leading = () => {
+        for (const tab of tabs) if (tab.leader) return tab;
+        return null;
+      };
+      const procedure = (name) => ({
+        access: 'public',
+        async handler(context, args) {
+          if (served === null) served = leading()?.serve() ?? null;
+          if (served === null) throw new Error('no leader yet');
+          return served[name].handler(context, args);
+        },
+      });
+      const procedures = {};
+      // Every procedure a follower forwards — the writers, a transaction, a collection's, a local document's, a blob's.
+      for (const name of PROCEDURES) procedures[name] = procedure(name);
+      const router = wrpc.defineRouter({ 'syncom-db': procedures });
+      const server = new wrpc.Server({ router, host: '127.0.0.1', port: 0, protocol: 'http', logger: false });
+      await server.listen();
+      t2.after(() => server.close().catch(() => {}));
+      // The worker's end of every tab's channel: a `wrpc:connect` brings the port the page speaks on; attached.
+      const worker = () => {
+        const { port1, port2 } = new MessageChannel();
+        port1.addEventListener('message', (event) => {
+          if (event.data?.type === 'wrpc:connect' && event.ports?.[0]) server.rpc.attachPort(event.ports[0]);
+        });
+        port1.start();
+        t2.after(() => {
+          port1.close();
+          port2.close();
+        });
+        return port2;
+      };
+      const engine = syncom.memoryEngine();
+      const locks = createFakeLocks();
+      const open = async () => {
+        const tab = await openShared({
+          createDatabase: syncom.createDatabase,
+          engine,
+          path: 'tabs',
+          logger: false,
+          defer: 0,
+          schema: { entities: { Task: {} } },
+          election: { locks },
+          grace: 20,
+          failover: 5000,
+          channel: async () =>
+            createSharedChannel(
+              await wrpc.WrpcClient.connect('worker://leader', {
+                transport: workers.ClientEventTransport,
+                worker: worker(),
+                logger: false,
+                heartbeat: false,
+              }),
+            ),
+        });
+        tab.on('leader', () => {
+          served = null;
+        });
+        tabs.add(tab);
+        t2.after(() => tab.close().catch(() => {}));
+        return tab;
+      };
+      const a = await open();
+      const b = await open();
+      const c = await open();
+      assert.strictEqual(a.leader, true);
+      assert.strictEqual(b.leader, false);
+      const id = await b.insert({ $type: 'Task', title: 'from a tab' });
+      assert.deepStrictEqual(await a.get(id), { $type: 'Task', title: 'from a tab' });
+      await waitUntil(() => c.hasRecord(id), { timeout: 10_000 });
+      await c.transact(async (tx) => {
+        await tx.update(id, { done: true });
+        await tx.inc(id, 'edits', 1);
+      });
+      await waitUntil(async () => (await b.get(id))?.done === true, { timeout: 10_000 });
+      assert.strictEqual((await a.get(id)).edits, 1);
+      await assert.rejects(() => b.update('missing', { x: 1 }), { code: 'ALX_ERR_NOT_FOUND' });
+      // The leader's tab closes: the next takes the lock; the follower's channel still reaches the worker's server.
+      const leadership = b.waitForLeadership();
+      tabs.delete(a);
+      await a.close();
+      served = null;
+      await leadership;
+      assert.strictEqual(b.leader, true);
+      const later = await c.insert({ $type: 'Task', title: 'after the failover' });
+      assert.deepStrictEqual(await b.get(later), { $type: 'Task', title: 'after the failover' });
+      await waitUntil(() => c.hasRecord(later), { timeout: 10_000 });
+    },
+  );
+
+  it(
+    'should tell a write made over a dead wrpc transport as never sent: tried again, never "may have landed"',
+    { skip: workers ? false : '@alexify/wrpc/worker unavailable' },
+    async (t2) => {
+      const router = wrpc.defineRouter({
+        'syncom-db': { set: { access: 'public', handler: async () => ({ ok: true, value: null }) } },
+      });
+      const server = new wrpc.Server({ router, host: '127.0.0.1', port: 0, protocol: 'http', logger: false });
+      await server.listen();
+      t2.after(() => server.close().catch(() => {}));
       const { port1, port2 } = new MessageChannel();
       port1.addEventListener('message', (event) => {
         if (event.data?.type === 'wrpc:connect' && event.ports?.[0]) server.rpc.attachPort(event.ports[0]);
@@ -674,91 +792,254 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
         port1.close();
         port2.close();
       });
-      return port2;
-    };
-    const engine = syncom.memoryEngine();
-    const locks = createFakeLocks();
-    const open = async () => {
-      const tab = await openShared({
-        createDatabase: syncom.createDatabase,
-        engine,
-        path: 'tabs',
+      const options = {
+        transport: workers.ClientEventTransport,
+        worker: port2,
         logger: false,
-        defer: 0,
-        schema: { entities: { Task: {} } },
-        election: { locks },
-        grace: 20,
-        failover: 5000,
-        channel: async () =>
-          createSharedChannel(
-            await wrpc.WrpcClient.connect('worker://leader', { worker: worker(), logger: false, heartbeat: false }),
-          ),
+        heartbeat: false,
+        reconnect: false,
+      };
+      const client = await wrpc.WrpcClient.connect('worker://leader', options);
+      const channel = createSharedChannel(client);
+      assert.deepStrictEqual(await channel.call('set', { id: 'a:1', args: ['x', {}], retry: false }), {
+        ok: true,
+        value: null,
       });
-      tab.on('leader', () => {
-        served = null;
+      // The transport gone: wrpc refuses the packet at once, and the channel says so.
+      await client.close();
+      await assert.rejects(channel.call('set', { id: 'a:2', args: ['x', {}], retry: false }), (error) => {
+        assert.strictEqual(error.code, 503);
+        assert.strictEqual(error.sent, false, 'nothing left this side');
+        return true;
       });
-      tabs.add(tab);
-      t2.after(() => tab.close().catch(() => {}));
-      return tab;
-    };
-    const a = await open();
-    const b = await open();
-    const c = await open();
-    assert.strictEqual(a.leader, true);
-    assert.strictEqual(b.leader, false);
-    const id = await b.insert({ $type: 'Task', title: 'from a tab' });
-    assert.deepStrictEqual(await a.get(id), { $type: 'Task', title: 'from a tab' });
-    await waitUntil(() => c.hasRecord(id), { timeout: 10_000 });
-    await c.transact(async (tx) => {
-      await tx.update(id, { done: true });
-      await tx.inc(id, 'edits', 1);
-    });
-    await waitUntil(async () => (await b.get(id))?.done === true, { timeout: 10_000 });
-    assert.strictEqual((await a.get(id)).edits, 1);
-    await assert.rejects(() => b.update('missing', { x: 1 }), { code: 'ALX_ERR_NOT_FOUND' });
-    // The leader's tab closes: the next takes the lock; the follower's channel still reaches the worker's server.
-    const leadership = b.waitForLeadership();
-    tabs.delete(a);
-    await a.close();
-    served = null;
-    await leadership;
-    assert.strictEqual(b.leader, true);
-    const later = await c.insert({ $type: 'Task', title: 'after the failover' });
-    assert.deepStrictEqual(await b.get(later), { $type: 'Task', title: 'after the failover' });
-    await waitUntil(() => c.hasRecord(later), { timeout: 10_000 });
-  });
+    },
+  );
 
-  it('should tell a write made over a dead wrpc transport as never sent: tried again, never "may have landed"', async (t2) => {
+  it('should leave the client an application calls through as the nodes over it come and go: keepOpen, a goodbye in place of the end of the connection', async (t2) => {
+    const h = await openTemp(t2);
     const router = wrpc.defineRouter({
-      'syncom-db': { set: { access: 'public', handler: async () => ({ ok: true, value: null }) } },
+      syncom: h.sync.unit({ access: 'public', scopes: '*' }),
+      orders: { list: { access: 'public', handler: async () => ['one'] } },
     });
     const server = new wrpc.Server({ router, host: '127.0.0.1', port: 0, protocol: 'http', logger: false });
     await server.listen();
     t2.after(() => server.close().catch(() => {}));
-    const { port1, port2 } = new MessageChannel();
-    port1.addEventListener('message', (event) => {
-      if (event.data?.type === 'wrpc:connect' && event.ports?.[0]) server.rpc.attachPort(event.ports[0]);
+    const url = `ws://127.0.0.1:${server.address().port}${server.rpc.basePath}`;
+    const client = await wrpc.WrpcClient.connect(url, {
+      logger: false,
+      heartbeat: false,
+      retry: { attempts: Infinity },
     });
-    port1.start();
-    t2.after(() => {
-      port1.close();
-      port2.close();
-    });
-    const options = { worker: port2, logger: false, heartbeat: false, reconnect: false };
-    const client = await wrpc.WrpcClient.connect('worker://leader', options);
-    const channel = createSharedChannel(client);
-    assert.deepStrictEqual(await channel.call('set', { id: 'a:1', args: ['x', {}], retry: false }), {
-      ok: true,
-      value: null,
-    });
-    // The transport gone: wrpc refuses the packet at once, and the channel says so.
-    await client.close();
-    await assert.rejects(channel.call('set', { id: 'a:2', args: ['x', {}], retry: false }), (error) => {
-      assert.strictEqual(error.code, 503);
-      assert.strictEqual(error.sent, false, 'nothing left this side');
-      return true;
-    });
+    t2.after(() => client.close());
+    await client.load('orders');
+    const dial = async () => createWrpcLink(client, { keepOpen: true });
+    const hears = async (db) => {
+      const id = await h.insert({ n: 1 });
+      await waitUntil(() => db.hasRecord(id), { timeout: 10_000 });
+    };
+    const a = await openTemp(t2, { sync: { connect: dial, autoStart: false } });
+    await a.sync.addNode({ url });
+    await a.sync.start();
+    await hears(a);
+    // A second node beside it is told, and the first is served as before.
+    const b = await openTemp(t2, { sync: { connect: dial, autoStart: false } });
+    const errors = [];
+    b.sync.on('error', (error) => errors.push(error));
+    await b.sync.addNode({ url });
+    await b.sync.start();
+    await waitUntil(() => errors.length > 0, { timeout: 10_000 });
+    assert.deepStrictEqual([errors[0].code, errors[0].details?.check], [409, 'CONNECTION_TAKEN']);
+    await hears(a);
+    // Off: the application calls on, and nobody is hosted. On: over the same client.
+    await a.sync.enableNode(url, false);
+    await waitUntil(() => h.sync.hosted().length === 0, { timeout: 10_000 });
+    assert.deepStrictEqual(await client.api.orders.list(), ['one']);
+    await a.sync.enableNode(url, true);
+    await hears(a);
+    // Its database closed, the place is free: the node that was refused greets again, and stands there.
+    await a.close();
+    assert.deepStrictEqual(await client.api.orders.list(), ['one']);
+    await b.sync.sync(url);
+    await hears(b);
+    const mine = await b.insert({ from: 'b' });
+    await waitUntil(() => h.hasRecord(mine), { timeout: 10_000 });
+    assert.strictEqual(server.rpc.clients.size, 1, 'one connection all along');
   });
+
+  it(
+    'should try a write past its timeout again on the client that carries it, once, and leave that client to the application',
+    { skip: workers ? false : '@alexify/wrpc/worker unavailable' },
+    async (t2) => {
+      const engine = syncom.memoryEngine();
+      const options = { createDatabase: syncom.createDatabase, engine, path: 'kept', logger: false, defer: 0 };
+      const leader = await openShared(options);
+      t2.after(() => leader.close().catch(() => {}));
+      // The leader's first answer to an insert comes once the call was tried again: past its timeout, on any machine.
+      const served = leader.serve({ access: 'public' });
+      let retried = null;
+      const again = new Promise((resolve) => (retried = resolve));
+      const calls = [];
+      const insert = {
+        access: 'public',
+        handler: async (context, call) => {
+          calls.push(call.retry);
+          const answer = served.insert.handler(context, call);
+          if (call.retry) retried();
+          else await again;
+          return answer;
+        },
+      };
+      const orders = { list: { access: 'public', handler: async () => ['one'] } };
+      const router = wrpc.defineRouter({ 'syncom-db': { ...served, insert }, orders });
+      const server = new wrpc.Server({ router, host: '127.0.0.1', port: 0, protocol: 'http', logger: false });
+      await server.listen();
+      t2.after(() => server.close().catch(() => {}));
+      const dial = async () => {
+        const { port1, port2 } = new MessageChannel();
+        port1.addEventListener('message', (event) => {
+          if (event.data?.type === 'wrpc:connect' && event.ports?.[0]) server.rpc.attachPort(event.ports[0]);
+        });
+        port1.start();
+        t2.after(() => {
+          port1.close();
+          port2.close();
+        });
+        const transport = workers.ClientEventTransport;
+        return wrpc.WrpcClient.connect('worker://leader', {
+          transport,
+          worker: port2,
+          logger: false,
+          heartbeat: false,
+        });
+      };
+      const client = await dial();
+      t2.after(() => client.close());
+      await client.load('orders');
+      const tab = await openShared({
+        ...options,
+        election: { follower: true },
+        channel: () => createSharedChannel(shortOf(client), { keepOpen: true }),
+      });
+      const id = await tab.insert({ title: 'slow' });
+      assert.deepStrictEqual(calls, [false, true], 'tried again, and told so');
+      assert.strictEqual((await leader.list()).length, 1, 'landed once');
+      assert.deepStrictEqual(await leader.get(id), { title: 'slow' });
+      assert.deepStrictEqual(await client.api.orders.list(), ['one'], 'the client that failed a write calls on');
+      await tab.close();
+      assert.deepStrictEqual(await client.api.orders.list(), ['one'], 'and after the tab closed its database');
+      // Without the option the client is the channel's, and goes with it.
+      const own = await dial();
+      createSharedChannel(own).close();
+      await assert.rejects(() => own.call('orders/list'), { code: 503 });
+    },
+  );
+
+  it(
+    'should hold a node in a worker and its tabs on one connection: their writes through the worker, their calls to the server, past a write that failed and a tab that closed',
+    { skip: workerRouter ? false : '@alexify/wrpc/worker/router unavailable' },
+    async (t2) => {
+      const schema = { entities: { Task: {} } };
+      const h = await openTemp(t2, { schema });
+      const early = await h.insert({ $type: 'Task', title: 'before the worker' });
+      const router = wrpc.defineRouter({
+        syncom: h.sync.unit({ access: 'public', scopes: '*' }),
+        orders: { list: { access: 'public', handler: async () => ['one'] } },
+      });
+      const server = new wrpc.Server({ router, host: '127.0.0.1', port: 0, protocol: 'http', logger: false });
+      await server.listen();
+      t2.after(() => server.close().catch(() => {}));
+      const url = `ws://127.0.0.1:${server.address().port}${server.rpc.basePath}`;
+      // The scope of a worker, a global: what the proxy listens on, and what a page's `worker` posts to.
+      const listeners = [];
+      const before = Object.getOwnPropertyDescriptor(globalThis, 'self');
+      globalThis.self = {
+        addEventListener: (type, listener) => type === 'message' && listeners.push(listener),
+        location: { protocol: 'http:', host: '127.0.0.1' },
+      };
+      t2.after(() => {
+        if (before === undefined) delete globalThis.self;
+        else Object.defineProperty(globalThis, 'self', before);
+      });
+      const worker = {
+        postMessage: (data, ports) => {
+          for (const listener of listeners) listener({ data, ports });
+        },
+      };
+      // The worker: a client it starts without waiting for the server, the database over it, the leader's writers.
+      const client = wrpc.WrpcClient.start(url, { logger: false, heartbeat: false, retry: { attempts: Infinity } });
+      t2.after(() => client.close());
+      const options = { createDatabase: syncom.createDatabase, engine: syncom.memoryEngine(), path: 'board', schema };
+      const quiet = { logger: false, defer: 0 };
+      const dial = () => createWrpcLink(client, { keepOpen: true });
+      const opening = openShared({ ...options, ...quiet, sync: { connect: dial } });
+      const serving = opening.then((shared) => shared.serve());
+      const writers = {};
+      for (const name of PROCEDURES) {
+        writers[name] = { handler: async (context, call) => (await serving)[name].handler(context, call) };
+      }
+      const proxy = new workers.WrpcClientProxy({
+        client,
+        router: workerRouter.createRouterHost(wrpc.defineRouter({ 'syncom-db': writers }), {
+          trust: 'port',
+          logger: false,
+        }),
+        logger: false,
+      });
+      t2.after(() => proxy.close());
+      const shared = await opening;
+      t2.after(() => shared.close().catch(() => {}));
+      await shared.sync.addNode({ url });
+      await waitUntil(() => shared.sync.peers()[0]?.subscribed, { timeout: 10_000 });
+
+      const openTab = async (carrying = (page) => page) => {
+        const page = await wrpc.WrpcClient.connect('worker://board', {
+          transport: workers.ClientEventTransport,
+          worker,
+          logger: false,
+          heartbeat: false,
+        });
+        t2.after(() => page.close());
+        await page.load('orders');
+        const channel = () => createSharedChannel(carrying(page), { keepOpen: true });
+        const tab = await openShared({ ...options, ...quiet, election: { follower: true }, channel });
+        t2.after(() => tab.close().catch(() => {}));
+        return { page, tab };
+      };
+      const one = await openTab();
+      const two = await openTab(shortOf);
+      await waitUntil(() => one.tab.hasRecord(early), { timeout: 10_000 });
+      const written = await one.tab.insert({ $type: 'Task', title: 'from a tab' });
+      await waitUntil(() => h.hasRecord(written) && two.tab.hasRecord(written), { timeout: 10_000 });
+      const live = await h.insert({ $type: 'Task', title: 'from the server' });
+      await waitUntil(() => one.tab.hasRecord(live) && two.tab.hasRecord(live), { timeout: 10_000 });
+      assert.deepStrictEqual(await one.page.api.orders.list(), ['one']);
+      // A write that waits past the timeout of its call: tried again, landed once, and the client calls on.
+      let release = null;
+      const busy = shared.transact(() => new Promise((resolve) => (release = resolve)));
+      await waitUntil(() => release !== null);
+      const writing = two.tab.insert({ $type: 'Task', title: 'late' });
+      await waitUntil(() => two.tab.stats().retried > 0, { timeout: 10_000 });
+      release();
+      await busy;
+      const late = await writing;
+      assert.deepStrictEqual(await two.page.api.orders.list(), ['one'], 'after a write that failed');
+      await waitUntil(() => h.hasRecord(late), { timeout: 10_000 });
+      assert.strictEqual((await shared.list()).length, 4, 'and landed once');
+      await two.tab.close();
+      assert.deepStrictEqual(await two.page.api.orders.list(), ['one'], 'after its database is closed');
+      // A tab is no node of its own over this client: the worker's stands on the connection, and is served on.
+      const third = await openTemp(t2, { sync: { connect: () => createWrpcLink(one.page, { keepOpen: true }) } });
+      const errors = [];
+      third.sync.on('error', (error) => errors.push(error));
+      await third.sync.addNode({ url });
+      await waitUntil(() => errors.length > 0, { timeout: 10_000 });
+      assert.deepStrictEqual([errors[0].code, errors[0].details?.check], [409, 'CONNECTION_TAKEN']);
+      const after = await h.insert({ $type: 'Task', title: 'after' });
+      await waitUntil(() => one.tab.hasRecord(after), { timeout: 10_000 });
+      assert.strictEqual(server.rpc.clients.size, 1, 'one connection to the server');
+      assert.strictEqual(proxy.pages, 2);
+    },
+  );
 
   it('should read unit({ meta }) in a wrpc onRequest hook: the per-procedure rate-limit recipe', async (t2) => {
     // wrpc ships no limiter. The recipe in docs/guide/server.md is one
@@ -819,7 +1100,7 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
     await server.listen();
     t2.after(() => server.close().catch(() => {}));
     const url = `http://127.0.0.1:${server.address().port}${server.rpc.basePath}`;
-    const client = await wrpc.WrpcClient.connect(url, { transport: 'http', logger: false });
+    const client = await wrpc.WrpcClient.connect(url, { logger: false });
     t2.after(() => client.close());
     const codes = [];
     for (let i = 0; i < 8; i++) {
@@ -843,7 +1124,7 @@ describe('syncom over a WebRTC data channel', { skip: webrtc ? false : '@alexify
   const dial = async (channel, clientOptions = {}) =>
     createWrpcLink(
       await wrpc.WrpcClient.connect('webrtc:host', {
-        transport: 'webrtc',
+        transport: webrtc.ClientRtcTransport,
         channel,
         heartbeat: false,
         reconnect: false,
@@ -1023,7 +1304,9 @@ describe('syncom over a WebRTC data channel', { skip: webrtc ? false : '@alexify
 // call, wrpc's client span nests under it and carries the context across
 // the wire, wrpc's server span receives it, and `syncom.apply` runs inside
 // that. Nothing in syncom touches a traceparent.
-const otel = wrpc &&
+// A client takes the value of `createTelemetry()` alone (wrpc 5); a server and a database take it as well.
+const wire = wrpc && optional('@alexify/wrpc/telemetry');
+const otel = wire &&
   optional('@opentelemetry/api') && {
     api: require('@opentelemetry/api'),
     ...require('@opentelemetry/sdk-trace-base'),
@@ -1052,9 +1335,12 @@ describe('tracing over wrpc', () => {
       };
       const hostSide = tracing('host');
       const dialSide = tracing('dialer');
-      const wire = { propagation: otel.api.propagation, context: otel.api.context };
+      const crossing = { propagation: otel.api.propagation, context: otel.api.context };
 
-      const a = await openTemp(t, { telemetry: { tracer: hostSide.tracer } });
+      // One value for each side: the database, and the wrpc end it speaks through.
+      const hosting = wire.createTelemetry({ tracer: hostSide.tracer, ...crossing });
+      const dialing = wire.createTelemetry({ tracer: dialSide.tracer, ...crossing });
+      const a = await openTemp(t, { telemetry: hosting });
       const router = wrpc.defineRouter({ syncom: a.sync.unit({ access: 'public', scopes: '*' }) });
       const server = new wrpc.Server({
         router,
@@ -1062,15 +1348,15 @@ describe('tracing over wrpc', () => {
         port: 0,
         protocol: 'http',
         logger: false,
-        telemetry: { tracer: hostSide.tracer, ...wire },
+        telemetry: hosting,
       });
       await server.listen();
       t.after(() => server.close().catch(() => {}));
       const url = `ws://127.0.0.1:${server.address().port}${server.rpc.basePath}`;
 
       const c = await openTemp(t, {
-        telemetry: { tracer: dialSide.tracer },
-        sync: { connect: connect({ telemetry: { tracer: dialSide.tracer, ...wire } }), autoStart: false },
+        telemetry: dialing,
+        sync: { connect: connect({ telemetry: dialing }), autoStart: false },
       });
       await c.sync.addNode({ url });
       await c.sync.start();

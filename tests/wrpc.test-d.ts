@@ -1,6 +1,7 @@
 import { expectAssignable, expectError, expectType } from 'tsd';
-import { createWrpcLink, isSyncLink, SYNC_INTROSPECTION } from '../src/wrpc/wrpc.js';
-import type { SyncLink, SyncLinkWritable, WrpcClientLike, WrpcLink } from '../src/wrpc/wrpc.js';
+import { WrpcClient, connect } from '@alexify/wrpc';
+import { createSharedChannel, createWrpcLink, isSyncLink, SYNC_INTROSPECTION } from '../src/wrpc/wrpc.js';
+import type { SharedChannel, SyncLink, SyncLinkWritable, WrpcClientLike, WrpcLink } from '../src/wrpc/wrpc.js';
 
 declare const client: WrpcClientLike;
 const link = createWrpcLink(client);
@@ -21,8 +22,20 @@ expectAssignable<WrpcClientLike>({
 expectAssignable<WrpcClientLike>({ ...client, sendEvent: (event: string, data: unknown) => void [event, data] });
 expectType<{}>(SYNC_INTROSPECTION.syncom.blobPut);
 createWrpcLink(client, { unit: 'replication' });
+expectType<boolean>(createWrpcLink(client, { keepOpen: true }).keepOpen);
+expectType<SharedChannel>(createSharedChannel(client, { keepOpen: true }));
+expectError(createWrpcLink(client, { keepOpen: 1 }));
+expectError(createSharedChannel(client, { keepOpen: 'yes' }));
 expectError(createWrpcLink(client, { unit: 1 }));
 expectError(createWrpcLink({}));
+
+// The real client, however it was made: what a caller hands in is wrpc's own type, never one shaped by hand.
+const url = 'ws://127.0.0.1/api';
+expectType<WrpcLink>(createWrpcLink(await WrpcClient.connect(url)));
+expectType<WrpcLink>(createWrpcLink(await connect(url, { retry: { attempts: Infinity } })));
+expectType<WrpcLink>(createWrpcLink(WrpcClient.start(url)));
+expectType<SharedChannel>(createSharedChannel(await connect(url)));
+expectType<SharedChannel>(createSharedChannel(WrpcClient.start(url), { unit: 'syncom-db' }));
 
 declare const value: unknown;
 if (isSyncLink(value)) expectType<SyncLink>(value);

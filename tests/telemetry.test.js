@@ -156,6 +156,33 @@ describe('createTelemetry: what enables it', () => {
     assert.strictEqual(createTelemetry(DISABLED), DISABLED);
   });
 
+  it('should take what wrpc’s createTelemetry() answers by the options inside it: one value for both packages', () => {
+    // `{ options, client() }`, frozen: the real one crosses a wire in tests/wrpc.integration.test.js.
+    const valueOf = (options) => Object.freeze({ options, client: () => ({}) });
+    const lines = [];
+    const logger = { warn: (line) => lines.push(line) };
+    const { tracer, spans } = createTracing();
+    const otel = createTelemetry(valueOf({ tracer, includeIdentity: false }), { name: 'board', logger });
+    assert.strictEqual(otel.enabled, true);
+    otel.withSpan('syncom.commit', { 'syncom.record.sid': 'r', 'syncom.ops.count': 1 }, (span) => otel.endSpan(span));
+    assert.deepStrictEqual(spans()[0].attributes, { 'syncom.ops.count': 1 }, 'includeIdentity: false is heard too');
+    assert.deepStrictEqual(lines, []);
+    // One made of nothing is said to record nothing, as the bare options are.
+    for (const options of [{}, undefined, null]) {
+      assert.strictEqual(createTelemetry(valueOf(options), { logger }), DISABLED);
+    }
+    assert.deepStrictEqual(
+      lines.map(({ event, what }) => [event, what]),
+      [
+        ['telemetry.unusable', 'api'],
+        ['telemetry.unusable', 'api'],
+        ['telemetry.unusable', 'api'],
+      ],
+    );
+    // `options` alone make no such value: what stands beside them is read.
+    assert.strictEqual(createTelemetry({ tracer, options: {} }).enabled, true);
+  });
+
   it('should still run the callback and answer everything with the disabled writer', () => {
     let handle = 'untouched';
     const result = DISABLED.withSpan('syncom.commit', {}, (value) => {

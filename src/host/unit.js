@@ -50,12 +50,17 @@ const {
   settleRights,
 } = require('./rights.js');
 const {
+  unitOf,
+  roomOf,
+  greetedOn,
   claimNode,
   scopesFor,
   endOf,
   checkStanding,
   peerOf,
   stateOf,
+  checkFree,
+  bye,
   enter,
   prove,
   handPresence,
@@ -186,6 +191,8 @@ const meet = async (host, context, args, { keep, land, asker = null }) => {
   if (args.node === storage.nodeId) {
     throw refuse(host, 'A node cannot sync with itself (copied data directory?)', 409, 'SELF', args.node);
   }
+  // Before anybody is asked, and before the node is bound to its user. A hello a read carries stands on no connection.
+  if (keep) checkFree(host, context, args.node);
   // Under 'require' a peer whose id is no key could never push: every op of
   // its own would be refused, in silence, at every handshake. Said once,
   // here. (Not a proof of possession — a signed hello challenge would be.)
@@ -240,7 +247,17 @@ const meet = async (host, context, args, { keep, land, asker = null }) => {
       const { kept: scopes, gone: revoked } = lessOf(allowed, taken);
       const challenge = keep && host.prove ? challengeOf() : null;
       const dueAt = standsUntil(host);
-      const granting = { principal, scopes, revoked, schema, kinds, challenge, said: keep ? said : null, dueAt };
+      const granting = {
+        unit: unitOf(context),
+        principal,
+        scopes,
+        revoked,
+        schema,
+        kinds,
+        challenge,
+        said: keep ? said : null,
+        dueAt,
+      };
       const met = { state: stateOf(args, granting), asked, revoked };
       if (keep) return land(met);
       const answer = await land(met);
@@ -684,7 +701,7 @@ const PRESENCE_REASONS = Object.freeze({
 });
 
 const presence = (host) => async (context, update) => {
-  const session = context?.client?.data?.syncom;
+  const session = greetedOn(host, context?.client);
   // Refused: counted by reason, logged, announced as `refused`, never relayed.
   const no = (reason) => {
     const node = session?.node ?? null;
@@ -742,9 +759,9 @@ const presence = (host) => async (context, update) => {
   if (room.size === 0) host.presence.rooms.delete(update.scope);
   const server = context?.server;
   if (server && typeof server.to === 'function') {
-    const target = server.to(`syncom:${update.scope}`);
+    const target = server.to(roomOf(session.unit, update.scope));
     const sent = typeof target.except === 'function' && context.client ? target.except(context.client) : target;
-    sent.emit('syncom/presence', update);
+    sent.emit(`${session.unit}/presence`, update);
   }
   await host.manager.receivePresence(update, { node, url: null });
 };
@@ -839,6 +856,8 @@ const createUnit = (
       return meet(host, context, args, { keep: false, land });
     },
     presence: { ...presenceLimits, rooms: new Map() },
+    // The clients whose `close` this unit hears already (sessions.js `hearClose`).
+    heard: new WeakSet(),
   };
   // Read ahead of the first hello that needs it: every row there is. (What fails is asked again by that hello.)
   if ((given.limits.nodesPerUser ?? Infinity) !== Infinity && !storage.readOnly) bindings?.owned().catch(NOOP);
@@ -852,6 +871,7 @@ const createUnit = (
     snapshot: procedure(snapshot(host)),
     changes: procedure(changes(host)),
     prove: procedure(prove(host)),
+    bye: procedure(bye(host)),
     blob: procedure(blob(host)),
     blobPut: procedure(blobPut(host)),
     // An inbound event (wrpc's `on` block): fire-and-forget, never answered.
