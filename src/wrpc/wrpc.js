@@ -46,11 +46,11 @@ const SYNC_INTROSPECTION = Object.freeze({
 });
 
 // The calls the engine asks again itself — a push by the vector at the next sign of life, a blob's bytes from the queue
-// on disk —, so a refusal of theirs is heard at once and answered once: a client told to retry every 503
+// on disk — and the goodbye, which nobody waits long for: a refusal of theirs is heard at once and answered once: a client told to retry every 503
 // (`retry: { attempts: Infinity }`, what a feed, a hello and a snapshot are for) would ask a hub that takes no push
 // for ever, and nobody would be told.
 const NOT_RETRIED = Object.freeze({ retry: false });
-const ASKED_AGAIN = new Set(['push', 'blob', 'blobPut']);
+const ASKED_AGAIN = new Set(['push', 'blob', 'blobPut', 'bye']);
 
 // A procedure's name without the unit the engine calls it under: `syncom/push`, mounted as anything.
 const nameOf = (method) => method.slice(method.indexOf('/') + 1);
@@ -63,13 +63,24 @@ const isWrpcClient = (client) =>
   typeof client.off === 'function' &&
   typeof client.close === 'function';
 
+// What ends with a link or a channel: its client — or nothing, where the client is the application's (`keepOpen`), which
+// goes on calling through it and closes it itself.
+const closing = (client, keepOpen, from) => {
+  if (typeof keepOpen !== 'boolean') throw new ArgumentError(`${from}: keepOpen must be a boolean`);
+  return keepOpen ? () => {} : () => client.close();
+};
+
 /**
  * Wraps a WrpcClient (or anything shaped like one) into a SyncLink. `unit`
  * renames the router unit when the host mounted it under something other
- * than `syncom`.
+ * than `syncom`. `keepOpen` leaves the client open as the link closes — one
+ * the application calls its server through as well: the engine says goodbye to
+ * the host instead (`syncom/bye`), so that the connection is free for the next
+ * node.
  */
-const createWrpcLink = (client, { unit = UNIT } = {}) => {
+const createWrpcLink = (client, { unit = UNIT, keepOpen = false } = {}) => {
   if (!isWrpcClient(client)) throw new ArgumentError('createWrpcLink: expected a WrpcClient (call/use/on/off/close)');
+  const close = closing(client, keepOpen, 'createWrpcLink');
   client.use({ [unit]: SYNC_INTROSPECTION[UNIT] });
   const target = (method) => `${unit}/${nameOf(method)}`;
 
@@ -114,7 +125,8 @@ const createWrpcLink = (client, { unit = UNIT } = {}) => {
         client.api[unit].off(event.slice(unit.length + 1), listener);
       } else client.off(event, listener);
     },
-    close: () => client.close(),
+    keepOpen,
+    close,
     // The wrapped client, for callers that need to reach past the contract.
     client,
   };
@@ -141,14 +153,17 @@ const unsent = (error) => {
  * `call` and `close`) to the leader's server, where `defineRouter({ [unit]: shared.serve() })` mounts the writers —
  * over a worker port (`WrpcClient.connect(url, { transport: ClientEventTransport, worker: port })`, the leader's
  * `rpc.attachPort(port)`), a WebSocket, anything wrpc dials. `unit` is the router unit's name (`syncom-db`).
+ * `keepOpen` leaves the client open as the channel closes, which a follower does after every call that failed: a client
+ * that carries the application's own calls was gone for good with the first write past its timeout.
  */
-const createSharedChannel = (client, { unit = 'syncom-db' } = {}) => {
+const createSharedChannel = (client, { unit = 'syncom-db', keepOpen = false } = {}) => {
   if (!client || typeof client.call !== 'function' || typeof client.close !== 'function') {
     throw new ArgumentError('createSharedChannel: expected a WrpcClient (call/close)');
   }
   if (typeof unit !== 'string' || unit.length === 0) {
     throw new ArgumentError('createSharedChannel: unit must be a name');
   }
+  const close = closing(client, keepOpen, 'createSharedChannel');
   return {
     // A call that never left is told so (`sent: false`): the follower took every rejection for a call that may have
     // reached the leader, and a write made after the leader's socket had closed — which went nowhere — ended as
@@ -161,7 +176,7 @@ const createSharedChannel = (client, { unit = 'syncom-db' } = {}) => {
         throw isUnsent(error) ? unsent(error) : error;
       }
     },
-    close: () => client.close(),
+    close,
     client,
   };
 };

@@ -172,7 +172,7 @@ describe('A host that refuses for a while, over wrpc', { skip: wrpc ? false : '@
       close() {},
     };
     const link = createWrpcLink(client, { unit: 'replica' });
-    for (const name of ['hello', 'prove', 'snapshot', 'push', 'blob']) await link.call(`syncom/${name}`, {});
+    for (const name of ['hello', 'prove', 'snapshot', 'push', 'blob', 'bye']) await link.call(`syncom/${name}`, {});
     await link.call('syncom/blobPut', {}, { timeout: 5 });
     await createSharedChannel(client).call('inc', {});
     assert.deepStrictEqual(calls, [
@@ -181,6 +181,7 @@ describe('A host that refuses for a while, over wrpc', { skip: wrpc ? false : '@
       ['replica/snapshot', undefined],
       ['replica/push', { retry: false }],
       ['replica/blob', { retry: false }],
+      ['replica/bye', { retry: false }],
       ['replica/blobPut', { timeout: 5, retry: false }],
       ['syncom-db/inc', { retry: false }],
     ]);

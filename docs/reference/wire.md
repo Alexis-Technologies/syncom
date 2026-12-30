@@ -1588,9 +1588,15 @@ interface SyncLink {
   send?(event: 'syncom/presence', data: unknown): void; // a fire-and-forget event to the host
   on(event: 'open' | 'close' | 'reconnect' | 'syncom/presence' | 'syncom/revoke' | 'syncom/greet', listener): void;
   off(event, listener): void;
+  keepOpen?: boolean; // the connection outlives the link: close() leaves it open
   close(): void;
 }
 ```
+
+A link whose `keepOpen` is `true` stands on a connection the application goes on
+using. The engine calls [`bye`](#bye) before it closes such a link, behind the
+hello if one is on its way, and dials the node again only once that is answered
+or five seconds went by.
 
 Reconnecting, backing off and resuming the subscription from its last event
 id are the link's job. `send` and the `syncom/presence` event are what

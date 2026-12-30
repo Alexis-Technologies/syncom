@@ -1474,7 +1474,10 @@ elected instance could not open as the leader: it yields and asks again). `elect
 is the election on its own, re-armable: `{ leader, token, mode, onLead(fn) → off, onLost(fn) → off, yield(), request(), release() }` —
 `onLead` at every grant, the first included: the lock is asked for a microtask after `elect()` returns (`alone` leads then too), so
 `leader` is `false` on return and a listener attached in the same tick hears the first grant; a `yield()` or `release()` in that tick asks nothing.
-`createSharedChannel(client, { unit }?)` of `@alexify/syncom/wrpc` is the follower's channel over a `WrpcClient`.
+`createSharedChannel(client, { unit, keepOpen = false }?)` of `@alexify/syncom/wrpc` is the follower's channel over a `WrpcClient`.
+A follower closes its channel after every call that failed and dials again, and the client goes with it unless `keepOpen` is
+`true`: set it where the client carries your application's own calls too, and answer the same client from `channel()`. You
+close that client; the shared database never does.
 
 ## Attachments (subpath)
 
@@ -2013,13 +2016,20 @@ ranking and the costs are in [Full-text search](../guide/fulltext-search).
 const { createWrpcLink, isSyncLink, SYNC_INTROSPECTION } = require('@alexify/syncom/wrpc');
 ```
 
-`createWrpcLink(client, { unit = 'syncom' }?)` wraps a `WrpcClient` into a
+`createWrpcLink(client, { unit = 'syncom', keepOpen = false }?)` wraps a `WrpcClient` into a
 [link](./wire#the-link-contract); see [wrpc transport](../guide/replication-websocket). The link's `stream(id)`
 and `createStream(name, size)` are the client's `getStream` and `createStream`: wrpc's binary streams, which
 snapshot pages and attachments' bytes cross as, written with the writable's `writeAll` — wrpc 3.1 or later.
+
+The client is the link's: `enableNode(url, false)`, `removeNode(url)` and the database's `close()` close it. With
+`keepOpen: true` it stays open, for a client your application calls its server through as well and closes itself. The
+node then says goodbye to the host ([`syncom/bye`](./wire#bye)) as it goes, so another node may take its place on the
+connection; a connection holds one node at a time (409 `CONNECTION_TAKEN` for a second). The database's `close()`
+waits for that goodbye, five seconds at most.
+
 `SYNC_INTROSPECTION` is what the adapter feeds `client.use()` (under `unit`), so
-the four procedures exist on `client.api` without a `load()`. `push`, `blob` and
-`blobPut` are called with wrpc's `{ retry: false }`: the engine asks them again
+the procedures exist on `client.api` without a `load()`. `push`, `blob`,
+`blobPut` and `bye` are called with wrpc's `{ retry: false }`: the engine asks them again
 itself, and hears a refusal at once whatever the client's `retry`; a hello, a
 feed and a snapshot are the client's to ask again. `createSharedChannel` calls
 so too: a follower tries its write again by the call's id.

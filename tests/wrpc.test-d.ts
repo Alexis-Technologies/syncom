@@ -22,6 +22,10 @@ expectAssignable<WrpcClientLike>({
 expectAssignable<WrpcClientLike>({ ...client, sendEvent: (event: string, data: unknown) => void [event, data] });
 expectType<{}>(SYNC_INTROSPECTION.syncom.blobPut);
 createWrpcLink(client, { unit: 'replication' });
+expectType<boolean>(createWrpcLink(client, { keepOpen: true }).keepOpen);
+expectType<SharedChannel>(createSharedChannel(client, { keepOpen: true }));
+expectError(createWrpcLink(client, { keepOpen: 1 }));
+expectError(createSharedChannel(client, { keepOpen: 'yes' }));
 expectError(createWrpcLink(client, { unit: 1 }));
 expectError(createWrpcLink({}));
 

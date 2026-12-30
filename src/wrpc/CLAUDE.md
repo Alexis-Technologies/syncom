@@ -29,11 +29,16 @@ src/wrpc/wrpc.js          the @alexify/syncom/wrpc subpath
   `client.call`: the call that names an upload's stream passes `{ timeout }` the longest a timer holds
   (src/sync/blobs/transfers.js `#streamUp`), since it is answered only once the host kept the last byte and the
   client's `callTimeout` (7 s) once failed every upload longer than that. Dropping the third argument brings it back.
-- **What syncom asks again itself is never the client's to retry** (`retry: false`: `push`, `blob`, `blobPut`, and every
+- **What syncom asks again itself is never the client's to retry** (`retry: false`: `push`, `blob`, `blobPut`, `bye`, and every
   call of `createSharedChannel`). Under `retry: { attempts: Infinity }`, which every recipe sets, a push refused 503 was
   asked for ever with nobody told, and a follower's write went to the next leader word for word — without the `retry`
   flag that makes it refuse one its predecessor may have landed — and an `inc` counted twice. A hello, a feed and a
   snapshot are the client's: syncom asks none of them again by itself.
+- **A client the application owns is closed by the application** (`keepOpen`, of the link and of the channel). A link's
+  `close()` is an `enableNode(url, false)`, a channel's is every call that failed (`#dropChannel`, src/shared/shared.js):
+  over a client shared with the application's own calls, one write past its timeout ended all of them. What the end of
+  the connection told the host, the engine says instead: `syncom/bye` (`#sayBye`, src/sync/manager.js), never in
+  `close()` here — the link does not know the node, and the goodbye waits for a hello on its way.
 - **A call that never left is told so.** `createSharedChannel`'s `call` reads wrpc's own word for it — the 503
   whose `cause` is the transport's `ClosedError` (`isUnsent`: the packet refused at once; wrpc 3.1) — and hands the
   error on with `sent: false`, which a shared database's follower reads as "nothing reached the leader": a write made

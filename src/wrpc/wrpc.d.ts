@@ -29,6 +29,12 @@ export interface WrpcClientLike {
 export interface WrpcLinkOptions {
   /** The router unit the host mounted `storage.sync.unit()` under. Default `'syncom'`. */
   unit?: string;
+  /**
+   * Leaves the client open as the link closes: `enableNode(url, false)`, `removeNode(url)`, the database's `close()`. For
+   * a client the application calls its server through as well, and closes itself; the node says goodbye to the host
+   * (`syncom/bye`), which frees the connection for the next. Default false: the client is the link's.
+   */
+  keepOpen?: boolean;
 }
 
 export interface WrpcLink extends SyncLink {
@@ -37,6 +43,7 @@ export interface WrpcLink extends SyncLink {
   createStream(name: string, size: number): SyncLinkWritable;
   /** The client's `sendEvent` under the unit's name. */
   send(event: 'syncom/presence', data: unknown): void;
+  readonly keepOpen: boolean;
   readonly client: WrpcClientLike;
 }
 
@@ -49,9 +56,19 @@ export interface SharedChannel {
   close(): unknown;
   readonly client: { call(method: string, args: unknown): Promise<unknown>; close(): unknown };
 }
+export interface SharedChannelOptions {
+  /** The router unit the leader's `serve()` is mounted under. Default `'syncom-db'`. */
+  unit?: string;
+  /**
+   * Leaves the client open as the channel closes — after every call that failed, and with the database. For a client the
+   * application calls its server through as well, and closes itself. Default false: the client is the channel's.
+   */
+  keepOpen?: boolean;
+}
+
 export function createSharedChannel(
   client: { call(method: string, args: unknown): Promise<unknown>; close(): unknown },
-  options?: { unit?: string },
+  options?: SharedChannelOptions,
 ): SharedChannel;
 
 /** What `client.use()` is fed so `client.api.syncom.changes` exists without a `load()`. */

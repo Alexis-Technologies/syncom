@@ -141,6 +141,12 @@ const carryLarge = async (t, { h, written, dial, url }) => {
   assert.ok(a.sync.peers()[0].connected);
 };
 
+// A client whose writes are given a tenth of a second and its other calls their time: a write past its timeout.
+const shortOf = (client) => ({
+  call: (method, args, options) => client.call(method, args, { ...options, timeout: 100 }),
+  close: () => client.close(),
+});
+
 const connect =
   (clientOptions = {}) =>
   async (node) =>
@@ -773,6 +779,125 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
         assert.strictEqual(error.sent, false, 'nothing left this side');
         return true;
       });
+    },
+  );
+
+  it('should leave the client an application calls through as the nodes over it come and go: keepOpen, a goodbye in place of the end of the connection', async (t2) => {
+    const h = await openTemp(t2);
+    const router = wrpc.defineRouter({
+      syncom: h.sync.unit({ access: 'public', scopes: '*' }),
+      orders: { list: { access: 'public', handler: async () => ['one'] } },
+    });
+    const server = new wrpc.Server({ router, host: '127.0.0.1', port: 0, protocol: 'http', logger: false });
+    await server.listen();
+    t2.after(() => server.close().catch(() => {}));
+    const url = `ws://127.0.0.1:${server.address().port}${server.rpc.basePath}`;
+    const client = await wrpc.WrpcClient.connect(url, {
+      logger: false,
+      heartbeat: false,
+      retry: { attempts: Infinity },
+    });
+    t2.after(() => client.close());
+    await client.load('orders');
+    const dial = async () => createWrpcLink(client, { keepOpen: true });
+    const hears = async (db) => {
+      const id = await h.insert({ n: 1 });
+      await waitUntil(() => db.hasRecord(id), { timeout: 10_000 });
+    };
+    const a = await openTemp(t2, { sync: { connect: dial, autoStart: false } });
+    await a.sync.addNode({ url });
+    await a.sync.start();
+    await hears(a);
+    // A second node beside it is told, and the first is served as before.
+    const b = await openTemp(t2, { sync: { connect: dial, autoStart: false } });
+    const errors = [];
+    b.sync.on('error', (error) => errors.push(error));
+    await b.sync.addNode({ url });
+    await b.sync.start();
+    await waitUntil(() => errors.length > 0, { timeout: 10_000 });
+    assert.deepStrictEqual([errors[0].code, errors[0].details?.check], [409, 'CONNECTION_TAKEN']);
+    await hears(a);
+    // Off: the application calls on, and nobody is hosted. On: over the same client.
+    await a.sync.enableNode(url, false);
+    await waitUntil(() => h.sync.hosted().length === 0, { timeout: 10_000 });
+    assert.deepStrictEqual(await client.api.orders.list(), ['one']);
+    await a.sync.enableNode(url, true);
+    await hears(a);
+    // Its database closed, the place is free: the node that was refused greets again, and stands there.
+    await a.close();
+    assert.deepStrictEqual(await client.api.orders.list(), ['one']);
+    await b.sync.sync(url);
+    await hears(b);
+    const mine = await b.insert({ from: 'b' });
+    await waitUntil(() => h.hasRecord(mine), { timeout: 10_000 });
+    assert.strictEqual(server.rpc.clients.size, 1, 'one connection all along');
+  });
+
+  it(
+    'should try a write past its timeout again on the client that carries it, once, and leave that client to the application',
+    { skip: workers ? false : '@alexify/wrpc/worker unavailable' },
+    async (t2) => {
+      const engine = syncom.memoryEngine();
+      const options = { createDatabase: syncom.createDatabase, engine, path: 'kept', logger: false, defer: 0 };
+      const leader = await openShared(options);
+      t2.after(() => leader.close().catch(() => {}));
+      // The leader's first answer to an insert comes once the call was tried again: past its timeout, on any machine.
+      const served = leader.serve({ access: 'public' });
+      let retried = null;
+      const again = new Promise((resolve) => (retried = resolve));
+      const calls = [];
+      const insert = {
+        access: 'public',
+        handler: async (context, call) => {
+          calls.push(call.retry);
+          const answer = served.insert.handler(context, call);
+          if (call.retry) retried();
+          else await again;
+          return answer;
+        },
+      };
+      const orders = { list: { access: 'public', handler: async () => ['one'] } };
+      const router = wrpc.defineRouter({ 'syncom-db': { ...served, insert }, orders });
+      const server = new wrpc.Server({ router, host: '127.0.0.1', port: 0, protocol: 'http', logger: false });
+      await server.listen();
+      t2.after(() => server.close().catch(() => {}));
+      const dial = async () => {
+        const { port1, port2 } = new MessageChannel();
+        port1.addEventListener('message', (event) => {
+          if (event.data?.type === 'wrpc:connect' && event.ports?.[0]) server.rpc.attachPort(event.ports[0]);
+        });
+        port1.start();
+        t2.after(() => {
+          port1.close();
+          port2.close();
+        });
+        const transport = workers.ClientEventTransport;
+        return wrpc.WrpcClient.connect('worker://leader', {
+          transport,
+          worker: port2,
+          logger: false,
+          heartbeat: false,
+        });
+      };
+      const client = await dial();
+      t2.after(() => client.close());
+      await client.load('orders');
+      const tab = await openShared({
+        ...options,
+        election: { follower: true },
+        channel: () => createSharedChannel(shortOf(client), { keepOpen: true }),
+      });
+      const id = await tab.insert({ title: 'slow' });
+      assert.deepStrictEqual(calls, [false, true], 'tried again, and told so');
+      assert.strictEqual((await leader.list()).length, 1, 'landed once');
+      assert.deepStrictEqual(await leader.get(id), { title: 'slow' });
+      assert.deepStrictEqual(await client.api.orders.list(), ['one'], 'the client that failed a write calls on');
+      await tab.close();
+      assert.deepStrictEqual(await client.api.orders.list(), ['one'], 'and after the tab closed its database');
+      // Without the option the client is the channel's, and goes with it.
+      const own = await dial();
+      createSharedChannel(own).close();
+      await assert.rejects(() => own.call('orders/list'), { code: 503 });
     },
   );
 

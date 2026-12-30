@@ -6,7 +6,7 @@
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { createWrpcLink, isSyncLink, SYNC_INTROSPECTION } = require('../src/wrpc/wrpc.js');
+const { createSharedChannel, createWrpcLink, isSyncLink, SYNC_INTROSPECTION } = require('../src/wrpc/wrpc.js');
 const { Emitter } = require('../src/utils.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
@@ -142,5 +142,24 @@ describe('createWrpcLink', () => {
     assert.deepStrictEqual(seen, ['reconnect']);
     link.close();
     assert.strictEqual(client.closed, true);
+  });
+});
+
+describe('keepOpen: a client the application owns', () => {
+  it('should leave the client open as the link or the channel closes, and close it without the option', () => {
+    for (const make of [createWrpcLink, createSharedChannel]) {
+      const kept = new FakeWrpcClient();
+      make(kept, { keepOpen: true }).close();
+      assert.strictEqual(kept.closed, false, make.name);
+      for (const options of [undefined, {}, { keepOpen: false }]) {
+        const client = new FakeWrpcClient();
+        make(client, options).close();
+        assert.strictEqual(client.closed, true, make.name);
+      }
+      assert.throws(() => make(new FakeWrpcClient(), { keepOpen: 1 }), /keepOpen must be a boolean/);
+    }
+    // What the engine reads: whether a goodbye is to be said in place of the end of the connection.
+    assert.strictEqual(createWrpcLink(new FakeWrpcClient(), { keepOpen: true }).keepOpen, true);
+    assert.strictEqual(createWrpcLink(new FakeWrpcClient()).keepOpen, false);
   });
 });

@@ -1380,7 +1380,9 @@ const ENTRIES = [
   // measured, 32 B of it). 283.6, raised by measure.
   // 283.8 with one node on a connection: a second refused, a goodbye (src/host/sessions.js) (2026-12-30) (283.792 KB
   // measured, 225 B of it). 283.8, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 283.8 },
+  // 283.95 with a goodbye over a connection the application keeps (src/sync/manager.js `#sayBye`) (2026-12-30) (283.930
+  // KB measured, 139 B of it). 283.95, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 283.95 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1954,7 +1956,9 @@ const ENTRIES = [
   // of it new to a database that syncs — a client in one bundle weighs what it weighed (70.691 KB measured).
   // 70.85 with the life of a database and of a connection in the log (2026-12-29) (70.829 KB measured, 140 B of it).
   // 70.85, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 70.85 },
+  // 70.95 with a goodbye over a connection the application keeps (`#sayBye`) (2026-12-30) (70.920 KB measured, 93 B of
+  // it). 70.95, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 70.95 },
   // What takes another node's state, the core's until 2026-12-28: a peer's page, a joined snapshot, a refused op undone.
   // Alone it bundles what it folds and writes with — the op model, the log, the commit path — which every database has:
   // beside the core it is some 10 KB, the main entry's until then (43.251 KB measured).
@@ -2880,7 +2884,8 @@ const CLIENT = ['index.js', 'src/idb/idb.js', 'src/sync/sync.js'];
 // 138.95 since the host's side and the files engine left it (138.914 KB measured, 2026-12-28); 181.5 before.
 // 139.3 with the life of a database and of a connection in the log (2026-12-29) (139.297 KB measured, 424 B of it).
 // 139.3, raised by measure.
-const CLIENT_BUDGET_KB = 139.3;
+// 139.45 with a goodbye over a connection the application keeps (2026-12-30) (139.413 KB measured, 119 B of it).
+const CLIENT_BUDGET_KB = 139.45;
 
 const together = (entries) => ({
   contents: entries.map((entry, i) => `import * as m${i} from './${entry}'; globalThis.m${i} = m${i};`).join('\n'),

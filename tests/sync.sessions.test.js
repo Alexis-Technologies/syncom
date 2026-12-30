@@ -664,3 +664,99 @@ describe('A node and its connection', () => {
     assert.strictEqual(second.hasRecord(id), false);
   });
 });
+
+describe('A node over a connection the application keeps', () => {
+  // The link a database dials, over a connection that outlives it (`keepOpen`), with what it called kept. Its goodbye is
+  // slow on the way, as over a network: who does not wait for it goes first.
+  const keptBy = (link, calls) => ({
+    keepOpen: true,
+    call: async (method, args, options) => {
+      calls.push(method);
+      if (method === 'syncom/bye') await quiet();
+      return link.call(method, args, options);
+    },
+    subscribe: (method, args, handlers) => link.subscribe(method, args, handlers),
+    stream: (id) => link.stream(id),
+    createStream: (name, size) => link.createStream(name, size),
+    send: (event, data) => link.send(event, data),
+    on: (event, listener) => link.on(event, listener),
+    off: (event, listener) => link.off(event, listener),
+    close() {},
+  });
+  const URL = 'mem://host';
+  const dialing = async (t, path, connect) => {
+    const db = await open(t, { path, sync: { autoStart: false, connect } });
+    await db.sync.addNode({ url: URL });
+    await db.sync.start();
+    return db;
+  };
+
+  it('should say goodbye as the node is switched off or its database closes, so the next one stands on the connection', async (t) => {
+    const { host, dial } = await hosting(t);
+    const link = dial();
+    const calls = [];
+    const connect = async () => keptBy(link, calls);
+    const first = await dialing(t, 'first', connect);
+    await first.sync.awaitInSync();
+    await first.sync.enableNode(URL, false);
+    await waitUntil(() => host.sync.sessions().length === 0);
+    assert.deepStrictEqual([host.sync.hosted(), [...link.client.rooms]], [[], []]);
+    // On again, at once after another off: the goodbye never takes away the hello said after it.
+    await first.sync.enableNode(URL, true);
+    await first.sync.awaitInSync();
+    await first.sync.enableNode(URL, false);
+    await first.sync.enableNode(URL, true);
+    await first.sync.awaitInSync();
+    await quiet();
+    await quiet();
+    assert.deepStrictEqual(host.sync.sessions(), [{ node: first.nodeId, connections: 1 }]);
+    const hellos = calls.filter((method) => method === 'syncom/hello');
+    assert.strictEqual(hellos.length, 3, 'one a dial: none was taken away and said again');
+    const id = await host.insert({ n: 1 });
+    await waitUntil(() => first.hasRecord(id));
+    // The close is over once the goodbye was heard: the next database need not wait.
+    await first.close();
+    assert.deepStrictEqual(host.sync.sessions(), []);
+    const second = await dialing(t, 'second', connect);
+    await second.sync.awaitInSync();
+    assert.strictEqual(second.hasRecord(id), true);
+    assert.deepStrictEqual(host.sync.sessions(), [{ node: second.nodeId, connections: 1 }]);
+    assert.strictEqual(calls.filter((method) => method === 'syncom/bye').length, 3);
+  });
+
+  it('should say goodbye behind a hello that is on its way: no host keeps a node that left before it was answered', async (t) => {
+    const answers = [];
+    const { host, dial } = await hosting(t, { scopes: () => new Promise((resolve) => answers.push(resolve)) });
+    const link = dial();
+    const calls = [];
+    const db = await dialing(t, 'hasty', async () => keptBy(link, calls));
+    await waitUntil(() => answers.length === 1);
+    await db.sync.enableNode(URL, false);
+    await quiet();
+    assert.deepStrictEqual(calls, ['syncom/hello'], 'nobody stands there yet');
+    answers[0](['*']);
+    await waitUntil(() => calls.includes('syncom/bye'));
+    await waitUntil(() => host.sync.sessions().length === 0);
+    assert.deepStrictEqual([...link.client.rooms], []);
+  });
+
+  it('should say no goodbye where the connection closes with the link, nor wait for one a host does not answer', async (t) => {
+    const { host, dial } = await hosting(t);
+    const calls = [];
+    const closing = await dialing(t, 'closing', async () => {
+      const link = dial();
+      return { ...keptBy(link, calls), keepOpen: undefined, close: () => link.close() };
+    });
+    await closing.sync.awaitInSync();
+    await closing.close();
+    assert.strictEqual(calls.includes('syncom/bye'), false);
+    await waitUntil(() => host.sync.sessions().length === 0);
+    // The connection down as the node goes: the call fails, and the host heard the end of it.
+    const link = dial();
+    const down = await dialing(t, 'down', async () => keptBy(link, []));
+    await down.sync.awaitInSync();
+    link.disconnect();
+    await down.close();
+    assert.deepStrictEqual(host.sync.sessions(), []);
+  });
+});

@@ -83,9 +83,10 @@ with `connected: false` and dials nothing; in a room, wrpc dials the edge again 
 what `attach` above handles. `removeNode(id)` or `enableNode(id, false)` closes the whole link, both
 directions, and the other side sees it leave.
 
-The hub's node is different: the hub's branch of `connect` hands every dial the one `client` the signaler
-also uses, so closing that link (with `removeNode()`, `enableNode(HUB, false)` or `sync.stop()`) closes the
-signaling WebSocket too. If the hub's node may be switched off and on, open a client of its own for it.
+The hub's node is different: the hub's branch of `connect` hands every dial the one `client` the signaler also
+uses. With `keepOpen: true` that client is yours: `removeNode()`, `enableNode(HUB, false)` and `sync.stop()` end the
+replication with the hub and leave the WebSocket to the signaler. Without it, they would close the signaling with it.
+Close the client yourself when the app is done.
 
 ## Use a data channel you negotiated yourself
 

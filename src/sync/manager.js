@@ -146,6 +146,8 @@ class SyncManager extends Emitter {
   #peers = new Map();
   // By url, what a host takes and gives under way (`#inTurn`).
   #turns = new Map();
+  // The goodbyes on their way, by the node's url (`#sayBye`).
+  #byes = new Map();
   // What ends the transfers of blobs this node MAKES (the ones it serves are the hosting side's) — aborted, and made
   // anew, at every stop. Nothing else ended them: a request to a URL goes over no link.
   #dialing = new AbortController();
@@ -542,6 +544,7 @@ class SyncManager extends Emitter {
     // A copy: a peer disconnected leaves the map as the loop goes.
     const urls = [...this.#peers.keys()];
     for (const url of urls) this.#disconnect(url);
+    ended.push(...this.#byes.values());
     // Each step on its own: a shared log that fails to stop once kept the registry and the uploads unsaved. The
     // first failure is thrown once every step ran and `stop` was said.
     let failure = null;
@@ -731,7 +734,9 @@ class SyncManager extends Emitter {
       initial: false,
     };
     this.#peers.set(node.url, peer);
-    Promise.resolve()
+    // Behind the goodbye of the link before, where one is on its way.
+    const leaving = this.#byes.get(node.url);
+    (leaving === undefined ? Promise.resolve() : this.#within([leaving]))
       // beforeConnect sees a copy of the registry entry; `false` leaves the
       // node registered but not dialled — no peer, no error.
       .then(() => runHook(this.#hooks, 'beforeConnect', { ...node }))
@@ -822,6 +827,7 @@ class SyncManager extends Emitter {
         for (let i = 0; i < events.length; i++) peer.link.off(events[i], peer.handlers[events[i]]);
       }
       peer.subscription?.unsubscribe?.();
+      if (peer.link.keepOpen === true) this.#sayBye(peer);
       try {
         peer.link.close();
       } catch {
@@ -1110,6 +1116,26 @@ class SyncManager extends Emitter {
   // What a hello or a word of the host takes from this node or gives it, one at a time for a node, whichever connection
   // it came by: a node dialed again was granted a scope anew and had fetched its records, while the connection before
   // was still forgetting them.
+  // The goodbye to a host over a connection that stays (`link.keepOpen`: the application's own), which would hold the
+  // node to it for as long as it is open. Behind the hello on its way, if there is one: a goodbye that came first found
+  // nobody, and the hello then stood for a node that was gone. Waited for by the next dial of the node and by the stop,
+  // STOP_WAIT at most; a dial that went on without it has a hello of its own by then, which this would take away. One
+  // that fails had a connection that is down: the host heard the end of it.
+  #sayBye(peer) {
+    const { url } = peer.node;
+    const said = Promise.resolve(peer.handshaking)
+      .catch(noop)
+      .then(() => {
+        const isDialedAnew = (this.#peers.get(url)?.link ?? null) !== null;
+        return isDialedAnew ? null : peer.link.call('syncom/bye', { node: this.#storage.nodeId });
+      })
+      .then(noop, noop);
+    this.#byes.set(url, said);
+    said.finally(() => {
+      if (this.#byes.get(url) === said) this.#byes.delete(url);
+    });
+  }
+
   #inTurn(url, task) {
     const before = this.#turns.get(url);
     const run = before === undefined ? task() : before.then(task);

@@ -134,7 +134,7 @@ fails when one passes its budget or when a bare import reaches a browser bundle.
 carries the core modules it stands on — `/sync` the op model and the log — so the rows of the first column do not add
 up. The second is what an entry adds to a bundle that has the core already, which is what it costs an app. The script
 checks that nothing is bundled twice (the core and every block bundled together weigh what `/all` weighs, within
-0.35 KB), and holds a whole browser client to a budget of its own: the core, `/idb` and `/sync` in one bundle are 139.3 KB.
+0.35 KB), and holds a whole browser client to a budget of its own: the core, `/idb` and `/sync` in one bundle are 139.4 KB.
 The editor adapters carry the generic binding under them, and none bundles its editor. The
 numbers below were measured on 2026-12-29; `pnpm size` prints the current ones with their budgets.
 

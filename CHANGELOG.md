@@ -401,6 +401,13 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **`keepOpen`: a node, or a tab's writes, over a client the application goes on using.** `createWrpcLink(client, {
+  keepOpen: true })` and `createSharedChannel(client, { keepOpen: true })` leave the client open as they close, and the
+  application closes it. A node switched off closed the client of whoever shared it, and could not come back over it; a
+  tab's channel closes after every call that failed, so one write past its timeout ended the writes and the API calls of
+  that tab for good. The node says goodbye to its host instead (`syncom/bye`), and the next may stand on the connection.
+  `SyncLink` has `keepOpen` for a link of your own. SYNC-68, TABS-9. Budgets raised by measure: `/sync`
+  70.95 (70.920 KB, 93 B of it), `/all` 283.95 (283.930 KB, 139 B), a whole browser client 139.45 (139.413 KB, 119 B).
 - **One telemetry value for syncom and wrpc.** `createDatabase({ telemetry })` and `createTelemetry()` take what
   `createTelemetry()` of `@alexify/wrpc/telemetry` answers, the only form a wrpc 5 client takes. Handed to a database
   before, it recorded nothing and a warning said so (`telemetry.unusable`). It is known by its shape, wrpc is not

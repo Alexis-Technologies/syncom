@@ -2789,6 +2789,11 @@ export interface SyncLink {
    */
   on(event: SyncLinkEvent, listener: (...args: unknown[]) => void): void;
   off(event: SyncLinkEvent, listener: (...args: unknown[]) => void): void;
+  /**
+   * Whether the connection stays open past `close()`: one the application goes on using. The engine then says goodbye to
+   * the host (`syncom/bye`) as it closes the link, since the end of the connection does not. Absent: it closes.
+   */
+  readonly keepOpen?: boolean;
   close(): void;
 }
 

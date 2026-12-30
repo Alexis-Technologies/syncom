@@ -26,7 +26,11 @@ const db = await createDatabase({
   sync: {
     scope: (sid, data) => data.board ?? '*',
     // A node's url says where it is: the hub's WebSocket, or a peer's id.
-    connect: async (node) => createWrpcLink(node.url.startsWith('ws') ? client : (await peer.connect(node.url)).remote),
+    // The hub's connection is the signaler's too, so it stays open when its node is switched off.
+    connect: async (node) =>
+      node.url.startsWith('ws')
+        ? createWrpcLink(client, { keepOpen: true })
+        : createWrpcLink((await peer.connect(node.url)).remote),
     // The registry is on disk and may hold peer ids from the last run: dial once `peer` exists.
     autoStart: false,
   },
