@@ -136,15 +136,15 @@ up. The second is what an entry adds to a bundle that has the core already, whic
 checks that nothing is bundled twice (the core and every block bundled together weigh what `/all` weighs, within
 0.35 KB), and holds a whole browser client to a budget of its own: the core, `/idb` and `/sync` in one bundle are 139.4 KB.
 The editor adapters carry the generic binding under them, and none bundles its editor. The
-numbers below were measured on 2026-12-29; `pnpm size` prints the current ones with their budgets.
+numbers below were measured on 2026-12-30; `pnpm size` prints the current ones with their budgets.
 
 | Entry | alone | with the core |
 | --- | ---: | ---: |
 | the core | 95.1 KB | — |
-| `/all` | 283.5 KB | — |
-| `/sync` | 70.8 KB | 36.0 KB |
-| `/host` | 38.6 KB | 30.0 KB |
-| `/hubs` | 25.9 KB | 18.2 KB |
+| `/all` | 284.0 KB | — |
+| `/sync` | 70.9 KB | 36.1 KB |
+| `/host` | 39.0 KB | 30.4 KB |
+| `/hubs` | 26.1 KB | 18.6 KB |
 | `/replication` | 43.4 KB | 10.3 KB |
 | `/idb` | 11.0 KB | 8.5 KB |
 | `/fs` | 15.7 KB | 10.2 KB |
@@ -153,7 +153,7 @@ numbers below were measured on 2026-12-29; `pnpm size` prints the current ones w
 | `/text` | 45.6 KB | 38.7 KB |
 | `/tree` | 9.2 KB | 6.1 KB |
 | `/versions` | 41.2 KB | 5.6 KB |
-| `/wrpc` | 1.1 KB | 0.8 KB |
+| `/wrpc` | 1.4 KB | 1.0 KB |
 | `/contracts` | 1.3 KB | 0.5 KB |
 | `/engines` | 20.3 KB | 12.3 KB |
 | `/blobs` | 7.3 KB | 5.3 KB |
@@ -174,7 +174,7 @@ numbers below were measured on 2026-12-29; `pnpm size` prints the current ones w
 | `/encryption` | 20.0 KB | 12.7 KB |
 | `/memory` | 7.2 KB | 4.9 KB |
 | `/layered` | 1.8 KB | 1.0 KB |
-| `/telemetry` | 6.8 KB | 5.4 KB |
+| `/telemetry` | 6.9 KB | 5.4 KB |
 | `/local` | 3.6 KB | 0.9 KB |
 | `/locks` | 10.1 KB | 2.1 KB |
 | `/mql` | 24.5 KB | 17.5 KB |
