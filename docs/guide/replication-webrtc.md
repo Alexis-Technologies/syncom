@@ -91,7 +91,7 @@ Close the client yourself when the app is done.
 ## Use a data channel you negotiated yourself
 
 An app that already negotiates an `RTCDataChannel`, next to its audio and video, can hand that channel to
-wrpc and skip the signaling unit:
+wrpc and skip the signaling unit. The client takes it with `ClientRtcTransport`, and the host attaches its own end:
 
 <<< @/examples/replication-webrtc.mjs#raw-channel
 

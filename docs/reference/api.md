@@ -1474,7 +1474,8 @@ elected instance could not open as the leader: it yields and asks again). `elect
 is the election on its own, re-armable: `{ leader, token, mode, onLead(fn) → off, onLost(fn) → off, yield(), request(), release() }` —
 `onLead` at every grant, the first included: the lock is asked for a microtask after `elect()` returns (`alone` leads then too), so
 `leader` is `false` on return and a listener attached in the same tick hears the first grant; a `yield()` or `release()` in that tick asks nothing.
-`createSharedChannel(client, { unit, keepOpen = false }?)` of `@alexify/syncom/wrpc` is the follower's channel over a `WrpcClient`.
+`createSharedChannel(client, { unit, keepOpen = false }?)` of `@alexify/syncom/wrpc` is the follower's channel over a `WrpcClient`,
+over anything wrpc dials: a worker's port with `connect(url, { transport: ClientEventTransport, worker: port })`, a WebSocket.
 A follower closes its channel after every call that failed and dials again, and the client goes with it unless `keepOpen` is
 `true`: set it where the client carries your application's own calls too, and answer the same client from `channel()`. You
 close that client; the shared database never does.

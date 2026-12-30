@@ -1,6 +1,7 @@
 // The WebSocket page (docs/guide/replication-websocket.md) shows the regions of this file. Its server listens on
 // port 8203. tests/package/docs-examples.test.js runs it from an empty temporary directory.
 import assert from 'node:assert/strict';
+import net from 'node:net';
 import { createDatabase } from '@alexify/syncom/all';
 import { settle, waitUntil } from '@alexify/syncom/testing';
 
@@ -65,7 +66,21 @@ assert.ok(events.some((event) => event.connected === false));
 assert.ok(events.some((event) => event.reconnected === true));
 assert.ok(!events.some((event) => event.bootstrap), 'resumed from the cursor');
 
+// The kiosk's network: a proxy on port 8205 that lets HTTP through and kills every WebSocket.
+const proxy = net.createServer((socket) => {
+  socket.on('error', () => {});
+  socket.once('data', (head) => {
+    if (/^upgrade: *websocket/im.test(head.toString('latin1'))) return void socket.destroy();
+    const upstream = net.connect(8203, '127.0.0.1').on('error', () => socket.destroy());
+    upstream.write(head);
+    socket.pipe(upstream).pipe(socket);
+    socket.on('close', () => upstream.destroy());
+  });
+});
+await new Promise((resolve) => proxy.listen(8205, '127.0.0.1', resolve));
+
 // #region sse
+import { ClientWsTransport } from '@alexify/wrpc';
 import { ClientSseTransport } from '@alexify/wrpc/sse';
 
 const kiosk = await createDatabase({
@@ -74,13 +89,20 @@ const kiosk = await createDatabase({
   sync: {
     connect: async (node) =>
       createWrpcLink(
-        await WrpcClient.connect(node.url, { transport: ClientSseTransport, retry: { attempts: Infinity } }),
+        await WrpcClient.connect(node.url, {
+          transport: [ClientWsTransport, ClientSseTransport], // tried in this order
+          retry: { attempts: Infinity },
+        }),
       ),
   },
 });
-await kiosk.sync.addNode({ url: 'http://127.0.0.1:8203/api' }); // the same server, its HTTP side
+await kiosk.sync.addNode({ url: 'ws://127.0.0.1:8205/api' }); // one url for both: wrpc asks http:// for the second
 await kiosk.sync.awaitInitialReplication();
 // #endregion sse
+assert.ok(
+  [...http.rpc.clients].some((peer) => peer.transportKind === 'sse'),
+  'the WebSocket was killed on the way',
+);
 await waitUntil(async () => (await kiosk.Task.count({})) === 2, { timeout: 10_000 });
 const fromKiosk = await kiosk.Task.insert({ title: 'Written over SSE', done: false });
 await waitUntil(() => server.hasRecord(fromKiosk.sid), { timeout: 10_000 });
@@ -114,3 +136,4 @@ await kiosk.close();
 await laptop.close();
 await server.close();
 await http.close();
+proxy.close();

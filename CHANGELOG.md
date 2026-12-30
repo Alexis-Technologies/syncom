@@ -401,6 +401,10 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **A real fallback from the WebSocket to Server-Sent Events.** The WebSocket page hands the client a list, `[ClientWsTransport,
+  ClientSseTransport]`, where it showed SSE alone, and says when wrpc goes through it: for the first connection, and
+  later only under a finite `reconnect.retries`. The example and a test run it behind a network that kills every
+  WebSocket. The page also says what each wrpc import adds to a browser's bundle. SYNC-25.
 - **A node in a SharedWorker and its tabs on one connection.** The SharedWorker page shows it over wrpc 5.1: the worker
   syncs through a client, wrpc's `WrpcClientProxy` lends that client to the tabs for the calls they make to the server
   themselves, and a router beside it takes their writes. The recipe runs as an example over IndexedDB and as a test over

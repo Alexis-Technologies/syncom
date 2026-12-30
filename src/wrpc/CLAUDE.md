@@ -16,6 +16,9 @@ src/wrpc/wrpc.js          the @alexify/syncom/wrpc subpath
   over `tests/utils/fake-channel.js` (a fake data-channel pair) at the
   raw-channel level; a full `WrpcPeer` needs an RTC adapter and is checked
   by hand. Anything WebRTC-shaped that seems missing belongs in wrpc.
+- **Which transport is the caller's to say.** The adapter takes a client however it was dialed: over a WebSocket, SSE, a
+  data channel, a worker's port, or whichever of a list connected. Since wrpc 5 a transport is a class the caller
+  imports (`ClientSseTransport` of `/sse`), so nothing here names one, and no page pays for one it does not use.
 - **Streams are wrpc's.** The link's `stream(id)` and `createStream(name, size)` are the client's `getStream` and
   `createStream`, handed over as they are: a WrpcReadable the engine iterates (a snapshot page, a blob), a
   WrpcWritable it writes a blob's bytes into with the writable's own `writeAll` (src/sync/chunks.js `sendAll`:

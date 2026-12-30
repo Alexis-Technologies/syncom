@@ -51,11 +51,12 @@ test context (`createMesh(t, names, edges, createStorage, options)`).
 `tests/wrpc.integration.test.js` runs two real wrpc `Server`s and a dialer,
 the `onRequest` rate-limit recipe of `docs/guide/server.md` (keep the two in
 step), the recipes of `docs/guide/replication-websocket.md` and `docs/guide/replication-nats.md` — a dialer over wrpc's SSE transport
-(`@alexify/wrpc/sse`), a thin client over plain HTTP carrying its hello in
+(`@alexify/wrpc/sse`), named and as what a list falls back to where the network kills a WebSocket
+(`tests/utils/no-websocket.js`), a worker's node and its tabs on one connection, a thin client over plain HTTP carrying its hello in
 `syncom/query`, two hubs over a `MemoryBroker`'s log (`@alexify/wrpc/broker`),
 each skipped when its subpath is absent — plus syncom over a fake WebRTC data channel
 (`tests/utils/fake-channel.js`) attached to an `RpcServer` and to a
-`PeerHost`, and skips when `@alexify/wrpc` (3.x) is not installed. Two things bite there: two nodes'
+`PeerHost`, and skips when `@alexify/wrpc` (5.x) is not installed. Two things bite there: two nodes'
 clocks are independent, so a write is "later" than another node's only once the wall clock is past every stamp
 either holds — `later(...nodes)` of `tests/utils/clock.js` between them, never a timer: a node's clock runs ahead of
 the wall after a few writes in one millisecond, and a 3 ms `tick()` left a tie the origins decided, one run in two

@@ -45,6 +45,7 @@ const { createChannelPair } = require('./utils/fake-channel.js');
 const { blobsEngine } = require('../src/blobs/blobs.js');
 const { film, hollowStore } = require('./utils/hollow-store.js');
 const { refusalOf } = require('./utils/refusal.js');
+const { withoutWebSocket } = require('./utils/no-websocket.js');
 
 const MIB = 1024 * 1024;
 
@@ -545,6 +546,36 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
       assert.strictEqual(peer.node, a.nodeId);
       assert.strictEqual(peer.subscribed, true);
       assert.strictEqual(hostA.server.rooms.count('syncom:*'), 1, 'the dialer sits in the scope room over SSE too');
+    },
+  );
+
+  it(
+    'should fall back to Server-Sent Events where the network kills a WebSocket: bootstrapped, pushed and live over the next of the list',
+    { skip: sse ? false : '@alexify/wrpc/sse unavailable' },
+    async (t2) => {
+      const a = await openTemp(t2);
+      const before = await a.insert({ from: 'A', n: 1 });
+      const hostA = await host(t2, a);
+      const transport = [wrpc.ClientWsTransport, sse.ClientSseTransport];
+      // One url for the whole list: wrpc spells it for each.
+      const dial = async (port) => {
+        const db = await openTemp(t2, { sync: { connect: connect({ transport }), autoStart: false } });
+        await db.sync.addNode({ url: `ws://127.0.0.1:${port}${hostA.server.rpc.basePath}` });
+        await db.sync.start();
+        await waitUntil(() => db.hasRecord(before) && db.sync.peers()[0]?.subscribed, { timeout: 10_000 });
+        return db;
+      };
+      const kinds = () => [...hostA.server.rpc.clients].map((client) => client.transportKind).sort();
+      await dial(hostA.port);
+      assert.deepStrictEqual(kinds(), ['ws'], 'the first of the list where the network lets it through');
+      const network = await withoutWebSocket(t2, hostA.port);
+      const c = await dial(network.port);
+      assert.ok(network.upgrades() > 0);
+      assert.deepStrictEqual(kinds(), ['sse', 'ws']);
+      const fromC = await c.insert({ from: 'C' });
+      await waitUntil(() => a.hasRecord(fromC), { timeout: 10_000 });
+      await a.update(before, { n: 2 });
+      await waitUntil(async () => (await c.get(before))?.n === 2, { timeout: 10_000 });
     },
   );
 

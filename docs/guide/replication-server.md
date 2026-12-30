@@ -16,7 +16,7 @@ record, enforces [scopes](./partial-sync) and write rules, and relays between th
 
 ### Install wrpc next to syncom
 
-syncom has no network code of its own. Both the server and the clients use wrpc, version 4.2 or later:
+syncom has no network code of its own. Both the server and the clients use wrpc, version 5.0 or later:
 
 ```bash
 npm install @alexify/syncom @alexify/wrpc
