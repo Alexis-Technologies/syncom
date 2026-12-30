@@ -114,7 +114,7 @@ with every plugin registered (see
 | prosemirror — browser (@alexify/syncom/prosemirror) | 52.4 KB | 22.3 KB | 8.4 KB | 7.8 KB | 9.5 KB |
 | store — browser (@alexify/syncom/store) | 9.0 KB | 3.7 KB | 1.5 KB | 1.1 KB | 1.5 KB |
 | inspect — browser (@alexify/syncom/inspect) | 29.7 KB | 13.5 KB | 5.8 KB | 1.6 KB | 5.8 KB |
-| all — browser (@alexify/syncom/all) | 2066.7 KB | 821.2 KB | 283.5 KB | — | 283.6 KB |
+| all — browser (@alexify/syncom/all) | 2067.0 KB | 821.3 KB | 283.5 KB | — | 283.6 KB |
 | text — browser (@alexify/syncom/text) | 301.9 KB | 129.4 KB | 45.6 KB | 38.7 KB | 45.6 KB |
 | tree — browser (@alexify/syncom/tree) | 53.9 KB | 24.2 KB | 9.2 KB | 6.1 KB | 9.3 KB |
 | signing — browser (@alexify/syncom/signing) | 42.6 KB | 19.4 KB | 7.8 KB | 2.8 KB | 7.8 KB |
@@ -127,7 +127,7 @@ with every plugin registered (see
 | host — browser (@alexify/syncom/host) | 239.8 KB | 103.2 KB | 38.6 KB | 30.0 KB | 38.6 KB |
 | hubs — browser (@alexify/syncom/hubs) | 183.0 KB | 71.3 KB | 25.9 KB | 18.2 KB | 25.9 KB |
 | schema — browser (@alexify/syncom/schema) | 55.4 KB | 26.2 KB | 9.4 KB | 5.4 KB | 9.4 KB |
-| telemetry — browser (@alexify/syncom/telemetry) | 38.5 KB | 19.2 KB | 6.8 KB | 5.4 KB | 6.8 KB |
+| telemetry — browser (@alexify/syncom/telemetry) | 38.8 KB | 19.3 KB | 6.9 KB | 5.4 KB | 6.9 KB |
 | query — browser (@alexify/syncom/query) | 157.3 KB | 55.0 KB | 18.4 KB | 9.6 KB | 19.6 KB |
 | versions — browser (@alexify/syncom/versions) | 278.7 KB | 114.3 KB | 41.2 KB | 5.6 KB | 41.2 KB |
 | local — browser (@alexify/syncom/local) | 22.3 KB | 8.7 KB | 3.6 KB | 0.9 KB | 3.6 KB |
@@ -150,7 +150,7 @@ with every plugin registered (see
 | mcp — browser | 15.2 KB | 7.3 KB | 3.2 KB | 2.4 KB | 3.2 KB |
 | pipeline — browser (@alexify/syncom/pipeline) | 35.8 KB | 14.7 KB | 5.9 KB | 2.9 KB | 5.9 KB |
 | cleanup — browser (@alexify/syncom/cleanup) | 20.9 KB | 9.1 KB | 3.9 KB | 1.3 KB | 4.0 KB |
-| core + every block, in one bundle (= /all) | — | — | 283.5 KB | — | 283.5 KB ± 0.35 |
+| core + every block, in one bundle (= /all) | — | — | 283.6 KB | — | 283.5 KB ± 0.35 |
 | a browser client: core + idb + sync, in one bundle | — | 403.8 KB | 139.3 KB | — | 139.3 KB |
 
 ## Quick Start

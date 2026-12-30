@@ -5,7 +5,9 @@
 // Nothing here imports OpenTelemetry: the caller injects either the
 // `@opentelemetry/api` module or pre-built tracer/meter instances, and every
 // one of them is duck-typed. The shape mirrors wrpc's `telemetry` option so a
-// host can hand the same object to both packages — and the two then meet in
+// host can hand the same object to both packages — the bare options, or what
+// wrpc's `createTelemetry()` answers, the one a wrpc client takes (`optionsOf`)
+// — and the two then meet in
 // one trace: wrpc opens the SERVER span for a `syncom/push` call, and the
 // `syncom.apply` span opened inside the handler nests under it through the
 // active context. syncom itself never carries trace context: ops are durable
@@ -35,6 +37,13 @@ const {
 const { createLogger } = require('../logger.js');
 
 const IDENTITY = new Set(IDENTITY_KEYS);
+
+// What was given, out of the value wrpc's `createTelemetry(options)` answers — `{ options, client() }`, known by its
+// shape: a wrpc client takes no other, and handed to syncom as well it recorded nothing.
+const optionsOf = (telemetry) => {
+  const { options } = telemetry;
+  return hasMethod(telemetry, 'client') && options !== null && typeof options === 'object' ? options : telemetry;
+};
 
 /**
  * Two injection modes:
@@ -516,10 +525,12 @@ const createTelemetry = (telemetry, { name: dbName = null, slot = null, logger }
   const unusable = (what, error = null) =>
     createLogger(logger).warn({ event: 'telemetry.unusable', db: dbName, what, err: error });
 
+  let given = telemetry;
   let tracer = null;
   let meter = null;
   try {
-    ({ tracer, meter } = resolveTracerAndMeter(telemetry));
+    given = optionsOf(telemetry);
+    ({ tracer, meter } = resolveTracerAndMeter(given));
   } catch (error) {
     unusable('api', error);
     return DISABLED;
@@ -530,7 +541,7 @@ const createTelemetry = (telemetry, { name: dbName = null, slot = null, logger }
   }
   if (tracer && !hasMethod(tracer, 'startActiveSpan') && !hasMethod(tracer, 'startSpan')) unusable('tracer');
 
-  const shouldIncludeIdentity = telemetry.includeIdentity !== false;
+  const shouldIncludeIdentity = given.includeIdentity !== false;
   // Which database a record is of, where several share a meter: `syncom.db` on every metric and span, the
   // attributes a call site keeps frozen merged once.
   // The name identifies: it is the path where none was given, and a tenant's where a hub opens a database a tenant

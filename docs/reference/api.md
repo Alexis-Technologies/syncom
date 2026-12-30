@@ -69,7 +69,7 @@ opened. The guide is [Database](../guide/database).
 | `encrypted` | `false` | Encrypt every record at rest by default (the records then stay local); a per-call `{ encrypted }` still overrides; without the `encryption` plugin `ALX_ERR_PLUGIN_MISSING` |
 | `sync` | — | Replication: `connect`, `scope`, `retention`, `pendingMax`, `signatures`, `maxSkew`, … — see [Sync options](#sync-options) |
 | `hooks` | — | `beforeWrite`, `afterWrite`, `beforeRead`, `afterRead`, `beforeApply`, `afterApply` — see [Database hooks](./events#database-hooks) |
-| `telemetry` | — | Injected OpenTelemetry: `{ api }` or `{ tracer, meter }` — see [Telemetry](../guide/telemetry) and the [telemetry reference](./telemetry) |
+| `telemetry` | — | Injected OpenTelemetry: `{ api }` or `{ tracer, meter }`, bare or as wrpc’s `createTelemetry()` answers them — see [Telemetry](../guide/telemetry) and the [telemetry reference](./telemetry) |
 | `maxListeners` | `100` | Listeners per event on the storage and its sync manager; one more throws |
 | `plugins` | `[]` | The plugins this database runs with, registered for it alone — `text`, `tree`, `signing`, `chain`, `encryption`, `sync`, `schema`, `telemetry`, `query`, `versions`, `local`, `locks`, `mql`, `attachments(…)` from their subpaths, or your own; `/all` puts every shipped one ahead of them (see [Plugins](#plugins) and [Entry points](./entry-points)) |
 
@@ -1668,7 +1668,9 @@ const { telemetry, createTelemetry } = require('@alexify/syncom/telemetry');
 
 `telemetry` is the plugin: `createDatabase({ plugins: [telemetry], telemetry })` adapts
 `{ api }` (the `@opentelemetry/api` module) or `{ tracer, meter }` into the
-writer the engine records through (see [OpenTelemetry](../guide/telemetry)).
+writer the engine records through (see [OpenTelemetry](../guide/telemetry)). Both also take
+what `createTelemetry()` of `@alexify/wrpc/telemetry` answers, `{ options, client() }`, known by
+its shape: the options inside are read, `includeIdentity` among them.
 `createTelemetry(options, { logger }?)` builds that writer by hand — for an `OpLog` opened
 on its own, or to give `createDatabase({ telemetry })` as it is, which the core takes
 without the plugin (duck-typed: `enabled`, `withSpan`); nothing usable is the

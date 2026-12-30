@@ -2049,7 +2049,9 @@ const ENTRIES = [
     // measure.
     // 6.5 with rights asked for who is there (2026-12-28) (6.479 KB measured, 52 B of it). 6.5, raised by measure.
     // 6.85 with failures nobody heard said (2026-12-29) (6.822 KB measured, 351 B of it). 6.85, raised by measure.
-    budget: 6.85,
+    // 6.9 with wrpc's own telemetry value read (`optionsOf`) (2026-12-30) (6.852 KB measured, 31 B of it). 6.9, raised
+    // by measure.
+    budget: 6.9,
   },
   // Queries: the predicate, the planner and the cursor, measured ALONE with
   // the catalog's value keys it shares with the core.

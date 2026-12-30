@@ -1039,7 +1039,7 @@ describe('syncom over a WebRTC data channel', { skip: webrtc ? false : '@alexify
 // call, wrpc's client span nests under it and carries the context across
 // the wire, wrpc's server span receives it, and `syncom.apply` runs inside
 // that. Nothing in syncom touches a traceparent.
-// A client takes the value of `createTelemetry()` (wrpc 5); a server takes the bare options as well.
+// A client takes the value of `createTelemetry()` alone (wrpc 5); a server and a database take it as well.
 const wire = wrpc && optional('@alexify/wrpc/telemetry');
 const otel = wire &&
   optional('@opentelemetry/api') && {
@@ -1072,7 +1072,10 @@ describe('tracing over wrpc', () => {
       const dialSide = tracing('dialer');
       const crossing = { propagation: otel.api.propagation, context: otel.api.context };
 
-      const a = await openTemp(t, { telemetry: { tracer: hostSide.tracer } });
+      // One value for each side: the database, and the wrpc end it speaks through.
+      const hosting = wire.createTelemetry({ tracer: hostSide.tracer, ...crossing });
+      const dialing = wire.createTelemetry({ tracer: dialSide.tracer, ...crossing });
+      const a = await openTemp(t, { telemetry: hosting });
       const router = wrpc.defineRouter({ syncom: a.sync.unit({ access: 'public', scopes: '*' }) });
       const server = new wrpc.Server({
         router,
@@ -1080,18 +1083,15 @@ describe('tracing over wrpc', () => {
         port: 0,
         protocol: 'http',
         logger: false,
-        telemetry: { tracer: hostSide.tracer, ...crossing },
+        telemetry: hosting,
       });
       await server.listen();
       t.after(() => server.close().catch(() => {}));
       const url = `ws://127.0.0.1:${server.address().port}${server.rpc.basePath}`;
 
       const c = await openTemp(t, {
-        telemetry: { tracer: dialSide.tracer },
-        sync: {
-          connect: connect({ telemetry: wire.createTelemetry({ tracer: dialSide.tracer, ...crossing }) }),
-          autoStart: false,
-        },
+        telemetry: dialing,
+        sync: { connect: connect({ telemetry: dialing }), autoStart: false },
       });
       await c.sync.addNode({ url });
       await c.sync.start();

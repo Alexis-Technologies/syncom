@@ -394,6 +394,11 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **One telemetry value for syncom and wrpc.** `createDatabase({ telemetry })` and `createTelemetry()` take what
+  `createTelemetry()` of `@alexify/wrpc/telemetry` answers, the only form a wrpc 5 client takes. Handed to a database
+  before, it recorded nothing and a warning said so (`telemetry.unusable`). It is known by its shape, wrpc is not
+  required, and `includeIdentity: false` inside it is heard. `WrpcTelemetryLike` types it. Budget raised by measure:
+  `/telemetry` 6.9 (6.852 KB, 31 B of it).
 - **The life of a database and of a connection is in the log.** At `debug`: `open.start`, `open.done` (how long, how much of
   the log was replayed) and `close.done`; `sync.peer.connected` and `sync.peer.disconnected` where a node dials,
   `sync.session.open` and `sync.session.close` where it is hosted. At `info`: `sync.bootstrap`, a state fetched whole, and
