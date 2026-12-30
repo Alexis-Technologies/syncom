@@ -401,6 +401,10 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **A node in a SharedWorker and its tabs on one connection.** The SharedWorker page shows it over wrpc 5.1: the worker
+  syncs through a client, wrpc's `WrpcClientProxy` lends that client to the tabs for the calls they make to the server
+  themselves, and a router beside it takes their writes. The recipe runs as an example over IndexedDB and as a test over
+  real servers. TABS-10.
 - **`keepOpen`: a node, or a tab's writes, over a client the application goes on using.** `createWrpcLink(client, {
   keepOpen: true })` and `createSharedChannel(client, { keepOpen: true })` leave the client open as they close, and the
   application closes it. A node switched off closed the client of whoever shared it, and could not come back over it; a

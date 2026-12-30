@@ -102,7 +102,9 @@ value }` or `{ ok: false, error: describe(error) }`, never a thrown error, so a 
   `tests/wrpc.integration.test.js` over a `MessageChannel`. In a browser the SharedWorker holds the election and
   serves, and every tab is `election: { follower: true }` (`mode: 'follower'`, never a leader): nothing crosses a
   realm but the wrpc calls, no tab's `serve()` is reached from another — the shape `tests/shared.test.js` runs over
-  the in-process port. Followers open only over a `shared` engine (memory, IndexedDB, MongoDB): never the files
+  the in-process port. A worker has no wrpc server, but a router (of `@alexify/wrpc/worker/router`,
+  wrpc 5.1, experimental there) beside a `WrpcClientProxy` over the client the worker syncs through: one connection for
+  the node and for what the tabs call themselves (TABS-10; the client is shared, so `keepOpen` on both ends). Followers open only over a `shared` engine (memory, IndexedDB, MongoDB): never the files
   engine or SQLite, whose journal and connection are one instance's. No port, BroadcastChannel or IPC client of
   syncom's own.
 - **A named lock is the facade's, not an instance's.** `shared.locks` (`SharedLocks`) holds names over a handle of the

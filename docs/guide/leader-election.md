@@ -79,7 +79,7 @@ over the same engine. It reads what the leader writes and hears about it through
 stream, so queries and live documents work in every tab. On a follower, `shared.sync` throws `ALX_ERR_NOT_LEADER`,
 and a write is forwarded to the leader over a `channel` you give `openShared()`; without one, as here, a
 follower's write is refused with `ALX_ERR_NOT_LEADER`. [SharedWorker storage](./storage-shared-worker) shows the
-channel over wrpc, where a SharedWorker holds the election and every tab follows.
+channel, over a plain port and over wrpc, where a SharedWorker holds the election and every tab follows.
 
 `isLeader()` tells you the role now, `waitForLeadership()` resolves when this instance leads, and
 `onLeader(listener)` calls you at every promotion. A [named lock](./locks#locks-of-a-shared-database) taken through

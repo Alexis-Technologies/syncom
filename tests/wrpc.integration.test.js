@@ -32,6 +32,8 @@ const wrpc = optional('@alexify/wrpc');
 const webrtc = wrpc && optional('@alexify/wrpc/webrtc');
 const sse = wrpc && optional('@alexify/wrpc/sse');
 const workers = wrpc && optional('@alexify/wrpc/worker');
+// A router beside the proxy of a browser's worker (wrpc 5.1).
+const workerRouter = wrpc && optional('@alexify/wrpc/worker/router');
 const brokers = wrpc && optional('@alexify/wrpc/broker');
 const gates = wrpc && optional('@alexify/wrpc/auth/gate');
 const { PROTOCOL } = require('../src/sync/protocol.js');
@@ -898,6 +900,114 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
       const own = await dial();
       createSharedChannel(own).close();
       await assert.rejects(() => own.call('orders/list'), { code: 503 });
+    },
+  );
+
+  it(
+    'should hold a node in a worker and its tabs on one connection: their writes through the worker, their calls to the server, past a write that failed and a tab that closed',
+    { skip: workerRouter ? false : '@alexify/wrpc/worker/router unavailable' },
+    async (t2) => {
+      const schema = { entities: { Task: {} } };
+      const h = await openTemp(t2, { schema });
+      const early = await h.insert({ $type: 'Task', title: 'before the worker' });
+      const router = wrpc.defineRouter({
+        syncom: h.sync.unit({ access: 'public', scopes: '*' }),
+        orders: { list: { access: 'public', handler: async () => ['one'] } },
+      });
+      const server = new wrpc.Server({ router, host: '127.0.0.1', port: 0, protocol: 'http', logger: false });
+      await server.listen();
+      t2.after(() => server.close().catch(() => {}));
+      const url = `ws://127.0.0.1:${server.address().port}${server.rpc.basePath}`;
+      // The scope of a worker, a global: what the proxy listens on, and what a page's `worker` posts to.
+      const listeners = [];
+      const before = Object.getOwnPropertyDescriptor(globalThis, 'self');
+      globalThis.self = {
+        addEventListener: (type, listener) => type === 'message' && listeners.push(listener),
+        location: { protocol: 'http:', host: '127.0.0.1' },
+      };
+      t2.after(() => {
+        if (before === undefined) delete globalThis.self;
+        else Object.defineProperty(globalThis, 'self', before);
+      });
+      const worker = {
+        postMessage: (data, ports) => {
+          for (const listener of listeners) listener({ data, ports });
+        },
+      };
+      // The worker: a client it starts without waiting for the server, the database over it, the leader's writers.
+      const client = wrpc.WrpcClient.start(url, { logger: false, heartbeat: false, retry: { attempts: Infinity } });
+      t2.after(() => client.close());
+      const options = { createDatabase: syncom.createDatabase, engine: syncom.memoryEngine(), path: 'board', schema };
+      const quiet = { logger: false, defer: 0 };
+      const dial = () => createWrpcLink(client, { keepOpen: true });
+      const opening = openShared({ ...options, ...quiet, sync: { connect: dial } });
+      const serving = opening.then((shared) => shared.serve());
+      const writers = {};
+      for (const name of PROCEDURES) {
+        writers[name] = { handler: async (context, call) => (await serving)[name].handler(context, call) };
+      }
+      const proxy = new workers.WrpcClientProxy({
+        client,
+        router: workerRouter.createRouterHost(wrpc.defineRouter({ 'syncom-db': writers }), {
+          trust: 'port',
+          logger: false,
+        }),
+        logger: false,
+      });
+      t2.after(() => proxy.close());
+      const shared = await opening;
+      t2.after(() => shared.close().catch(() => {}));
+      await shared.sync.addNode({ url });
+      await waitUntil(() => shared.sync.peers()[0]?.subscribed, { timeout: 10_000 });
+
+      const openTab = async (clientOptions = {}) => {
+        const page = await wrpc.WrpcClient.connect('worker://board', {
+          transport: workers.ClientEventTransport,
+          worker,
+          logger: false,
+          heartbeat: false,
+          ...clientOptions,
+        });
+        t2.after(() => page.close());
+        await page.load('orders');
+        const channel = () => createSharedChannel(page, { keepOpen: true });
+        const tab = await openShared({ ...options, ...quiet, election: { follower: true }, channel });
+        t2.after(() => tab.close().catch(() => {}));
+        return { page, tab };
+      };
+      const one = await openTab();
+      const two = await openTab({ callTimeout: 200 });
+      await waitUntil(() => one.tab.hasRecord(early), { timeout: 10_000 });
+      const written = await one.tab.insert({ $type: 'Task', title: 'from a tab' });
+      await waitUntil(() => h.hasRecord(written) && two.tab.hasRecord(written), { timeout: 10_000 });
+      const live = await h.insert({ $type: 'Task', title: 'from the server' });
+      await waitUntil(() => one.tab.hasRecord(live) && two.tab.hasRecord(live), { timeout: 10_000 });
+      assert.deepStrictEqual(await one.page.api.orders.list(), ['one']);
+      // A write that waits past the timeout of its call: tried again, landed once, and the client calls on.
+      let release = null;
+      const busy = shared.transact(() => new Promise((resolve) => (release = resolve)));
+      await waitUntil(() => release !== null);
+      const writing = two.tab.insert({ $type: 'Task', title: 'late' });
+      await waitUntil(() => two.tab.stats().retried > 0, { timeout: 10_000 });
+      release();
+      await busy;
+      const late = await writing;
+      assert.deepStrictEqual(await two.page.api.orders.list(), ['one'], 'after a write that failed');
+      await waitUntil(() => h.hasRecord(late), { timeout: 10_000 });
+      assert.strictEqual((await shared.list()).length, 4, 'and landed once');
+      await two.tab.close();
+      assert.deepStrictEqual(await two.page.api.orders.list(), ['one'], 'after its database is closed');
+      // A tab is no node of its own over this client: the worker's stands on the connection, and is served on.
+      const third = await openTemp(t2, { sync: { connect: () => createWrpcLink(one.page, { keepOpen: true }) } });
+      const errors = [];
+      third.sync.on('error', (error) => errors.push(error));
+      await third.sync.addNode({ url });
+      await waitUntil(() => errors.length > 0, { timeout: 10_000 });
+      assert.deepStrictEqual([errors[0].code, errors[0].details?.check], [409, 'CONNECTION_TAKEN']);
+      const after = await h.insert({ $type: 'Task', title: 'after' });
+      await waitUntil(() => one.tab.hasRecord(after), { timeout: 10_000 });
+      assert.strictEqual(server.rpc.clients.size, 1, 'one connection to the server');
+      assert.strictEqual(proxy.pages, 2);
     },
   );
 

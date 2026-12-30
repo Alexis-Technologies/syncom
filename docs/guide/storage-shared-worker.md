@@ -68,6 +68,46 @@ a follower, reading `sync` throws `ALX_ERR_NOT_LEADER`, and a follower never dia
 like any other: the [Sync engine](./replication) page applies to it unchanged, and the tabs see what it receives as
 it lands in the store.
 
+## Share one connection with the tabs
+
+Your tabs usually call the server for more than records: a search, a payment, a list of team members. With
+[wrpc](./replication-websocket) 5.1 or later the worker can lend them its connection. The worker syncs over it, every
+tab calls your procedures through it, and the tabs' writes stop at the worker, all over the one port each tab has to
+it. The server sees one client, however many tabs are open.
+
+Say the server mounts a unit of your own next to syncom's:
+
+<<< @/examples/storage-shared-worker-wrpc.mjs#server
+
+The worker starts a client, opens the database over it and hands the same client to wrpc's `WrpcClientProxy`. The
+router beside the proxy is what a tab reaches in the worker itself, here the leader's writers; everything else a tab
+calls goes on to the server:
+
+<<< @/examples/storage-shared-worker-wrpc.mjs#worker
+
+`retry` matters here: `WrpcClient.start()` answers before there is a connection, and with it the first hello waits for
+the server instead of failing. `trust: 'port'` lets any page that reached this worker call the writers; the browser
+hands a SharedWorker to pages of your own origin alone.
+
+A tab needs one client, for its writes and for your procedures:
+
+<<< @/examples/storage-shared-worker-wrpc.mjs#tab
+
+`keepOpen: true` is on both ends for the same reason: the client belongs to your app. Without it, switching the
+worker's node off would cut every tab off from the server, and a tab's first write to time out would close the client
+its other calls go through. So you close it yourself:
+
+<<< @/examples/storage-shared-worker-wrpc.mjs#close
+
+A few things follow from sharing:
+
+- **One connection is one session.** The server knows one user and counts one client against its limits, whichever tab
+  calls. wrpc's [`pages`](https://wrpc.vercel.app/guide/browser#pages) gives each tab a share of them.
+- **A tab does not sync by itself.** A connection holds one node, and the worker's stands there: a database that dials
+  through the tab's client is refused with 409 `CONNECTION_TAKEN`.
+- **The worker's router is new.** wrpc marks `@alexify/wrpc/worker/router` as experimental, and it adds about 47 KB
+  (min+gzip) to the worker. The port channel at the top of this page needs neither it nor wrpc.
+
 ## What a tab cannot do
 
 A follower is a read-only database with its writes forwarded, which leaves a few things to the leader:
@@ -89,9 +129,10 @@ A follower is a read-only database with its writes forwarded, which leaves a few
   over them is refused.
 - **Not every browser has SharedWorker.** Check `typeof SharedWorker !== 'undefined'` and fall back to tabs that elect
   a leader among themselves ([Leader election](./leader-election)).
-- **The channel is yours.** The worker cannot run a wrpc server, so the port channel above is application code.
-  Where the leader can run one (a Node.js process, Electron's main process), `createSharedChannel()` from
-  `@alexify/syncom/wrpc` turns a wrpc client into the same channel.
+- **The channel is yours.** syncom ships no channel over a bare port, so the one at the top of this page is application
+  code. With wrpc, `createSharedChannel()` from `@alexify/syncom/wrpc` turns a client into the same channel: over the
+  [worker's router](#share-one-connection-with-the-tabs), or over a server where the leader can run one (a Node.js
+  process, Electron's main process).
 - **Each follower is a second database over the store**, with its own cache and catalog, built when the tab opens.
 
 ## Coming from RxDB
