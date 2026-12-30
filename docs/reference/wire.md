@@ -556,6 +556,7 @@ lines and metrics name the check as `reason`.
 | --- | --- | --- |
 | `hello` | dialer → host | Node ids, vectors, the log's epoch, schemas, kinds and the protocol version, both ways; what of the scopes asked for the caller is granted |
 | `prove` | dialer → host | The challenge hello handed the dialer, signed under its key — first, where the host asks (`unit({ prove })`) |
+| `bye` | dialer → host | The node leaves a connection that stays, and frees it for the next |
 | `push` | dialer → host | Ops the host lacks, by its vector, a page at a time |
 | `changes` | host → dialer | A subscription: what lands in the host's log from the cursor on, live, an idle page once read to its end |
 | `snapshot` | dialer → host | One page of the host's records, for a bootstrap |
@@ -567,7 +568,11 @@ that has not said hello on this connection — or was said hello for by another
 user, who signed in on it since — are 428 `HELLO_FIRST` — every
 connection is a new client to a host, one wrpc made again too: the dialer
 greets again. One hello stands on a connection: a feed opened under the one
-before ends with 428 as the next is taken. A unit that does not serve
+before ends with 428 as the next is taken. And one node: while it stands
+there, another is refused at hello (409 `CONNECTION_TAKEN`), until the
+connection closes, the identity of whoever greeted is over, or the node says
+[`bye`](#bye). All of it is a unit's own: a server that mounts two holds a
+connection to a hello, and to a node, for each. A unit that does not serve
 a procedure (`unit({ allow })`) refuses it with 403: `READ_ONLY` for a push,
 `NOT_SERVED` for a snapshot, a feed or a blob; a host without `query`
 mounts no `query` or `count` (wrpc answers Not Found).
@@ -655,6 +660,7 @@ op of it names as `prev`. The answer, from the run above:
 | 400 | `BAD_HELLO` | No `node`, or one that is no stream name (an `@`, a control character, past 128 characters) |
 | 400 | `PROTOCOL` | `version` is not this host's |
 | 409 | `SELF` | The caller's node id is the host's — a copied directory |
+| 409 | `CONNECTION_TAKEN` | Another node of the same user stands on this connection: give each node a connection of its own |
 | 403 | `UNSIGNED` | The host requires signatures and the node id is no key |
 | 403 | `UNAUTHORIZED` | The host's `scopes(principal, hello)` answered no list: the caller may have nothing |
 | 503 | `UNDECIDED` | The function threw, or did not answer in 30 s: nobody can tell now, `details.reason: 'undecided'` — ask again; what it says changed as often as it was asked; or whose the node is, or what was taken back from it, could not be read |
@@ -766,6 +772,22 @@ update is refused (`PRESENCE_UNPROVEN`), and the caller joins no room and is han
 signature over another message or under another key is 403 `BAD_PROOF`, a call
 without one (or without a challenge pending) 400 `BAD_PROOF`. Every hello is a
 new challenge.
+
+### `bye`
+
+```
+→ { node }
+← { left }
+```
+
+A node leaves a connection that stays open, one the application goes on using
+for calls of its own. The host ends its feeds, takes it out of the rooms of its
+scopes, tells the others in them that it is gone, and lets the next node greet
+on the connection. `left` is whether the node stood there: a node that was
+refused there says goodbye too as it closes, and the one that stands is not
+touched. A link that closes its connection needs none, the end of the
+connection says it: the dialer sends `bye` where the link's `keepOpen` is true
+([the link contract](#the-link-contract)).
 
 ### `blobPut`
 

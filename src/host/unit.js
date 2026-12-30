@@ -57,6 +57,8 @@ const {
   checkStanding,
   peerOf,
   stateOf,
+  checkFree,
+  bye,
   enter,
   prove,
   handPresence,
@@ -187,6 +189,8 @@ const meet = async (host, context, args, { keep, land, asker = null }) => {
   if (args.node === storage.nodeId) {
     throw refuse(host, 'A node cannot sync with itself (copied data directory?)', 409, 'SELF', args.node);
   }
+  // Before anybody is asked, and before the node is bound to its user. A hello a read carries stands on no connection.
+  if (keep) checkFree(host, context, args.node);
   // Under 'require' a peer whose id is no key could never push: every op of
   // its own would be refused, in silence, at every handshake. Said once,
   // here. (Not a proof of possession — a signed hello challenge would be.)
@@ -855,6 +859,7 @@ const createUnit = (
     snapshot: procedure(snapshot(host)),
     changes: procedure(changes(host)),
     prove: procedure(prove(host)),
+    bye: procedure(bye(host)),
     blob: procedure(blob(host)),
     blobPut: procedure(blobPut(host)),
     // An inbound event (wrpc's `on` block): fire-and-forget, never answered.

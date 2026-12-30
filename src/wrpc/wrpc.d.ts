@@ -62,6 +62,7 @@ export const SYNC_INTROSPECTION: {
     readonly snapshot: {};
     readonly changes: { readonly kind: 'subscription' };
     readonly prove: {};
+    readonly bye: {};
     readonly query: {};
     readonly count: {};
     readonly blob: {};

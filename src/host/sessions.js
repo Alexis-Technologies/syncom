@@ -4,9 +4,10 @@
 // the unit it was said to (`greetedOn`: the node, its scopes, what `peerOf` reads) and, on a connection that stays, a SESSION: the rooms of its scopes, the
 // watch of whoever said it, its presence in the memory of those rooms. A session goes with its socket, with the
 // identity it was given to — a logout, a token run out, another user's sign-in on the connection: what wrpc's
-// `context.watch()` tells — and with the next hello; and it narrows where scopes are taken back (`sync.revoke`), never
-// widens: a peer that may have more is told to greet again. With a scope goes its room, and the peer's state in it, of
-// which the others are told. Requires rules.js, rights.js, protocol.js, grants.js, scope.js, hooks.js, symbols.js and
+// `context.watch()` tells —, with the next hello of its node, and with the node's goodbye (`bye`); and it narrows where
+// scopes are taken back (`sync.revoke`), never widens: a peer that may have more is told to greet again. With a scope
+// goes its room, and the peer's state in it, of which the others are told. A connection holds ONE node: another is
+// refused until the first is gone (`checkFree`). Requires rules.js, rights.js, protocol.js, grants.js, scope.js, hooks.js, symbols.js and
 // argument-errors.js only.
 
 const { coded, grant, refuse, refuseCall } = require('./rules.js');
@@ -256,7 +257,7 @@ const stateOf = (args, { principal, scopes, revoked, schema, kinds, challenge, s
     standing: new AbortController(),
     // The uploads this session was signed a URL for and has not reported yet (src/host/blobs.js).
     signed: null,
-    // Over: with its identity, or with the next hello on the connection.
+    // Over: with its identity, with the next hello on the connection, or with its node's goodbye.
     isOver: false,
     // Left once nothing of its session is held here any more: what is still asked for it is asked for nobody.
     asker: new Asker(),
@@ -279,11 +280,36 @@ const hearClose = (host, client) => {
   });
 };
 
+/**
+ * A connection is one node's for as long as the node stands on it: what a unit keeps of a hello lies on the client of its
+ * connection, and a second node took the place of the first — which heard of nothing any more, its feed ended and its
+ * calls answered by what the other had been granted, while the other was told nothing. So the second is refused. Taken:
+ * the same node, greeting again; and another user's, since what the one before left ends with its identity.
+ */
+const checkFree = (host, context, node) => {
+  const before = greetedOn(host, context?.client);
+  if (!before || before.isOver || before.node === node) return;
+  if (before.principalId !== idOf(principalOf(context))) return;
+  const message = 'Another node stands on this connection: give each node a connection of its own';
+  throw refuse(host, message, 409, 'CONNECTION_TAKEN', node);
+};
+
+// `bye`: a node that leaves a connection that stays (a client the application goes on using) says so, and the next node
+// is taken on it. Its own word alone: one that was refused here says it too as it closes, and the first stands.
+const bye = (host) => async (context, args) => {
+  const state = greetedOn(host, context?.client);
+  const isLeaving = Boolean(state?.session) && !state.isOver && state.node === args?.node;
+  if (isLeaving) state.session.leave();
+  return { left: isLeaving };
+};
+
 // A hello taken on a connection that stays: what the transport is to hold for it first — a watch of who said it, the
 // rooms — since that may be refused (wrpc: 429, past what a connection may hold), and the hello before it on the
 // connection then stands as it was; only then its session, the one before let go of.
 const enter = (host, context, state) => {
   const { client } = context;
+  // Again, now that nothing is awaited any more: of two nodes that greet at once both found it free.
+  checkFree(host, context, state.node);
   const before = greetedOn(host, client);
   const previous = before?.session ?? null;
   // Greeting again is no refill of the rates.
@@ -496,16 +522,27 @@ class Session {
    * here), `'claimed'` (the node is another user's).
    */
   end(reason = 'identity') {
-    const { client, state } = this;
+    const { state } = this;
     if (state.isOver) return;
+    // Rooms the transport joined for the identity are its to leave, and to tell the peer of (`rooms-left`): left here
+    // first, the peer would never hear why it hears of nobody.
+    this.#clear(!this.followsRooms);
+    this.#tell(reason, state.scopes);
+  }
+
+  /** Its node said goodbye: nothing of the hello is left on the connection. No right was taken, so nobody is told of one. */
+  leave() {
+    this.#clear(true);
+  }
+
+  // The feeds, the state, the session and the presence of a hello that is over — and its rooms, where they are left here.
+  #clear(isLeavingRooms) {
+    const { client, state } = this;
     this.#over();
     forgetOn(this.#host, client, state);
     this.close();
-    // Rooms the transport joined for the identity are its to leave, and to tell the peer of (`rooms-left`): left here
-    // first, the peer would never hear why it hears of nobody.
-    if (!this.followsRooms) leaveRooms(client, state.scopes);
+    if (isLeavingRooms) leaveRooms(client, state.scopes);
     forgetPresence(this.#host, this, state.scopes);
-    this.#tell(reason, state.scopes);
   }
 
   // Its feeds end, one that waits for its rights among them.
@@ -556,6 +593,8 @@ module.exports = {
   checkProven,
   peerOf,
   stateOf,
+  checkFree,
+  bye,
   enter,
   prove,
   handPresence,

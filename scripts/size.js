@@ -1378,7 +1378,9 @@ const ENTRIES = [
   // raised by measure.
   // 283.6 with a unit's grants its own on a connection (src/host/sessions.js `greetedOn`) (2026-12-30) (283.572 KB
   // measured, 32 B of it). 283.6, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 283.6 },
+  // 283.8 with one node on a connection: a second refused, a goodbye (src/host/sessions.js) (2026-12-30) (283.792 KB
+  // measured, 225 B of it). 283.8, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 283.8 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1973,11 +1975,15 @@ const ENTRIES = [
   // 38.6, raised by measure.
   // 38.65 with a unit's grants its own on a connection (`greetedOn`) (2026-12-30) (38.635 KB measured, 61 B of it).
   // 38.65, raised by measure.
-  { label: 'host — browser (@alexify/syncom/host)', entry: 'src/host/host.js', platform: 'browser', budget: 38.65 },
+  // 38.85 with one node on a connection: a second refused, a goodbye (`checkFree`, `bye`) (2026-12-30) (38.813 KB
+  // measured, 182 B of it). 38.85, raised by measure.
+  { label: 'host — browser (@alexify/syncom/host)', entry: 'src/host/host.js', platform: 'browser', budget: 38.85 },
   // The hubs of a shared log: servers', and self-contained all the same (25.809 KB measured, 2026-12-28).
   // 25.9 with the life of a database and of a connection in the log (2026-12-29) (25.853 KB measured, 24 B of it).
   // 25.9, raised by measure.
-  { label: 'hubs — browser (@alexify/syncom/hubs)', entry: 'src/hubs/hubs.js', platform: 'browser', budget: 25.9 },
+  // 26.05 with one node on a connection, in the host's part it carries (src/host/sessions.js) (2026-12-30) (26.030 KB
+  // measured, 158 B of it). 26.05, raised by measure.
+  { label: 'hubs — browser (@alexify/syncom/hubs)', entry: 'src/hubs/hubs.js', platform: 'browser', budget: 26.05 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in

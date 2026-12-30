@@ -160,8 +160,12 @@ src/host/reads.js         the thin client's reads: query/count (normalizeQuery, 
   `context.watch`: `client.join` is for good, and a user signed out went on hearing the room. The transport's holds are
   taken FIRST — it may refuse them (429) — and the hello before stands until they are. While nobody can tell what the
   user may have (`ask` failed, or `MUTE_AFTER` on its way) the session is out of its rooms (`mute`), nobody told, and
-  back in them through the SAME context with the answer (`unmute`): a room relays with no look at who is in it. ONE hello stands on a connection:
-  the next ends the feeds of the one before, of the same node too (`replace`) — its session is off the manager's Map,
+  back in them through the SAME context with the answer (`unmute`): a room relays with no look at who is in it. ONE node
+  stands on a connection, and one hello of it. Another node is refused (`checkFree`, 409 `CONNECTION_TAKEN`): it took
+  the first one's place without a word, the first heard of nothing any more and the second was told nothing. Looked at
+  before anything is asked — a refusal binds nobody — and again in `enter`, where nothing is awaited; `bye`
+  (`Session.leave`) frees the place on a connection that stays, by the node's own word alone. The node's next hello ends
+  the feeds of the one before (`replace`) — its session is off the manager's Map,
   and a feed left to it was sent the scopes a `revoke` took back. A feed lasts by its subscription's signal and its
   grant's (`standing`, `lastingBy`): a new way for a grant to end aborts `standing`, and wakes no other feed. `close` is
   heard once, so a socket gone while a hello is answered makes no session (`watchSocket`). At the identity's end the

@@ -37,6 +37,7 @@ const SYNC_INTROSPECTION = Object.freeze({
     snapshot: Object.freeze({}),
     changes: Object.freeze({ kind: 'subscription' }),
     prove: Object.freeze({}),
+    bye: Object.freeze({}),
     query: Object.freeze({}),
     count: Object.freeze({}),
     blob: Object.freeze({}),

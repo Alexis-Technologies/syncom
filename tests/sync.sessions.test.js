@@ -337,14 +337,12 @@ describe('A peer and its presence', () => {
     assert.strictEqual(records.length, 1, 'the hello before still stands');
   });
 
-  it('should wait for the proof of the key again after a hello of another node on the connection', async (t) => {
-    const { host, unit, server } = await hosting(t);
-    const link = new MemoryLink(unit, { server });
-    await link.call('syncom/hello', { node: 'ada', version: 1, scopes: ['design'], scoped: true });
+  it('should let a node into no room under prove before its key is shown', async (t) => {
+    const { host, server } = await hosting(t);
     const proving = host.sync.unit({ access: 'public', scopes: '*', prove: true });
-    const other = new MemoryLink(proving, { server });
-    await other.call('syncom/hello', { node: 'ada', version: 1, scopes: ['design'], scoped: true });
-    assert.deepStrictEqual([...other.client.rooms], [], 'no room before the key is shown');
+    const link = new MemoryLink(proving, { server });
+    await link.call('syncom/hello', { node: 'ada', version: 1, scopes: ['design'], scoped: true });
+    assert.deepStrictEqual([...link.client.rooms], []);
   });
 
   it('should take no word of a peer on who is gone, and drop at the dialer what the host says is', async (t) => {
@@ -528,6 +526,15 @@ describe('A unit and what it granted', () => {
     );
   });
 
+  it('should hold a connection to one node a unit: another unit on it is free for another node', async (t) => {
+    const { strict, loose, link, other, context, hello } = await both(t);
+    await link.call('syncom/hello', hello);
+    await other.hello.handler(context, { ...hello, node: 'archive-phone' });
+    assert.deepStrictEqual(await link.call('syncom/bye', { node: 'phone' }), { left: true });
+    assert.deepStrictEqual(strict.sync.sessions(), []);
+    assert.deepStrictEqual(loose.sync.sessions(), [{ node: 'archive-phone', connections: 1 }]);
+  });
+
   it('should keep a hello of another unit on the connection when its own is over, and end both with the socket', async (t) => {
     const { strict, loose, link, other, context, hello } = await both(t);
     await other.hello.handler(context, hello);
@@ -538,5 +545,122 @@ describe('A unit and what it granted', () => {
     assert.strictEqual(link.client.listenerCount('close'), 2, 'each hears the end of the connection once');
     link.disconnect();
     assert.deepStrictEqual([strict.sync.sessions(), loose.sync.sessions()], [[], []]);
+  });
+});
+
+describe('A node and its connection', () => {
+  const helloOf = (node, scopes = ['design']) => ({ node, version: 1, scopes, scoped: true });
+  const TAKEN = refusalOf(409, 'CONNECTION_TAKEN');
+
+  it('should refuse a second node on a connection, bind it to nobody, and serve the first as before', async (t) => {
+    const { host, greet, dial } = await hosting(t);
+    const refused = [];
+    const lines = [];
+    host.logger.warn = (line) => lines.push(line);
+    const ada = await greet('ada', ['design'], { principal: { id: 'ann' } });
+    const pages = [];
+    ada.link.subscribe('syncom/changes', {}, { onData: (page) => pages.push(page), onError: (e) => refused.push(e) });
+    await waitUntil(() => host.sync.hosted().length === 1);
+    await assert.rejects(ada.link.call('syncom/hello', helloOf('tab')), TAKEN);
+    assert.deepStrictEqual(host.sync.sessions(), [{ node: 'ada', connections: 1, principals: ['ann'] }]);
+    const id = await host.insert({ team: 'design', n: 1 });
+    await waitUntil(() => pages.some((page) => page.ops?.some((packed) => JSON.stringify(packed).includes(id))));
+    assert.deepStrictEqual(refused, [], 'the feed of the first goes on');
+    // Refused before anybody asked whose it is: the node is free for the user that does greet as it.
+    const eve = dial({ id: 'eve' });
+    assert.strictEqual((await eve.call('syncom/hello', helloOf('tab'))).node, host.nodeId);
+  });
+
+  it('should take one of two nodes that greet at once on a connection', async (t) => {
+    const answers = [];
+    const { host, dial } = await hosting(t, { scopes: () => new Promise((resolve) => answers.push(resolve)) });
+    const link = dial({ id: 'ann' });
+    const both = Promise.allSettled([
+      link.call('syncom/hello', helloOf('ada')),
+      link.call('syncom/hello', helloOf('bob')),
+    ]);
+    await waitUntil(() => answers.length === 2);
+    for (const answer of answers) answer(['design']);
+    const [first, second] = await both;
+    assert.strictEqual(first.status, 'fulfilled');
+    assert.ok(isRefusal(second.reason, 409, 'CONNECTION_TAKEN'), String(second.reason));
+    assert.deepStrictEqual(host.sync.sessions(), [{ node: 'ada', connections: 1, principals: ['ann'] }]);
+  });
+
+  it('should take the node that stands on a connection again, the node of another user, and a read that names another', async (t) => {
+    const { host, greet, dial } = await hosting(t, { query: true });
+    const ada = await greet('ada', ['design'], { principal: { id: 'ann' } });
+    await greet('ada', ['ops'], { link: ada.link });
+    assert.deepStrictEqual([...ada.link.client.rooms], ['syncom:ops']);
+    // The hello a read carries is that read's alone: it takes no place.
+    const read = { hello: helloOf('reports'), entity: 'Task', query: {} };
+    await ada.link.call('syncom/count', read).catch((error) => assert.notStrictEqual(error.code, 409));
+    ada.link.identify({ id: 'eve' });
+    await greet('eve-phone', ['ops'], { link: ada.link });
+    assert.deepStrictEqual(host.sync.sessions(), [{ node: 'eve-phone', connections: 1, principals: ['eve'] }]);
+    // Whose transport tells no end of an identity: the next user's node is met with the user, not with the node before.
+    const quietly = dial({ id: 'ann' });
+    quietly.context.watch = undefined;
+    await quietly.call('syncom/hello', helloOf('phone'));
+  });
+
+  it('should free a connection at the goodbye of its node: its feeds, its rooms and its presence go, and the next is served', async (t) => {
+    const { host, greet } = await hosting(t);
+    const told = [];
+    host.sync.on('session', (event) => told.push(event));
+    const ada = await greet('ada', ['design'], { principal: { id: 'ann' } });
+    const bob = await greet('bob', ['design']);
+    ada.says({ at: 1 });
+    await waitUntil(() => toldOf(bob.heard, 'ada', 'design').states.length === 1);
+    const ended = [];
+    ada.link.subscribe('syncom/changes', {}, { onData() {}, onError: (error) => ended.push(error.code) });
+    await waitUntil(() => host.sync.hosted().length === 1);
+    assert.deepStrictEqual(await ada.link.call('syncom/bye', { node: 'ada' }), { left: true });
+    await waitUntil(() => ended.length === 1);
+    assert.deepStrictEqual(ended, [428]);
+    assert.strictEqual(toldOf(bob.heard, 'ada', 'design').isGone, true, 'the others are told at once');
+    assert.deepStrictEqual([...ada.link.client.rooms], []);
+    assert.deepStrictEqual(host.sync.sessions(), [{ node: 'bob', connections: 1 }]);
+    assert.deepStrictEqual(told, [], 'no rights were taken: it left');
+    await assert.rejects(ada.link.call('syncom/snapshot', {}), refusalOf(428, 'HELLO_FIRST'));
+    await greet('tab', ['ops'], { link: ada.link });
+    assert.deepStrictEqual([...ada.link.client.rooms], ['syncom:ops']);
+    assert.strictEqual(host.sync.sessions().length, 2);
+  });
+
+  it('should hear no goodbye of a node that does not stand on the connection', async (t) => {
+    const { host, greet, dial } = await hosting(t);
+    const ada = await greet('ada', ['design']);
+    await assert.rejects(ada.link.call('syncom/hello', helloOf('tab')), TAKEN);
+    for (const args of [{ node: 'tab' }, {}, undefined, null, { node: 1 }]) {
+      assert.deepStrictEqual(await ada.link.call('syncom/bye', args), { left: false });
+    }
+    assert.deepStrictEqual(host.sync.sessions(), [{ node: 'ada', connections: 1 }]);
+    assert.deepStrictEqual(await dial().call('syncom/bye', { node: 'ada' }), { left: false }, 'another connection');
+    assert.strictEqual(host.sync.sessions().length, 1);
+    assert.deepStrictEqual(await ada.link.call('syncom/bye', { node: 'ada' }), { left: true });
+    assert.deepStrictEqual(await ada.link.call('syncom/bye', { node: 'ada' }), { left: false }, 'once');
+  });
+
+  it('should tell a database that dials over a connection another one stands on', async (t) => {
+    const { host, dial } = await hosting(t);
+    const link = dial();
+    const dialing = (path) => open(t, { path, sync: { autoStart: false, connect: async () => link } });
+    const first = await dialing('first');
+    const second = await dialing('second');
+    const errors = [];
+    second.sync.on('error', (error) => errors.push(error));
+    for (const db of [first, second]) {
+      await db.sync.addNode({ url: 'mem://host' });
+      await db.sync.start();
+      if (db === first) await db.sync.awaitInSync();
+    }
+    await waitUntil(() => errors.length > 0);
+    assert.ok(isRefusal(errors[0], 409, 'CONNECTION_TAKEN'), String(errors[0]));
+    assert.match(errors[0].message, /a connection of its own/);
+    assert.strictEqual(second.sync.peers()[0].lastError.code, 409);
+    const id = await host.insert({ n: 1 });
+    await waitUntil(() => first.hasRecord(id));
+    assert.strictEqual(second.hasRecord(id), false);
   });
 });

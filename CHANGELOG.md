@@ -57,6 +57,13 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed (breaking)
 
+- **A connection holds one node.** A second node that greets on a connection another one stands on is refused with 409
+  `CONNECTION_TAKEN`, an `error` event of its database that says to give it a connection of its own. It took the place
+  of the first before: the first ended with `ALX_ERR_HANDSHAKE_LOOP` and heard of nothing any more, and the second was
+  told nothing. The same node may greet again, and so may another user's once the identity before is over; a unit of
+  its own on the server is a place of its own. The new procedure `syncom/bye` (`{ node }` → `{ left }`) frees a
+  connection that stays open. `PROTOCOL` stays 1. SYNC-67. Budgets raised by measure: `/host`
+  38.85 (38.813 KB, 182 B of it), `/hubs` 26.05 (26.030 KB, 158 B), `/all` 283.8 (283.792 KB, 225 B).
 - **One rule of a logger, at every door that takes one.** Without a `logger` the console hears `warn` and `error`, `false`
   or `null` silences it, and one that is given hears every level: so `createDatabase()` had it, while `serveEngine()`,
   `mongoSharedLog()` and an `OpLog` opened by hand said nothing unless they were given one. A worker that served a
