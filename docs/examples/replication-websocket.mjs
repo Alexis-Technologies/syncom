@@ -66,14 +66,16 @@ assert.ok(events.some((event) => event.reconnected === true));
 assert.ok(!events.some((event) => event.bootstrap), 'resumed from the cursor');
 
 // #region sse
-import '@alexify/wrpc/sse'; // registers the client's 'sse' transport
+import { ClientSseTransport } from '@alexify/wrpc/sse';
 
 const kiosk = await createDatabase({
   path: 'kiosk',
   schema,
   sync: {
     connect: async (node) =>
-      createWrpcLink(await WrpcClient.connect(node.url, { transport: 'sse', retry: { attempts: Infinity } })),
+      createWrpcLink(
+        await WrpcClient.connect(node.url, { transport: ClientSseTransport, retry: { attempts: Infinity } }),
+      ),
   },
 });
 await kiosk.sync.addNode({ url: 'http://127.0.0.1:8203/api' }); // the same server, its HTTP side
@@ -85,7 +87,7 @@ await waitUntil(() => server.hasRecord(fromKiosk.sid), { timeout: 10_000 });
 
 // #region thin
 // A script that keeps no database: one HTTP request per call, the hello carried in it.
-const client = await WrpcClient.connect('http://127.0.0.1:8203/api', { transport: 'http' });
+const client = await WrpcClient.connect('http://127.0.0.1:8203/api');
 const hello = { node: 'nightly-report' };
 const { rows } = await client.call('syncom/query', {
   hello,

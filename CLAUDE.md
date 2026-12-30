@@ -161,8 +161,8 @@ two differ; a folder's own CLAUDE.md wins over this one for the code of that fol
     port — so `onsuccess =` and `onmessage =` are the contract, not a style;
   - `no-console` is off where the repository prints on purpose: `scripts/`, `bench/`, `examples/`, `docs/examples/`
     (the pages show what an example prints) and `tests/smoke/` (CI reads its summary);
-  - `import/no-unassigned-import` allows the side-effect imports that are one: `tests/utils/quiet-sqlite.js`,
-    `fake-indexeddb/auto` and `@alexify/wrpc/sse`;
+  - `import/no-unassigned-import` allows the side-effect imports that are one: `tests/utils/quiet-sqlite.js` and
+    `fake-indexeddb/auto`;
   - the stricter rules syncom had before stay: `preserve-caught-error`, the explicit rule list, `env.browser`.
 - **`'use strict'` in every file of `src/`**, which alexiskills adds only where a project already does; CommonJS, no
   runtime dependency and no build are the rules above; a platform split is a `*.browser.js` file (src/CLAUDE.md).

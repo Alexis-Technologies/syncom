@@ -877,7 +877,7 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   has no compare-and-set, said in the docs — Realtime the signal); Google Drive and OneDrive as one JSON file of
   the collection in the user's drive through an injected `fetch` and token, the file's ETag the compare-and-set
   (a 412 read again and tried once more), a probe of the ETag the stream (`poll`).
-- **The wrpc recipes, run.** The protocol over wrpc's Server-Sent Events transport (`transport: 'sse'`: a dialer
+- **The wrpc recipes, run.** The protocol over wrpc's Server-Sent Events transport (`ClientSseTransport`: a dialer
   bootstraps from the snapshot page itself, pushes and hears live updates), a thin client over plain HTTP reading
   `syncom/query`/`syncom/count` with its hello carried in the call (`hello: { node, token, scopes }` — taken as a
   hello is and kept nowhere, for a transport where one request is one client), and two hubs over a wrpc
@@ -5602,8 +5602,13 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   pinned, over a directory) for it in the `test` job: an S3 API that checks signatures. MinIO was the plan; its
   image was refused by Docker Hub and by Quay. The thresholds are met without the service: the store's own tests
   run over the SDK in memory.
-- **The suite and the examples run on wrpc 4.2.** The devDependency is `@alexify/wrpc ^4.2.0`; both wrpc test files and
-  every example pass unchanged, and the guide asks for 4.2 or later on both ends: the server's `auth` gate, the rooms
+- **The suite and the examples run on wrpc 5.1.** The devDependency is `@alexify/wrpc ^5.1.0` (it was `^4.2.0`). wrpc 5
+  changed what a client is made with, nothing of the wire or of a server, so the adapter is as it was: a transport is a
+  class of its subpath (`ClientSseTransport`, `ClientRtcTransport`, `ClientEventTransport` over a worker's port) where it
+  was a name, an `http:` address picks plain HTTP by itself, and a client's `telemetry` is the value of wrpc's
+  `createTelemetry()`. The tests and the examples say so; the guide asks for 5.0 or later on both ends.
+- **The suite and the examples ran on wrpc 4.2 before that.** The devDependency was `@alexify/wrpc ^4.2.0`; both wrpc test
+  files and every example passed unchanged, and the guide asked for 4.2 or later on both ends: the server's `auth` gate, the rooms
   and the watch that end with the caller's identity, `details` on a refusal and `retry` for subscriptions are what the
   authorization of a user stands on.
 - **The suite and the examples ran on wrpc 3.1 before that.** The devDependency is `@alexify/wrpc ^3.1.0` (it was `^2.2.0`): the

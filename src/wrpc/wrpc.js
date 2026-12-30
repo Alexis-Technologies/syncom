@@ -138,8 +138,8 @@ const unsent = (error) => {
 /**
  * The channel a follower of `@alexify/syncom/shared` carries its writes over: a WrpcClient (or anything with its
  * `call` and `close`) to the leader's server, where `defineRouter({ [unit]: shared.serve() })` mounts the writers —
- * over a worker port (`WrpcClient.connect(url, { worker: port })`, the leader's `rpc.attachPort(port)`), a
- * WebSocket, anything wrpc dials. `unit` is the router unit's name (`syncom-db`).
+ * over a worker port (`WrpcClient.connect(url, { transport: ClientEventTransport, worker: port })`, the leader's
+ * `rpc.attachPort(port)`), a WebSocket, anything wrpc dials. `unit` is the router unit's name (`syncom-db`).
  */
 const createSharedChannel = (client, { unit = 'syncom-db' } = {}) => {
   if (!client || typeof client.call !== 'function' || typeof client.close !== 'function') {

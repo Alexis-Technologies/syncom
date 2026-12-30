@@ -76,14 +76,16 @@ for (const board of myBoards) {
 // #endregion room
 
 // #region raw-channel
-import { PeerHost, RtcPeerTransport } from '@alexify/wrpc/webrtc';
+import { ClientRtcTransport, PeerHost, RtcPeerTransport } from '@alexify/wrpc/webrtc';
 
 // On the peer that dials: the RTCDataChannel your app negotiated is a wrpc client, so a syncom link.
 const dialer = await createDatabase({
   path: 'dialer',
   sync: {
     connect: async () =>
-      createWrpcLink(await connect('webrtc:host', { transport: 'webrtc', channel: myChannel, reconnect: false })),
+      createWrpcLink(
+        await connect('webrtc:host', { transport: ClientRtcTransport, channel: myChannel, reconnect: false }),
+      ),
   },
 });
 await dialer.sync.addNode({ url: 'webrtc:host' });

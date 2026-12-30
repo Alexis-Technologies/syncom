@@ -114,7 +114,6 @@ await server.Task.insert({ title: 'Plan the sprint', done: false });
 // #region thin
 // reports.mjs: a script that keeps no database of its own
 const client = await WrpcClient.connect('http://127.0.0.1:8300/api', {
-  transport: 'http',
   headers: { authorization: 'Bearer reports-secret' },
 });
 const hello = { node: 'reports-1' };
@@ -136,7 +135,7 @@ assert.deepEqual(
   ['Plan the sprint'],
 );
 assert.equal(count, 1);
-const nobody = await WrpcClient.connect('http://127.0.0.1:8300/api', { transport: 'http' });
+const nobody = await WrpcClient.connect('http://127.0.0.1:8300/api');
 await assert.rejects(
   () => nobody.call('syncom/query', { hello: { node: 'x' }, entity: 'Task' }),
   (error) => error.code === 401,
