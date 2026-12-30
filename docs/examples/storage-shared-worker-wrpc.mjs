@@ -36,10 +36,10 @@ await http.listen();
 await server.Task.insert({ title: 'Written on the server' });
 
 // #region worker
-// shared-worker.js, with the imports of createDatabase and defineRouter and the schema from above
+// shared-worker.js, with the import of createDatabase and the schema from above
 import { WrpcClient } from '@alexify/wrpc';
 import { WrpcClientProxy } from '@alexify/wrpc/worker';
-import { createRouterHost } from '@alexify/wrpc/worker/router';
+import { createRouterHost, defineRouter as defineWorkerRouter } from '@alexify/wrpc/worker/router';
 import { idbEngine } from '@alexify/syncom/idb';
 import { openShared, PROCEDURES } from '@alexify/syncom/shared';
 import { createWrpcLink } from '@alexify/syncom/wrpc';
@@ -72,7 +72,7 @@ for (const name of PROCEDURES) {
 // No `await` before this line: a tab that connects while nobody listens is not heard.
 const proxy = new WrpcClientProxy({
   client,
-  router: createRouterHost(defineRouter({ 'syncom-db': writers }), { trust: 'port' }),
+  router: createRouterHost(defineWorkerRouter({ 'syncom-db': writers }), { trust: 'port' }),
 });
 // #endregion worker
 
