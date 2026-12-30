@@ -2946,6 +2946,10 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A real `WrpcClient` passes for `WrpcClientLike`.** `createWrpcLink(await WrpcClient.connect(url))` did not compile in
+  TypeScript: `getStream` was declared to answer an `AsyncIterable<Uint8Array>`, and wrpc types it as either end of a
+  stream. The tests of the types shaped the client by hand and never saw it; they take wrpc's own now, from `connect()`,
+  `WrpcClient.connect()` and `WrpcClient.start()`. Nothing changes at run time.
 - **A database whose log had lost entries could call its past whole.** `copyEngine()` left out what did not read and sealed
   the rest as one whole segment, so the copy answered `history()` with `complete: true` where the source said `false`.
   The copy knows the loss now, and the answer says it (`lost`), as do `migrateStorage({ mode: 'copy' })`, `rotateAtRest()`

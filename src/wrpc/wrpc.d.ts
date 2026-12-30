@@ -14,7 +14,11 @@ export interface WrpcClientLike {
   on(event: string, listener: (...args: unknown[]) => void): void;
   off(event: string, listener: (...args: unknown[]) => void): void;
   close(): void;
-  getStream?(id: string): AsyncIterable<Uint8Array>;
+  /**
+   * The stream of an id: a `WrpcReadable` where the server announced one, which `WrpcLink.stream()` hands on as the
+   * bytes it is. wrpc types it as either end of a stream, so nothing more is asked of it here.
+   */
+  getStream?(id: string): object;
   /** A stream to the server — what `createStream` (an attachment's bytes) goes through. */
   createStream?(name: string, size: number): SyncLinkWritable;
   /** A fire-and-forget event to the server — what `send` (presence) goes through. */
