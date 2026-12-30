@@ -10,6 +10,7 @@ const { createDatabase, memoryEngine } = require('../src/all/all.js');
 const { createPresence } = require('../src/presence/presence.js');
 const { packOps, unpackOps } = require('../src/sync/wire.js');
 const { MemoryLink } = require('./utils/memory-link.js');
+const { greetedOn } = require('./utils/greeted.js');
 const { createServer } = require('../src/testing/mesh.js');
 const { waitUntil } = require('./utils/mesh.js');
 const { createMemorySharedLog } = require('./utils/shared-log.js');
@@ -307,7 +308,7 @@ describe('A peer and its presence', () => {
     await assert.rejects(hello, { code: 503 });
     await quiet();
     assert.deepStrictEqual(host.sync.sessions(), []);
-    assert.strictEqual(link.client.data.syncom, undefined);
+    assert.strictEqual(greetedOn(link), undefined);
   });
 
   it('should leave the hello before as it was where the transport refuses the next: 429 goes to the caller as it is', async (t) => {
@@ -494,5 +495,48 @@ describe('A peer and its presence', () => {
     assert.strictEqual((value?.data ?? value)?.ops.length, 1);
     ending.abort();
     await feed.return();
+  });
+});
+
+describe('A unit and what it granted', () => {
+  // Two databases a server mounts side by side, and one connection to both: `strict` lets nobody past 'design', `loose`
+  // grants what it is asked for.
+  const both = async (t) => {
+    const strict = await open(t, { path: 'strict' });
+    const loose = await open(t, { path: 'loose' });
+    const server = createServer();
+    const link = new MemoryLink(strict.sync.unit({ access: 'public', scopes: () => ['design'] }), { server });
+    const other = loose.sync.unit({ access: 'public', scopes: '*' });
+    const context = { client: link.client, server };
+    const hello = { node: 'phone', version: 1, scopes: ['*'], scoped: true };
+    return { strict, loose, link, other, context, hello };
+  };
+
+  it('should serve a caller by what this unit granted it, whatever another on its connection did', async (t) => {
+    const { strict, link, other, context, hello } = await both(t);
+    const design = await strict.insert({ team: 'design', n: 1 });
+    await strict.insert({ team: 'payroll', salary: 1 });
+    // Greeted by the other alone, it is nobody here.
+    assert.strictEqual((await other.hello.handler(context, hello)).granted, undefined, 'everything, there');
+    await assert.rejects(link.call('syncom/snapshot', {}), refusalOf(428, 'HELLO_FIRST'));
+    assert.deepStrictEqual((await link.call('syncom/hello', hello)).granted, ['design']);
+    await other.hello.handler(context, hello);
+    const { records } = await link.call('syncom/snapshot', {});
+    assert.deepStrictEqual(
+      records.map((record) => record.sid),
+      [design],
+    );
+  });
+
+  it('should keep a hello of another unit on the connection when its own is over, and end both with the socket', async (t) => {
+    const { strict, loose, link, other, context, hello } = await both(t);
+    await other.hello.handler(context, hello);
+    await link.call('syncom/hello', hello);
+    await link.call('syncom/hello', hello);
+    assert.strictEqual(loose.sync.sessions().length, 1, 'a hello here replaces none there');
+    await other.snapshot.handler(context, {});
+    assert.strictEqual(link.client.listenerCount('close'), 2, 'each hears the end of the connection once');
+    link.disconnect();
+    assert.deepStrictEqual([strict.sync.sessions(), loose.sync.sessions()], [[], []]);
   });
 });

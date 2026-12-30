@@ -50,6 +50,7 @@ const {
   settleRights,
 } = require('./rights.js');
 const {
+  greetedOn,
   claimNode,
   scopesFor,
   endOf,
@@ -684,7 +685,7 @@ const PRESENCE_REASONS = Object.freeze({
 });
 
 const presence = (host) => async (context, update) => {
-  const session = context?.client?.data?.syncom;
+  const session = greetedOn(host, context?.client);
   // Refused: counted by reason, logged, announced as `refused`, never relayed.
   const no = (reason) => {
     const node = session?.node ?? null;
@@ -839,6 +840,8 @@ const createUnit = (
       return meet(host, context, args, { keep: false, land });
     },
     presence: { ...presenceLimits, rooms: new Map() },
+    // The clients whose `close` this unit hears already (sessions.js `hearClose`).
+    heard: new WeakSet(),
   };
   // Read ahead of the first hello that needs it: every row there is. (What fails is asked again by that hello.)
   if ((given.limits.nodesPerUser ?? Infinity) !== Infinity && !storage.readOnly) bindings?.owned().catch(NOOP);

@@ -1376,7 +1376,9 @@ const ENTRIES = [
   // 283.25, raised by measure.
   // 283.55 with a copy that knows what its source's log lost (2026-12-29) (283.514 KB measured, 284 B of it). 283.55,
   // raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 283.55 },
+  // 283.6 with a unit's grants its own on a connection (src/host/sessions.js `greetedOn`) (2026-12-30) (283.572 KB
+  // measured, 32 B of it). 283.6, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 283.6 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1969,7 +1971,9 @@ const ENTRIES = [
   // 38.55 with failures nobody heard said (2026-12-29) (38.511 KB measured, 24 B of it). 38.55, raised by measure.
   // 38.6 with the life of a database and of a connection in the log (2026-12-29) (38.575 KB measured, 66 B of it).
   // 38.6, raised by measure.
-  { label: 'host — browser (@alexify/syncom/host)', entry: 'src/host/host.js', platform: 'browser', budget: 38.6 },
+  // 38.65 with a unit's grants its own on a connection (`greetedOn`) (2026-12-30) (38.635 KB measured, 61 B of it).
+  // 38.65, raised by measure.
+  { label: 'host — browser (@alexify/syncom/host)', entry: 'src/host/host.js', platform: 'browser', budget: 38.65 },
   // The hubs of a shared log: servers', and self-contained all the same (25.809 KB measured, 2026-12-28).
   // 25.9 with the life of a database and of a connection in the log (2026-12-29) (25.853 KB measured, 24 B of it).
   // 25.9, raised by measure.

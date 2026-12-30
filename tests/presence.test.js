@@ -9,6 +9,7 @@ const syncom = require('../src/all/all.js');
 const { memory } = require('../src/memory/memory.js');
 const { createPresence, MAX_KEYS } = require('../src/presence/presence.js');
 const { createMesh, settle, waitUntil } = require('./utils/mesh.js');
+const { greetedOn } = require('./utils/greeted.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -236,7 +237,7 @@ describe('presence', () => {
     h.sync.on('refused', (event) => refused.push(event.reason));
     // The links of the hub, by the node that greeted through them.
     const linkOf = (storage) =>
-      [...mesh.servers.get('H').links].find((link) => link.client.data.syncom?.node === storage.nodeId);
+      [...mesh.servers.get('H').links].find((link) => greetedOn(link)?.node === storage.nodeId);
     await pa.set({ name: 'ada' });
     await waitUntil(() => pb.get(a.nodeId) !== undefined);
     assert.deepStrictEqual([pb.get(a.nodeId), ph.get(a.nodeId)], [{ name: 'ada' }, { name: 'ada' }]);
@@ -282,12 +283,12 @@ describe('presence', () => {
     assert.deepStrictEqual([...reasons].sort(), ['forged', 'malformed', 'rate', 'scope']);
     assert.deepStrictEqual(hellos, [], 'no presence refusal is a refused hello');
     // Greeting again is no refill of the presence rate.
-    const session = link.client.data.syncom;
+    const session = greetedOn(link);
     const tokens = session.presenceBucket.tokens;
     const { presenceBucket } = session;
     await b.sync.sync();
-    assert.strictEqual(link.client.data.syncom.presenceBucket, presenceBucket);
-    assert.ok(link.client.data.syncom.presenceBucket.tokens <= tokens + 5);
+    assert.strictEqual(greetedOn(link).presenceBucket, presenceBucket);
+    assert.ok(greetedOn(link).presenceBucket.tokens <= tokens + 5);
     // A stopped carrier sends and hears nothing more.
     const stop = c.sync.presence(pc);
     stop();

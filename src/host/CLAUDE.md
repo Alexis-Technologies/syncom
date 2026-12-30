@@ -154,7 +154,9 @@ src/host/reads.js         the thin client's reads: query/count (normalizeQuery, 
 - **An op's author is held to its user last** (`isMisattributed`, src/replication/apply.js): after the scope and the rule, over the
   shared log's inbox by the name the hub that knows the user sent along.
 - **What a hello is given lasts as long as the scope, the identity and the hello it was given for**
-  (src/host/sessions.js). The rooms are joined through wrpc's `context.join` and the state watched through
+  (src/host/sessions.js), and is the UNIT's it was said to: `client.data.syncom` is a Map by unit (`greetedOn`), since a
+  server mounts several and a connection reaches them all — one slot for the connection had a caller served by the
+  strict unit with what the loose one granted (SYNC-66). The rooms are joined through wrpc's `context.join` and the state watched through
   `context.watch`: `client.join` is for good, and a user signed out went on hearing the room. The transport's holds are
   taken FIRST — it may refuse them (429) — and the hello before stands until they are. While nobody can tell what the
   user may have (`ask` failed, or `MUTE_AFTER` on its way) the session is out of its rooms (`mute`), nobody told, and

@@ -191,8 +191,8 @@ Where syncom keeps a way of its own, on purpose:
   record's data by field, a purged meta's `v`/`vs` (the same on every node), the `covered` side table of a changes
   array before it leaves `applyOp`, an op's `scope` and what `scrubOp` takes (an `undefined` would change the log
   line's rest), the vector, a run's `vals` and a payload's `content` (absent is a pure cut on the wire), the run-key
-  and node-id dictionaries of the text and tree kinds, the style and attribute dictionaries of the editors, wrpc's
-  per-client data bag (absent: not greeted), a span's attribute map and a copy of an app state's JSON.
+  and node-id dictionaries of the text and tree kinds, the style and attribute dictionaries of the editors, a span's
+  attribute map and a copy of an app state's JSON.
 - **`String(value)` stays where the value may be a symbol**: a thrown value turned into a message (`packError`, the
   manager's `lastError`, a connector's parked row, a validator's issue), a property key (the shared tabs' `tx[name]`,
   `collection[method]`), and a caller's value before `copyPayload` checks it. A template literal throws on a symbol.

@@ -1,7 +1,7 @@
 'use strict';
 
-// What a host keeps for a greeted peer, and for how long. A hello leaves a STATE on the client of its connection (the
-// node, its scopes, what `peerOf` reads) and, on a connection that stays, a SESSION: the rooms of its scopes, the
+// What a host keeps for a greeted peer, and for how long. A hello leaves a STATE on the client of its connection, under
+// the unit it was said to (`greetedOn`: the node, its scopes, what `peerOf` reads) and, on a connection that stays, a SESSION: the rooms of its scopes, the
 // watch of whoever said it, its presence in the memory of those rooms. A session goes with its socket, with the
 // identity it was given to — a logout, a token run out, another user's sign-in on the connection: what wrpc's
 // `context.watch()` tells — and with the next hello; and it narrows where scopes are taken back (`sync.revoke`), never
@@ -25,6 +25,21 @@ const AT_ONCE = 32;
 const SPREAD = 5;
 const MAX_SPREAD = 10_000;
 const roomOf = (scope) => `syncom:${scope}`;
+
+// The state of the hello said to THIS unit (`host`) on the connection of `client`. A server may mount several — two
+// databases, or one with two sets of rules — and a connection reaches them all: kept in one place for the connection, what
+// a caller was granted by the one with the wider rules was what the other served it by.
+const greetedOn = (host, client) => client?.data?.syncom?.get(host);
+
+const greetOn = (host, client, state) => {
+  client.data ??= {};
+  client.data.syncom ??= new Map();
+  client.data.syncom.set(host, state);
+};
+
+const forgetOn = (host, client, state) => {
+  if (greetedOn(host, client) === state) client.data.syncom.delete(host);
+};
 
 const leaveRooms = (client, scopes) => {
   if (typeof client.leave !== 'function') return;
@@ -172,7 +187,7 @@ const checkProven = (host, state, procedure) => {
  * null for the proof itself).
  */
 const peerOf = async (host, context, procedure = null) => {
-  const state = context?.client?.data?.syncom;
+  const state = greetedOn(host, context?.client);
   if (!state) throw helloFirst(host);
   const principal = principalOf(context);
   if (idOf(principal) !== state.principalId) {
@@ -254,13 +269,13 @@ const stateOf = (args, { principal, scopes, revoked, schema, kinds, challenge, s
 // The socket gone (the client's `close`; wrpc hands a reconnect a new client) is no end of an identity: a node away for a
 // moment keeps its state in the room until it times out, as everywhere. Heard once a connection, whatever hello stands on
 // it by then: a user that signed in and out on one left a listener each time.
-const heard = new WeakSet();
-const hearClose = (client) => {
+const hearClose = (host, client) => {
+  const { heard } = host;
   if (typeof client.once !== 'function' || heard.has(client)) return;
   heard.add(client);
   client.once('close', () => {
     heard.delete(client);
-    client.data.syncom?.session?.close();
+    greetedOn(host, client)?.session?.close();
   });
 };
 
@@ -269,8 +284,7 @@ const hearClose = (client) => {
 // connection then stands as it was; only then its session, the one before let go of.
 const enter = (host, context, state) => {
   const { client } = context;
-  client.data ??= {};
-  const before = client.data.syncom;
+  const before = greetedOn(host, client);
   const previous = before?.session ?? null;
   // Greeting again is no refill of the rates.
   state.bucket = before?.bucket;
@@ -290,12 +304,12 @@ const enter = (host, context, state) => {
   }
   const session = new Session(host, context, state, watch);
   state.session = session;
-  client.data.syncom = state;
+  greetOn(host, client, state);
   let sessions = host.sessions.get(state.node);
   if (sessions === undefined) host.sessions.set(state.node, (sessions = new Set()));
   sessions.add(session);
   previous?.replace(state);
-  hearClose(client);
+  hearClose(host, client);
   const signal = watch?.signal;
   const ended = () => {
     if (typeof signal.reason?.code === 'number') session.end();
@@ -340,7 +354,7 @@ const handPresence = (host, context, scopes) => {
   const client = context?.client;
   if (!server || typeof server.sendTo !== 'function' || !client || client.id === undefined) return;
   const floor = Date.now() - host.presence.timeout;
-  const self = client.data?.syncom?.node;
+  const self = greetedOn(host, client)?.node;
   const { rooms } = host.presence;
   const seen = new Set();
   for (let i = 0; i < scopes.length; i++) {
@@ -485,7 +499,7 @@ class Session {
     const { client, state } = this;
     if (state.isOver) return;
     this.#over();
-    if (client.data?.syncom === state) delete client.data.syncom;
+    forgetOn(this.#host, client, state);
     this.close();
     // Rooms the transport joined for the identity are its to leave, and to tell the peer of (`rooms-left`): left here
     // first, the peer would never hear why it hears of nobody.
@@ -534,6 +548,7 @@ class Session {
 }
 
 module.exports = {
+  greetedOn,
   claimNode,
   scopesFor,
   endOf,

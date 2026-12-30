@@ -14,6 +14,7 @@ const { packOps } = require('../src/sync/wire.js');
 const { CURSOR } = require('../src/symbols.js');
 const { createMesh, settle, waitUntil } = require('./utils/mesh.js');
 const { MemoryLink } = require('./utils/memory-link.js');
+const { greetedOn } = require('./utils/greeted.js');
 const { createSigner } = require('./utils/signed.js');
 const { attachments } = require('../src/attachments/attachments.js');
 const { refusalOf, isRefusal } = require('./utils/refusal.js');
@@ -1260,7 +1261,7 @@ describe('Rules on the host and on the dialer', () => {
     const hello = { node: 'thin', version: 1 };
     const { rows } = await link.call('syncom/query', { hello, entity: 'Task' });
     assert.strictEqual(rows.length, 1);
-    assert.strictEqual(link.client.data.syncom, undefined, 'nothing left on the client');
+    assert.strictEqual(greetedOn(link), undefined, 'nothing left on the client');
     assert.deepStrictEqual(host.sync.sessions(), [], 'no session for a read');
     const first = (error) => isRefusal(error, 428, 'HELLO_FIRST');
     await assert.rejects(
@@ -1272,7 +1273,7 @@ describe('Rules on the host and on the dialer', () => {
     );
     await assert.rejects(() => link.call('syncom/count', { entity: 'Task' }), first, 'a read without its hello');
     assert.deepStrictEqual(await link.call('syncom/count', { hello, entity: 'Task' }), { count: 1, capped: false });
-    assert.strictEqual(link.client.data.syncom, undefined);
+    assert.strictEqual(greetedOn(link), undefined);
     // A hello said on the socket: a session, which a revoke reaches.
     await link.call('syncom/hello', hello);
     assert.deepStrictEqual(host.sync.sessions(), [{ node: 'thin', connections: 1 }]);

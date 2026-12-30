@@ -12,6 +12,7 @@ const { SOURCE } = require('../src/symbols.js');
 const { isInScope } = require('../src/scope.js');
 const { createServer } = require('../src/testing/mesh.js');
 const { MemoryLink } = require('./utils/memory-link.js');
+const { greetedOn } = require('./utils/greeted.js');
 const { createMemorySharedLog } = require('./utils/shared-log.js');
 const { waitUntil, prng } = require('./utils/mesh.js');
 
@@ -121,7 +122,7 @@ describe('A walk at random', () => {
         await act[odds[below(odds.length)]](phones[below(3)], n);
         // Whatever hello was being answered meanwhile: no session has a scope once its revoke said it was taken.
         for (const [i, { link, taken }] of phones.entries()) {
-          const has = link.down ? [] : (link.client.data.syncom?.scopes ?? []);
+          const has = link.down ? [] : (greetedOn(link)?.scopes ?? []);
           const kept = [...taken.keys()].filter((team) => isInScope(team, has));
           assert.deepStrictEqual(kept, [], `seed ${seed}, phone ${i}, step ${n}: granted what was taken back`);
         }

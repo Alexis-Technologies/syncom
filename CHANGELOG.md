@@ -5101,6 +5101,12 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Security
 
+- **A unit serves a caller by what it granted, never by what another unit on the server did.** What a hello left was kept
+  once for the connection, so where a server mounted two databases — or one under two sets of rules — a caller greeted by
+  the unit with the wider rules read the records of the other by that grant: `scopes: () => ['design']` on one, `'*'` on
+  the other, and a snapshot of the first answered every scope. Each unit keeps its own now, and a caller it has not
+  greeted is nobody to it (428 `HELLO_FIRST`). A server with one unit was never open to it. SYNC-66. Budgets raised by
+  measure: `/host` 38.65 (38.635 KB, 61 B of it), `/all` 283.6 (283.572 KB, 32 B).
 - **A served engine takes of a lease's options only what a lease may be asked.** `serveEngine()` handed the
   options of a `lock` and a `mutex` call to its engine as the port sent them. An object as `staleAfter` became an
   expression in MongoDB's lease pipeline: against a real server (7.0) a `{ $function }` there ran the caller's
